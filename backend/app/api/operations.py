@@ -80,6 +80,7 @@ from app.schemas.operations import (
     OpsSequenceCloseIn,
     OpsSequenceCloseOut,
     OpsSequenceStateIn,
+    OpsReportSequenceSummaryOut,
     OpsReportTimelineCodesOut,
     OpsTimelineRollupOut,
     OpsPlanUpdateIn,
@@ -486,6 +487,9 @@ def _block_out(b, db=None, organization_id: str | None = None) -> dict:
         "timeline_planned_hours": getattr(b, "timeline_planned_hours", None),
         "timeline_actual_hours": getattr(b, "timeline_actual_hours", None),
         "timeline_system_actual_hours": getattr(b, "timeline_system_actual_hours", None),
+        # This line's own share of the code's plan (display only). The code's verdict is
+        # printed once, on the programme register — never repeated per line.
+        "timeline_contribution_hours": getattr(b, "timeline_contribution_hours", None),
         "timeline_variance_hours": getattr(b, "timeline_variance_hours", None),
         "timeline_cum_planned_days": getattr(b, "timeline_cum_planned_days", None),
         "timeline_actual_edited": bool(getattr(b, "timeline_actual_edited", False)),
@@ -1506,6 +1510,25 @@ def purge_single_code_link(link_id: str, request: Request, db: Db, user: Current
 # ---------------------------------------------------------------------------
 # Multi-day Well Operation Summary & Offline AI Review
 # ---------------------------------------------------------------------------
+@router.get(
+    "/reports/sequence-summary",
+    response_model=OpsReportSequenceSummaryOut,
+    dependencies=[Depends(require("ops-report:read"))],
+)
+def reports_sequence_summary(
+    db: Db,
+    user: Current,
+    well_id: Annotated[str, Query(min_length=1, max_length=36)],
+    scope: Literal["", "drilling", "completion"] = "",
+):
+    """The month grouped by programme activity, for the reports register.
+
+    Read-only and additive: the flat register keeps its columns and stays the export
+    surface; this answers "how is the programme going" without opening each report.
+    """
+    return seq_codes_svc.sequence_summary(db, user.organization_id, well_id=well_id, scope=scope or "drilling")
+
+
 @router.get(
     "/summary",
     response_model=OpsWellSummaryOut,

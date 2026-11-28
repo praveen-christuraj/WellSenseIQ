@@ -222,6 +222,8 @@ def _plan_rows(db: Session, baseline: OpsPlanVersion) -> list[sequence.PlanRow]:
             close_source=getattr(item, "close_source", "") or "",
             close_note=getattr(item, "close_note", "") or "",
             closed_actual_hours=_as_decimal(getattr(item, "closed_actual_hours", None)),
+            skip_disposition=getattr(item, "skip_disposition", "") or "",
+            skip_relief_item_id=getattr(item, "skip_relief_item_id", None),
         )
         for item in items
     ]
@@ -262,12 +264,17 @@ def _contributions(
     blocks: list[OpsActivityBlock],
     *,
     item_ids_by_block: dict[str, str] | None = None,
+    on_report_id: str | None = None,
 ) -> list[sequence.Contribution]:
     """Hours per code, reading splits where a line has them.
 
     A split changes **which** code a line's hours belong to. It never changes how
     many hours the line logged, and a remainder stays in the unplanned bucket so a
     split can never quietly lose an hour.
+
+    ``on_report_id`` marks the lines of the report whose budget is being previewed, so
+    the ledger can return the hours that report already holds per code
+    (``CodeRow.held_hours``). Without it the flag is simply absent.
     """
     splits = _split_rows(db, [b.id for b in blocks])
     statuses = _report_statuses(db, blocks)
@@ -278,6 +285,7 @@ def _contributions(
         confirmed = statuses.get(block.report_id) in CONFIRMED_STATUSES
         total = _line_contribution(block)
         report_date = str(getattr(block, "report_date", "") or "")
+        on_report = bool(on_report_id) and block.report_id == on_report_id
         rows = splits.get(block.id)
         if rows:
             allocated = Decimal(0)
@@ -293,6 +301,7 @@ def _contributions(
                         confirmed=confirmed,
                         allocation=block.allocation or "PT",
                         report_date=report_date,
+                        on_report=on_report,
                     )
                 )
             remainder = total - allocated
@@ -306,6 +315,7 @@ def _contributions(
                         confirmed=confirmed,
                         allocation=block.allocation or "PT",
                         report_date=report_date,
+                        on_report=on_report,
                     )
                 )
             continue
@@ -323,12 +333,33 @@ def _contributions(
                 confirmed=confirmed,
                 allocation=block.allocation or "PT",
                 report_date=report_date,
+                on_report=on_report,
             )
         )
     return out
 
 
-_CODE_ITEM_CACHE: dict[tuple[str, str], str | None] = {}
+#: A code→row translation valid for exactly one session and one revision of one
+#: baseline. It used to be a module-level dict cleared only by a recompute, so a
+#: read-only page could serve a mapping from before a draft timeline save in the same
+#: worker. The key now carries the baseline's own ``updated_at``, so any save that
+#: could change the answer is a different key, and ``session.info`` keeps it off every
+#: other request that shares the process.
+_CODE_ITEM_CACHE_KEY = "ops_code_item_cache"
+
+
+def _code_item_cache(db: Session) -> dict[tuple[str, object, str], str | None]:
+    cache = db.info.get(_CODE_ITEM_CACHE_KEY)
+    if cache is None:
+        cache = {}
+        db.info[_CODE_ITEM_CACHE_KEY] = cache
+    return cache
+
+
+def clear_code_item_cache(db: Session | None = None) -> None:
+    """Forget code→row translations. Automatic on a save; here for an explicit reset."""
+    if db is not None:
+        db.info.pop(_CODE_ITEM_CACHE_KEY, None)
 
 
 def _resolve_code_item(db: Session, baseline: OpsPlanVersion, code: str) -> str | None:
@@ -340,9 +371,10 @@ def _resolve_code_item(db: Session, baseline: OpsPlanVersion, code: str) -> str 
     """
     if not code:
         return None
-    key = (baseline.id, code)
-    if key in _CODE_ITEM_CACHE:
-        return _CODE_ITEM_CACHE[key]
+    key = (baseline.id, getattr(baseline, "updated_at", None), code)
+    cache = _code_item_cache(db)
+    if key in cache:
+        return cache[key]
     matches = db.scalars(
         select(OpsPlanItem.id).where(
             OpsPlanItem.organization_id == baseline.organization_id,
@@ -351,7 +383,7 @@ def _resolve_code_item(db: Session, baseline: OpsPlanVersion, code: str) -> str 
         )
     ).all()
     value = matches[0] if len(matches) == 1 else None
-    _CODE_ITEM_CACHE[key] = value
+    cache[key] = value
     return value
 
 
@@ -399,13 +431,28 @@ def _suggested_items(
     return out
 
 
-def _ledger(db: Session, baseline: OpsPlanVersion, *, confirmed_only: bool = True) -> sequence.Ledger:
-    """The whole comparison for one baseline: rows, hours, policy, states."""
+def _ledger(
+    db: Session,
+    baseline: OpsPlanVersion,
+    *,
+    confirmed_only: bool = True,
+    on_report_id: str | None = None,
+) -> sequence.Ledger:
+    """The whole comparison for one baseline: rows, hours, policy, states.
+
+    ``on_report_id`` names the report whose budget is being previewed, so each code
+    also returns the hours *that report* already holds (``held_hours``). It changes no
+    arithmetic: the sum is the same; only the split of it is reported.
+    """
     blocks = _scope_blocks(db, baseline)
     _attach_report_context(db, blocks)
     rows = _plan_rows(db, baseline)
     contributions = _contributions(
-        db, baseline, blocks, item_ids_by_block=_suggested_items(blocks, rows)
+        db,
+        baseline,
+        blocks,
+        item_ids_by_block=_suggested_items(blocks, rows),
+        on_report_id=on_report_id,
     )
     policy = sequence_policy.policy_for(db, baseline.organization_id)
     return sequence.build_ledger(rows, contributions, policy, confirmed_only=confirmed_only)
@@ -450,7 +497,7 @@ def _recompute_baseline(db: Session, baseline: OpsPlanVersion, basis: str) -> se
     * **no code** — *Unplanned Activity*: actual with no planned, so it reads as a
       lag rather than disappearing from the arithmetic.
     """
-    _CODE_ITEM_CACHE.clear()
+    clear_code_item_cache(db)
     ledger = _ledger(db, baseline)
     blocks = _scope_blocks(db, baseline)
     _attach_report_context(db, blocks)
@@ -546,20 +593,21 @@ def _recompute_baseline(db: Session, baseline: OpsPlanVersion, basis: str) -> se
         _set_if_changed(block, "timeline_actual_days", None)
         _set_if_changed(block, "timeline_sequence_state", state_row.state)
 
-        if state_row.state == sequence.COMPLETE:
-            _set_if_changed(block, "timeline_variance_hours", state_row.variance_hours)
-            _set_if_changed(block, "timeline_variance_days", state_row.variance_days)
-            _set_if_changed(block, "timeline_comparison", state_row.comparison)
-        elif state_row.state == sequence.SKIPPED:
-            _set_if_changed(block, "timeline_variance_hours", None)
-            _set_if_changed(block, "timeline_variance_days", None)
-            _set_if_changed(block, "timeline_comparison", "on")
-        else:
-            # Started and unfinished, or not started: progress and remaining hours,
-            # never a lead. The register reads the state and says so in words.
-            _set_if_changed(block, "timeline_variance_hours", None)
-            _set_if_changed(block, "timeline_variance_days", None)
-            _set_if_changed(block, "timeline_comparison", "on")
+        # The verdict belongs to the CODE, once, and is read from the programme
+        # register. Copying it onto every line of the code made three lines of one
+        # closed activity each print "Lead 3.500 h" and read as 10.500 h of lead, so
+        # the line carries only its own share of the code's plan — the inspector adds
+        # the "of this code's +3.500 h" — and never a verdict of its own.
+        #
+        # ``timeline_variance_hours`` therefore stays empty on a coded line. It is kept
+        # for the per-line unplanned figure (negative, ``uncoded: lag``), which is the
+        # one comparison a line really owns: its hours against no plan at all.
+        _set_if_changed(block, "timeline_variance_hours", None)
+        _set_if_changed(block, "timeline_variance_days", None)
+        _set_if_changed(block, "timeline_comparison", "on")
+        # The line's own hours against the code's plan — the "this line" figure the
+        # inspector prints beside the code's budget. Never a verdict.
+        _set_if_changed(block, "timeline_contribution_hours", system_actual)
 
         if state_row.state == sequence.COMPLETE:
             _set_if_changed(
@@ -679,6 +727,12 @@ def _compute_metrics(db: Session, report: OpsDailyReport, blocks: list[OpsActivi
     planned = sum(b.duration_minutes for b in blocks if b.classification == "Planned")
     upa = sum(b.duration_minutes for b in blocks if b.classification == "UPA")
     npt = sum(b.duration_minutes for b in blocks if b.classification == "NPT")
+    # Productive (PT) and slow-progress (SP) are the *allocation* axis, which is
+    # independent of the activity type above. They were never written, so every daily
+    # metric was missing the split — and nothing downstream could show slow progress
+    # per day. Written from the same rows, in minutes, like every other metric.
+    pt = sum(b.duration_minutes for b in blocks if b.allocation == "PT")
+    sp = sum(b.duration_minutes for b in blocks if b.allocation == "SP")
     productive = sum(b.duration_minutes for b in blocks if b.is_productive)
     avg_conf = float(sum(b.confidence for b in blocks) / len(blocks)) if blocks else 0
     unaccounted = period_balance(report.report_type, report.period_minutes, total)
@@ -730,6 +784,8 @@ def _compute_metrics(db: Session, report: OpsDailyReport, blocks: list[OpsActivi
     metric.upa_minutes = upa
     metric.npt_minutes = npt
     metric.productive_minutes = productive
+    metric.pt_minutes = pt
+    metric.sp_minutes = sp
     metric.unaccounted_minutes = max(0, unaccounted)
     metric.depth_end_m = report.depth_end_m
     metric.footage_m = footage
@@ -1092,6 +1148,28 @@ def save_report(
             bd["sequence_no"] = i
             if bd.get("timeline_code") is not None:
                 bd["timeline_code"] = str(bd["timeline_code"]).strip()[:20] or None
+            # A typed code and an item id are the same link said two ways: the id
+            # wins, and the printed code is resolved from the programme row when the
+            # client only sent a code (so the link never depends on a bare number).
+            baseline = _baseline_for(db, report)
+            item = None
+            if bd.get("timeline_plan_item_id"):
+                item = db.get(OpsPlanItem, bd["timeline_plan_item_id"])
+                if item is not None and (baseline is None or item.plan_version_id != baseline.id):
+                    raise HTTPException(422, f"Block {i}: that sequence belongs to another programme.")
+            elif bd.get("timeline_code") and baseline is not None:
+                resolved = _resolve_code_item(db, baseline, str(bd["timeline_code"]).strip())
+                item = db.get(OpsPlanItem, resolved) if resolved else None
+            if item is not None:
+                bd["timeline_plan_item_id"] = item.id
+                bd["timeline_code"] = str(item.sequence_no)
+                bd["timeline_plan_step_no"] = item.sequence_no
+            elif "timeline_plan_item_id" in bd:
+                bd["timeline_plan_item_id"] = bd.get("timeline_plan_item_id") or None
+                if bd["timeline_plan_item_id"] is None and bd.get("timeline_code"):
+                    # A code that names no row of the baseline is a code that cannot
+                    # be compared; refuse it rather than store a dead link.
+                    raise HTTPException(422, f"Block {i}: sequence code {bd['timeline_code']} is not in the baseline programme.")
             bd["started_at"], bd["ended_at"] = utc(bd["started_at"]), utc(bd["ended_at"])
             bd["duration_minutes"] = calc_duration(bd["started_at"], bd["ended_at"])
             if bd["duration_minutes"] <= 0:
@@ -1211,6 +1289,7 @@ def save_report(
                 "narrative",
                 "review_state",
                 "timeline_code",
+                "timeline_plan_item_id",
             ):
                 setattr(block, field, bd[field])
             # The lead/lag arithmetic is not computed here; the baseline recompute
@@ -1407,21 +1486,17 @@ def review_timeline(db: Session, organization_id: str, report_id: str, data, use
             block.timeline_variance_days = None
             continue
         block.timeline_sequence_state = state_row.state
+        # The code's verdict is printed once, from the programme register — never
+        # copied onto each line of the code (three lines of one closed activity used
+        # to read "Lead 3.500 h" three times and add up to 10.500 h of lead that
+        # never existed). The line keeps its own contribution and, when the engineer
+        # states a mark, that mark is kept as the mark; the figure beside it is the
+        # code's, read from ``state_by_item``.
+        block.timeline_variance_hours = None
+        block.timeline_variance_days = None
         if state_row.state == sequence.COMPLETE:
-            # The only state that carries a verdict. The hours decide the mark by
-            # default, because they are evidence. When the engineer states one
-            # instead — "the rig moved late, this is behind regardless of the
-            # printed days" — their mark is kept and the variance still shows
-            # beside it, so a reader sees both the figure and the call.
-            block.timeline_variance_hours = state_row.variance_hours
-            block.timeline_variance_days = state_row.variance_days
-            computed = state_row.comparison
-            block.timeline_comparison = data.comparison or computed
+            block.timeline_comparison = data.comparison or state_row.comparison
         else:
-            # In progress, skipped or not started: no variance exists to show, and
-            # the engineer's stated mark is kept as the mark.
-            block.timeline_variance_hours = None
-            block.timeline_variance_days = None
             block.timeline_comparison = data.comparison or "on"
         block.timeline_basis = (block.timeline_basis or basis)[:120]
     audit_record(
@@ -1451,7 +1526,14 @@ def review_timeline(db: Session, organization_id: str, report_id: str, data, use
             continue
         item_id = block.timeline_plan_item_id or (block.timeline_code or "").strip()
         if item_id:
+            # A typed code is resolved to the row's identity before it is looked up,
+            # so a closed code is found whether the line carries the id or the number.
             reviewed_items[item_id] = block.id
+    if baseline is not None:
+        reviewed_items = {
+            (item_id if item_id in state_by_item else (_resolve_code_item(db, baseline, item_id) or item_id)): block_id
+            for item_id, block_id in reviewed_items.items()
+        }
     total = Decimal(0)
     covered = 0
     for item_id in reviewed_items:
@@ -1468,7 +1550,9 @@ def review_timeline(db: Session, organization_id: str, report_id: str, data, use
             f"{data.review_state} on {len(targets)} block(s)"
             + ("" if covered else " · no reviewed activity is closed, so no lead or lag is claimed")
         ),
-        "variance_hours": first.timeline_variance_hours,
+        # The first reviewed line's own contribution is its share of the code's plan;
+        # the code's verdict is in ``total_variance_hours`` (one figure per closed code).
+        "variance_hours": first.timeline_contribution_hours,
         "total_variance_hours": rounded(total) if covered else None,
         "corrected_blocks": len([c for c in corrections.values() if c.actual_hours is not None]),
     }
@@ -1645,7 +1729,46 @@ def submit_readiness(db: Session, organization_id: str, report_id: str) -> dict[
         "ready": not refusals,
         "blockers": [refusal.message for refusal in refusals],
         "blocker_count": len(refusals),
+        "would_confirm": _overruns_this_report_would_close(db, report),
     }
+
+
+def _overruns_this_report_would_close(db: Session, report: OpsDailyReport) -> list[str]:
+    """The codes submitting this report would close, in words, before it is pressed.
+
+    Read on the **inclusive** ledger — this report is still a draft, so its own hours
+    are not confirmed yet, and waiting for them would print nothing. The figure is
+    therefore a prediction of what the submission will do, not a verdict: it says
+    "would close" and names the policy that would do it.
+    """
+    baseline = _baseline_for(db, report)
+    if baseline is None:
+        return []
+    policy = sequence_policy.policy_for(db, baseline.organization_id)
+    if not policy.auto_confirm_overrun:
+        return []
+    ledger = _ledger(db, baseline, confirmed_only=False, on_report_id=report.id)
+    # The prediction mirrors the rule exactly, and the rule is not "the code looks
+    # complete": it is "confirmed hours will exceed the plan and nothing has closed the
+    # code yet". Waiting for a state would predict nothing, because the state only
+    # becomes ``complete`` *because* the submission confirms the hours.
+    out: list[str] = []
+    for row in ledger.codes:
+        if row.auto_confirmed:
+            continue
+        item = db.get(OpsPlanItem, row.item_id)
+        if item is None or getattr(item, "closed_at", None) is not None:
+            continue
+        planned = row.planned_hours
+        if planned is None or row.actual_hours is None or row.actual_hours <= planned:
+            continue
+        over = row.actual_hours - planned
+        out.append(
+            f"Sequence {row.sequence_no} would be closed as over plan by "
+            f"{sequence.rounded(over)} h (lag) when this report is submitted — "
+            "the workspace closes a confirmed overrun on the submission that accepted it."
+        )
+    return out
 
 
 def submit_report(db: Session, organization_id: str, report_id: str, user: User, request=None):
@@ -1672,8 +1795,19 @@ def submit_report(db: Session, organization_id: str, report_id: str, user: User,
         raise HTTPException(first.status_code, detail)
     report.status = "submitted"
     _metric_state(db, report)
+    # The rule below reads the *confirmed* ledger, and this report becomes confirmed
+    # by the two lines above — so the status has to be in the session before the
+    # ledger is built, or the submission that overran its plan is invisible to the
+    # rule that is supposed to close it.
+    db.flush()
     report.submitted_at = datetime.now(UTC)
     report.submitted_by = _actor(user)
+    # Submitting is the human act the overrun policy needs. The lines above are now
+    # confirmed, so a code this report pushed past its plan can be closed on this
+    # submission instead of staying open for ever and leaving the month without an
+    # outcome. A draft never reaches here; a report whose codes are merely over plan
+    # *because of other drafts* is not closed, because the rule reads confirmed hours.
+    auto_confirmed = auto_confirm_overruns(db, report, user, request)
     audit_record(
         db,
         organization_id=organization_id,
@@ -1682,11 +1816,83 @@ def submit_report(db: Session, organization_id: str, report_id: str, user: User,
         entity_type="ops_report",
         entity_id=report.id,
         entity_label=str(report.report_date),
-        summary="Submitted report",
+        summary=(
+            "Submitted report"
+            + (
+                f"; closed {auto_confirmed} over-plan sequence activit"
+                f"{'y' if auto_confirmed == 1 else 'ies'} on it (system-overrun)"
+                if auto_confirmed
+                else ""
+            )
+        ),
         request=request,
     )
     db.commit()
     return report
+
+
+def auto_confirm_overruns(
+    db: Session, report: OpsDailyReport, user: User, request=None
+) -> int:
+    """Close the codes this submission pushed past their plan. Returns how many.
+
+    Runs **after** the report is marked submitted, so the ledger it reads is the
+    confirmed one — the report's own lines are in it, and nothing a draft holds is.
+    Only a code whose confirmed hours exceed its plan is touched, it is closed with
+    ``close_source = "system-overrun"`` and the report id in the note, and one audit
+    entry is written per code (never per line): "somebody signed this" is a claim about
+    the code, not about each of its lines.
+    """
+    baseline = _baseline_for(db, report)
+    if baseline is None:
+        return 0
+    policy = sequence_policy.policy_for(db, baseline.organization_id)
+    if not policy.auto_confirm_overrun:
+        return 0
+    ledger = _ledger(db, baseline)
+    now = datetime.now(UTC)
+    closed = 0
+    for row in ledger.codes:
+        if row.state != sequence.COMPLETE or row.auto_confirmed:
+            # Only a code *this* rule would close: over plan, and not already closed.
+            continue
+        item = db.get(OpsPlanItem, row.item_id)
+        if item is None or getattr(item, "closed_at", None) is not None:
+            continue
+        planned = _as_decimal(item.planned_hours)
+        if planned is None or row.actual_hours is None or row.actual_hours <= planned:
+            continue
+        item.closed_at = now
+        item.closed_by = _actor(user)[:255]
+        item.close_source = sequence.CLOSE_SYSTEM_OVERRUN
+        item.close_note = (
+            f"Closed on submission of the {report.report_type} for {report.report_date} "
+            f"(report {report.id}): {row.actual_hours} h logged against {planned} h planned"
+        )[:500]
+        # The hours stay where they are. A line-based close never freezes a typed
+        # actual: a later correction or late submission must keep moving the verdict.
+        item.closed_actual_hours = None
+        item.updated_at = now
+        closed += 1
+        audit_record(
+            db,
+            organization_id=report.organization_id,
+            actor=user,
+            action="close",
+            entity_type="ops_plan_item",
+            entity_id=item.id,
+            entity_label=f"sequence {item.sequence_no}",
+            summary=(
+                f"Closed sequence {item.sequence_no} ({item.description[:80]}) on submission of "
+                f"the {report.report_type} {report.report_date}: over plan by "
+                f"{rounded(row.actual_hours - planned)} h — lag, system-overrun"
+            ),
+            request=request,
+        )
+    if closed:
+        db.flush()
+        _recompute_baseline(db, baseline, f"programme {baseline.label or f'v{baseline.version_no}'}")
+    return closed
 
 
 def approve_report(db: Session, organization_id: str, report_id: str, user: User, request=None):

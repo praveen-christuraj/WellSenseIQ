@@ -193,7 +193,11 @@ export function TimelineEditor({
             </Alert>
           )}
           {error && <Alert severity="error">{error}</Alert>}
-          <Box sx={{ maxHeight: '48vh', overflow: 'auto' }}>
+          {/* A full-height region inside the dialog rather than a 48 vh letterbox:
+              the programme is what this screen is *for*, and a table that shows six
+              rows while 300 px of padding sits below it is the reason people scroll
+              past their own activity. */}
+          <Box sx={{ maxHeight: 'calc(100vh - 320px)', minHeight: 320, overflow: 'auto' }}>
             <Table size="small" stickyHeader>
               <TableHead>
                 <TableRow>

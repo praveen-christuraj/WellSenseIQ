@@ -21,13 +21,26 @@ cannot defend. This module adds the two facts the arithmetic needs to be honest:
   They are a row in the ledger, never a footnote that says "excluded".
 
 A skipped programmed activity releases its planned hours. They are reported once as
-saved (``planned_saved``) and are **not** netted into the realised variance by
-default; the saving reaches the schedule once, honestly, by moving every later
-activity's *effective* cumulative position earlier. The saved programme curve is
-never rewritten, so a submitted month keeps reading as it was signed.
+saved (``planned_saved`` / ``planned_released``) and are **not** netted into the
+realised variance by default; the saving reaches the schedule once, honestly, by
+moving every later activity's *effective* cumulative position earlier. The saved
+programme curve is never rewritten, so a submitted month keeps reading as it was
+signed. A skip carries a **disposition** — the plan was not needed, the work happened
+under another sequence, or the time is still charged as unplanned — because "skipped"
+on its own has three different effects on the arithmetic (§3.4 of the rework plan).
 
-Two measures, never mixed
--------------------------
+A code is a **budget that carries forward**
+------------------------------------------
+
+    balance_before  = planned − Σ logged (confirmed, every day, every line on the code)
+    left_after_line = balance_before − hours(this line)
+
+The remainder is never implicitly transferred to "the next" sequence: it stays on its
+own code until that code is closed or skipped. ``CodeRow.balance_hours`` prints it
+signed, and ``CodeRow.overrun_hours`` prints how far a code has gone past its plan.
+
+Three measures, never mixed
+---------------------------
 
 ``realised_variance``  — did the work we *finished* take the hours allowed?
                          Valid only over closed codes; says nothing about the open
@@ -35,6 +48,21 @@ Two measures, never mixed
 ``plan_coverage``      — actual ÷ planned over the whole plan. This is burn, not a
                          verdict: it counts work not yet started. It is shown
                          because engineers use it, named so nobody reads it as a lead.
+``schedule_position``  — where the well is against the curve today. A different
+                         question from both, and never added to either.
+
+Lag has provenance, and no hour is counted twice
+------------------------------------------------
+
+Every logged hour belongs to exactly one line, one allocation and one sequence (or
+none). Slow progress (``SP``) is a *property of hours already in the sum*, so it is a
+label on the lag — never a second subtraction. The decomposition the totals print is:
+
+    realised = lead − planned overrun − unplanned(NPT + UPA + other)
+
+with ``slow_progress_hours`` naming the part of the overrun and of the unplanned
+hours the engineer flagged as slow progress. An activity that took 12 h of 10 h is a
+2 h lag whether or not it is flagged SP; the flag changes the *reason*, not the size.
 
 Layering
 --------
@@ -66,6 +94,38 @@ STATES = (NOT_STARTED, IN_PROGRESS, OVERRUN_OPEN, COMPLETE, SKIPPED)
 
 #: ``allocation`` values that are not productive work against the programme.
 NPT_ALLOCATIONS = ("NPT",)
+#: The allocation an engineer sets on a line to say "this took longer than it should
+#: have, and the reason is the work itself". A label on hours already counted.
+SLOW_PROGRESS_ALLOCATION = "SP"
+
+# --- skip dispositions (§3.4) -------------------------------------------------------
+#: Nothing was done and nothing replaces it. The planned hours leave the plan and are
+#: reported once as released. Requires **no** coded line.
+SKIP_NOT_NEEDED = "not_needed"
+#: The work happened, but under a different programme row. The released plan leaves the
+#: scope and the chosen lines are re-coded to the receiving sequence.
+SKIP_COMPLETED_ELSEWHERE = "completed_elsewhere"
+#: The sequence will not be done, but the shift time was spent and must stay on record.
+#: The chosen lines become unplanned (they can only lag, NPT/UPA only if allocated so).
+SKIP_CHARGE_TIME = "charge_time"
+SKIP_DISPOSITIONS = (SKIP_NOT_NEEDED, SKIP_COMPLETED_ELSEWHERE, SKIP_CHARGE_TIME)
+
+# --- where a code's close came from --------------------------------------------------
+#: An engineer closed it on the programme screen.
+CLOSE_CONFIRMED = "confirmed"
+#: The workspace policy closed it when the report that accepted the overrunning lines
+#: was submitted. The human act is the submission; the close records which one.
+CLOSE_SYSTEM_OVERRUN = "system-overrun"
+
+# --- outcome basis -------------------------------------------------------------------
+#: Finished activity variances only; skipped plans and unplanned hours are excluded.
+BASIS_FINISHED = "finished_codes"
+#: Finished variances plus the released (skipped) planned hours.
+BASIS_PLUS_RELEASED = "plus_released"
+#: Finished variances, with NPT hours shown but not subtracted.
+BASIS_NPT_EXCLUDED = "npt_excluded"
+#: Finished variances only, because this workspace does not subtract uncoded hours.
+BASIS_UNCODED_EXCLUDED = "uncoded_excluded"
 
 
 def rounded(value: Decimal) -> Decimal:
@@ -105,6 +165,13 @@ class Policy:
     #: Apply an auto-close without a reviewer. Off by default: 100 h finished in 90
     #: and 100 h burned without finishing the hole are not the same event.
     auto_close: bool = False
+    #: Close a code that has run **over** its plan when the report carrying the
+    #: overrunning lines is submitted. On by default: a code left open means the month
+    #: has no verdict at all. The submission is the human act; the close records which
+    #: report accepted the overrun, as ``close_source = "system-overrun"``.
+    auto_confirm_overrun: bool = False
+    #: Whether the SP / NPT / UPA provenance split is printed beside the outcome.
+    lag_provenance: str = "shown"
 
     def normalised(self) -> "Policy":
         return Policy(
@@ -113,6 +180,8 @@ class Policy:
             skipped_credit=self.skipped_credit if self.skipped_credit in ("separate", "net") else "separate",
             auto_close_tolerance_pct=_dec(self.auto_close_tolerance_pct) or Decimal(0),
             auto_close=bool(self.auto_close),
+            auto_confirm_overrun=bool(self.auto_confirm_overrun),
+            lag_provenance=self.lag_provenance if self.lag_provenance in ("shown", "hidden") else "shown",
         )
 
 
@@ -139,6 +208,11 @@ class PlanRow:
     close_note: str = ""
     #: The actual the engineer confirmed at close, when they disagreed with the sum.
     closed_actual_hours: Decimal | None = None
+    #: How a skip was meant: ``not_needed`` / ``completed_elsewhere`` / ``charge_time``.
+    #: Empty on every row that is not skipped.
+    skip_disposition: str = ""
+    #: Option B's receiving sequence — for audit and for re-display. Never guessed.
+    skip_relief_item_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -153,6 +227,10 @@ class Contribution:
     confirmed: bool = True
     allocation: str = "PT"
     report_date: str = ""
+    #: True for a line on the report whose budget is being previewed. Those hours are
+    #: in the confirmed sum and are also returned as ``CodeRow.held_hours``, so a page
+    #: can show "9.000 h logged, of which 2.000 h on this report" without re-adding.
+    on_report: bool = False
 
 
 @dataclass
@@ -189,6 +267,22 @@ class CodeRow:
     provisional_actual_hours: Decimal | None
     line_ids: list[str] = field(default_factory=list)
     report_ids: list[str] = field(default_factory=list)
+    # --- the budget that carries forward (§3.2) ------------------------------
+    #: ``planned − logged``, signed: positive = hours left, negative = over plan.
+    #: The remainder stays on this code; it is never moved to the next one.
+    balance_hours: Decimal | None = None
+    #: ``max(0, logged − planned)`` — how far past its plan the code has gone.
+    overrun_hours: Decimal | None = None
+    #: Hours in the sum whose allocation is SP: the lag's *reason*, not a second lag.
+    slow_progress_hours: Decimal | None = None
+    #: Confirmed hours among the sum that sit on the report being previewed.
+    held_hours: Decimal | None = None
+    #: True when the policy — not a person — closed this code, and where it says so.
+    auto_confirmed: bool = False
+    #: The disposition chosen when the row was skipped (see ``SKIP_*``).
+    skip_disposition: str = ""
+    #: The sequence that received the work under disposition B, when one is recorded.
+    skip_relief_item_id: str | None = None
 
 
 @dataclass
@@ -207,6 +301,8 @@ class UnplannedRow:
     provisional_hours: Decimal | None
     #: Hours whose code names a row that is not in this programme.
     unmatched_hours: Decimal | None = None
+    #: Of the unplanned hours, those flagged SP. Part of ``actual_hours``, never extra.
+    sp_hours: Decimal | None = None
 
 
 @dataclass
@@ -231,6 +327,19 @@ class Totals:
     missing_planned_hours: int
     #: Hours a code carries that are not attributable (orphan codes, remainders).
     unattributed_hours: Decimal | None
+    # --- provenance and rules (§3.3, §3.5) -----------------------------------
+    #: SP hours inside the closed codes' overrun and the unplanned row. A label on
+    #: the lag the other fields already carry — never added to it.
+    slow_progress_hours: Decimal | None = None
+    #: Planned hours that left the plan because their activity was skipped.
+    planned_released: Decimal | None = None
+    #: ``planned overrun + unplanned`` — the lag side of the decomposition.
+    total_lag_hours: Decimal | None = None
+    #: The rule the printed ``realised_variance`` was produced under, so a number
+    #: always states its own basis.
+    outcome_basis: str = BASIS_FINISHED
+    #: Codes the workspace policy closed on submission (``close_source`` says so).
+    auto_confirmed_count: int = 0
 
 
 @dataclass
@@ -267,12 +376,21 @@ def _sum(values) -> Decimal | None:
 
 
 def _state(
-    row: PlanRow, actual: Decimal | None, policy: Policy
+    row: PlanRow,
+    actual: Decimal | None,
+    policy: Policy,
+    *,
+    confirmed_actual: Decimal | None = None,
 ) -> tuple[str, bool, Decimal | None, Decimal | None]:
     """Return ``(state, close_suggested, progress_pct, remaining)``.
 
     The single most important line in the module: work that has started and not
     finished is **not** a lead. It has progress and it owes hours.
+
+    ``confirmed_actual`` is the actual made of submitted/approved hours only. It is
+    what the **overrun auto-confirm** rule reads: a draft may show a code over plan on
+    the screen, but only a confirmed overrun — an overrun an engineer has submitted —
+    can be closed by the workspace policy. A draft never closes anything.
     """
     if row.skipped:
         return SKIPPED, False, None, None
@@ -294,6 +412,17 @@ def _state(
     tolerance = planned * (Decimal(1) + (policy.auto_close_tolerance_pct / 100))
     if actual > planned:
         if policy.auto_close and actual >= tolerance:
+            return COMPLETE, False, progress, Decimal(0)
+        # The overrun is confirmed when every hour in it has been submitted. That is
+        # the human act the policy needs: the report that accepted these lines was
+        # signed, so the code reading "over plan, still open" is closed on it rather
+        # than left open for ever (and the month left without a verdict).
+        confirmed_overrun = (
+            confirmed_actual is not None
+            and confirmed_actual > planned
+            and confirmed_actual >= actual
+        )
+        if policy.auto_confirm_overrun and confirmed_overrun:
             return COMPLETE, False, progress, Decimal(0)
         return OVERRUN_OPEN, True, progress, Decimal(0)
     if actual == planned:
@@ -357,6 +486,7 @@ def build_ledger(
             confirmed=contribution.confirmed,
             allocation=contribution.allocation or "PT",
             report_date=contribution.report_date,
+            on_report=bool(contribution.on_report),
         )
         bucket = confirmed if contribution.confirmed else provisional
         if contribution.item_id and contribution.item_id in by_item:
@@ -393,8 +523,36 @@ def build_ledger(
         # silently disagree with the reports it was drawn from.
         if row.closed_actual_hours is not None and actual is None:
             actual = rounded(_dec(row.closed_actual_hours) or Decimal(0))
-        state, close_suggested, progress, remaining = _state(row, actual, policy)
+        # What the auto-confirm rule may read: submitted/approved hours only, never the
+        # drafts on the screen. When this ledger *is* the inclusive one, the confirmed
+        # figure still has to be computed separately, or a draft would close a code.
+        confirmed_actual = _sum(c.hours for c in group)
+        if row.closed_actual_hours is not None and confirmed_actual is None:
+            confirmed_actual = rounded(_dec(row.closed_actual_hours) or Decimal(0))
+        state, close_suggested, progress, remaining = _state(
+            row, actual, policy, confirmed_actual=confirmed_actual
+        )
         planned = _dec(row.planned_hours)
+
+        # Slow progress is a property of hours that are already in `actual`: a label on
+        # the lag, never a second subtraction.
+        slow_progress = _sum(
+            c.hours for c in (group if confirmed_only else [*group, *draft])
+            if (c.allocation or "PT") == SLOW_PROGRESS_ALLOCATION
+        )
+        overrun = None
+        if planned is not None and actual is not None and actual > planned:
+            overrun = rounded(actual - planned)
+        # The budget that carries forward. A code nobody has logged against has its
+        # whole plan left — not an unknown: "—" in the assignment picker would read as
+        # "no budget", which is the opposite of the truth. Balance is None only when the
+        # programme itself does not say how long the activity is planned to take.
+        balance = None
+        if planned is not None:
+            balance = rounded(planned - (actual or Decimal(0)))
+        # Hours among the confirmed sum that sit on the report being previewed: what
+        # that report already holds for this code, distinct from this line's own share.
+        held = _sum(c.hours for c in group if c.on_report)
 
         variance = None
         variance_days = None
@@ -411,10 +569,17 @@ def build_ledger(
                 variance_days = to_days(variance)
                 comparison = "ahead"
         elif state == SKIPPED and actual:
+            # Disposition C says the time stays on record — but its lines must have
+            # been moved to the unplanned bucket when the skip was recorded. Hours
+            # still coded to a skipped activity are therefore a finding in every
+            # disposition, and the sentence names the one that was chosen.
+            disposition = row.skip_disposition or ""
             findings.append(
                 _finding(
                     "hours_on_skipped_activity",
-                    f"Sequence {row.sequence_no} is skipped but has {rounded(actual)} h coded to it. "
+                    f"Sequence {row.sequence_no} is skipped"
+                    + (f" ({disposition.replace('_', ' ')})" if disposition else "")
+                    + f" but has {rounded(actual)} h coded to it. "
                     "Move those hours to the activity that did the work, or correct the log.",
                     item_id=row.item_id,
                     severity="warning",
@@ -471,6 +636,15 @@ def build_ledger(
                 provisional_actual_hours=provisional_actual,
                 line_ids=line_ids,
                 report_ids=report_ids,
+                balance_hours=balance,
+                overrun_hours=overrun,
+                slow_progress_hours=slow_progress,
+                held_hours=held,
+                # "Closed by the policy" is a stored fact (``close_source``), and it is
+                # reported as such so nobody reads a system close as a person's claim.
+                auto_confirmed=row.close_source == CLOSE_SYSTEM_OVERRUN,
+                skip_disposition=row.skip_disposition or "",
+                skip_relief_item_id=row.skip_relief_item_id,
             )
         )
 
@@ -487,6 +661,9 @@ def build_ledger(
     unmatched_hours = _sum(c.hours for c in unmatched_confirmed)
     unplanned_actual = _sum(c.hours for c in unplanned_confirmed)
     unplanned_provisional_hours = _sum(c.hours for c in unplanned_provisional)
+    # An unplanned SP hour is still lag — the flag names the reason, it does not move
+    # the hour into a bucket of its own.
+    unplanned_sp = _allocation_hours(unplanned_confirmed, SLOW_PROGRESS_ALLOCATION)
 
     subtractable = unplanned_actual
     if policy.uncoded == "exclude":
@@ -512,6 +689,7 @@ def build_ledger(
         line_count=len({c.block_id for c in unplanned_confirmed}),
         provisional_hours=unplanned_provisional_hours,
         unmatched_hours=unmatched_hours,
+        sp_hours=unplanned_sp,
     )
     if unmatched_hours:
         findings.append(
@@ -528,7 +706,7 @@ def build_ledger(
                 "unplanned_activity",
                 f"{unplanned_actual} h are logged against no sequence code. They add to actual hours while "
                 f"planned hours stay put, so they read as lag"
-                + (" and are included in the sequence variance." if policy.uncoded == "lag"
+                + (" and are included in the sequence outcome." if policy.uncoded == "lag"
                    else " and are shown but not subtracted, by this workspace's policy."),
                 severity="warning" if policy.uncoded == "lag" else "note",
             )
@@ -571,6 +749,34 @@ def build_ledger(
         [*(c.hours for group in provisional.values() for c in group), unplanned_provisional_hours]
     )
 
+    # ------------------------------------------------- the outcome and its basis
+    # Which rule produced the printed figure. A reader comparing two months, or two
+    # workspaces, can then see *why* a number is what it is rather than guessing.
+    if policy.uncoded == "exclude":
+        outcome_basis = BASIS_UNCODED_EXCLUDED
+    elif policy.npt == "exclude" and npt_hours:
+        outcome_basis = BASIS_NPT_EXCLUDED
+    elif policy.skipped_credit == "net" and planned_saved:
+        outcome_basis = BASIS_PLUS_RELEASED
+    else:
+        outcome_basis = BASIS_FINISHED
+
+    # Provenance (§3.5). The decomposition is printed beside the outcome, never added
+    # to it: SP is a label on hours already in the lag, so it cannot move the figure.
+    slow_progress_total = _sum(
+        [
+            *(row.slow_progress_hours for row in codes if row.state == COMPLETE),
+            # An SP hour is inside the lag when its bucket was subtracted; when NPT is
+            # excluded, an SP hour that sits under NPT is shown, not subtracted.
+            unplanned_sp if subtractable is not None else None,
+        ]
+    )
+    planned_overrun = _sum(row.overrun_hours for row in codes if row.state == COMPLETE)
+    # The lag side is exactly what the outcome subtracted: every uncoded hour by
+    # default, none of them when the workspace does not subtract uncoded work, and the
+    # NPT hours left out when the workspace excludes them from the verdict.
+    total_lag = _sum([planned_overrun, subtractable])
+
     closed_coverage = None
     if planned_in_scope and planned_in_scope > 0 and closed_planned is not None:
         closed_coverage = rounded(min(Decimal(100), closed_planned / planned_in_scope * 100))
@@ -595,7 +801,7 @@ def build_ledger(
                 "not_started",
                 f"{sum(1 for row in codes if row.state == NOT_STARTED)} programme activit"
                 f"{'y is' if sum(1 for row in codes if row.state == NOT_STARTED) == 1 else 'ies are'} not started. "
-                "Their planned hours stay in the plan and are excluded from the sequence variance.",
+                "Their planned hours stay in the plan and are excluded from the sequence outcome.",
             )
         )
 
@@ -619,6 +825,11 @@ def build_ledger(
         skipped_count=sum(1 for row in codes if row.state == SKIPPED),
         missing_planned_hours=missing_planned,
         unattributed_hours=unmatched_hours,
+        slow_progress_hours=slow_progress_total,
+        planned_released=planned_saved,
+        total_lag_hours=total_lag,
+        outcome_basis=outcome_basis,
+        auto_confirmed_count=sum(1 for row in codes if row.auto_confirmed),
     )
     return Ledger(
         codes=codes,

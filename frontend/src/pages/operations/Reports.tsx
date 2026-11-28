@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link as RouterLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { AddRounded, EditOutlined, FileOpenOutlined, LockOpenOutlined, RestoreRounded } from '@mui/icons-material'
-import { Alert, Box, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import { Alert, Box, Button, Chip, MenuItem, Stack, Tab, Tabs, TextField, Typography } from '@mui/material'
 import { DataTable } from '../../components/DataTable'
 import { ErrorMessage, FormDialog, PageHeading } from '../../components/Common'
 import { ImportDialog } from '../../components/ImportDialog'
@@ -18,7 +18,15 @@ import { SourceDialog } from '../../components/operations/SourceDialog'
 import { editableReport, useRegisterActions } from '../../components/operations/RegisterActions'
 import { api, body } from '../../lib/api'
 import { useAuth } from '../../context/AuthContext'
-import { auditExport, createReport, reopenReport, type OpsReport } from '../../lib/operations'
+import {
+  auditExport,
+  createReport,
+  reopenReport,
+  reportSequenceSummary,
+  type OpsReport,
+  type OpsReportSequenceSummary,
+} from '../../lib/operations'
+import { ReportSequenceSummary } from '../../components/operations/report/ReportSequenceSummary'
 import { WAT_LABEL, watTodayIso } from '../../lib/time'
 
 import OperationsReportDetail from './ReportDetail'
@@ -39,10 +47,34 @@ export default function OperationsReports() {
     [reportType, setReportType] = useState('DDR'),
     [reopenTarget, setReopenTarget] = useState<OpsReport | null>(null),
     [reopenRemarks, setReopenRemarks] = useState('')
+  // The register's second view. The flat table stays the default export surface; this
+  // one answers "how is the programme going" without opening each report (G12/P5).
+  const [view, setView] = useState<'days' | 'programme'>('days')
+  const [summary, setSummary] = useState<OpsReportSequenceSummary | null>(null)
+  const [summaryError, setSummaryError] = useState('')
   const controls = useRegisterActions<OpsReport>('reports', deleted, refresh)
   useEffect(() => {
     controls.clear()
   }, [location.rig, location.well, location.scope, deleted])
+  useEffect(() => {
+    if (view !== 'programme' || !location.well) return
+    let current = true
+    setSummaryError('')
+    reportSequenceSummary(location.well, location.scope || 'drilling')
+      .then((next) => {
+        if (current) setSummary(next)
+      })
+      .catch((e: unknown) => {
+        if (current) {
+          setSummary(null)
+          setSummaryError((e as Error).message)
+        }
+      })
+    return () => {
+      current = false
+    }
+  }, [view, location.well, location.scope, rows.length])
+
   const openReport = (report: OpsReport, folder: DirectoryLocation = location) => {
     go(`/operations/reports/${report.id}?${directorySearch(folder, report.is_deleted)}`, {
       state: folder === location ? { returnToFolder: true } : null,
@@ -148,6 +180,32 @@ export default function OperationsReports() {
         ) : (
           <>
             {controls.bar}
+            <Tabs
+              value={view}
+              onChange={(_, next: 'days' | 'programme') => setView(next)}
+              aria-label="Report register views"
+              sx={{ mb: 1.5 }}
+            >
+              <Tab value="days" label="By day" />
+              <Tab value="programme" label="By programme activity" />
+            </Tabs>
+            {view === 'programme' ? (
+              <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
+                {summaryError ? (
+                  <Alert severity="warning" sx={{ m: 1.5 }}>
+                    The programme view could not be read: {summaryError}
+                  </Alert>
+                ) : (
+                  <ReportSequenceSummary summary={summary} />
+                )}
+                <Box px={1.5} py={1.25} sx={{ borderTop: '1px solid', borderColor: 'divider' }}>
+                  <Typography variant="caption" color="text.secondary">
+                    This view is read-only and draft reports are excluded. Switch to “By day” for the flat register,
+                    whose search, filters, pagination and exports are unchanged.
+                  </Typography>
+                </Box>
+              </Box>
+            ) : (
             <DataTable
               key={JSON.stringify([location, deleted])}
               rows={rows}
@@ -228,6 +286,7 @@ export default function OperationsReports() {
                 },
               ]}
             />
+            )}
             {controls.dialog}
           </>
         ))}

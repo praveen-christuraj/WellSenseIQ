@@ -195,10 +195,14 @@ export default function OperationsOverview() {
                 : `${k.productive_pct}% productive · ${k.npt_pct}% NPT of logged time`
             }
           />
+          {/* Where the well is against the plan's days curve today. This is a
+              different question from a sequence's outcome, which compares the hours
+              a finished activity took with the hours it was allowed — the two used to
+              share the name "lead / lag" and disagree on screen (G7). */}
           <StatCard
-            label="Lead / lag"
+            label="Schedule position"
             value={k.lag_days === null ? '—' : `${k.lag_days} d`}
-            hint="Single well and scope · positive is lead, negative is lag"
+            hint="Against the programme curve · positive is ahead, negative is behind. Not a sequence outcome."
           />
           {visual && (
             <StatCard
