@@ -70,6 +70,35 @@ export type OpsTimelineCode = {
   closed: boolean
   /** Cumulative days on the curve with skipped activities removed. */
   effective_cum_days: string | null
+  /** `planned − logged`, signed: hours left on the code, or how far over it is. */
+  left_hours?: string | null
+  /** What the line would leave behind; filled by the per-line previews only. */
+  left_after_hours?: string | null
+  overrun_hours?: string | null
+  slow_progress_hours?: string | null
+  /** Confirmed hours on this report — not the same as the line's own share. */
+  held_hours?: string | null
+  /** Closed by the workspace policy on a submission, not by a person. */
+  auto_confirmed?: boolean
+  skip_disposition?: OpsSkipDisposition | ''
+  /** The planned hours a skipped code released (its own row's figure). */
+  saved_planned_hours?: string | null
+  skip_reason?: string
+}
+
+/** Why an activity was skipped. Three meanings, three effects on the arithmetic. */
+export type OpsSkipDisposition = 'not_needed' | 'completed_elsewhere' | 'charge_time'
+
+export type OpsSequenceBudget = {
+  planned_hours: string | null
+  logged_hours: string | null
+  left_before: string | null
+  left_after: string | null
+  overrun_hours: string | null
+  slow_progress_hours: string | null
+  open: boolean
+  closed: boolean
+  skipped: boolean
 }
 
 /** What this workspace decided a lead, a lag and an unplanned hour mean. */
@@ -79,6 +108,33 @@ export type OpsSequencePolicy = {
   skipped_credit: 'separate' | 'net'
   auto_close_tolerance_pct: string
   auto_close: boolean
+  /** A confirmed overrun is closed on the submission that accepted it. */
+  auto_confirm_overrun?: boolean
+  /** Whether the SP / NPT / UPA split is printed beside the outcome. */
+  lag_provenance?: 'shown' | 'hidden'
+}
+
+export type OpsSequenceTotals = {
+  planned_in_scope: string | null
+  planned_saved: string | null
+  planned_released: string | null
+  actual_total: string | null
+  /** The sequence outcome: finished codes less unplanned hours. */
+  realised_variance: string | null
+  realised_variance_days: string | null
+  comparison: 'ahead' | 'behind' | 'on'
+  closed_code_count: number
+  open_code_count: number
+  skipped_count: number
+  /** SP hours inside the lag — the reason, never a second subtraction. */
+  slow_progress_hours: string | null
+  total_lag_hours: string | null
+  outcome_basis: string
+  auto_confirmed_count: number
+  unplanned_hours: string | null
+  npt_hours: string | null
+  upa_hours: string | null
+  sp_hours: string | null
 }
 
 export type OpsReportTimelineCodes = {
@@ -88,6 +144,9 @@ export type OpsReportTimelineCodes = {
   basis: string
   codes: OpsTimelineCode[]
   policy: OpsSequencePolicy | null
+  totals: OpsSequenceTotals | null
+  findings: { kind: string; message: string; item_id: string | null; severity: string }[]
+  schedule_position_days: string | null
 }
 
 export type OpsSeqCodePreview = {
@@ -102,6 +161,9 @@ export type OpsSeqCodePreview = {
     before: string | null
     after: string
     narrative: string
+    hours: string | null
+    left_before: string | null
+    left_after: string | null
   }[]
   skipped: { block_id: string; sequence_no: number | null; reason: string }[]
   summary: string
@@ -113,6 +175,10 @@ export type OpsSeqCodePreview = {
   variance_days: string | null
   /** Read before applying: an in-progress code is not an 88-hour lead. */
   warnings: string[]
+  /** The code's balance before these lines land, and after the whole selection. */
+  left_before: string | null
+  left_after: string | null
+  overrun_hours: string | null
 }
 
 export type OpsSeqCodeApplyOut = {
@@ -173,6 +239,14 @@ export type OpsTimelineRollupCode = {
   cum_shift_days: string | null
   saved_cum_days: string | null
   provisional_actual_hours: string | null
+  /** The budget that carries forward and the provenance of any lag. */
+  left_hours?: string | null
+  overrun_hours?: string | null
+  slow_progress_hours?: string | null
+  auto_confirmed?: boolean
+  skip_disposition?: OpsSkipDisposition | ''
+  skip_relief_item_id?: string | null
+  budget?: OpsSequenceBudget
 }
 
 /** Hours against no sequence code. They raise actual and can only read as lag. */
@@ -188,6 +262,8 @@ export type OpsTimelineUnplanned = {
   line_count: number
   provisional_hours: string | null
   unmatched_hours: string | null
+  /** Of these hours, those flagged SP — inside `actual_hours`, never extra. */
+  sp_hours?: string | null
 }
 
 export type OpsTimelineTotals = {
@@ -212,6 +288,11 @@ export type OpsTimelineTotals = {
   skipped_count: number
   missing_planned_hours: number
   unattributed_hours: string | null
+  slow_progress_hours?: string | null
+  planned_released?: string | null
+  total_lag_hours?: string | null
+  outcome_basis?: string
+  auto_confirmed_count?: number
 }
 
 export type OpsTimelineFinding = {
@@ -429,6 +510,8 @@ export type OpsBlock = {
   timeline_planned_hours?: string | null
   timeline_actual_hours?: string | null
   timeline_system_actual_hours?: string | null
+  /** This line's own share of the code's plan (display only). */
+  timeline_contribution_hours?: string | null
   timeline_variance_hours?: string | null
   timeline_cum_planned_days?: string | null
   timeline_actual_edited?: boolean
@@ -1028,9 +1111,9 @@ export type OpsSettings = {
   document_max_mb: number
   /** What unplanned (uncoded) hours do to the printed lead/lag. */
   sequence_uncoded_policy: 'lag' | 'exclude'
-  /** Whether NPT hours count against the sequence variance. */
+  /** Whether NPT hours count against the sequence outcome. */
   sequence_npt_policy: 'include' | 'exclude'
-  /** Whether a skipped activity's saved hours are netted into the verdict. */
+  /** Whether a skipped activity's released hours are netted into the outcome. */
   sequence_skipped_credit: 'separate' | 'net'
   /** Over-plan percentage at which closing an activity is *suggested*. */
   sequence_auto_close_tolerance_pct: string
@@ -1040,6 +1123,14 @@ export type OpsSettings = {
   sequence_require_code_on_submit: boolean
   /** Only the current revision of a report votes on the confirmed figure. */
   sequence_current_run_only: boolean
+  /**
+   * Close a code that ran over its plan when the report accepting those lines is
+   * submitted (`close_source = "system-overrun"`). On by default: an open code leaves
+   * the month without an outcome. A draft never closes anything.
+   */
+  sequence_auto_confirm_overrun: boolean
+  /** Whether the SP / NPT / UPA split is printed beside the outcome. */
+  sequence_lag_provenance: 'shown' | 'hidden'
   created_at: string
   updated_at: string
 }
@@ -1611,6 +1702,8 @@ export type OpsSubmitReadiness = {
   ready: boolean
   blockers: string[]
   blocker_count: number
+  /** Codes submitting would close as over plan, in words, before it is pressed. */
+  would_confirm?: string[]
 }
 
 export function submitReadiness(id: string) {
@@ -1761,10 +1854,55 @@ export type OpsDefaultCode = {
 export const defaultOpsCodes = () => api<OpsDefaultCode[]>('/operations/default-codes', { action: 'Load default operations codes' })
 
 
+/** One programme activity as the month reads it — the grouped register's row. */
+export type OpsReportSequenceRow = {
+  item_id: string
+  sequence_no: number
+  description: string
+  planned_hours: number | null
+  logged_hours: number | null
+  left_hours: number | null
+  overrun_hours: number | null
+  slow_progress_hours: number | null
+  outcome_hours: number | null
+  outcome_days: number | null
+  comparison: 'ahead' | 'behind' | 'on'
+  state: OpsSequenceState
+  auto_confirmed: boolean
+  skip_disposition: OpsSkipDisposition | ''
+  line_count: number
+}
+
+export type OpsReportSequenceSummary = {
+  plan_version_id: string | null
+  plan_label: string
+  plan_status: string
+  codes: OpsReportSequenceRow[]
+  unplanned: {
+    line_count: number
+    actual_hours: number | null
+    npt_hours: number | null
+    upa_hours: number | null
+    sp_hours: number | null
+  } | null
+  totals: OpsSequenceTotals | null
+  policy: OpsSequencePolicy | null
+  schedule_position_days: number | null
+  schedule_position_basis: string
+  message: string
+}
+
+/** The month grouped by programme activity. Read-only; the flat register exports. */
+export const reportSequenceSummary = (wellId: string, scope: string) =>
+  api<OpsReportSequenceSummary>(
+    `/operations/reports/sequence-summary?well_id=${encodeURIComponent(wellId)}&scope=${encodeURIComponent(scope)}`,
+    { action: 'Load the programme view of the month' },
+  )
+
 /** The baseline programme a report is compared against, and its linkable sequence codes. */
 export const reportTimelineCodes = (reportId: string) =>
   api<OpsReportTimelineCodes>(`/operations/reports/${reportId}/timeline-codes`, { action: 'Load sequence codes' })
-/** The code is named by `item_id` (its identity); `sequence_no` is for a typed code. */
+
 export type OpsSeqCodeSelection = { block_ids: string[]; sequence_no?: number; item_id?: string }
 
 export const previewTimelineCodes = (data: OpsSeqCodeSelection) =>
@@ -1801,14 +1939,31 @@ export type OpsSequenceStateOut = {
   saved_planned_hours: string | null
   planned_in_scope: string | null
   planned_saved: string | null
+  planned_released?: string | null
+  disposition?: OpsSkipDisposition | ''
+  relief_item_id?: string | null
+  moved_lines?: number
   summary: string
 }
 
-/** Skip a planned activity (its hours are released) or bring it back. */
+/**
+ * Skip a planned activity (its hours are released) or bring it back.
+ *
+ * `disposition` says what the skip means: not needed (nothing replaced it), done
+ * inside another sequence (the chosen lines are re-coded to `relief_item_id`), or
+ * time still counts (the chosen lines stay on record as unplanned).
+ */
 export const setSequenceState = (
   planId: string,
   itemId: string,
-  data: { state: 'planned' | 'skipped'; reason?: string; expected_updated_at?: string | null },
+  data: {
+    state: 'planned' | 'skipped'
+    reason?: string
+    disposition?: OpsSkipDisposition | ''
+    relief_item_id?: string | null
+    block_ids?: string[]
+    expected_updated_at?: string | null
+  },
 ) =>
   api<OpsSequenceStateOut>(`/operations/plans/${planId}/items/${itemId}/state`, {
     method: 'POST',
@@ -1825,6 +1980,10 @@ export type OpsSequenceCloseOut = {
   variance_hours: string | null
   variance_days: string | null
   comparison: 'ahead' | 'behind' | 'on'
+  balance_hours?: string | null
+  overrun_hours?: string | null
+  slow_progress_hours?: string | null
+  provenance?: string
   summary: string
 }
 

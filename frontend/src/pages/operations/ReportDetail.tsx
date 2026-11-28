@@ -3,7 +3,6 @@ import { Link as RouterLink } from 'react-router-dom'
 import { AutoAwesomeOutlined, DownloadRounded, LockOpenOutlined, UploadRounded } from '@mui/icons-material'
 import {
   Alert,
-  Autocomplete,
   Box,
   Button,
   Checkbox,
@@ -20,11 +19,13 @@ import {
   Typography,
 } from '@mui/material'
 import { AiStatusAlert } from '../../components/assistant/AiStatusAlert'
-import { ErrorMessage, FormDialog, PanelDialog, useFormDirty, useUnsavedChangesGuard } from '../../components/Common'
+import { ErrorMessage, FormDialog, PanelDialog, useUnsavedChangesGuard } from '../../components/Common'
 import { Caution, RestoreCautions } from '../../components/ui/Caution'
-import { DataTable } from '../../components/DataTable'
 import { BulkAssignDialog } from '../../components/operations/BulkAssignDialog'
-import { SeqCodeDialog } from '../../components/operations/SeqCodeDialog'
+import { AssignmentPopover } from '../../components/operations/AssignmentPopover'
+import { ActivityGrid } from '../../components/operations/report/ActivityGrid'
+import { ProgrammeRail } from '../../components/operations/report/ProgrammeRail'
+import { RowInspector, type InspectorMode } from '../../components/operations/report/RowInspector'
 import { SourceDialog } from '../../components/operations/SourceDialog'
 import { SurveyImportDialog } from '../../components/operations/SurveyImportDialog'
 import { StudyPanel } from '../../components/operations/StudyPanel'
@@ -34,7 +35,6 @@ import { useAuth } from '../../context/AuthContext'
 import { downloadFile } from '../../lib/api'
 import { downloadTemplate } from '../../lib/export'
 import {
-  allocationName,
   aiPrefillReport,
   approveReport,
   auditExport,
@@ -62,7 +62,6 @@ import {
 import { printDailyReport } from '../../lib/operationsPdf'
 import {
   formatWatDateTime,
-  formatWatShort,
   fromWatDateTimeInput,
   parseInstant,
   toWatDateTimeInput,
@@ -114,8 +113,10 @@ const editFields = [
   'timeline_review_state',
   'timeline_note',
   // The sequence code travels with the block so saving a draft never drops the
-  // link between a line and the programme activity it logs.
+  // link between a line and the programme activity it logs. The item id travels
+  // beside it: sequence numbers are positional, ids are not (G15).
   'timeline_code',
+  'timeline_plan_item_id',
 ] as const
 
 type Block = Pick<
@@ -183,12 +184,6 @@ const newSurvey = (): OpsSurvey => ({
   tool: '',
 })
 
-const depthRange = (from: string | null | undefined, to: string | null | undefined) => {
-  if (!from && !to) return '—'
-  if (from && to && from !== to) return `${from}–${to}`
-  return to || from || '—'
-}
-
 const CAUTION_PAGE = 'operations-report-detail'
 
 export default function OperationsReportDetail({
@@ -215,7 +210,6 @@ export default function OperationsReportDetail({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [editor, setEditor] = useState<Block | null>(null)
   const [remove, setRemove] = useState<Block | null>(null)
   const [source, setSource] = useState(false)
   const [reject, setReject] = useState(false)
@@ -224,7 +218,12 @@ export default function OperationsReportDetail({
   const [reopenRemarks, setReopenRemarks] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [bulkOpen, setBulkOpen] = useState(false)
-  const [seqOpen, setSeqOpen] = useState(false)
+  // The workspace's own state: which line the inspector holds, what it is showing,
+  // and which lines the assignment picker is working on. Nothing here is a dialog
+  // stacked over another dialog.
+  const [inspectId, setInspectId] = useState<string | null>(null)
+  const [inspectorMode, setInspectorMode] = useState<InspectorMode>('line')
+  const [assignTarget, setAssignTarget] = useState<Block[] | null>(null)
   const [surveyImportOpen, setSurveyImportOpen] = useState(false)
   const [timelineCodes, setTimelineCodes] = useState<OpsReportTimelineCodes | null>(null)
   const [selected, setSelected] = useState<Block[]>([])
@@ -247,7 +246,6 @@ export default function OperationsReportDetail({
   const [readiness, setReadiness] = useState<OpsSubmitReadiness | null>(null)
   const [readinessBusy, setReadinessBusy] = useState(false)
 
-  const editorDirty = useFormDirty(editor, Boolean(editor))
 
   const reset = (r: OpsReport) => {
     setConfirmed(false)
@@ -478,18 +476,24 @@ export default function OperationsReportDetail({
 
   const h = (field: keyof OpsReport) => (field in header ? header[field] : report?.[field])
 
+  /**
+   * Add a line straight into the draft, one hour after the previous line ended.
+   *
+   * The old flow opened a modal over the report to create a row; the grid now owns
+   * creation the way it owns editing — the row appears in the table, the inspector
+   * holds its fields, and nothing is written until the draft is saved.
+   */
   const addBlock = () => {
     const startRaw = blocks.at(-1)?.ended_at ?? report?.period_start_at
     const startDate = parseInstant(startRaw)
     if (!startDate) return
     const endDate = new Date(startDate.getTime() + 3600000)
-    const startLocal = toWatDateTimeInput(startDate.toISOString())
-    const endLocal = toWatDateTimeInput(endDate.toISOString())
-    setEditor({
-      id: `new-${Date.now()}`,
+    const id = `new-${Date.now()}`
+    const block: Block = {
+      id,
       sequence_no: blocks.length + 1,
-      started_at: fromWatDateTimeInput(startLocal) || startDate.toISOString(),
-      ended_at: fromWatDateTimeInput(endLocal) || endDate.toISOString(),
+      started_at: startDate.toISOString(),
+      ended_at: endDate.toISOString(),
       duration_minutes: 60,
       phase_raw: '',
       hole_section_id: null,
@@ -519,38 +523,19 @@ export default function OperationsReportDetail({
       narrative: '',
       confidence: '1',
       review_state: 'edited',
-    })
-  }
-
-  const duration = (() => {
-    if (!editor) return 0
-    const a = parseInstant(editor.started_at)
-    const b = parseInstant(editor.ended_at)
-    if (!a || !b) return 0
-    return Math.round((b.getTime() - a.getTime()) / 60000)
-  })()
-
-  const withEditor = () => {
-    if (!editor || !(duration > 0 && duration <= 1440)) return null
-    const b: Block = { ...editor, review_state: 'edited', duration_minutes: duration }
-    return blocks.some((x) => x.id === b.id) ? blocks.map((x) => (x.id === b.id ? b : x)) : [...blocks, b]
-  }
-
-  const apply = () => {
-    const updated = withEditor()
-    if (!updated) return
-    setBlocks(updated)
-    setEditor(null)
+      timeline_code: null,
+      timeline_plan_item_id: null,
+    } as unknown as Block
+    setBlocks((current) => [...current, block])
+    setInspectId(id)
+    setInspectorMode('line')
     setDirty(true)
+    setTab('log')
   }
 
   const guard = useUnsavedChangesGuard({
-    when: dirty || editorDirty,
-    onSave: async () => {
-      if (!editorDirty) return persist()
-      const updated = withEditor()
-      return updated ? persist(updated) : false
-    },
+    when: dirty,
+    onSave: async () => persist(),
     title: 'Close with unsaved report changes?',
   })
 
@@ -768,6 +753,26 @@ export default function OperationsReportDetail({
               </Typography>
             </Alert>
           )}
+          {/* Submitting is the act that closes an overrun. Say so before the button,
+              not after: a code that leaves the month open has no outcome at all. */}
+          {!dirty && readiness?.would_confirm && readiness.would_confirm.length > 0 && (
+            <Alert severity="info" data-testid="submit-would-confirm">
+              <Typography fontWeight={700} fontSize={13} mb={0.5}>
+                Submitting will finish {readiness.would_confirm.length} sequence
+                {readiness.would_confirm.length === 1 ? '' : 's'} that ran over plan
+              </Typography>
+              <Box component="ul" sx={{ m: 0, pl: 2.25, fontSize: 12.5, lineHeight: 1.55 }}>
+                {readiness.would_confirm.map((row) => (
+                  <li key={row}>{row}</li>
+                ))}
+              </Box>
+              <Typography variant="caption" color="text.secondary" display="block" mt={0.75}>
+                Each is closed on the confirmed hours logged so far, recorded as finished by the submission rather
+                than by a person, one Audit Log line per sequence. Turn this off in Settings → Sequence if your
+                workspace closes activities by hand.
+              </Typography>
+            </Alert>
+          )}
           {editable &&
             (report.current_extraction_id || blocks.some((b) => b.review_state === 'suggested')) &&
             can('ops-report:review') && (
@@ -793,263 +798,164 @@ export default function OperationsReportDetail({
         </Tabs>
 
         {tab === 'log' && (
-          <SectionCard
-            title="Activity log"
-            subtitle={`Times are entered and displayed in ${WAT_LABEL}. Durations are calculated directly from the start and end clocks.`}
-            action={
-              editable && (
-                <Stack direction="row" gap={1} flexWrap="wrap">
-                  {(report.source_document_id || blocks.length > 0) && (
-                    <Button
-                      variant="outlined"
-                      size="small"
-                      startIcon={prefillBusy ? <CircularProgress size={13} /> : <AutoAwesomeOutlined fontSize="small" />}
-                      disabled={dirty || busy || prefillBusy}
-                      onClick={() => void runAiPrefill()}
-                    >
-                      {prefillBusy ? 'Refining…' : 'AI Prefill Gaps'}
-                    </Button>
-                  )}
-                  {can('ops-master:read') && (
-                    <Button
-                      component={RouterLink}
-                      to="/operations/library?tab=correlations"
-                      variant="outlined"
-                      size="small"
-                    >
-                      Code correlations
-                    </Button>
-                  )}
-                  <Button
-                    variant="outlined"
-                    size="small"
-                    disabled={!blocks.length}
-                    onClick={() => setBulkOpen(true)}
-                  >
-                    Assign codes in bulk{selected.length ? ` (${selected.length})` : ''}
-                  </Button>
-                  <Button
-                    variant="outlined"
-                    size="small"
-                    disabled={!blocks.length}
-                    onClick={() => setSeqOpen(true)}
-                  >
-                    Apply sequence code{selected.length ? ` (${selected.length})` : ''}
-                  </Button>
-                  <Button
-                    variant="outlined"
-                    size="small"
-                    disabled={!blocks.length}
-                    onClick={() => setTimelineOpen(true)}
-                  >
-                    Review hours & lead / lag
-                  </Button>
-                  <Button variant="contained" size="small" onClick={addBlock}>
-                    Add block
-                  </Button>
-                </Stack>
-              )
-            }
-          >
-            <Box display="flex" alignItems="center" gap={1} flexWrap="wrap" mb={1.5}>
-              {Object.entries(totals).map(([k, v]) => (
-                <Chip key={k} size="small" label={`${k}: ${(v / 60).toFixed(3)} h · ${(v / 1440).toFixed(3)} d`} />
-              ))}
-              <Chip
-                size="small"
-                label={`Productive ${(blocks.reduce((n, b) => n + (b.is_productive ? b.duration_minutes : 0), 0) / 60).toFixed(3)} h · Nonproductive ${(blocks.reduce((n, b) => n + (b.is_productive ? 0 : b.duration_minutes), 0) / 60).toFixed(3)} h`}
-              />
-              <Chip size="small" label={`Period balance: ${gap} min`} />
-              {report.scope === 'completion' && <Chip size="small" variant="outlined" label="ROP: N/A" />}
-              {(report.depth_end_m || report.tvd_m) && (
-                <Chip
-                  size="small"
-                  color="primary"
-                  variant="outlined"
-                  label={`MD: ${report.depth_start_m ?? '—'}→${report.depth_end_m ?? '—'} m · TVD: ${report.tvd_m ?? '—'} m${report.bit_depth_m ? ` · Bit: ${report.bit_depth_m} m` : ''}`}
-                />
-              )}
-            </Box>
-            <DataTable
-              rows={blocks}
-              selectable={editable}
-              selectionResetKey={selectionKey}
-              onSelectionChange={setSelected}
-              canExport={can('ops-report:export')}
-              exportName={`${report.well_code_snapshot}-${report.report_date}-activities`}
-              onExport={auditExport('reports')}
-              columns={[
-                {
-                  field: 'started_at',
-                  headerName: 'From (WAT)',
-                  minWidth: 145,
-                  valueFormatter: (p) => formatWatShort(p.value),
-                },
-                {
-                  field: 'ended_at',
-                  headerName: 'To (WAT)',
-                  minWidth: 145,
-                  valueFormatter: (p) => formatWatShort(p.value),
-                },
-                { field: 'duration_minutes', headerName: 'Min', minWidth: 80 },
-                {
-                  field: 'depth_to_m',
-                  headerName: 'MD (m)',
-                  minWidth: 120,
-                  valueGetter: ({ data }) => (data ? depthRange(data.depth_from_m, data.depth_to_m) : '—'),
-                },
-                {
-                  field: 'tvd_to_m',
-                  headerName: 'TVD (m)',
-                  minWidth: 120,
-                  valueGetter: ({ data }) => (data ? depthRange(data.tvd_from_m, data.tvd_to_m) : '—'),
-                },
-                { field: 'bit_depth_m', headerName: 'Bit (m)', minWidth: 95 },
-                { field: 'narrative', headerName: 'Operation', minWidth: 260, tooltipField: 'narrative' },
-                // Criteria in review order: Hole Section -> Phase -> Sub-phase ->
-                // Activity -> Allocation -> Cause -> Operations -> Agency / service
-                // vendor -> responsible agency label.
-                {
-                  field: 'hole_section_label',
-                  headerName: 'Hole Section',
-                  minWidth: 165,
-                  tooltipField: 'hole_section_label',
-                  valueGetter: ({ data }) => data?.hole_section_label || '',
-                },
-                {
-                  field: 'phase_label',
-                  headerName: 'Phase',
-                  minWidth: 155,
-                  tooltipField: 'phase_label',
-                  valueGetter: ({ data }) => data?.phase_label || '',
-                },
-                { field: 'sub_phase_label', headerName: 'Sub-Phase', minWidth: 165, tooltipField: 'sub_phase_label' },
-                {
-                  field: 'activity_label',
-                  headerName: 'Activity',
-                  minWidth: 200,
-                  tooltipField: 'activity_label',
-                  valueGetter: ({ data }) =>
-                    data?.activity_label || '',
-                },
-                { field: 'allocation', headerName: 'Allocation', minWidth: 150, valueFormatter: (p) => allocationName(p.value) },
-                { field: 'cause_label', headerName: 'Cause', minWidth: 175, tooltipField: 'cause_label' },
-                {
-                  field: 'operation_code',
-                  headerName: 'Operations',
-                  minWidth: 175,
-                  valueGetter: ({ data }) =>
-                    data?.operation_name || '',
-                },
-                { field: 'responsible_party', headerName: 'Agency / Service Vendor', minWidth: 200 },
-                {
-                  field: 'responsible_agency_label',
-                  headerName: 'responsible Agency',
-                  minWidth: 200,
-                  tooltipField: 'responsible_agency_label',
-                },
-                {
-                  // The sequence code is the link to the programme activity this
-                  // line logs — the only key lead/lag is correlated on.
-                  field: 'timeline_code',
-                  headerName: 'Seq',
-                  minWidth: 120,
-                  sortable: false,
-                  cellRenderer: ({ data: b }: { data: Block }) => (
-                    <TextField
-                      select
-                      size="small"
-                      variant="standard"
-                      value={b.timeline_code ?? ''}
-                      disabled={!editable}
-                      onChange={(e) => {
-                        const code = e.target.value || null
-                        setBlocks(blocks.map((x) => (x.id === b.id ? { ...x, timeline_code: code } : x)))
-                        setDirty(true)
-                      }}
-                      sx={{ minWidth: 100 }}
-                      slotProps={{
-                        htmlInput: { 'aria-label': `Programme sequence code for line ${b.sequence_no}` },
-                        select: { MenuProps: { PaperProps: { sx: { maxHeight: 320 } } } },
-                      }}
-                    >
-                      <MenuItem value="">—</MenuItem>
-                      {(timelineCodes?.codes ?? []).map((c) => (
-                        <MenuItem key={c.sequence_no} value={String(c.sequence_no)}>
-                          <Typography variant="caption" noWrap>
-                            {c.sequence_no} — {c.description}
-                          </Typography>
-                        </MenuItem>
-                      ))}
-                    </TextField>
-                  ),
-                },
-                {
-                  // Plan against actual hours is what lead and lag is computed
-                  // from, so the register shows both sides rather than a verdict
-                  // a reader cannot check.
-                  field: 'timeline_planned_hours',
-                  headerName: 'Plan / actual (h)',
-                  minWidth: 140,
-                  valueGetter: ({ data }) => {
-                    const planned = data?.timeline_planned_hours
-                    const actual = data?.timeline_actual_hours
-                    if (planned === null || planned === undefined) return '—'
-                    return `${Number(planned).toFixed(2)} / ${actual === null || actual === undefined ? '—' : Number(actual).toFixed(2)}${
-                      data?.timeline_actual_edited ? ' (edited)' : ''
-                    }`
-                  },
-                },
-                {
-                  field: 'timeline_comparison',
-                  headerName: 'Lead (+/−)',
-                  minWidth: 165,
-                  valueGetter: ({ data }) => {
-                    const variance = data?.timeline_variance_hours
-                    const mark = data?.timeline_comparison
-                    const state = data?.timeline_sequence_state
-                    // An open code has no lead and no lag. Saying "On plan" here
-                    // would be a verdict on a job that has not finished, and saying
-                    // nothing would hide where the hours went.
-                    if (state === 'in_progress') return 'In progress · no verdict'
-                    if (state === 'overrun_open') return 'Over plan · still open'
-                    if (state === 'skipped') return 'Activity skipped · hours released'
-                    if (state === 'not_started') return 'Not started'
-                    if (!mark) return 'Unplanned activity'
-                    const label = mark === 'ahead' ? 'Lead' : mark === 'behind' ? 'Lag' : 'On plan'
-                    const hours =
-                      variance === null || variance === undefined ? '' : ` ${Math.abs(Number(variance)).toFixed(2)} h`
-                    return `${label}${hours} · ${data?.timeline_review_state ?? 'suggested'}`
-                  },
-                },
-                {
-                  field: 'classification_evidence',
-                  headerName: 'Evidence',
-                  minWidth: 220,
-                  tooltipField: 'classification_evidence',
-                },
-                { field: 'review_state', headerName: 'Review', minWidth: 105 },
-                {
-                  headerName: 'Actions',
-                  minWidth: 150,
-                  width: 160,
-                  sortable: false,
-                  cellRenderer: ({ data: b }: { data: Block }) => (
-                    <>
-                      <Button size="small" onClick={() => setEditor({ ...b })}>
-                        {editable ? 'Edit' : 'Inspect'}
-                      </Button>
-                      {editable && (
-                        <Button size="small" color="error" onClick={() => setRemove(b)}>
-                          Remove
+          <Box>
+            {/* The programme strip: the three numbers, each named for its own question. */}
+            <ProgrammeRail codes={timelineCodes} />
+            <Box
+              display="grid"
+              // The rail sits *beside* the grid, not over it: the day and the line
+              // being read stay visible together (plan §4.1, figure 01).
+              gridTemplateColumns={{ xs: 'minmax(0,1fr)', xl: 'minmax(0,1fr) 340px' }}
+              sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}
+            >
+              <Box minWidth={0}>
+                <Box
+                  display="flex"
+                  alignItems="center"
+                  gap={1}
+                  flexWrap="wrap"
+                  sx={{ px: 1.5, py: 1, borderBottom: '1px solid', borderColor: 'divider' }}
+                >
+                  <Box flex={1} minWidth={0}>
+                    <Typography fontWeight={800} fontSize={13}>
+                      Activity log ({blocks.length})
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Times are entered and shown in {WAT_LABEL}. Durations come from the start and end clocks.
+                      Every field lives in the inspector beside the grid.
+                    </Typography>
+                  </Box>
+                  {editable && (
+                    <Stack direction="row" gap={0.75} flexWrap="wrap">
+                      {(report.source_document_id || blocks.length > 0) && (
+                        <Button
+                          variant="outlined"
+                          size="small"
+                          startIcon={prefillBusy ? <CircularProgress size={13} /> : <AutoAwesomeOutlined fontSize="small" />}
+                          disabled={dirty || busy || prefillBusy}
+                          onClick={() => void runAiPrefill()}
+                        >
+                          {prefillBusy ? 'Refining…' : 'AI Prefill Gaps'}
                         </Button>
                       )}
-                    </>
-                  ),
-                },
-              ]}
-            />
-          </SectionCard>
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        disabled={!blocks.length}
+                        onClick={() => setBulkOpen(true)}
+                      >
+                        Assign codes in bulk{selected.length ? ` (${selected.length})` : ''}
+                      </Button>
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        disabled={!blocks.length}
+                        onClick={() => setAssignTarget(selected.length ? selected : blocks)}
+                      >
+                        Sequence budget{selected.length ? ` (${selected.length})` : ''}
+                      </Button>
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        disabled={!blocks.length}
+                        onClick={() => setTimelineOpen(true)}
+                      >
+                        Review hours
+                      </Button>
+                      <Button variant="contained" size="small" onClick={addBlock}>
+                        Add block
+                      </Button>
+                    </Stack>
+                  )}
+                </Box>
+
+                <Box display="flex" alignItems="center" gap={1} flexWrap="wrap" sx={{ px: 1.5, py: 1 }}>
+                  {Object.entries(totals).map(([k, v]) => (
+                    <Chip key={k} size="small" label={`${k}: ${(v / 60).toFixed(3)} h · ${(v / 1440).toFixed(3)} d`} />
+                  ))}
+                  <Chip
+                    size="small"
+                    label={`Productive ${(blocks.reduce((n, b) => n + (b.is_productive ? b.duration_minutes : 0), 0) / 60).toFixed(3)} h · Nonproductive ${(blocks.reduce((n, b) => n + (b.is_productive ? 0 : b.duration_minutes), 0) / 60).toFixed(3)} h`}
+                  />
+                  <Chip size="small" label={`Period balance: ${gap} min`} />
+                  {report.scope === 'completion' && <Chip size="small" variant="outlined" label="ROP: N/A" />}
+                  {(report.depth_end_m || report.tvd_m) && (
+                    <Chip
+                      size="small"
+                      color="primary"
+                      variant="outlined"
+                      label={`MD: ${report.depth_start_m ?? '—'}→${report.depth_end_m ?? '—'} m · TVD: ${report.tvd_m ?? '—'} m${report.bit_depth_m ? ` · Bit: ${report.bit_depth_m} m` : ''}`}
+                    />
+                  )}
+                </Box>
+
+                <ActivityGrid
+                  blocks={blocks as unknown as OpsBlock[]}
+                  editable={Boolean(editable)}
+                  codes={timelineCodes}
+                  selectable={Boolean(editable)}
+                  selectionKey={selectionKey}
+                  onSelectionChange={(rows) => setSelected(rows as unknown as Block[])}
+                  onInspect={(b) => {
+                    setInspectId(b.id)
+                    setInspectorMode('line')
+                  }}
+                  onPatch={(blockId, patch) => {
+                    // A grid edit is a draft edit, exactly like an inspector field:
+                    // held until Save draft, and it never writes a code sideways.
+                    setBlocks((current) =>
+                      current.map((x) => (x.id === blockId ? ({ ...x, ...patch } as Block) : x)),
+                    )
+                    setDirty(true)
+                  }}
+                  onRemove={(b) => setRemove(b as unknown as Block)}
+                  onAssign={(b) => setAssignTarget([b as unknown as Block])}
+                  onSource={report.source_document_id ? (b) => {
+                    setInspectId(b.id)
+                    setSource(true)
+                  } : undefined}
+                  canExport={can('ops-report:export')}
+                  exportName={`${report.well_code_snapshot}-${report.report_date}-activities`}
+                  onExport={auditExport('reports')}
+                />
+              </Box>
+
+              <Box
+                sx={{
+                  borderLeft: { xs: 0, xl: '1px solid' },
+                  borderTop: { xs: '1px solid', xl: 0 },
+                  borderColor: 'divider',
+                  // Its own scroll, so a long day never pushes the grid's header away.
+                  maxHeight: { xs: 640, xl: 720 },
+                  overflow: 'auto',
+                }}
+              >
+                <RowInspector
+                  block={(blocks.find((b) => b.id === inspectId) ?? null) as unknown as OpsBlock | null}
+                  blocks={blocks as unknown as OpsBlock[]}
+                  mode={inspectorMode}
+                  editable={Boolean(editable)}
+                  reference={ref}
+                  codes={timelineCodes}
+                  scope={report.scope}
+                  onPatch={(patch) => {
+                    if (!inspectId) return
+                    setBlocks((current) =>
+                      current.map((x) => (x.id === inspectId ? ({ ...x, ...patch } as Block) : x)),
+                    )
+                    setDirty(true)
+                  }}
+                  onMode={setInspectorMode}
+                  onClose={() => setInspectId(null)}
+                  onAction={async (message) => {
+                    setNotice(message)
+                    await load()
+                    void onChanged()
+                  }}
+                />
+              </Box>
+            </Box>
+          </Box>
         )}
 
         {tab === 'details' && (
@@ -1491,14 +1397,22 @@ export default function OperationsReportDetail({
           }}
         />
 
-        <SeqCodeDialog
-          open={seqOpen}
-          reportId={report?.id ?? ''}
-          blocks={(selected.length ? selected : blocks) as unknown as OpsBlock[]}
-          onClose={() => setSeqOpen(false)}
-          onApplied={(message) => {
-            setNotice(`${message}. Plan-vs-timeline recomputed; save the report if you have other unsaved edits.`)
-            void load()
+        {/* The assignment picker prints the budget before and after, and opens over
+            the page rather than inside the report's own scroll region. */}
+        <AssignmentPopover
+          open={assignTarget !== null}
+          title={
+            assignTarget && assignTarget.length === 1
+              ? `Assign line ${assignTarget[0].sequence_no} to a sequence`
+              : `Assign ${assignTarget?.length ?? 0} lines to a sequence`
+          }
+          codes={timelineCodes}
+          blocks={(assignTarget ?? []) as unknown as OpsBlock[]}
+          canEdit={Boolean(editable)}
+          onClose={() => setAssignTarget(null)}
+          onApplied={async (message) => {
+            setNotice(`${message}. Sequence budget recomputed; save the report if you have other unsaved edits.`)
+            await load()
             void onChanged()
           }}
         />
@@ -1540,10 +1454,11 @@ export default function OperationsReportDetail({
               await load()
               const total = result.total_variance_hours
               const corrected = result.corrected_blocks
+              // "Sequence outcome", not "variance": the printed figure has one name.
               setNotice(
                 total === null
-                  ? 'Timeline review saved.'
-                  : `Timeline review saved — ${Number(total) > 0 ? '+' : ''}${Number(total).toFixed(3)} h variance across ${result.updated_count} activit${result.updated_count === 1 ? 'y' : 'ies'}${corrected ? `, ${corrected} corrected by hand` : ''}.`,
+                  ? 'Hours review saved.'
+                  : `Hours review saved — sequence outcome ${Number(total) > 0 ? '+' : ''}${Number(total).toFixed(3)} h across ${result.updated_count} finished activit${result.updated_count === 1 ? 'y' : 'ies'}${corrected ? `, ${corrected} corrected by hand` : ''}.`,
               )
             } catch (e) {
               setTimelineError((e as Error).message)
@@ -1552,384 +1467,6 @@ export default function OperationsReportDetail({
             }
           }}
         />
-
-        {editor && (
-          <FormDialog
-            open
-            title={`Activity block ${editor.sequence_no}`}
-            subtitle={`Duration: ${duration > 0 ? `${duration} min (${(duration / 60).toFixed(2)} h)` : 'Invalid range'} · Timestamps in ${WAT_LABEL}`}
-            maxWidth={false}
-            dirty={editorDirty}
-            onClose={() => setEditor(null)}
-            onSubmit={editable ? apply : () => setEditor(null)}
-            submitLabel={editable ? 'Apply to draft' : 'Done'}
-            submitDisabled={editable && !(duration > 0 && duration <= 1440)}
-          >
-            <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: '1fr 1fr', md: 'repeat(3,minmax(0,1fr))' }} gap={2} pt={1}>
-              {(['started_at', 'ended_at'] as const).map((k) => (
-                <TextField
-                  key={k}
-                  type="datetime-local"
-                  slotProps={{ inputLabel: { shrink: true } }}
-                  label={k === 'started_at' ? `From (${WAT_LABEL})` : `To (${WAT_LABEL})`}
-                  disabled={!editable}
-                  value={toWatDateTimeInput(editor[k])}
-                  onChange={(e) =>
-                    setEditor({
-                      ...editor,
-                      [k]: fromWatDateTimeInput(e.target.value) ?? '',
-                    })
-                  }
-                />
-              ))}
-              <TextField
-                select
-                label="Hole Section"
-                disabled={!editable}
-                value={editor.hole_section_id ?? ''}
-                onChange={(e) => setEditor({ ...editor, hole_section_id: e.target.value || null })}
-              >
-                <MenuItem value="">Not assigned</MenuItem>
-                {ref?.hole_sections.map((c) => (
-                  <MenuItem key={c.id} value={c.id}>
-                    {c.label}
-                  </MenuItem>
-                ))}
-              </TextField>
-              <TextField
-                select
-                label="Phase"
-                disabled={!editable}
-                value={editor.phase_id ?? ''}
-                onChange={(e) => {
-                  const nextPhase = e.target.value || null
-                  // Sub-phases belong to a phase, so a phase change clears a
-                  // sub-phase that no longer belongs to the new phase.
-                  const keepSub =
-                    nextPhase &&
-                    ref?.sub_phases.some((sp) => sp.id === editor.sub_phase_id && sp.phase_id === nextPhase)
-                  setEditor({
-                    ...editor,
-                    phase_id: nextPhase,
-                    sub_phase_id: keepSub ? editor.sub_phase_id : null,
-                  })
-                }}
-              >
-                <MenuItem value="">Not assigned</MenuItem>
-                {ref?.phases.map((c) => (
-                  <MenuItem key={c.id} value={c.id}>
-                    {c.label}
-                  </MenuItem>
-                ))}
-              </TextField>
-              <TextField
-                select
-                label="Sub-Phase"
-                disabled={!editable || !editor.phase_id}
-                value={editor.sub_phase_id ?? ''}
-                helperText={editor.phase_id ? undefined : 'Select a phase first.'}
-                onChange={(e) => setEditor({ ...editor, sub_phase_id: e.target.value || null })}
-              >
-                <MenuItem value="">Not assigned</MenuItem>
-                {(ref?.sub_phases ?? [])
-                  .filter((sp) => !editor.phase_id || sp.phase_id === editor.phase_id)
-                  .map((sp) => (
-                    <MenuItem key={sp.id} value={sp.id}>
-                      {sp.sub_phase_code} — {sp.sub_phase_name}
-                    </MenuItem>
-                  ))}
-              </TextField>
-              <TextField
-                select
-                label="Activity"
-                disabled={!editable}
-                value={editor.activity_id ?? ''}
-                helperText={editor.activity_type ? `Activity type: ${editor.activity_type}` : undefined}
-                onChange={(e) => {
-                  const nextAct = e.target.value || null
-                  const chosen = ref?.activities.find((c) => c.id === nextAct)
-                  // The Master Data Activity's own type is the block's Activity
-                  // type, so picking the Activity replaces the old classification.
-                  const nextType = chosen?.activity_type
-                  let next: Block = { ...editor, activity_id: nextAct }
-                  if (nextType) {
-                    next = {
-                      ...next,
-                      classification: nextType,
-                      activity_type: nextType,
-                      classification_source: 'reviewer',
-                      is_productive: nextType !== 'NPT',
-                      allocation:
-                        nextType === 'Planned'
-                          ? next.allocation === 'PT'
-                            ? next.allocation
-                            : 'PT'
-                          : next.allocation === nextType
-                            ? next.allocation
-                            : nextType,
-                    }
-                  }
-                  // A new Activity may carry its own correlations; fill only what
-                  // the engineer has left empty.
-                  if (nextAct && ref?.code_links?.length) {
-                    const hits = ref.code_links.filter(
-                      (l) => l.is_active && (!l.scope || l.scope === report.scope) && l.activity_id === nextAct,
-                    )
-                    const unique = (k: keyof (typeof hits)[number]) => {
-                      const vals = Array.from(new Set(hits.map((h) => h[k]).filter(Boolean)))
-                      return vals.length === 1 ? (vals[0] as string) : null
-                    }
-                    // Every criterion a link pins is offered, but only where the
-                    // engineer has left the field empty: a manual choice always wins.
-                    if (!next.hole_section_id) next = { ...next, hole_section_id: unique('hole_section_id') }
-                    if (!next.phase_id) next = { ...next, phase_id: unique('phase_id') }
-                    if (!next.sub_phase_id) next = { ...next, sub_phase_id: unique('sub_phase_id') }
-                    if (!next.operation_id) next = { ...next, operation_id: unique('operation_id') }
-                    if (!next.responsible_agency_id) {
-                      next = { ...next, responsible_agency_id: unique('responsible_agency_id') }
-                    }
-                    if (!next.cause_code && (next.classification === 'NPT' || next.classification === 'UPA')) {
-                      next = { ...next, cause_code: unique('cause_code') ?? next.cause_code }
-                    }
-                  }
-                  setEditor(next)
-                }}
-              >
-                <MenuItem value="">Not assigned</MenuItem>
-                {ref?.activities.map((c) => (
-                  <MenuItem key={c.id} value={c.id}>
-                    {c.label}
-                    {c.activity_type && c.activity_type !== 'Planned' ? ` · ${c.activity_type}` : ''}
-                  </MenuItem>
-                ))}
-              </TextField>
-              <TextField
-                select
-                label="Allocation"
-                disabled={!editable}
-                value={editor.allocation}
-                onChange={(e) =>
-                  setEditor({
-                    ...editor,
-                    allocation: e.target.value as Block['allocation'],
-                    is_productive: e.target.value === 'NPT' ? false : editor.is_productive,
-                  })
-                }
-              >
-                {['PT', 'NPT', 'UPA', 'SP'].map((c) => (
-                  <MenuItem key={c} value={c}>
-                    {c}
-                  </MenuItem>
-                ))}
-              </TextField>
-              <TextField
-                select
-                label="Cause"
-                value={editor.cause_code}
-                disabled={!editable}
-                required={editor.classification === 'NPT' || editor.classification === 'UPA'}
-                helperText={
-                  editor.classification === 'NPT' || editor.classification === 'UPA'
-                    ? `Required for ${editor.classification} time.`
-                    : 'Not needed for Planned time.'
-                }
-                onChange={(e) => setEditor({ ...editor, cause_code: e.target.value })}
-              >
-                <MenuItem value="">Not assigned</MenuItem>
-                {editor.cause_code && !ref?.causes.some((c) => c.cause_code === editor.cause_code) && (
-                  <MenuItem value={editor.cause_code}>{editor.cause_code} (source)</MenuItem>
-                )}
-                {ref?.causes.map((c) => (
-                  <MenuItem key={c.id} value={c.cause_code}>
-                    {c.cause_name} ({c.cause_code})
-                  </MenuItem>
-                ))}
-              </TextField>
-              <TextField
-                select
-                label="Operations"
-                value={editor.operation_id ?? ''}
-                disabled={!editable}
-                onChange={(e) => {
-                  const nextOp = e.target.value || null
-                  let next: Block = { ...editor, operation_id: nextOp }
-                  if (nextOp && ref?.code_links?.length) {
-                    const hits = ref.code_links.filter(
-                      (l) => l.is_active && (!l.scope || l.scope === report.scope) && l.operation_id === nextOp,
-                    )
-                    const unique = (k: keyof (typeof hits)[number]) => {
-                      const vals = Array.from(new Set(hits.map((h) => h[k]).filter(Boolean)))
-                      return vals.length === 1 ? (vals[0] as string) : null
-                    }
-                    if (!next.phase_id) next = { ...next, phase_id: unique('phase_id') }
-                    if (!next.sub_phase_id) next = { ...next, sub_phase_id: unique('sub_phase_id') }
-                    if (!next.activity_id) next = { ...next, activity_id: unique('activity_id') }
-                    if (
-                      (next.classification === 'NPT' || next.classification === 'UPA') &&
-                      !next.cause_code
-                    ) {
-                      next = { ...next, cause_code: unique('cause_code') ?? next.cause_code }
-                    }
-                    if (!next.responsible_agency_id) {
-                      const agency = unique('responsible_agency_id')
-                      if (agency) next = { ...next, responsible_agency_id: agency }
-                    }
-                  }
-                  setEditor(next)
-                }}
-              >
-                <MenuItem value="">Not assigned</MenuItem>
-                {ref?.operations.map((c) => (
-                  <MenuItem key={c.id} value={c.id}>
-                    {c.operation_name} ({c.operation_code})
-                  </MenuItem>
-                ))}
-              </TextField>
-              <TextField
-                select
-                label="Agency / Service Vendor"
-                disabled={!editable}
-                value={editor.vendor_id ?? ''}
-                onChange={(e) => {
-                  const v = ref?.vendors.find((item) => item.id === e.target.value)
-                  setEditor({
-                    ...editor,
-                    vendor_id: v?.id ?? null,
-                    responsible_party: v?.vendor_name ?? editor.responsible_party,
-                    responsible_agency_id: null,
-                  })
-                }}
-              >
-                <MenuItem value="">Custom / not linked</MenuItem>
-                {ref?.vendors.map((v) => (
-                  <MenuItem key={v.id} value={v.id}>
-                    {v.vendor_name} ({v.vendor_code})
-                  </MenuItem>
-                ))}
-              </TextField>
-              <TextField
-                select
-                label="responsible Agency"
-                disabled={!editable}
-                value={editor.responsible_agency_id ?? ''}
-                helperText="Configured in Code library → Responsible agency labels."
-                onChange={(e) => {
-                  // The label keeps its own value on the block; the vendor link
-                  // stays separate, so picking a label never clears the vendor.
-                  const agency = ref?.agencies.find((a) => a.id === e.target.value)
-                  setEditor({
-                    ...editor,
-                    responsible_agency_id: agency?.id ?? null,
-                    responsible_party: agency?.agency_name ?? editor.responsible_party,
-                  })
-                }}
-              >
-                <MenuItem value="">Not assigned</MenuItem>
-                {editor.responsible_agency_id &&
-                  !ref?.agencies.some((a) => a.id === editor.responsible_agency_id) && (
-                    <MenuItem value={editor.responsible_agency_id}>
-                      {editor.responsible_party || 'Source label'}
-                    </MenuItem>
-                  )}
-                {ref?.agencies.map((a) => (
-                  <MenuItem key={a.id} value={a.id}>
-                    {a.agency_name} ({a.agency_code})
-                  </MenuItem>
-                ))}
-              </TextField>
-              <Autocomplete
-                freeSolo
-                disabled={!editable}
-                options={(ref?.phases ?? []).map((c) => c.code)}
-                value={editor.phase_raw}
-                onInputChange={(_, val) => setEditor((b) => (b ? { ...b, phase_raw: val } : b))}
-                renderOption={(props, val) => (
-                  <li {...props} key={val}>
-                    {ref?.phases.find((c) => c.code === val)?.name} ({val})
-                  </li>
-                )}
-                renderInput={(params) => <TextField {...params} label="Printed phase token" />}
-              />
-              <FormControlLabel
-                label="Productive time"
-                control={
-                  <Checkbox
-                    disabled={!editable || editor.classification === 'NPT' || editor.allocation === 'NPT'}
-                    checked={editor.is_productive}
-                    onChange={(e) => setEditor({ ...editor, is_productive: e.target.checked })}
-                  />
-                }
-              />
-              {(
-                [
-                  ['depth_from_m', 'From MD (m)'],
-                  ['depth_to_m', 'To MD (m)'],
-                  ['tvd_from_m', 'From TVD (m)'],
-                  ['tvd_to_m', 'To TVD (m)'],
-                  ['bit_depth_m', 'Bit depth (m)'],
-                  ['mud_weight_ppg', 'Mud weight (ppg)'],
-                  ['footage_m', 'Footage (m)'],
-                  ['rotating_hours', 'Rotating hours (h)'],
-                  ['rop_m_per_hr', 'ROP (m/hr)'],
-                ] as const
-              ).map(([k, l]) => {
-                const ropNa = k === 'rop_m_per_hr' && report.scope === 'completion'
-                return (
-                  <TextField
-                    key={k}
-                    label={l}
-                    disabled={!editable || ropNa}
-                    value={ropNa ? 'N/A' : (editor[k] ?? '')}
-                    onChange={(e) => {
-                      if (!ropNa) setEditor({ ...editor, [k]: e.target.value || null })
-                    }}
-                  />
-                )
-              })}
-              <TextField
-                sx={{ gridColumn: '1 / -1' }}
-                label="NPT / delay reason"
-                disabled={!editable}
-                value={editor.reason}
-                onChange={(e) => setEditor({ ...editor, reason: e.target.value })}
-              />
-              <TextField
-                label="Activity narrative"
-                multiline
-                minRows={3}
-                sx={{ gridColumn: '1 / -1' }}
-                disabled={!editable}
-                value={editor.narrative}
-                onChange={(e) => setEditor({ ...editor, narrative: e.target.value })}
-              />
-              {[
-                ['Activity', editor.source_activity_label],
-                ['Phase', editor.source_phase_label],
-                ['Operation', editor.source_operation_label],
-                ['Mark', editor.source_mark_label],
-                ['Cause', editor.source_cause_label],
-              ].some(([, value]) => value) && (
-                <Typography variant="body2" sx={{ gridColumn: '1 / -1' }}>
-                  Printed codes:{' '}
-                  {[
-                    editor.source_activity_label,
-                    editor.source_phase_label,
-                    editor.source_operation_label,
-                    editor.source_mark_label,
-                    editor.source_cause_label,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </Typography>
-              )}
-              <Typography variant="body2" color="text.secondary" sx={{ gridColumn: '1 / -1' }}>
-                Source: {editor.source_bbox || 'Manual entry'} ·{' '}
-                Evidence: {editor.classification_evidence || editor.classification_source} · Confidence{' '}
-                {Number(editor.confidence).toFixed(3)}
-              </Typography>
-            </Box>
-          </FormDialog>
-        )}
 
         {remove && (
           <FormDialog

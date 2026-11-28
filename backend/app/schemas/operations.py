@@ -63,6 +63,12 @@ class OpsSettingsIn(_Strict):
     sequence_require_code_on_submit: bool = False
     #: Only current report revisions vote on the confirmed figure.
     sequence_current_run_only: bool = True
+    #: Close a code that has run over its plan when the report accepting those lines is
+    #: submitted (``close_source = "system-overrun"``). On by default: an open code means
+    #: the month has no outcome at all. A draft never closes anything.
+    sequence_auto_confirm_overrun: bool = True
+    #: Whether the SP / NPT / UPA provenance split is printed beside the outcome.
+    sequence_lag_provenance: Literal["shown", "hidden"] = "shown"
 
     document_types: list[Annotated[str, Field(min_length=1, max_length=20)]] | None = Field(
         default=None, min_length=1, max_length=80
@@ -346,6 +352,10 @@ class OpsActivityBlockIn(_Strict):
     timeline_note: str = Field(default="", max_length=500)
     #: Sequence code of the programme activity this line logs ("" clears the link).
     timeline_code: str | None = Field(default=None, max_length=20)
+    #: The identity of that programme row. Sequence numbers are positional, so the id
+    #: is what the link is stored against: a later programme edit cannot slide the
+    #: line onto a different activity that happens to hold the same number.
+    timeline_plan_item_id: str | None = Field(default=None, max_length=36)
 
     @field_validator("timeline_code", mode="before")
     @classmethod
@@ -405,6 +415,9 @@ class OpsActivityBlockOut(OpsActivityBlockIn):
     timeline_actual_hours: Decimal | None = None
     timeline_system_actual_hours: Decimal | None = None
     timeline_variance_hours: Decimal | None = None
+    #: This line's own hours, and this line's share of its code's plan. Display only:
+    #: the code's verdict is never copied onto each of its lines (G8).
+    timeline_contribution_hours: Decimal | None = None
     timeline_cum_planned_days: Decimal | None = None
     timeline_actual_edited: bool = False
     timeline_edited_by: str = ""
@@ -621,6 +634,10 @@ class OpsSubmitReadinessOut(_Strict):
     ready: bool
     blockers: list[str] = []
     blocker_count: int = 0
+    #: What submitting would *also* do, so it is never a surprise: the codes this
+    #: report would push over plan, and whether the workspace policy will close them
+    #: on the submission itself (``close_source = "system-overrun"``).
+    would_confirm: list[str] = []
 
 
 class OpsSurveyIn(_Strict):
@@ -759,6 +776,113 @@ class OpsTimelineCodeOut(_Strict):
     is_skipped: bool = False
     closed: bool = False
     effective_cum_days: Decimal | None = None
+    #: ``planned − logged``, signed: hours left on the code, or how far over it is.
+    #: The remainder stays on this code and is never moved to "the next" sequence.
+    left_hours: Decimal | None = None
+    #: What this line would leave behind; only the per-line previews fill it.
+    left_after_hours: Decimal | None = None
+    overrun_hours: Decimal | None = None
+    slow_progress_hours: Decimal | None = None
+    #: Confirmed hours on the report being previewed (not the line's own share).
+    held_hours: Decimal | None = None
+    auto_confirmed: bool = False
+    skip_disposition: str = ""
+
+
+class OpsSequenceBudgetOut(_Strict):
+    """The five numbers the assignment picker prints (§4.2)."""
+
+    planned_hours: Decimal | None = None
+    logged_hours: Decimal | None = None
+    left_before: Decimal | None = None
+    left_after: Decimal | None = None
+    overrun_hours: Decimal | None = None
+    slow_progress_hours: Decimal | None = None
+    open: bool = False
+    closed: bool = False
+    skipped: bool = False
+
+
+class OpsSequenceTotalsOut(_Strict):
+    """The printed outcomes with the rule that produced each one."""
+
+    planned_in_scope: Decimal | None = None
+    planned_saved: Decimal | None = None
+    planned_released: Decimal | None = None
+    actual_total: Decimal | None = None
+    #: The sequence outcome: finished codes less the hours nobody could code.
+    realised_variance: Decimal | None = None
+    realised_variance_days: Decimal | None = None
+    comparison: str = "on"
+    closed_code_count: int = 0
+    open_code_count: int = 0
+    skipped_count: int = 0
+    #: SP hours inside the lag — the reason, never a second subtraction.
+    slow_progress_hours: Decimal | None = None
+    total_lag_hours: Decimal | None = None
+    outcome_basis: str = "finished_codes"
+    auto_confirmed_count: int = 0
+    unplanned_hours: Decimal | None = None
+    npt_hours: Decimal | None = None
+    upa_hours: Decimal | None = None
+    sp_hours: Decimal | None = None
+
+
+class OpsSequencePolicyOut(_Strict):
+    """The policy every figure in the ledger was produced under."""
+
+    uncoded: str = "lag"
+    npt: str = "include"
+    skipped_credit: str = "separate"
+    auto_close_tolerance_pct: Decimal = Decimal(0)
+    auto_close: bool = False
+    auto_confirm_overrun: bool = True
+    lag_provenance: str = "shown"
+
+
+class OpsReportSequenceRowOut(_Strict):
+    """One programme activity as the month reads it (§4.4)."""
+
+    item_id: str
+    sequence_no: int
+    description: str
+    planned_hours: Decimal | None = None
+    logged_hours: Decimal | None = None
+    left_hours: Decimal | None = None
+    overrun_hours: Decimal | None = None
+    slow_progress_hours: Decimal | None = None
+    outcome_hours: Decimal | None = None
+    outcome_days: Decimal | None = None
+    comparison: str = "on"
+    state: str = "not_started"
+    auto_confirmed: bool = False
+    skip_disposition: str = ""
+    line_count: int = 0
+
+
+class OpsReportUnplannedOut(_Strict):
+    """The hours nobody could code — a lag by construction, never a footnote."""
+
+    line_count: int = 0
+    actual_hours: Decimal | None = None
+    npt_hours: Decimal | None = None
+    upa_hours: Decimal | None = None
+    sp_hours: Decimal | None = None
+
+
+class OpsReportSequenceSummaryOut(_Strict):
+    """The reports register, grouped by programme activity."""
+
+    plan_version_id: str | None = None
+    plan_label: str = ""
+    plan_status: str = ""
+    codes: list[OpsReportSequenceRowOut] = Field(default_factory=list)
+    unplanned: OpsReportUnplannedOut | None = None
+    totals: OpsSequenceTotalsOut | None = None
+    policy: OpsSequencePolicyOut | None = None
+    schedule_position_days: Decimal | None = None
+    schedule_position_basis: str = ""
+    message: str = ""
 
 
 class OpsReportTimelineCodesOut(_Strict):
@@ -770,6 +894,9 @@ class OpsReportTimelineCodesOut(_Strict):
     basis: str = ""
     codes: list[OpsTimelineCodeOut] = Field(default_factory=list)
     policy: "OpsSequencePolicyOut | None" = None
+    totals: OpsSequenceTotalsOut | None = None
+    findings: list[dict] = Field(default_factory=list)
+    schedule_position_days: Decimal | None = None
 
 
 class OpsSeqCodeIn(_Strict):
@@ -836,6 +963,10 @@ class OpsSeqCodePreviewOut(_Strict):
     variance_hours: Decimal | None = None
     variance_days: Decimal | None = None
     warnings: list[str] = Field(default_factory=list)
+    #: The code's balance before these lines land, and after the whole selection.
+    left_before: Decimal | None = None
+    left_after: Decimal | None = None
+    overrun_hours: Decimal | None = None
 
 
 class OpsSeqCodeApplyOut(_Strict):
@@ -860,10 +991,26 @@ class OpsSeqCodeSplitOut(_Strict):
 
 
 class OpsSequenceStateIn(_Strict):
-    """Skip or un-skip a planned activity, with a reason that is kept."""
+    """Skip or un-skip a planned activity, with a reason and a disposition that are kept.
+
+    ``disposition`` says what skipping *means*, because the three meanings have three
+    different effects on the arithmetic:
+
+    * ``not_needed`` — nothing was done and nothing replaces it (default). The planned
+      hours are released; no line may be coded to the activity.
+    * ``completed_elsewhere`` — the work happened under ``relief_item_id``; the chosen
+      lines (``block_ids``, default: every coded line) are re-coded there.
+    * ``charge_time`` — the sequence will not be done but the shift time stays on
+      record; the chosen lines become unplanned activity.
+    """
 
     state: Literal["planned", "skipped"]
     reason: str = Field(default="", max_length=500)
+    disposition: Literal["", "not_needed", "completed_elsewhere", "charge_time"] = ""
+    #: Disposition B's receiving sequence. Required by that disposition, unused by the others.
+    relief_item_id: str | None = Field(default=None, max_length=36)
+    #: Which coded lines move (B) or become unplanned (C). Empty means all of them.
+    block_ids: list[str] = Field(default_factory=list, max_length=500)
     #: A stale screen must not overwrite a fresher decision.
     expected_updated_at: datetime | None = None
 
@@ -897,17 +1044,13 @@ class OpsSequenceCloseOut(_Strict):
     variance_hours: Decimal | None = None
     variance_days: Decimal | None = None
     comparison: Literal["ahead", "behind", "on"] = "on"
+    #: The close form's own preview, restated: what is left, what went over, and where
+    #: the lag came from in words that cannot be counted twice.
+    balance_hours: Decimal | None = None
+    overrun_hours: Decimal | None = None
+    slow_progress_hours: Decimal | None = None
+    provenance: str = ""
     summary: str = ""
-
-
-class OpsSequencePolicyOut(_Strict):
-    """The policy every figure in the ledger was produced under."""
-
-    uncoded: str = "lag"
-    npt: str = "include"
-    skipped_credit: str = "separate"
-    auto_close_tolerance_pct: Decimal = Decimal(0)
-    auto_close: bool = False
 
 
 class OpsTimelineRollupCodeOut(_Strict):
@@ -942,6 +1085,14 @@ class OpsTimelineRollupCodeOut(_Strict):
     cum_shift_days: Decimal | None = None
     saved_cum_days: Decimal | None = None
     provisional_actual_hours: Decimal | None = None
+    #: The budget that carries forward (§3.2) and the provenance of any lag (§3.5).
+    left_hours: Decimal | None = None
+    overrun_hours: Decimal | None = None
+    slow_progress_hours: Decimal | None = None
+    auto_confirmed: bool = False
+    skip_disposition: str = ""
+    skip_relief_item_id: str | None = None
+    budget: "OpsSequenceBudgetOut | None" = None
 
 
 class OpsTimelineUnplannedOut(_Strict):
@@ -958,6 +1109,8 @@ class OpsTimelineUnplannedOut(_Strict):
     line_count: int = 0
     provisional_hours: Decimal | None = None
     unmatched_hours: Decimal | None = None
+    #: Of these hours, those flagged SP — inside ``actual_hours``, never extra.
+    sp_hours: Decimal | None = None
 
 
 class OpsTimelineTotalsOut(_Strict):
@@ -984,6 +1137,15 @@ class OpsTimelineTotalsOut(_Strict):
     skipped_count: int = 0
     missing_planned_hours: int = 0
     unattributed_hours: Decimal | None = None
+    #: SP hours inside the closed codes' overrun and the unplanned row — the lag's
+    #: reason, never a second subtraction.
+    slow_progress_hours: Decimal | None = None
+    planned_released: Decimal | None = None
+    #: ``planned overrun + the uncoded hours the outcome subtracted``.
+    total_lag_hours: Decimal | None = None
+    #: Which rule produced ``realised_variance``.
+    outcome_basis: str = "finished_codes"
+    auto_confirmed_count: int = 0
 
 
 class OpsTimelineFindingOut(_Strict):

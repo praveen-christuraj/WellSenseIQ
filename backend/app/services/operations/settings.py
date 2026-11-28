@@ -37,6 +37,8 @@ SEQUENCE_SETTINGS = (
     "sequence_auto_close",
     "sequence_require_code_on_submit",
     "sequence_current_run_only",
+    "sequence_auto_confirm_overrun",
+    "sequence_lag_provenance",
 )
 
 

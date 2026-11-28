@@ -1,6 +1,20 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AddOutlined, LockOpenOutlined } from '@mui/icons-material'
-import { Alert, Box, Button, Chip, Stack, Tab, Tabs, TextField, Typography } from '@mui/material'
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  FormControlLabel,
+  MenuItem,
+  Radio,
+  RadioGroup,
+  Stack,
+  Tab,
+  Tabs,
+  TextField,
+  Typography,
+} from '@mui/material'
 import { Link as RouterLink } from 'react-router-dom'
 import { ErrorMessage, FormDialog, PageHeading, PanelDialog, Tag, type Tone } from '../../components/Common'
 import { Caution, RestoreCautions } from '../../components/ui/Caution'
@@ -33,7 +47,15 @@ import {
   type OpsPlanItem,
   type OpsTimelineRollup,
   type OpsTimelineRollupCode,
+  type OpsSkipDisposition,
 } from '../../lib/operations'
+import {
+  DISPOSITION_EFFECTS,
+  DISPOSITION_LABELS,
+  days,
+  hours as fmtHours,
+  signed,
+} from '../../components/operations/report/sequenceBudget'
 import { exportCsv } from '../../lib/export'
 import {
   formatWatDateTime,
@@ -481,12 +503,14 @@ export default function OperationsPlans() {
 }
 
 /** What a programme row's own state is called on screen. */
-function stateLabel(state: unknown): string {
+function stateLabel(state: unknown, autoConfirmed = false): string {
   switch (state) {
     case 'skipped':
       return 'Skipped'
     case 'complete':
-      return 'Finished'
+      // Say how it was finished: a code closed by a submission has no person
+      // behind the decision, and the register must not imply one.
+      return autoConfirmed ? 'Finished on submission' : 'Finished'
     case 'not_started':
     case 'planned':
     case undefined:
@@ -520,6 +544,10 @@ function PlanView({
   } | null>(null)
   const [reason, setReason] = useState('')
   const [hours, setHours] = useState('')
+  // A skip has three meanings (§3.4). The form shows all three and pre-selects the
+  // first, so the choice is made deliberately rather than by a single flag.
+  const [disposition, setDisposition] = useState<OpsSkipDisposition>('not_needed')
+  const [relief, setRelief] = useState('')
   const [actionError, setActionError] = useState('')
   const [reload, setReload] = useState(0)
 
@@ -544,6 +572,8 @@ function PlanView({
     // Pre-fill the hours a close will be judged on: the logged total, which is the
     // evidence the engineer is confirming.
     setHours(code.actual_hours ?? '')
+    setDisposition('not_needed')
+    setRelief('')
     setActionError('')
   }
 
@@ -554,9 +584,27 @@ function PlanView({
     try {
       const { kind, code } = action
       if (kind === 'skip' || kind === 'unskip') {
+        const codedLines = code.line_count
+        if (kind === 'skip' && disposition === 'not_needed' && codedLines > 0) {
+          setActionError(
+            `${codedLines} line(s) are already coded to this activity, so it is not "not needed". Choose what happened to those hours: done inside another sequence, or time still counts.`,
+          )
+          return
+        }
+        if (kind === 'skip' && disposition === 'completed_elsewhere' && !relief) {
+          setActionError('Name the sequence that did the work — its logged hours are raised by the transfer.')
+          return
+        }
         const result = await setSequenceState(plan.id, code.item_id, {
           state: kind === 'skip' ? 'skipped' : 'planned',
           reason: kind === 'skip' ? reason : '',
+          ...(kind === 'skip'
+            ? {
+                disposition,
+                relief_item_id: disposition === 'completed_elsewhere' ? relief : null,
+                block_ids: [] as string[],
+              }
+            : {}),
         })
         setNotice(result.summary)
       } else if (kind === 'close') {
@@ -623,6 +671,10 @@ function PlanView({
         line_count: code?.line_count,
         report_count: code?.report_count,
         effective_cum_days: code?.effective_cum_days ?? null,
+        left_hours: code?.left_hours ?? null,
+        overrun_hours: code?.overrun_hours ?? null,
+        slow_progress_hours: code?.slow_progress_hours ?? null,
+        auto_confirmed: code?.auto_confirmed ?? false,
         cum_shift_days: code?.cum_shift_days ?? null,
         close_suggested: code?.close_suggested ?? false,
         close_source: code?.close_source ?? '',
@@ -697,8 +749,8 @@ function PlanView({
                 // Only finished activities vote. An open plan has spent hours, not
                 // a lead — the chip says so instead of printing the burn as one.
                 rollup.totals.closed_code_count === 0
-                  ? 'No activity finished yet — no lead or lag'
-                  : `Lead / lag ${
+                  ? 'No outcome yet — nothing is finished'
+                  : `Sequence outcome ${
                       Number(rollup.totals.realised_variance ?? 0) >= 0 ? '+' : ''
                     }${fmt(rollup.totals.realised_variance)} h · ${fmt(rollup.totals.realised_variance_days)} d`
               }
@@ -708,6 +760,26 @@ function PlanView({
                 size="small"
                 variant="outlined"
                 label={`${fmt(rollup.totals.planned_saved)} h released by skipped activities`}
+              />
+            )}
+            {/* A different question from the outcome, and named so: where the well
+                is against the curve today, from the last confirmed checkpoint. */}
+            <Chip
+              size="small"
+              variant="outlined"
+              label={
+                rollup.schedule_position_days === null
+                  ? 'Schedule position — no checkpoint'
+                  : `Schedule position ${Number(rollup.schedule_position_days) >= 0 ? '+' : ''}${fmt(rollup.schedule_position_days)} d`
+              }
+              title={`${rollup.schedule_position_basis || 'Against the programme curve'} — not the sequence outcome.`}
+            />
+            {Number(rollup.totals.slow_progress_hours ?? 0) > 0 && (
+              <Chip
+                size="small"
+                variant="outlined"
+                color="warning"
+                label={`${fmt(rollup.totals.slow_progress_hours)} h slow progress (SP) — the lag's reason, not a second lag`}
               />
             )}
             {Number(rollup.totals.actual_unplanned ?? 0) > 0 && (
@@ -738,10 +810,11 @@ function PlanView({
             </Button>
           </Box>
           <Typography variant="caption" color="text.secondary">
-            Hours are summed per sequence code across every confirmed report logged against this baseline. Variance is
-            planned − actual, ÷ 24 for days; positive is a lead, negative a lag. It is printed only once the activity is
-            <strong> finished</strong> — until then the difference is work still owed, shown as remaining hours. Skipped
-            activities release their hours instead of reading as a lag.
+            Hours are summed per sequence code across every confirmed report logged against this baseline. The
+            <strong> sequence outcome</strong> is planned − actual, ÷ 24 for days; positive is a lead, negative a lag.
+            It is printed only once the activity is <strong>finished</strong> — until then the difference is work still
+            owed, shown as remaining hours. Skipped activities release their hours instead of reading as a lag, and
+            the reason for a lag (planned overrun, slow progress, NPT, UPA) labels it without ever being added twice.
           </Typography>
           {rollup.findings.length > 0 && (
             <Alert severity={rollup.findings.some((f) => f.severity === 'warning') ? 'warning' : 'info'}>
@@ -768,7 +841,7 @@ function PlanView({
             field: 'state',
             headerName: 'State',
             width: 130,
-            valueGetter: ({ data }) => stateLabel(data?.state),
+            valueGetter: ({ data }) => stateLabel(data?.state, Boolean(data?.auto_confirmed)),
             // The state is the reason a row has no verdict, so it is the one cell
             // that must never be silent.
             cellStyle: ({ data }): Record<string, string> => {
@@ -808,8 +881,19 @@ function PlanView({
                 : Number(data.remaining_hours).toFixed(2),
           },
           {
+            // The budget that carries forward: planned − every confirmed hour
+            // logged against the code. Negative means the code is over plan.
+            field: 'left_hours',
+            headerName: 'Left (h)',
+            width: 110,
+            valueGetter: ({ data }) =>
+              data?.left_hours === null || data?.left_hours === undefined
+                ? '—'
+                : `${Number(data.left_hours) >= 0 ? '' : '−'}${Math.abs(Number(data.left_hours)).toFixed(2)}`,
+          },
+          {
             field: 'variance_hours',
-            headerName: 'Variance (h)',
+            headerName: 'Outcome (h)',
             minWidth: 110,
             valueGetter: ({ data }) =>
               data?.variance_hours === null || data?.variance_hours === undefined
@@ -818,7 +902,7 @@ function PlanView({
           },
           {
             field: 'comparison',
-            headerName: 'Lead / Lag',
+            headerName: 'Sequence outcome',
             width: 130,
             valueGetter: ({ data }) => {
               if (!data || data.variance_hours === null || data.variance_hours === undefined) {
@@ -917,12 +1001,76 @@ function PlanView({
           <Stack spacing={2} pt={0.5}>
             {actionError && <Alert severity="error">{actionError}</Alert>}
             {action.kind === 'skip' && (
-              <Alert severity="warning">
-                A skipped activity will never be done. Its {fmt(action.code.planned_hours)} planned hours leave the
-                plan&rsquo;s scope and are reported once as <strong>saved</strong>; every later activity&rsquo;s
-                effective position moves earlier by that time. It is not counted as a lag. Hours already logged
-                against it must be moved first.
-              </Alert>
+              <>
+                <Alert severity="warning">
+                  Its {fmt(action.code.planned_hours)} planned hours leave the plan&rsquo;s scope and are reported
+                  once as <strong>released</strong>; every later activity&rsquo;s effective position moves{' '}
+                  {(Number(action.code.planned_hours ?? 0) / 24).toFixed(3)} d earlier. This is a decision about
+                  what happened, not a way to remove a lag — pick the meaning below.
+                </Alert>
+                <RadioGroup value={disposition} onChange={(e) => setDisposition(e.target.value as OpsSkipDisposition)}>
+                  {(Object.keys(DISPOSITION_LABELS) as OpsSkipDisposition[]).map((key) => (
+                    <Box
+                      key={key}
+                      sx={{
+                        border: '1px solid',
+                        borderColor: disposition === key ? 'primary.main' : 'divider',
+                        borderRadius: 2,
+                        p: 1.25,
+                        mb: 1,
+                      }}
+                    >
+                      <FormControlLabel
+                        value={key}
+                        control={<Radio size="small" />}
+                        disabled={key === 'not_needed' && action.code.line_count > 0}
+                        label={<Typography fontSize={13} fontWeight={700}>{DISPOSITION_LABELS[key]}</Typography>}
+                      />
+                      <Typography variant="caption" color="text.secondary" display="block" sx={{ pl: 4 }}>
+                        {DISPOSITION_EFFECTS[key]}
+                      </Typography>
+                      <Typography variant="caption" display="block" sx={{ pl: 4, mt: 0.5 }} color="text.secondary">
+                        {key === 'not_needed'
+                          ? action.code.line_count > 0
+                            ? `Not available: ${action.code.line_count} line(s) already log hours here.`
+                            : `Releases ${fmt(action.code.planned_hours)} h · later activities move ${(Number(action.code.planned_hours ?? 0) / 24).toFixed(3)} d earlier.`
+                          : key === 'completed_elsewhere'
+                            ? `Releases ${fmt(action.code.planned_hours)} h and raises the receiving sequence's logged hours by the transferred lines.`
+                            : `Releases ${fmt(action.code.planned_hours)} h; the lines stay on record as unplanned, so their hours read as lag.`}
+                      </Typography>
+                    </Box>
+                  ))}
+                </RadioGroup>
+                {disposition === 'completed_elsewhere' && (
+                  <TextField
+                    select
+                    fullWidth
+                    label="Done under sequence"
+                    value={relief}
+                    onChange={(e) => setRelief(e.target.value)}
+                    helperText="Its logged hours rise by the transferred lines; it may go over plan from a legal transfer."
+                  >
+                    <MenuItem value="">Choose the sequence that did the work…</MenuItem>
+                    {(rollup?.codes ?? [])
+                      .filter((c) => c.item_id !== action.code.item_id && c.state !== 'skipped')
+                      .map((c) => (
+                        <MenuItem key={c.item_id} value={c.item_id}>
+                          {c.sequence_no} — {c.description} · {fmtHours(c.left_hours ?? null)} h left
+                          {c.left_hours !== null && c.left_hours !== undefined && Number(c.left_hours) < 0
+                            ? ' (over plan)'
+                            : ''}
+                        </MenuItem>
+                      ))}
+                  </TextField>
+                )}
+                {disposition === 'charge_time' && (
+                  <Alert severity="info">
+                    The hours on this activity are not moved, because they describe work that really happened.
+                    They stay in the record as unplanned activity and read as a lag — NPT or UPA only where the
+                    engineer allocated them so.
+                  </Alert>
+                )}
+              </>
             )}
             {action.kind === 'unskip' && (
               <Alert severity="info">
@@ -932,11 +1080,26 @@ function PlanView({
             )}
             {action.kind === 'close' && (
               <>
-                <Alert severity="info">
-                  Finishing is what turns hours into a lead or a lag: {fmt(action.code.planned_hours)} h planned −{' '}
-                  {fmt(action.code.actual_hours)} h logged. It is never inferred from the hours alone, because a job
-                  finished in 90 hours and a job abandoned at 100 are not the same event.
-                </Alert>
+                {(() => {
+                  const planned = action.code.planned_hours === null ? null : Number(action.code.planned_hours)
+                  const logged = hours.trim() ? Number(hours) : action.code.actual_hours === null ? null : Number(action.code.actual_hours)
+                  const outcome = planned !== null && logged !== null ? planned - logged : null
+                  return (
+                    <Alert severity={outcome !== null && outcome < 0 ? 'warning' : 'info'}>
+                      {outcome === null
+                        ? 'A finished activity with no comparable hours is a claim, not a record: set the actual hours first.'
+                        : outcome > 0
+                          ? `${fmt(action.code.planned_hours)} h planned − ${fmtHours(logged)} h logged = lead ${signed(outcome)} h (${days(outcome)} d). That becomes this activity's sequence outcome.`
+                          : outcome < 0
+                            ? `${fmt(action.code.planned_hours)} h planned − ${fmtHours(logged)} h logged = lag ${signed(outcome)} h (${days(outcome)} d). The overrun is enough on its own — no NPT, UPA or cause is required${action.code.overrun_hours && Number(action.code.overrun_hours) > 0 ? '; slow progress is named only where it was allocated' : ''}.`
+                            : `${fmt(action.code.planned_hours)} h planned, ${fmtHours(logged)} h logged — exactly on plan, outcome 0.000 h.`}
+                      <Typography variant="caption" component="p" sx={{ mt: 0.5 }}>
+                        Finishing is never inferred from the hours: a job finished in 90 hours and a job abandoned
+                        at 100 are not the same event.
+                      </Typography>
+                    </Alert>
+                  )
+                })()}
                 <TextField
                   label="Actual hours to close on"
                   value={hours}

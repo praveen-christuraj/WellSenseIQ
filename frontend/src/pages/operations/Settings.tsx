@@ -161,8 +161,8 @@ export default function OperationsSettings() {
             </Box>
           </SectionCard>
           <SectionCard
-            title="Lead and lag"
-            subtitle="What a sequence-code comparison means in this workspace. Every choice here is printed beside the figure it produces, so two months are never compared across a silent change of rule."
+            title="Sequence outcome"
+            subtitle="What a sequence-code comparison means in this workspace. A finished activity has an outcome — lead or lag against its budget, from the finished hours only. Schedule position (where the well is against the curve) is a different number and is printed separately. Every choice here is shown beside the figure it produces, so two months are never compared across a silent change of rule."
           >
             <Box display="grid" gap={2} gridTemplateColumns={{ xs: '1fr', md: 'repeat(3,minmax(0,1fr))' }}>
               <TextField
@@ -184,10 +184,10 @@ export default function OperationsSettings() {
                 value={draft.sequence_npt_policy}
                 disabled={!write}
                 onChange={(e) => change({ sequence_npt_policy: e.target.value as OpsSettings['sequence_npt_policy'] })}
-                helperText="Whether NPT hours count against the sequence variance."
+                helperText="Whether NPT hours count against the sequence outcome."
               >
-                <MenuItem value="include">Count NPT against the variance</MenuItem>
-                <MenuItem value="exclude">Show NPT, exclude it from the variance</MenuItem>
+                <MenuItem value="include">Count NPT against the outcome</MenuItem>
+                <MenuItem value="exclude">Show NPT, exclude it from the outcome</MenuItem>
               </TextField>
               <TextField
                 select
@@ -197,7 +197,7 @@ export default function OperationsSettings() {
                 onChange={(e) =>
                   change({ sequence_skipped_credit: e.target.value as OpsSettings['sequence_skipped_credit'] })
                 }
-                helperText="Saved planned hours are always reported; this says whether they also move the verdict."
+                helperText="Skipped hours are always reported as released. This says whether they also move the outcome."
               >
                 <MenuItem value="separate">Report as saved, do not net into the verdict</MenuItem>
                 <MenuItem value="net">Net the saved hours into the verdict</MenuItem>
@@ -216,6 +216,11 @@ export default function OperationsSettings() {
             <Box display="grid" mt={1}>
               {(
                 [
+                  [
+                    'sequence_auto_confirm_overrun',
+                    'Finish an over-planned activity when the report accepting those hours is submitted',
+                    'On by default. Submitting the report that confirms the overrun closes the activity as finished by the submission (recorded as such in the Audit Log), so the month has an outcome instead of an activity left open. A draft never closes anything.',
+                  ],
                   [
                     'sequence_auto_close',
                     'Close activities automatically once they exceed the tolerance',
@@ -245,6 +250,25 @@ export default function OperationsSettings() {
                   </Typography>
                 </Box>
               ))}
+            </Box>
+            <Box display="grid" mt={1} gridTemplateColumns={{ xs: '1fr', sm: 'minmax(0,340px)' }}>
+              <TextField
+                select
+                label="Lag provenance beside the outcome"
+                value={draft.sequence_lag_provenance}
+                disabled={!write}
+                onChange={(e) =>
+                  change({ sequence_lag_provenance: e.target.value as OpsSettings['sequence_lag_provenance'] })
+                }
+                helperText={
+                  draft.sequence_lag_provenance === 'shown'
+                    ? 'The outcome is printed with the split that produced it: planned overrun, slow progress (SP), NPT and UPA. The buckets label the lag and never add to it.'
+                    : 'Only the outcome is printed. The buckets are still computed and exported, so nothing is lost — the screen just says less.'
+                }
+              >
+                <MenuItem value="shown">Shown — print the split with the outcome</MenuItem>
+                <MenuItem value="hidden">Hidden — print the outcome alone</MenuItem>
+              </TextField>
             </Box>
           </SectionCard>
           <SectionCard title="Submission checks">

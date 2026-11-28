@@ -108,6 +108,19 @@ class OpsSettings(Base):
     sequence_current_run_only: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=sa_true(), nullable=False
     )
+    #: Close a code that ran **over** its plan when the report accepting those lines is
+    #: submitted. On by default: a code left open contributes nothing to the outcome,
+    #: so every such month reads "no activity finished yet". The submission is the human
+    #: act; the close records ``close_source = "system-overrun"`` and the report id. A
+    #: draft never closes a code — the rule reads confirmed hours only.
+    sequence_auto_confirm_overrun: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=sa_true(), nullable=False
+    )
+    #: ``shown`` — print the SP / NPT / UPA split beside the sequence outcome.
+    #: ``hidden`` — print the outcome alone.
+    sequence_lag_provenance: Mapped[str] = mapped_column(
+        String(12), default="shown", server_default="shown", nullable=False
+    )
     document_max_mb: Mapped[int] = mapped_column(Integer, default=25, nullable=False)
     retention_years: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
     extraction_timeout_seconds: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
@@ -652,7 +665,23 @@ class OpsActivityBlock(Base):
     timeline_system_actual_hours: Mapped[Decimal | None] = mapped_column(
         Numeric(28, DECIMAL_PLACES), nullable=True
     )
-    #: planned − actual, in hours. Positive = lead, negative = lag.
+    #: This **line's** share of the code's comparison, in hours, for display only.
+    #:
+    #: The verdict itself (planned − actual for the whole code) belongs to the code
+    #: and is printed once, from the programme register. Writing it onto every line
+    #: made three lines of one closed activity each read "Lead 3.500 h", which adds up
+    #: to three times the truth. This column is the line's contribution — its own
+    #: hours against the code's plan, the number the inspector calls *this line* — so
+    #: "of this code's +3.500 h" can be printed beside it without re-deriving it.
+    timeline_contribution_hours: Mapped[Decimal | None] = mapped_column(
+        Numeric(28, DECIMAL_PLACES), nullable=True
+    )
+    #: The code's state as the last recompute read it: ``in_progress``, ``complete``…
+    #: (Kept; see ``timeline_sequence_state`` below.)
+    #:
+    #: ``timeline_variance_hours`` is reserved for the one comparison a line owns on
+    #: its own: an uncoded line's negative hours under ``uncoded = lag``. Positive =
+    #: lead is never written here for a coded line.
     timeline_variance_hours: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
     #: Cumulative programme position after this activity, in days.
     timeline_cum_planned_days: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
@@ -863,6 +892,26 @@ class OpsPlanItem(Base):
     close_note: Mapped[str] = mapped_column(String(500), default="", server_default="", nullable=False)
     #: The actual the engineer confirmed at close, when it differs from the log sum.
     closed_actual_hours: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    #: **Why** the activity was skipped, because "skipped" has three meanings and each
+    #: has its own effect on the arithmetic:
+    #:
+    #: * ``not_needed`` — nothing was done and nothing replaces it. The planned hours
+    #:   are released and reported once as saved; no line may be coded to it.
+    #: * ``completed_elsewhere`` — the work happened under another programme row. The
+    #:   released plan leaves the scope and the chosen lines are re-coded to
+    #:   ``skip_relief_item_id``, whose logged hours rise accordingly.
+    #: * ``charge_time`` — the sequence will not be done but the shift time was spent.
+    #:   The chosen lines become unplanned; they can only lag, and NPT/UPA only if the
+    #:   engineer allocated them so.
+    skip_disposition: Mapped[str] = mapped_column(
+        String(24), default="", server_default="", nullable=False
+    )
+    #: Disposition ``completed_elsewhere``'s receiving sequence. Kept for audit and
+    #: re-display; it never cascades, so a deleted programme row cannot rewrite another
+    #: row's history.
+    skip_relief_item_id: Mapped[str | None] = mapped_column(
+        ForeignKey("ops_plan_items.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now, nullable=False)
 

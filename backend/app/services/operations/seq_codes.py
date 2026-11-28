@@ -48,6 +48,7 @@ from app.models.operations import (
 )
 from app.services.audit import record as audit_record
 from app.services.operations import reports as reports_svc
+from app.services.operations import sequence_policy
 
 EDITABLE = ("draft", "in_review", "rejected")
 
@@ -77,8 +78,22 @@ def _hours(value) -> Decimal | None:
     return reports_svc._as_decimal(value)
 
 
-def _ledger(db: Session, baseline: OpsPlanVersion, *, confirmed_only: bool = True) -> sequence.Ledger:
-    return reports_svc._ledger(db, baseline, confirmed_only=confirmed_only)
+def _ledger(
+    db: Session,
+    baseline: OpsPlanVersion,
+    *,
+    confirmed_only: bool = True,
+    on_report_id: str | None = None,
+) -> sequence.Ledger:
+    """The ledger on this baseline, with the report whose budget is being previewed.
+
+    ``on_report_id`` only splits the sum it returns (``held_hours``); it changes no
+    arithmetic, so a preview and a saved figure cannot disagree. It is forwarded rather
+    than re-implemented here so there is one place a ledger is built.
+    """
+    return reports_svc._ledger(
+        db, baseline, confirmed_only=confirmed_only, on_report_id=on_report_id
+    )
 
 
 def _policy_out(policy: sequence.Policy) -> dict:
@@ -88,6 +103,30 @@ def _policy_out(policy: sequence.Policy) -> dict:
         "skipped_credit": policy.skipped_credit,
         "auto_close_tolerance_pct": policy.auto_close_tolerance_pct,
         "auto_close": policy.auto_close,
+        "auto_confirm_overrun": policy.auto_confirm_overrun,
+        "lag_provenance": policy.lag_provenance,
+    }
+
+
+def _budget_out(row: sequence.CodeRow, left_after=None) -> dict:
+    """The five numbers the assignment picker prints, per code (§4.2).
+
+    ``left_before`` is the code's own balance — planned minus every confirmed hour
+    already logged against it across the whole scope — and ``left_after`` is what the
+    line being assigned would leave behind (passed in by the caller, which knows the
+    line's hours). Nothing here is a verdict: an open code's balance is hours still
+    owed, not hours of lead.
+    """
+    return {
+        "planned_hours": row.planned_hours,
+        "logged_hours": row.actual_hours,
+        "left_before": row.balance_hours,
+        "left_after": left_after,
+        "overrun_hours": row.overrun_hours,
+        "slow_progress_hours": row.slow_progress_hours,
+        "open": row.state in (sequence.NOT_STARTED, sequence.IN_PROGRESS, sequence.OVERRUN_OPEN),
+        "closed": row.state == sequence.COMPLETE,
+        "skipped": row.state == sequence.SKIPPED,
     }
 
 
@@ -105,6 +144,14 @@ def _code_out(row: sequence.CodeRow) -> dict:
         "is_skipped": row.state == sequence.SKIPPED,
         "closed": row.state == sequence.COMPLETE,
         "effective_cum_days": row.effective_cum_days,
+        # --- the budget that carries forward (§3.2) ---
+        "left_hours": row.balance_hours,
+        "left_after_hours": None,  # per line; see ``budget()``
+        "overrun_hours": row.overrun_hours,
+        "slow_progress_hours": row.slow_progress_hours,
+        "held_hours": row.held_hours,
+        "auto_confirmed": row.auto_confirmed,
+        "skip_disposition": row.skip_disposition,
     }
 
 
@@ -155,14 +202,125 @@ def report_codes(db: Session, organization_id: str, report_id: str) -> dict:
             "codes": [],
             "policy": None,
         }
-    ledger = _ledger(db, baseline)
+    # One ledger, read once: the codes carry their budget (planned − logged, left,
+    # overrun), their SP hours and the hours this report already holds on them.
+    ledger = reports_svc._ledger(db, baseline, on_report_id=report.id)
+    policy = ledger.policy
+    codes = [_code_out(row) for row in ledger.codes]
     return {
         "plan_version_id": baseline.id,
         "plan_label": baseline.label or f"v{baseline.version_no}",
         "plan_status": baseline.status,
         "basis": f"programme {baseline.label or f'v{baseline.version_no}'}",
-        "codes": [_code_out(row) for row in ledger.codes],
-        "policy": _policy_out(ledger.policy),
+        "codes": codes,
+        "policy": _policy_out(policy),
+        "totals": _totals_out(ledger),
+        "findings": [
+            {"kind": f.kind, "message": f.message, "item_id": f.item_id, "severity": f.severity}
+            for f in ledger.findings
+        ],
+        "schedule_position_days": _schedule_position(db, baseline)[0],
+    }
+
+
+def sequence_summary(db: Session, organization_id: str, *, well_id: str, scope: str) -> dict:
+    """The month grouped by programme activity, for the reports register (§4.4).
+
+    One row per sequence — budget, logged, left, outcome, state — plus a row for the
+    hours nobody could code and a totals strip carrying **sequence outcome and
+    schedule position side by side**, because they answer different questions and the
+    register used to print neither.
+
+    Read-only and additive: it never writes, and the flat register stays the export
+    surface. Figures come from the same ledger the report and the programme use, so a
+    month cannot read differently in two places.
+    """
+    from app.services.operations import reports as reports_svc
+
+    baseline = reports_svc.active_plan(db, organization_id, well_id, scope)
+    if baseline is None:
+        return {
+            "plan_version_id": None,
+            "plan_label": "",
+            "plan_status": "",
+            "codes": [],
+            "unplanned": None,
+            "totals": None,
+            "policy": None,
+            "schedule_position_days": None,
+            "schedule_position_basis": "",
+            "message": "No baseline programme is active for this well and scope.",
+        }
+    ledger = reports_svc._ledger(db, baseline)
+    policy = sequence_policy.policy_for(db, organization_id)
+    totals = ledger.totals
+    unplanned = None
+    if ledger.unplanned is not None:
+        row = ledger.unplanned
+        unplanned = {
+            "line_count": row.line_count,
+            "actual_hours": float(row.actual_hours) if row.actual_hours is not None else None,
+            "npt_hours": float(row.npt_hours) if row.npt_hours is not None else None,
+            "upa_hours": float(row.upa_hours) if row.upa_hours is not None else None,
+            "sp_hours": float(row.sp_hours) if row.sp_hours is not None else None,
+        }
+    position, position_basis = _schedule_position(db, baseline)
+    return {
+        "plan_version_id": baseline.id,
+        "plan_label": baseline.label or f"v{baseline.version_no}",
+        "plan_status": baseline.status,
+        "codes": [
+            {
+                "item_id": row.item_id,
+                "sequence_no": row.sequence_no,
+                "description": row.description,
+                "planned_hours": float(row.planned_hours) if row.planned_hours is not None else None,
+                "logged_hours": float(row.actual_hours) if row.actual_hours is not None else None,
+                "left_hours": float(row.balance_hours) if row.balance_hours is not None else None,
+                "overrun_hours": float(row.overrun_hours) if row.overrun_hours is not None else None,
+                "slow_progress_hours": float(row.slow_progress_hours)
+                if row.slow_progress_hours is not None
+                else None,
+                "outcome_hours": float(row.variance_hours) if row.variance_hours is not None else None,
+                "outcome_days": float(row.variance_days) if row.variance_days is not None else None,
+                "comparison": row.comparison,
+                "state": row.state,
+                "auto_confirmed": bool(getattr(row, "auto_confirmed", False)),
+                "skip_disposition": str(getattr(row, "skip_disposition", "") or ""),
+                "line_count": row.line_count,
+            }
+            for row in ledger.codes
+        ],
+        "unplanned": unplanned,
+        "totals": _totals_out(ledger),
+        "policy": _policy_out(policy),
+        "schedule_position_days": float(position) if position is not None else None,
+        "schedule_position_basis": position_basis,
+        "message": "",
+    }
+
+
+def _totals_out(ledger: sequence.Ledger) -> dict:
+    totals = ledger.totals
+    return {
+        "planned_in_scope": totals.planned_in_scope,
+        "planned_saved": totals.planned_saved,
+        "planned_released": totals.planned_released,
+        "actual_total": totals.actual_total,
+        "realised_variance": totals.realised_variance,
+        "realised_variance_days": totals.realised_variance_days,
+        "comparison": totals.comparison,
+        "closed_code_count": totals.closed_code_count,
+        "open_code_count": totals.open_code_count,
+        "skipped_count": totals.skipped_count,
+        "slow_progress_hours": totals.slow_progress_hours,
+        "total_lag_hours": totals.total_lag_hours,
+        "outcome_basis": totals.outcome_basis,
+        "auto_confirmed_count": totals.auto_confirmed_count,
+        "unplanned_hours": ledger.unplanned.actual_hours,
+        "npt_hours": ledger.unplanned.npt_hours,
+        "upa_hours": ledger.unplanned.upa_hours,
+        "sp_hours": ledger.unplanned.sp_hours,
     }
 
 
@@ -226,9 +384,23 @@ def preview(db: Session, organization_id: str, data) -> dict:
         items[report_id] = (baseline, _resolve_item(db, baseline, data.item_id, data.sequence_no))
     item0 = items[blocks[0].report_id][1]
     same_baseline = len({b.id for b, _ in items.values()}) == 1
+    # The code's budget on the same ledger the write will produce, with this report's
+    # own hours marked, so "left before" and "left after this line" are the two numbers
+    # the assignment is actually about (§4.2).
+    ledger = _ledger(db, items[blocks[0].report_id][0], on_report_id=blocks[0].report_id)
+    state = next((row for row in ledger.codes if row.item_id == item0.id), None)
+    left_before = state.balance_hours if state else None
     out_lines = []
+    running = left_before
     for block in blocks:
         _baseline, item = items[block.report_id]
+        # A code can only be the *same* one across baselines by identity, so a
+        # multi-baseline selection never pretends to share one budget.
+        hours = reports_svc._line_contribution(block)
+        left_after = None
+        if same_baseline and running is not None and hours is not None:
+            left_after = sequence.rounded(running - hours)
+            running = left_after
         out_lines.append(
             {
                 "block_id": block.id,
@@ -237,13 +409,14 @@ def preview(db: Session, organization_id: str, data) -> dict:
                 "before": block.timeline_code,
                 "after": str(item.sequence_no),
                 "narrative": (block.narrative or "")[:200],
+                "hours": hours,
+                # For one line this is the answer; for many it is the running balance,
+                # so the last row is the code's position once the whole selection lands.
+                "left_before": left_before if same_baseline else None,
+                "left_after": left_after,
             }
         )
-    # What the code's arithmetic will say once these lines carry it. This is where
-    # an engineer sees, before applying, that the code is in progress — not that
-    # they are about to create an 88-hour lead.
-    ledger = _ledger(db, items[blocks[0].report_id][0])
-    state = next((row for row in ledger.codes if row.item_id == item0.id), None)
+    after_all = running if same_baseline else None
     warnings: list[str] = []
     if same_baseline and state is not None:
         if state.state == sequence.SKIPPED:
@@ -256,6 +429,19 @@ def preview(db: Session, organization_id: str, data) -> dict:
                 f"Sequence {state.sequence_no} will still be in progress: "
                 f"{state.actual_hours or 0} of {state.planned_hours or 0} h logged, "
                 f"{state.remaining_hours or 0} h remaining. Close the activity to record a lead or a lag."
+            )
+        elif state.state == sequence.OVERRUN_OPEN:
+            warnings.append(
+                f"Sequence {state.sequence_no} is already over its plan by "
+                f"{state.overrun_hours or 0} h and is not closed. These hours add to that overrun."
+            )
+        if after_all is not None and after_all < 0:
+            warnings.append(
+                f"These lines would take sequence {state.sequence_no} "
+                f"{sequence.rounded(-after_all)} h over its planned "
+                f"{state.planned_hours or 0} h — a lag of "
+                f"{(sequence.rounded(-after_all) / sequence.HOURS_PER_DAY).quantize(sequence.QUANTUM)} d "
+                "when it is closed."
             )
     return {
         "sequence_no": item0.sequence_no,
@@ -272,6 +458,12 @@ def preview(db: Session, organization_id: str, data) -> dict:
         "remaining_hours": state.remaining_hours if state else None,
         "variance_hours": state.variance_hours if state else None,
         "variance_days": state.variance_days if state else None,
+        # The budget, before and after the whole selection.
+        "left_before": left_before,
+        "left_after": after_all,
+        "overrun_hours": (
+            None if after_all is None or after_all >= 0 else sequence.rounded(-after_all)
+        ),
         "warnings": warnings,
     }
 
@@ -518,15 +710,76 @@ def clear_codes(db: Session, organization_id: str, data, user: User, request=Non
     return {"cleared_count": cleared, "summary": f"{cleared} line(s) are now unplanned activity"}
 
 
+def _coded_lines(db: Session, baseline: OpsPlanVersion, item_id: str) -> list[OpsActivityBlock]:
+    """Every live line whose hours belong to this code — directly or through a split."""
+    split_block_ids = set(
+        db.scalars(
+            select(OpsActivityBlockCode.block_id).where(OpsActivityBlockCode.plan_item_id == item_id)
+        ).all()
+    )
+    direct = list(
+        db.scalars(
+            select(OpsActivityBlock).where(
+                OpsActivityBlock.organization_id == baseline.organization_id,
+                OpsActivityBlock.timeline_plan_item_id == item_id,
+                OpsActivityBlock.is_deleted.is_(False),
+            )
+        ).all()
+    )
+    if split_block_ids:
+        direct += list(
+            db.scalars(
+                select(OpsActivityBlock).where(
+                    OpsActivityBlock.organization_id == baseline.organization_id,
+                    OpsActivityBlock.id.in_(split_block_ids),
+                    OpsActivityBlock.is_deleted.is_(False),
+                )
+            ).all()
+        )
+    unique: dict[str, OpsActivityBlock] = {block.id: block for block in direct}
+    return list(unique.values())
+
+
+def _require_editable(db: Session, organization_id: str, blocks: list[OpsActivityBlock]) -> list[OpsActivityBlock]:
+    """The same lock rule the assignment paths use: drafts only."""
+    if not blocks:
+        return blocks
+    reports = db.scalars(
+        select(OpsDailyReport).where(OpsDailyReport.id.in_({b.report_id for b in blocks}))
+    ).all()
+    locked = [r for r in reports if r.status not in EDITABLE]
+    if locked:
+        raise HTTPException(
+            409,
+            "The lines on this activity belong to submitted or approved reports. Reopen them first: "
+            + ", ".join(sorted({r.well_code_snapshot or r.id for r in locked})),
+        )
+    return blocks
+
+
 def set_item_state(
     db: Session, organization_id: str, plan_id: str, item_id: str, data, user: User, request=None
 ) -> dict:
-    """Skip a planned activity, or bring it back into the plan.
+    """Skip a planned activity — with a disposition — or bring it back into the plan.
 
-    A skipped activity will never be done. Its planned hours leave the plan's scope
-    and are reported once as saved; every later activity's *effective* cumulative
+    A skipped activity will never be done. Its planned hours leave the plan's scope and
+    are reported once as released; every later activity's *effective* cumulative
     position moves earlier by the saved time. The saved programme curve is never
     rewritten, so a submitted month keeps reading as it was signed.
+
+    **Why** it was skipped is a decision with arithmetic behind it (§3.4), so it is
+    chosen and stored, never inferred:
+
+    * ``not_needed`` — nothing was done and nothing replaces it. Requires that no line
+      is coded to the activity (the old, unconditional refusal is now *this*
+      disposition's precondition, and only its).
+    * ``completed_elsewhere`` — the work happened under another programme row. The
+      chosen lines are re-coded to ``relief_item_id``, whose logged hours rise
+      accordingly; a receiver with budget left simply consumes it, and one without
+      goes over plan from a legal transfer.
+    * ``charge_time`` — the sequence will not be done but the shift time was spent. The
+      chosen lines lose their code and are recorded as unplanned, so they can only lag,
+      and NPT/UPA only if the engineer allocated them so.
     """
     baseline = _baseline_for_plan(db, organization_id, plan_id)
     if baseline.status == "superseded":
@@ -549,6 +802,10 @@ def set_item_state(
         raise HTTPException(409, "This activity changed since you opened it. Reload before applying the change.")
     reason = (data.reason or "").strip()
     before = getattr(item, "state", "planned")
+    now = datetime.now(UTC)
+    disposition = ""
+    moved = 0
+    receiver: OpsPlanItem | None = None
     if data.state == "skipped":
         if before == "skipped":
             raise HTTPException(409, "This activity is already skipped.")
@@ -558,36 +815,123 @@ def set_item_state(
                 "A closed activity cannot be skipped. Reopen the activity first — its hours were already "
                 "reported as finished work.",
             )
-        coded = db.scalar(
-            select(OpsActivityBlock.id)
-            .where(OpsActivityBlock.timeline_plan_item_id == item.id, OpsActivityBlock.is_deleted.is_(False))
-            .limit(1)
-        )
-        if coded is not None:
+        disposition = (getattr(data, "disposition", "") or "").strip() or sequence.SKIP_NOT_NEEDED
+        if disposition not in sequence.SKIP_DISPOSITIONS:
             raise HTTPException(
-                409,
-                "Hours are already logged against this activity. Move them to the activity that did the "
-                "work, then skip it — otherwise its planned hours would be saved while its actual hours "
-                "would have nowhere to go.",
+                422,
+                "Say what skipping means here: not needed, done inside another sequence, or time still counts.",
             )
         if len(reason) < 3:
             raise HTTPException(422, "Say why this activity is skipped (at least 3 characters). It is kept.")
+        coded = _coded_lines(db, baseline, item.id)
+        selected_ids = [b for b in (getattr(data, "block_ids", None) or []) if b]
+        if disposition == sequence.SKIP_NOT_NEEDED:
+            if coded:
+                raise HTTPException(
+                    409,
+                    "Hours are already logged against this activity, so it was not simply 'not needed'. "
+                    "Choose 'done inside another sequence' (re-code the lines to the activity that did the "
+                    "work) or 'time still counts' (the hours stay on record as unplanned).",
+                )
+        else:
+            if not coded:
+                raise HTTPException(
+                    422,
+                    "No daily-report line is coded to this activity, so there is no time to carry. "
+                    "Choose 'not needed' for an activity nothing replaced.",
+                )
+            _require_editable(db, organization_id, coded)
+            if selected_ids:
+                chosen = [b for b in coded if b.id in set(selected_ids)]
+                if len(chosen) != len(set(selected_ids)):
+                    raise HTTPException(
+                        422, "A selected line is not coded to this activity. Reload and choose again."
+                    )
+            else:
+                chosen = coded
+            if disposition == sequence.SKIP_COMPLETED_ELSEWHERE:
+                relief_id = getattr(data, "relief_item_id", None)
+                if not relief_id:
+                    raise HTTPException(
+                        422, "Name the sequence the work was actually done under — its hours are moved there."
+                    )
+                if relief_id == item.id:
+                    raise HTTPException(422, "The receiving sequence cannot be the one being skipped.")
+                receiver = db.scalar(
+                    select(OpsPlanItem)
+                    .where(
+                        OpsPlanItem.id == relief_id,
+                        OpsPlanItem.organization_id == organization_id,
+                        OpsPlanItem.plan_version_id == baseline.id,
+                    )
+                    .with_for_update()
+                )
+                if receiver is None:
+                    raise HTTPException(422, "That receiving sequence is not a line of this timeline.")
+                if getattr(receiver, "state", "planned") == "skipped":
+                    raise HTTPException(
+                        422, "The receiving sequence is itself skipped. Move the work to one that is live."
+                    )
+                for block in chosen:
+                    block.timeline_plan_item_id = receiver.id
+                    block.timeline_code = str(receiver.sequence_no)
+                    block.timeline_plan_step_no = receiver.sequence_no
+                    # A split row naming the old code would keep half the hours there.
+                    db.execute(
+                        OpsActivityBlockCode.__table__.delete().where(
+                            OpsActivityBlockCode.block_id == block.id
+                        )
+                    )
+                    block.timeline_split_state = ""
+                    block.review_state = "edited"
+                    block.reviewer_user_id = user.id
+                    block.reviewed_at = now
+                    moved += 1
+            else:  # charge_time
+                for block in chosen:
+                    block.timeline_code = None
+                    block.timeline_plan_item_id = None
+                    block.timeline_plan_step_no = None
+                    # Recorded as a decision, not an absence: the line's hours are
+                    # deliberately unplanned, so a suggestion cannot re-file them.
+                    block.timeline_split_state = "unplanned"
+                    db.execute(
+                        OpsActivityBlockCode.__table__.delete().where(
+                            OpsActivityBlockCode.block_id == block.id
+                        )
+                    )
+                    block.review_state = "edited"
+                    block.reviewer_user_id = user.id
+                    block.reviewed_at = now
+                    moved += 1
         item.state = "skipped"
         item.skip_reason = reason[:500]
         item.skipped_by = _actor(user)[:255]
-        item.skipped_at = datetime.now(UTC)
+        item.skipped_at = now
+        item.skip_disposition = disposition
+        item.skip_relief_item_id = receiver.id if receiver is not None else None
     else:
         if before != "skipped":
             raise HTTPException(409, "This activity is not skipped.")
+        _require_editable(db, organization_id, _coded_lines(db, baseline, item.id))
         item.state = "planned"
         item.skip_reason = ""
         item.skipped_by = ""
         item.skipped_at = None
-    item.updated_at = datetime.now(UTC)
+        # Un-skipping clears the decision entirely; nothing is left half-answered.
+        item.skip_disposition = ""
+        item.skip_relief_item_id = None
+    item.updated_at = now
+    db.flush()
     ledger = reports_svc._recompute_baseline(
         db, baseline, f"programme {baseline.label or f'v{baseline.version_no}'}"
     )
     state = next((row for row in ledger.codes if row.item_id == item.id), None)
+    disposition_words = {
+        sequence.SKIP_NOT_NEEDED: "not needed",
+        sequence.SKIP_COMPLETED_ELSEWHERE: "done inside another sequence",
+        sequence.SKIP_CHARGE_TIME: "time still counts",
+    }.get(disposition, "")
     audit_record(
         db,
         organization_id=organization_id,
@@ -597,26 +941,42 @@ def set_item_state(
         entity_id=baseline.id,
         entity_label=baseline.label,
         summary=(
-            f"{'Skipped' if item.state == 'skipped' else 'Un-skipped'} sequence {item.sequence_no} "
-            f"({item.description[:80]})"
-            + (f": {reason[:200]}" if item.state == "skipped" else "")
+            (
+                f"Skipped sequence {item.sequence_no} ({item.description[:80]}) — {disposition_words}"
+                + (f"; {moved} line(s) re-coded to sequence {receiver.sequence_no}" if receiver else "")
+                + (f"; {moved} line(s) left as unplanned activity" if disposition == sequence.SKIP_CHARGE_TIME else "")
+                + f": {reason[:200]}"
+            )
+            if item.state == "skipped"
+            else f"Un-skipped sequence {item.sequence_no} ({item.description[:80]})"
         ),
         request=request,
     )
     db.commit()
+    released = state.saved_planned_hours if state else None
+    if item.state == "skipped":
+        summary = (
+            f"Sequence {item.sequence_no} skipped ({disposition_words}); "
+            f"{released if released is not None else 0} h of plan released"
+        )
+        if receiver is not None:
+            summary += f"; {moved} line(s) moved to sequence {receiver.sequence_no}"
+        elif disposition == sequence.SKIP_CHARGE_TIME:
+            summary += f"; {moved} line(s) stay on record as unplanned activity"
+    else:
+        summary = f"Sequence {item.sequence_no} is back in the plan"
     return {
         "item_id": item.id,
         "sequence_no": item.sequence_no,
         "state": state.state if state else "",
-        "saved_planned_hours": state.saved_planned_hours if state else None,
+        "saved_planned_hours": released,
         "planned_in_scope": ledger.totals.planned_in_scope,
         "planned_saved": ledger.totals.planned_saved,
-        "summary": (
-            f"Sequence {item.sequence_no} is skipped; {state.saved_planned_hours if state else 0} h of plan "
-            "released"
-            if item.state == "skipped"
-            else f"Sequence {item.sequence_no} is back in the plan"
-        ),
+        "planned_released": ledger.totals.planned_released,
+        "disposition": item.skip_disposition if item.state == "skipped" else "",
+        "relief_item_id": item.skip_relief_item_id if item.state == "skipped" else None,
+        "moved_lines": moved,
+        "summary": summary,
     }
 
 
@@ -728,12 +1088,40 @@ def close_item(
         "variance_hours": state.variance_hours if state else None,
         "variance_days": state.variance_days if state else None,
         "comparison": state.comparison if state else "on",
+        # The preview the close form prints before the button is pressed, restated in
+        # the response so the caller never re-derives it: planned, logged, the verdict,
+        # the days and where any lag came from.
+        "balance_hours": state.balance_hours if state else None,
+        "overrun_hours": state.overrun_hours if state else None,
+        "slow_progress_hours": state.slow_progress_hours if state else None,
+        "provenance": _provenance(state),
         "summary": (
             f"Sequence {item.sequence_no} closed · {state.comparison if state else 'on'} "
             f"{abs(state.variance_hours) if state and state.variance_hours is not None else 0} h "
             f"({state.variance_days if state else 0} d)"
         ),
     }
+
+
+def _provenance(state: sequence.CodeRow | None) -> str:
+    """Where a closed code's lag came from, in words that cannot be double counted.
+
+    A planned overrun is inferred from the hours; slow progress is the part of it the
+    engineer flagged ``SP`` — the same hours, labelled, never added again.
+    """
+    if state is None or state.variance_hours is None:
+        return ""
+    if state.variance_hours > 0:
+        return f"lead of {state.variance_hours} h — finished under the hours allowed"
+    if state.variance_hours < 0:
+        over = sequence.rounded(state.overrun_hours or -state.variance_hours)
+        slow = sequence.rounded(state.slow_progress_hours or Decimal(0))
+        if slow and slow >= over:
+            return f"lag of {over} h, slow progress (SP on every overrun hour)"
+        if slow:
+            return f"lag of {over} h — {slow} h flagged slow progress, {sequence.rounded(over - slow)} h not"
+        return f"lag of {over} h — planned overrun, no NPT or UPA required"
+    return "on plan — finished exactly on its planned hours"
 
 
 def reopen_item(
@@ -759,6 +1147,8 @@ def reopen_item(
         raise HTTPException(422, "Say why the close is withdrawn (at least 3 characters). It is kept.")
     item.closed_at = None
     item.closed_by = ""
+    # A close made by the overrun policy is withdrawn the same way a manual one is;
+    # the hours are untouched, so the code simply has no verdict again.
     item.close_source = ""
     item.close_note = ""
     item.closed_actual_hours = None
@@ -836,6 +1226,14 @@ def timeline_rollup(db: Session, organization_id: str, plan_id: str, user: User)
                 "cum_shift_days": row.cum_shift_days,
                 "saved_cum_days": row.saved_cum_days,
                 "provisional_actual_hours": row.provisional_actual_hours,
+                # The budget that carries forward, and the provenance of any lag.
+                "left_hours": row.balance_hours,
+                "overrun_hours": row.overrun_hours,
+                "slow_progress_hours": row.slow_progress_hours,
+                "auto_confirmed": row.auto_confirmed,
+                "skip_disposition": row.skip_disposition,
+                "skip_relief_item_id": row.skip_relief_item_id,
+                "budget": _budget_out(row),
             }
             for row in ledger.codes
         ],
@@ -852,6 +1250,7 @@ def timeline_rollup(db: Session, organization_id: str, plan_id: str, user: User)
             "line_count": ledger.unplanned.line_count,
             "provisional_hours": ledger.unplanned.provisional_hours,
             "unmatched_hours": ledger.unplanned.unmatched_hours,
+            "sp_hours": ledger.unplanned.sp_hours,
         },
         "totals": {
             "planned_in_scope": totals.planned_in_scope,
@@ -873,6 +1272,11 @@ def timeline_rollup(db: Session, organization_id: str, plan_id: str, user: User)
             "skipped_count": totals.skipped_count,
             "missing_planned_hours": totals.missing_planned_hours,
             "unattributed_hours": totals.unattributed_hours,
+            "slow_progress_hours": totals.slow_progress_hours,
+            "planned_released": totals.planned_released,
+            "total_lag_hours": totals.total_lag_hours,
+            "outcome_basis": totals.outcome_basis,
+            "auto_confirmed_count": totals.auto_confirmed_count,
         },
         "findings": [
             {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Alert, Box, Button, Chip, Divider, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import { Alert, Box, Button, Chip, Divider, MenuItem, Stack, Tab, Tabs, TextField, Typography } from '@mui/material'
 import { FormDialog } from '../Common'
 import {
   opsBulkAssign,
@@ -78,6 +78,8 @@ export function BulkAssignDialog({
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [kind, setKind] = useState<'' | 'drilling' | 'completion'>('')
+  // Three steps, not nine stacked selects (§4.2): What · Where · Preview.
+  const [step, setStep] = useState<'what' | 'where' | 'preview'>('what')
 
   useEffect(() => {
     if (!open) return
@@ -86,6 +88,7 @@ export function BulkAssignDialog({
     setError('')
     setNotice('')
     setKind('')
+    setStep('what')
   }, [open])
 
   const rules = reference?.classification_rules ?? {}
@@ -178,139 +181,172 @@ export function BulkAssignDialog({
           Hole Section, Phase, Activity and Allocation are always mandatory. The Cause Code is needed only
           when the Activity is NPT or UPA; Planned work never carries one.
         </Alert>
-        <Box display="grid" gap={2} gridTemplateColumns={{ xs: '1fr', sm: 'repeat(2,minmax(0,1fr))' }}>
-          <TextField
-            select
-            label="Hole Section"
-            value={value.hole_section_id}
-            onChange={(e) => setValue({ ...value, hole_section_id: e.target.value })}
-            helperText="Master Data Hole Sections."
-          >
-            <MenuItem value="">Leave unchanged</MenuItem>
-            {reference?.hole_sections.map((c) => (
-              <MenuItem key={c.id} value={c.id}>
-                {c.label}
-              </MenuItem>
-            ))}
-          </TextField>
-          <TextField
-            select
-            label="Phase"
-            value={value.phase_id}
-            onChange={(e) => setValue({ ...value, phase_id: e.target.value, sub_phase_id: '' })}
-            helperText="Master Data Phases."
-          >
-            <MenuItem value="">Leave unchanged</MenuItem>
-            {reference?.phases.map((c) => (
-              <MenuItem key={c.id} value={c.id}>
-                {c.label}
-              </MenuItem>
-            ))}
-          </TextField>
-          <TextField
-            select
-            label="Sub-Phase"
-            value={value.sub_phase_id}
-            onChange={(e) => setValue({ ...value, sub_phase_id: e.target.value })}
-            disabled={!value.phase_id}
-            helperText={value.phase_id ? 'Code Library sub-phases of the chosen phase.' : 'Choose a phase first.'}
-          >
-            <MenuItem value="">Leave unchanged</MenuItem>
-            {(reference?.sub_phases ?? [])
-              .filter((sp) => !value.phase_id || sp.phase_id === value.phase_id)
-              .map((sp) => (
-                <MenuItem key={sp.id} value={sp.id}>
-                  {sp.sub_phase_code} — {sp.sub_phase_name}
+        <Tabs
+          value={step}
+          onChange={(_, next: 'what' | 'where' | 'preview') => setStep(next)}
+          aria-label="Bulk assignment steps"
+          sx={{ mb: 1 }}
+        >
+          <Tab value="what" label="1 · What" />
+          <Tab value="where" label="2 · Where" />
+          <Tab value="preview" label="3 · Preview" />
+        </Tabs>
+        {step === 'what' && (
+          <Box display="grid" gap={2} gridTemplateColumns={{ xs: '1fr', sm: 'repeat(2,minmax(0,1fr))' }}>
+  <TextField
+              select
+              label="Activity"
+              value={value.activity_id}
+              onChange={(e) => setValue({ ...value, activity_id: e.target.value })}
+              helperText="The Activity's own type becomes the block's Activity type."
+            >
+              <MenuItem value="">Leave unchanged</MenuItem>
+              {reference?.activities.map((c) => (
+                <MenuItem key={c.id} value={c.id}>
+                  {c.label}
+                  {c.activity_type && c.activity_type !== 'Planned' ? ` · ${c.activity_type}` : ''}
                 </MenuItem>
               ))}
-          </TextField>
-          <TextField
-            select
-            label="Activity"
-            value={value.activity_id}
-            onChange={(e) => setValue({ ...value, activity_id: e.target.value })}
-            helperText="The Activity's own type becomes the block's Activity type."
-          >
-            <MenuItem value="">Leave unchanged</MenuItem>
-            {reference?.activities.map((c) => (
-              <MenuItem key={c.id} value={c.id}>
-                {c.label}
-                {c.activity_type && c.activity_type !== 'Planned' ? ` · ${c.activity_type}` : ''}
-              </MenuItem>
-            ))}
-          </TextField>
-          <TextField
-            select
-            label="Allocation"
-            value={value.allocation}
-            onChange={(e) => setValue({ ...value, allocation: e.target.value as Assignment['allocation'] })}
-            helperText="Separate from the Activity type; NPT allocation is never productive."
-          >
-            <MenuItem value="">Leave unchanged</MenuItem>
-            <MenuItem value="PT">PT — productive time</MenuItem>
-            <MenuItem value="NPT">NPT — nonproductive time</MenuItem>
-            <MenuItem value="UPA">UPA — unplanned productive</MenuItem>
-            <MenuItem value="SP">SP — slow progress</MenuItem>
-          </TextField>
-          <TextField
-            select
-            label="Cause Code"
-            value={value.cause_code}
-            onChange={(e) => setValue({ ...value, cause_code: e.target.value })}
-            error={causeRefused}
-            helperText={
-              causeRefused
-                ? 'The selected Activity is Planned, so a cause is refused. Choose an NPT or UPA Activity.'
-                : 'Only NPT and UPA work carries a cause. Planned blocks skip it, with a reason.'
-            }
-          >
-            <MenuItem value="">Leave unchanged</MenuItem>
-            {reference?.causes.map((c) => (
-              <MenuItem key={c.id} value={c.cause_code}>
-                {c.cause_code} — {c.cause_name}
-              </MenuItem>
-            ))}
-          </TextField>
-          <TextField
-            select
-            label="Operations"
-            value={value.operation_id}
-            onChange={(e) => setValue({ ...value, operation_id: e.target.value })}
-            helperText="Code Library Operations list (the downtime work list)."
-          >
-            <MenuItem value="">Leave unchanged</MenuItem>
-            {reference?.operations.map((c) => (
-              <MenuItem key={c.id} value={c.id}>
-                {c.operation_code} — {c.operation_name}
-              </MenuItem>
-            ))}
-          </TextField>
-          <TextField
-            select
-            label="Responsible Agency label"
-            value={value.responsible_agency_id}
-            onChange={(e) => setValue({ ...value, responsible_agency_id: e.target.value })}
-            helperText="Configured in the Code Library, and shown as the block's responsible agency."
-          >
-            <MenuItem value="">Leave unchanged</MenuItem>
-            {reference?.agencies.map((a) => (
-              <MenuItem key={a.id} value={a.id}>
-                {a.agency_code} — {a.agency_name}
-              </MenuItem>
-            ))}
-          </TextField>
-          <TextField
-            select
-            label="Block kind"
-            value={kind}
-            onChange={(e) => setKind(e.target.value as typeof kind)}
-            helperText="Narrows the selection to drilling or completion work blocks only."
-          >
-            <MenuItem value="">All blocks</MenuItem>
-            <MenuItem value="drilling">Drilling</MenuItem>
-            <MenuItem value="completion">Completion</MenuItem>
-          </TextField>
-        </Box>
+            </TextField>
+
+  <TextField
+              select
+              label="Allocation"
+              value={value.allocation}
+              onChange={(e) => setValue({ ...value, allocation: e.target.value as Assignment['allocation'] })}
+              helperText="Separate from the Activity type; NPT allocation is never productive."
+            >
+              <MenuItem value="">Leave unchanged</MenuItem>
+              <MenuItem value="PT">PT — productive time</MenuItem>
+              <MenuItem value="NPT">NPT — nonproductive time</MenuItem>
+              <MenuItem value="UPA">UPA — unplanned productive</MenuItem>
+              <MenuItem value="SP">SP — slow progress</MenuItem>
+            </TextField>
+
+  <TextField
+              select
+              label="Cause Code"
+              value={value.cause_code}
+              onChange={(e) => setValue({ ...value, cause_code: e.target.value })}
+              error={causeRefused}
+              helperText={
+                causeRefused
+                  ? 'The selected Activity is Planned, so a cause is refused. Choose an NPT or UPA Activity.'
+                  : 'Only NPT and UPA work carries a cause. Planned blocks skip it, with a reason.'
+              }
+            >
+              <MenuItem value="">Leave unchanged</MenuItem>
+              {reference?.causes.map((c) => (
+                <MenuItem key={c.id} value={c.cause_code}>
+                  {c.cause_code} — {c.cause_name}
+                </MenuItem>
+              ))}
+            </TextField>
+
+  <TextField
+              select
+              label="Block kind"
+              value={kind}
+              onChange={(e) => setKind(e.target.value as typeof kind)}
+              helperText="Narrows the selection to drilling or completion work blocks only."
+            >
+              <MenuItem value="">All blocks</MenuItem>
+              <MenuItem value="drilling">Drilling</MenuItem>
+              <MenuItem value="completion">Completion</MenuItem>
+            </TextField>
+          </Box>
+        )}
+        {step === 'where' && (
+          <Box display="grid" gap={2} gridTemplateColumns={{ xs: '1fr', sm: 'repeat(2,minmax(0,1fr))' }}>
+  <TextField
+              select
+              label="Hole Section"
+              value={value.hole_section_id}
+              onChange={(e) => setValue({ ...value, hole_section_id: e.target.value })}
+              helperText="Master Data Hole Sections."
+            >
+              <MenuItem value="">Leave unchanged</MenuItem>
+              {reference?.hole_sections.map((c) => (
+                <MenuItem key={c.id} value={c.id}>
+                  {c.label}
+                </MenuItem>
+              ))}
+            </TextField>
+
+  <TextField
+              select
+              label="Phase"
+              value={value.phase_id}
+              onChange={(e) => setValue({ ...value, phase_id: e.target.value, sub_phase_id: '' })}
+              helperText="Master Data Phases."
+            >
+              <MenuItem value="">Leave unchanged</MenuItem>
+              {reference?.phases.map((c) => (
+                <MenuItem key={c.id} value={c.id}>
+                  {c.label}
+                </MenuItem>
+              ))}
+            </TextField>
+
+  <TextField
+              select
+              label="Sub-Phase"
+              value={value.sub_phase_id}
+              onChange={(e) => setValue({ ...value, sub_phase_id: e.target.value })}
+              disabled={!value.phase_id}
+              helperText={value.phase_id ? 'Code Library sub-phases of the chosen phase.' : 'Choose a phase first.'}
+            >
+              <MenuItem value="">Leave unchanged</MenuItem>
+              {(reference?.sub_phases ?? [])
+                .filter((sp) => !value.phase_id || sp.phase_id === value.phase_id)
+                .map((sp) => (
+                  <MenuItem key={sp.id} value={sp.id}>
+                    {sp.sub_phase_code} — {sp.sub_phase_name}
+                  </MenuItem>
+                ))}
+            </TextField>
+
+  <TextField
+              select
+              label="Operations"
+              value={value.operation_id}
+              onChange={(e) => setValue({ ...value, operation_id: e.target.value })}
+              helperText="Code Library Operations list (the downtime work list)."
+            >
+              <MenuItem value="">Leave unchanged</MenuItem>
+              {reference?.operations.map((c) => (
+                <MenuItem key={c.id} value={c.id}>
+                  {c.operation_code} — {c.operation_name}
+                </MenuItem>
+              ))}
+            </TextField>
+
+  <TextField
+              select
+              label="Responsible Agency label"
+              value={value.responsible_agency_id}
+              onChange={(e) => setValue({ ...value, responsible_agency_id: e.target.value })}
+              helperText="Configured in the Code Library, and shown as the block's responsible agency."
+            >
+              <MenuItem value="">Leave unchanged</MenuItem>
+              {reference?.agencies.map((a) => (
+                <MenuItem key={a.id} value={a.id}>
+                  {a.agency_code} — {a.agency_name}
+                </MenuItem>
+              ))}
+            </TextField>
+          </Box>
+        )}
+        {step === 'preview' && (
+          <Box>
+            <Typography variant="caption" color="text.secondary" display="block" mb={1}>
+              Nothing has been written. Read the list, then assign.
+            </Typography>
+            <Button variant="outlined" size="small" onClick={() => void loadPreview()} disabled={busy || !hasChoice}>
+              Preview changes
+            </Button>
+          </Box>
+        )}
         {blocked.length > 0 && hasChoice && (
           <Alert severity="warning">
             Still missing for the chosen Activity: {blocked.map((f) => FIELD_LABELS[f] ?? f).join(', ')}.
@@ -318,13 +354,15 @@ export function BulkAssignDialog({
           </Alert>
         )}
         <Box display="flex" alignItems="center" gap={1.5}>
-          <Button variant="outlined" size="small" onClick={() => void loadPreview()} disabled={busy || !hasChoice}>
-            Preview changes
-          </Button>
           <Chip
             size="small"
             label={preview ? `${count} change(s) · ${skipped.length} skipped` : 'Not previewed yet'}
           />
+          {!preview && step !== 'preview' && (
+            <Typography variant="caption" color="text.secondary">
+              Step 3 previews the change list and every refusal before anything is written.
+            </Typography>
+          )}
         </Box>
         {preview && preview.changes.length > 0 && (
           <Box sx={{ maxHeight: 220, overflow: 'auto', border: 1, borderColor: 'divider', borderRadius: '10px', p: 1.5 }}>

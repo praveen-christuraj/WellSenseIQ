@@ -13,6 +13,7 @@ import {
 import { RestartAlt } from '@mui/icons-material'
 import { PanelDialog } from '../Common'
 import type { OpsSequenceState, ReviewTimelineResult } from '../../lib/operations'
+import { ProvenanceLegend } from './report/ProgrammeRail'
 
 /**
  * Editable plan-vs-actual hours: the review surface for lead and lag.
@@ -26,8 +27,15 @@ import type { OpsSequenceState, ReviewTimelineResult } from '../../lib/operation
  *   register's Seq column, or apply one code to many lines with the bulk
  *   action);
  * * the panel sums the hours of the lines in each code and compares the total
- *   with the programme's planned hours for that code — positive variance is a
- *   lead, negative is a lag, and ``difference / 24`` is the figure in days.
+ *   with the programme's planned hours for that code — the difference is the
+ *   code's **sequence outcome**: positive is a lead, negative a lag, and
+ *   ``difference / 24`` is the figure in days.
+ *
+ * Each line's own cell says how much **this line** contributes to that outcome
+ * (its hours), never the code's verdict again: three lines of one code printing
+ * "Lead 3.500 h" reads as 10.5 h of lead, and it never was (G8). The verdict
+ * belongs to the code and is printed once per group, beside the server's own
+ * figures, so this dialog and the programme register cannot disagree.
  *
  * **Only a finished activity carries that verdict.** A code with 12 of its 100
  * hours logged is in progress: the panel shows 12 %, and the 88 hours it still
@@ -227,25 +235,6 @@ export function TimelineHoursReview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, draft])
 
-  /** Running per-code sum of logged hours; a reader adds a code up by hand. */
-  const running = useMemo(() => {
-    const map = new Map<string, number | null>()
-    for (const group of groups) {
-      let sum = 0
-      let seen = false
-      for (const row of group.members) {
-        const a = actualOf(row)
-        if (a !== null) {
-          sum += a
-          seen = true
-        }
-        map.set(row.id, seen ? sum : null)
-      }
-    }
-    return map
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [groups])
-
   /**
    * Totals that cannot flatter the month.
    *
@@ -373,8 +362,9 @@ export function TimelineHoursReview({
               `${hours(totals.actual)} coded${totals.unplanned ? ` + ${hours(totals.unplanned)} unplanned` : ''}`,
             ],
             [
-              // The printed lead/lag, and only ever from finished work.
-              'Lead / lag',
+              // The printed outcome, and only ever from finished work. Named for
+              // its own question so it is not confused with schedule position.
+              'Sequence outcome',
               totals.hasVerdict ? `${totals.realised > 0 ? '+' : ''}${hours(totals.realised)} h` : 'no verdict yet',
               totals.hasVerdict
                 ? `${totals.realised > 0 ? '+' : ''}${(totals.realised / 24).toFixed(3)} d · ${verdictLabel}`
@@ -423,7 +413,7 @@ export function TimelineHoursReview({
             py={1}
             sx={{ bgcolor: 'background.default', borderBottom: '1px solid', borderColor: 'divider' }}
           >
-            {['Activity', 'System (h)', 'Your actual (h)', 'Code Σ (h)', 'Verdict'].map((label) => (
+            {['Activity', 'System (h)', 'Your actual (h)', 'This line of code Σ', 'Verdict'].map((label) => (
               <Typography key={label} variant="caption" fontWeight={700} color="text.secondary">
                 {label}
               </Typography>
@@ -589,8 +579,12 @@ export function TimelineHoursReview({
                           </Tooltip>
                         )}
                       </Box>
+                      {/* This line's own contribution to its code's outcome — hours
+                          only, never a verdict (G8). */}
                       <Typography fontSize={12.5} color="text.secondary">
-                        {isUncoded ? '—' : hours(running.get(row.id) ?? null)}
+                        {isUncoded
+                          ? '—'
+                          : `${hours(actualOf(row) ?? null)} of ${hours(group.actual ?? null)}`}
                       </Typography>
                       <Typography
                         fontSize={12.5}
@@ -612,6 +606,11 @@ export function TimelineHoursReview({
                               ? 'skipped'
                               : 'no verdict'
                           : `${group.variance > 0 ? '+' : ''}${group.variance.toFixed(3)} h · ${group.variance > 0 ? 'lead' : group.variance < 0 ? 'lag' : 'on plan'}`}
+                        {!isUncoded && group.variance !== null && (
+                          <Typography component="span" variant="caption" color="text.secondary" display="block">
+                            sequence outcome of code {group.code}
+                          </Typography>
+                        )}
                       </Typography>
                     </Box>
                   )
@@ -619,6 +618,26 @@ export function TimelineHoursReview({
               </Box>
             )
           })}
+        </Box>
+
+        {/* Where the lag came from. The buckets label the lag; none is a second
+            subtraction, and the SP figure is the engineer's own allocation. */}
+        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.25 }}>
+          <Typography variant="caption" fontWeight={800} display="block" mb={0.5}>
+            If this outcome is a lag, what made it one
+          </Typography>
+          <Typography variant="caption" color="text.secondary" display="block">
+            Planned overrun — logged more than the programme allowed on productive work. Inferred from hours;
+            nothing has to be classified for it to count.
+          </Typography>
+          <Typography variant="caption" color="text.secondary" display="block">
+            Slow progress (SP) — the engineer’s SP allocation on those hours. It names the reason; it is already
+            inside the overrun and is never added again.
+          </Typography>
+          <Typography variant="caption" color="text.secondary" display="block">
+            NPT / UPA — only ever what the engineer allocated, and only inside unplanned hours.
+          </Typography>
+          <ProvenanceLegend visible />
         </Box>
 
         <Box>

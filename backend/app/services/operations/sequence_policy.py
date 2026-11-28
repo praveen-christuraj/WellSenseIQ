@@ -22,13 +22,19 @@ def policy_for(db: Session, organization_id: str) -> Policy:
     """The stored policy, or the documented defaults when no row exists yet."""
     row = db.scalar(select(OpsSettings).where(OpsSettings.organization_id == organization_id))
     if row is None:
-        return Policy()
+        # No stored row yet: the documented defaults, including the overrun
+        # auto-confirm that is on by default in the schema.
+        return Policy(auto_confirm_overrun=True).normalised()
     return Policy(
         uncoded=getattr(row, "sequence_uncoded_policy", "lag") or "lag",
         npt=getattr(row, "sequence_npt_policy", "include") or "include",
         skipped_credit=getattr(row, "sequence_skipped_credit", "separate") or "separate",
         auto_close_tolerance_pct=Decimal(str(getattr(row, "sequence_auto_close_tolerance_pct", 0) or 0)),
         auto_close=bool(getattr(row, "sequence_auto_close", False)),
+        # Absent settings row: the model's server default (on) is the answer, so a
+        # workspace that never opened the switch still gets the corrected arithmetic.
+        auto_confirm_overrun=bool(getattr(row, "sequence_auto_confirm_overrun", True)),
+        lag_provenance=(getattr(row, "sequence_lag_provenance", "shown") or "shown"),
     ).normalised()
 
 
