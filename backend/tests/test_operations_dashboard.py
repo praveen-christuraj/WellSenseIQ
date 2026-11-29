@@ -56,6 +56,7 @@ def test_recent_reports_have_public_block_lists():
 
         response = client.get(f"{OPS}/dashboard", headers=headers)
         assert response.status_code == 200, response.text
+        assert response.json()["kpis"]["label"] == "schedule position"
         populated, empty = response.json()["recent_reports"]
         assert populated["id"] == report["id"]
         assert sorted((b["sequence_no"], b["duration_minutes"]) for b in populated["blocks"]) == [(1, 60), (201, 0)]

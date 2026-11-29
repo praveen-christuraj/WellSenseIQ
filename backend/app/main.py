@@ -65,7 +65,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type", "Accept"],
-    expose_headers=["Retry-After"],
+    expose_headers=["Retry-After", "X-Document-Page-Count"],
     max_age=600,
 )
 
@@ -239,7 +239,7 @@ async def http_error(request: Request, error: StarletteHTTPException) -> JSONRes
         )
     elif error.status_code == 401 and str(detail).strip().lower() == "unauthorized":
         detail = "Authentication is required for this action. Sign in again to continue."
-    return JSONResponse(status_code=error.status_code, content={"detail": detail})
+    return JSONResponse(status_code=error.status_code, content={"detail": detail}, headers=error.headers)
 
 
 @app.exception_handler(RequestValidationError)

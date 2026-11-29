@@ -362,6 +362,84 @@ def test_parser_edge_cases_and_ambiguous_depth():
     assert planned_at_depth([{"depth_m": 500, "cum_days": 8}, {"depth_m": 500, "cum_days": 10}], 500) is None
 
 
+def test_simple_pdf_log_keeps_normalized_multirow_source_boxes():
+    """A minimal searchable PDF exercises the parser and the review pane contract."""
+    from io import BytesIO
+
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
+    )
+    content = (
+        b"BT /F1 12 Tf 72 740 Td (From To Activity) Tj ET\n"
+        b"BT /F1 12 Tf 72 700 Td (00:00 01:00 Drilling surface hole) Tj ET\n"
+        b"BT /F1 12 Tf 72 670 Td (01:00 02:00 Circulating and cleaning) Tj ET\n"
+    )
+    stream = DecodedStreamObject()
+    stream.set_data(content)
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    rendered = BytesIO()
+    writer.write(rendered)
+
+    parsed = parse_pdf(rendered.getvalue(), date(2026, 11, 29))
+    assert len(parsed["blocks"]) == 2
+    assert [block["narrative"] for block in parsed["blocks"]] == [
+        "Drilling surface hole",
+        "Circulating and cleaning",
+    ]
+    assert all(block["source_page"] == 1 for block in parsed["blocks"])
+    bands = [[float(value) for value in block["source"].split(",")] for block in parsed["blocks"]]
+    assert all(len(box) == 4 and box[0] == 0 and box[2] == 100 and 0 <= box[1] < box[3] <= 100 for box in bands)
+    assert bands[0][1] < bands[1][1]  # distinct, in-page bands: the second row is not lost or guessed off-page
+
+
+def test_document_page_endpoint_reports_page_count_and_exposes_header():
+    from io import BytesIO
+
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    rendered = BytesIO()
+    writer.write(rendered)
+
+    with TestClient(app) as c:
+        h = login(c)
+        folder = configured_well(c, h, "PAGE-PREVIEW-1")
+        doc = good(
+            c.post(
+                OPS + "/documents/upload",
+                headers=h,
+                data=dict(**folder, document_type="DDR"),
+                files={"file": ("source.pdf", rendered.getvalue(), "application/pdf")},
+            )
+        )
+        origin_headers = {**h, "Origin": "http://localhost:5173"}
+        preview = c.get(OPS + f"/documents/{doc['id']}/page/1", headers=origin_headers)
+        assert preview.status_code in (200, 501), preview.text
+        assert preview.headers.get("X-Document-Page-Count") == "1"
+        exposed = preview.headers.get("access-control-expose-headers", "").lower()
+        assert "x-document-page-count" in exposed
+        if preview.status_code == 200:
+            assert preview.headers["content-type"].startswith("image/")
+
+        missing = c.get(OPS + f"/documents/{doc['id']}/page/2", headers=origin_headers)
+        assert missing.status_code == 404
+        assert missing.headers.get("X-Document-Page-Count") == "1"
+        assert c.get(OPS + f"/documents/{doc['id']}/page/0", headers=origin_headers).status_code == 422
+
+
 def test_measurement_only_mud_report_and_draft_restore():
     with TestClient(app) as c:
         h = login(c)

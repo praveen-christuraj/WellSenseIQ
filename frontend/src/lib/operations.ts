@@ -308,6 +308,7 @@ export type OpsTimelineRollupCode = {
   auto_confirmed?: boolean
   skip_disposition?: OpsSkipDisposition | ''
   skip_relief_item_id?: string | null
+  skip_credit?: boolean
   budget?: OpsSequenceBudget
 }
 
@@ -522,6 +523,7 @@ export type OpsBlock = {
   source_cause_label?: string
   classification_evidence?: string
   source_page?: number
+  /** PDF source-row bounds as normalized x0,y0,x1,y1 percentages; other parsers may keep a citation. */
   source_bbox?: string
   classification_source: string
   operation_id: string | null
@@ -614,6 +616,8 @@ export type OpsKpi = {
   unaccounted_hours: number
   avg_rop: number | null
   lag_days: number | null
+  /** The API's display-only label for lag_days; its meaning is schedule position. */
+  label: string
   wells_covered: number
   wells_total: number
   data_quality_score: number
@@ -1953,6 +1957,7 @@ export type OpsReportSequenceSummary = {
     sp_hours: number | null
   } | null
   totals: OpsSequenceTotals | null
+  provenance?: OpsLagProvenance | null
   policy: OpsSequencePolicy | null
   schedule_position_days: number | null
   schedule_position_basis: string
@@ -2101,7 +2106,9 @@ export const sequenceExport = (planId: string) =>
  * revokes the URL. Throws the server's own message when the page cannot be
  * rendered (501), so the pane can fall back to the text evidence and say why.
  */
-export async function opsDocumentPageUrl(documentId: string, page: number): Promise<string> {
+export type OpsDocumentPageImage = { url: string; pageCount: number | null }
+
+export async function opsDocumentPageUrl(documentId: string, page: number): Promise<OpsDocumentPageImage> {
   const { getAccessToken } = await import('./api')
   const headers: Record<string, string> = {}
   const token = getAccessToken()
@@ -2110,11 +2117,19 @@ export async function opsDocumentPageUrl(documentId: string, page: number): Prom
     headers,
     credentials: 'include',
   })
+  const countHeader = response.headers.get('X-Document-Page-Count')
+  const parsedCount = countHeader ? Number(countHeader) : Number.NaN
+  const pageCount = Number.isInteger(parsedCount) && parsedCount > 0 ? parsedCount : null
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}))
-    throw new Error((payload as { detail?: string }).detail || `The page could not be rendered (${response.status}).`)
+    const error = new Error((payload as { detail?: string }).detail || `The page could not be rendered (${response.status}).`)
+    Object.assign(error, { pageCount })
+    throw error
   }
-  return URL.createObjectURL(await response.blob())
+  return {
+    url: URL.createObjectURL(await response.blob()),
+    pageCount,
+  }
 }
 
 /** The sequence ledger as one call (B2, figure 17). Read-only. */

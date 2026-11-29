@@ -156,8 +156,22 @@ def test_a_skipped_activity_releases_its_hours_and_shifts_the_curve():
             ],
         )
         # The programme is 172 h ≈ 7.17 d to the third activity.
-        before = _codes(_rollup(client, headers, plan))
+        summary = good(
+            client.get(
+                OPS + "/reports/sequence-summary",
+                headers=headers,
+                params={"well_id": well["id"], "scope": "drilling"},
+            )
+        )
+        assert set(summary["provenance"]) == {"overrun", "sp", "npt", "upa", "other"}
+
+        initial_rollup = _rollup(client, headers, plan)
+        before = _codes(initial_rollup)
         assert before[3]["effective_cum_days"] == before[3]["saved_cum_days"] == "7.167"
+        assert set(initial_rollup["provenance"]) == {"overrun", "sp", "npt", "upa", "other"}
+        assert "planned_overrun_hours" in initial_rollup["totals"]
+        assert "credited_hours" in initial_rollup["totals"]
+        assert all("skip_credit" in code for code in initial_rollup["codes"])
 
         item = _items(client, headers, plan)[1]
         # A skip needs a reason: it is a decision the record keeps.

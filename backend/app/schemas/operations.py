@@ -813,6 +813,16 @@ class OpsSequenceBudgetOut(_Strict):
     skipped: bool = False
 
 
+class OpsLagProvenanceOut(_Strict):
+    """The five named sources behind the lag; SP is a label, never another subtraction."""
+
+    overrun: Decimal | None = None
+    sp: Decimal | None = None
+    npt: Decimal | None = None
+    upa: Decimal | None = None
+    other: Decimal | None = None
+
+
 class OpsSequenceTotalsOut(_Strict):
     """The printed outcomes with the rule that produced each one."""
 
@@ -838,7 +848,7 @@ class OpsSequenceTotalsOut(_Strict):
     sp_hours: Decimal | None = None
     planned_overrun_hours: Decimal | None = None
     credited_hours: Decimal | None = None
-    provenance: dict | None = None
+    provenance: OpsLagProvenanceOut | None = None
 
 
 class OpsSequencePolicyOut(_Strict):
@@ -892,6 +902,7 @@ class OpsReportSequenceSummaryOut(_Strict):
     codes: list[OpsReportSequenceRowOut] = Field(default_factory=list)
     unplanned: OpsReportUnplannedOut | None = None
     totals: OpsSequenceTotalsOut | None = None
+    provenance: OpsLagProvenanceOut | None = None
     policy: OpsSequencePolicyOut | None = None
     schedule_position_days: Decimal | None = None
     schedule_position_basis: str = ""
@@ -1109,6 +1120,7 @@ class OpsTimelineRollupCodeOut(_Strict):
     auto_confirmed: bool = False
     skip_disposition: str = ""
     skip_relief_item_id: str | None = None
+    skip_credit: bool = False
     budget: "OpsSequenceBudgetOut | None" = None
 
 
@@ -1163,6 +1175,8 @@ class OpsTimelineTotalsOut(_Strict):
     #: Which rule produced ``realised_variance``.
     outcome_basis: str = "finished_codes"
     auto_confirmed_count: int = 0
+    planned_overrun_hours: Decimal | None = None
+    credited_hours: Decimal | None = None
 
 
 class OpsTimelineFindingOut(_Strict):
@@ -1188,6 +1202,7 @@ class OpsTimelineRollupOut(_Strict):
     unplanned: OpsTimelineUnplannedOut | None = None
     totals: OpsTimelineTotalsOut | None = None
     findings: list[OpsTimelineFindingOut] = Field(default_factory=list)
+    provenance: OpsLagProvenanceOut | None = None
     policy: OpsSequencePolicyOut | None = None
     confirmed_report_count: int = 0
     provisional_report_count: int = 0
@@ -1450,6 +1465,8 @@ class OpsKpiOut(_Strict):
     #: **Schedule position**, not the sequence variance: planned cumulative days at the
     #: confirmed checkpoint minus elapsed days. Negative = ahead of the programme.
     lag_days: float | None
+    #: Stable display meaning for ``lag_days`` (B6). Kept additive with the existing key.
+    label: str = "schedule position"
     wells_covered: int
     wells_total: int
     data_quality_score: float
