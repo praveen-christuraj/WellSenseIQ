@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Box, Button, Chip, Collapse, Divider, IconButton, InputAdornment, Menu, MenuItem, Paper, TextField, Typography } from '@mui/material'
-import { AddRounded, CloseRounded, DownloadRounded, FilterListRounded, SearchRounded, UploadRounded } from '@mui/icons-material'
+import { Alert, Box, Button, Checkbox, Chip, Collapse, Divider, IconButton, InputAdornment, Menu, MenuItem, Paper, TextField, Typography } from '@mui/material'
+import { AddRounded, CloseRounded, DownloadRounded, FilterListRounded, SearchRounded, UploadRounded, ViewColumnOutlined } from '@mui/icons-material'
 import { AgGridReact } from 'ag-grid-react'
 import { AllCommunityModule, ModuleRegistry, themeQuartz, type ColDef, type GridApi } from 'ag-grid-community'
 import { useColorMode } from '../context/ThemeContext'
@@ -44,7 +44,7 @@ function fieldDefs<T extends object>(columns: ColDef<T>[]): FieldDef[] {
     })
 }
 
-export function DataTable<T extends object>({ rows, columns, rowKey = 'id', searchPlaceholder = 'Search records...', exportName = 'export', onImport, canExport = true, selectable = false, onSelectionChange, onExport, selectionResetKey, exportSelected = false, fillHeight = false, fillReserve = 0 }: {
+export function DataTable<T extends object>({ rows, columns, rowKey = 'id', searchPlaceholder = 'Search records...', exportName = 'export', onImport, canExport = true, selectable = false, onSelectionChange, onExport, selectionResetKey, exportSelected = false, fillHeight = false, fillReserve = 0, isRowSelectable, columnsControl = false }: {
   rows: T[]
   columns: ColDef<T>[]
   // Field that uniquely identifies a row, or a function that builds one from a row record.
@@ -70,6 +70,14 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
   fillHeight?: boolean
   /** Extra pixels kept free below a `fillHeight` grid, e.g. for a footnote line under the table. */
   fillReserve?: number
+  /** Rows for which the selection checkbox is hidden/disabled (e.g. a synthetic totals row). */
+  isRowSelectable?: (row: T) => boolean
+  /**
+   * Add a “Columns” control to the toolbar: a menu of checkboxes that shows and
+   * hides grid columns. Pinning and export are unaffected — exports carry every
+   * column, so a hidden column can never silently vanish from a file.
+   */
+  columnsControl?: boolean
 }) {
   const { mode } = useColorMode()
   const gridApi = useRef<GridApi<T> | null>(null)
@@ -82,6 +90,8 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   const [exportAnchor, setExportAnchor] = useState<null | HTMLElement>(null)
+  const [columnsAnchor, setColumnsAnchor] = useState<null | HTMLElement>(null)
+  const [hiddenFields, setHiddenFields] = useState<ReadonlySet<string>>(() => new Set())
   const [exportError, setExportError] = useState('')
   const [pageSize, setPageSize] = useState(20)
 
@@ -186,13 +196,39 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
   // Grid skin comes from the shared design tokens, so it always matches the MUI theme.
   const gridTheme = useMemo(() => themeQuartz.withParams(gridThemeParams(mode)), [mode])
   // Only the grid sees the pinned copy; search/filter/export keep the page's columns.
-  const gridColumns = useMemo(() => pinActionColumns(columns), [columns])
+  const gridColumns = useMemo(
+    // `hide` declared on the defs keeps the Columns control consistent when the
+    // grid re-applies its definitions (tab switches, column-set changes).
+    () => pinActionColumns(columns).map(c => typeof c.field === 'string' && hiddenFields.has(c.field) ? { ...c, hide: true } : c),
+    [columns, hiddenFields],
+  )
   // AG Grid draws the header and the pagination bar inside the same box as the
   // rows, so a content-sized grid needs room for both (the pagination bar is
   // ~44px at the shared grid spacing) on top of the rows it can show.
   const gridChrome = control.gridHeader + 44
   const contentHeight = Math.min(720, Math.max(260, gridChrome + Math.min(visible.length, pageSize) * control.gridRow))
   const gridHeight = fillHeight ? fillPx ?? contentHeight : contentHeight
+
+  // The Columns control hides grid columns only; pinning and exports are untouched.
+  const toggleable = useMemo(
+    () => columns.filter(c => typeof c.field === 'string' && c.field && (c.headerName ?? '').toUpperCase() !== 'ACTIONS'),
+    [columns],
+  )
+  const toggleField = (field: string) => {
+    setHiddenFields(current => {
+      const next = new Set(current)
+      const hide = !next.has(field)
+      if (hide) next.add(field)
+      else next.delete(field)
+      gridApi.current?.setColumnsVisible([field], !hide)
+      return next
+    })
+  }
+  const showAllColumns = () => {
+    const fields = toggleable.map(c => c.field as string)
+    gridApi.current?.setColumnsVisible(fields, true)
+    setHiddenFields(new Set())
+  }
 
   const doExport = async (kind: 'csv' | 'xlsx' | 'pdf') => {
     setExportAnchor(null)
@@ -248,6 +284,26 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
             }}
           />
           <Button size="small" startIcon={<FilterListRounded sx={{ fontSize: 18 }}/>} onClick={() => setFiltersOpen(o => !o)} color={activeFilters ? 'primary' : 'inherit'} variant={activeFilters ? 'outlined' : 'text'} aria-expanded={filtersOpen} sx={{ fontWeight: 650 }}>Filters{activeFilters ? ` · ${activeFilters}` : ''}</Button>
+          {columnsControl && <Button size="small" startIcon={<ViewColumnOutlined sx={{ fontSize: 18 }}/>} onClick={e => setColumnsAnchor(e.currentTarget)} color="inherit" aria-haspopup="menu" aria-expanded={!!columnsAnchor} sx={{ fontWeight: 650 }}>Columns{hiddenFields.size ? ` · ${hiddenFields.size} hidden` : ''}</Button>}
+          {columnsControl && <Menu anchorEl={columnsAnchor} open={!!columnsAnchor} onClose={() => setColumnsAnchor(null)} PaperProps={{ sx: { maxHeight: 420, width: 320 } }}>
+            <Box px={2} py={1} display="flex" justifyContent="space-between" alignItems="center" gap={1}>
+              <Typography variant="caption" sx={{ textTransform: 'uppercase', letterSpacing: '.08em', fontWeight: 700 }} color="text.secondary">Visible columns</Typography>
+              <Button size="small" color="inherit" onClick={showAllColumns} sx={{ minWidth: 0, fontSize: 11 }}>Show all</Button>
+            </Box>
+            <Divider />
+            {toggleable.map(c => {
+              const field = c.field as string
+              const checked = !hiddenFields.has(field)
+              return (
+                <MenuItem key={field} dense onClick={() => toggleField(field)} sx={{ gap: 1.25 }}>
+                  <Checkbox size="small" edge="start" checked={checked} tabIndex={-1} disableRipple inputProps={{ 'aria-label': `Show ${c.headerName}` }} sx={{ p: 0.25 }} />
+                  <Typography fontSize={12} noWrap>{c.headerName}</Typography>
+                </MenuItem>
+              )
+            })}
+            <Divider />
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', px: 2, py: 1 }}>Exports always carry every column.</Typography>
+          </Menu>}
           {onImport && <Button size="small" color="inherit" startIcon={<UploadRounded sx={{ fontSize: 18 }}/>} onClick={onImport}>Import</Button>}
           {canExport && <Button size="small" color="inherit" startIcon={<DownloadRounded sx={{ fontSize: 18 }}/>} onClick={e => setExportAnchor(e.currentTarget)}>Export</Button>}
           {canExport && <Menu anchorEl={exportAnchor} open={!!exportAnchor} onClose={() => setExportAnchor(null)}>
@@ -334,6 +390,7 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
         onPaginationChanged={e => setPageSize(e.api.paginationGetPageSize())}
         rowSelection={selectable ? { mode: 'multiRow', checkboxes: true, headerCheckbox: true, selectAll: 'filtered' } : undefined}
         onSelectionChanged={event => onSelectionChange?.(event.api.getSelectedRows())}
+        isRowSelectable={isRowSelectable ? (p => isRowSelectable(p.data as T)) : undefined}
         getRowId={p => {
           const data = p.data as Record<string, unknown>
           const value = typeof rowKey === 'function' ? (rowKey as (row: T) => string)(p.data as T) : data[rowKey]

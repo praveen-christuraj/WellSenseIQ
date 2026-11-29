@@ -67,7 +67,7 @@ const ServiceWiseCostReport = lazy(() => import('./pages/reports/ServiceWiseCost
 const VendorWiseCostReport = lazy(() => import('./pages/reports/VendorWiseCostReport'))
 const NptUpaReport = lazy(() => import('./pages/reports/NptUpaReport'))
 const Assistant = lazy(() => import('./pages/Assistant'))
-const OperationsOverview = lazy(() => import('./pages/operations/Overview'))
+const CommandCentre = lazy(() => import('./pages/operations/CommandCentre'))
 const OperationsDocuments = lazy(() => import('./pages/operations/Documents'))
 const OperationsReports = lazy(() => import('./pages/operations/Reports'))
 const OperationsSummary = lazy(() => import('./pages/operations/Summary'))
@@ -76,6 +76,13 @@ const OperationsAnalytics = lazy(() => import('./pages/operations/Analytics'))
 const OperationsLibrary = lazy(() => import('./pages/operations/Library'))
 const OperationsSettings = lazy(() => import('./pages/operations/Settings'))
 const OperationsPlans = lazy(() => import('./pages/operations/Plans'))
+const AssignSequencePage = lazy(() => import('./pages/operations/AssignSequencePage'))
+const ReportImportPage = lazy(() => import('./pages/operations/ReportImportPage'))
+const ReportReopenPage = lazy(() => import('./pages/operations/ReportReopenPage'))
+const ExtractionReviewPage = lazy(() => import('./pages/operations/ExtractionReviewPage'))
+const OperationsReportPage = lazy(() => import('./pages/operations/ReportPage'))
+const ProgrammePage = lazy(() => import('./pages/operations/ProgrammePage'))
+const CalculatorPage = lazy(() => import('./pages/operations/CalculatorPage'))
 const OperationsWellPath = lazy(() => import('./pages/operations/WellPath'))
 const CostIntelligence = lazy(() => import('./pages/CostIntelligence'))
 
@@ -190,15 +197,22 @@ export default function App() {
           <Route path="reports/service-wise-cost" element={<Guard permission="daily-cost:read"><ServiceWiseCostReport/></Guard>}/>
           <Route path="reports/vendor-wise-cost" element={<Guard permission="daily-cost:read"><VendorWiseCostReport/></Guard>}/>
           <Route path="reports/npt-upa" element={<Guard permission="daily-cost:read"><NptUpaReport/></Guard>}/>
-          <Route path="operations" element={<Guard permission="ops-dashboard:read"><OperationsOverview/></Guard>}/>
+          <Route path="operations" element={<Guard permission="ops-dashboard:read"><CommandCentre/></Guard>}/>
           <Route path="operations/documents" element={<Guard permission="ops-doc:read"><OperationsDocuments/></Guard>}/>
-          <Route path="operations/reports/:id?" element={<Guard permission="ops-report:read"><OperationsReports/></Guard>}/>
+          <Route path="operations/reports" element={<Guard permission="ops-report:read"><OperationsReports/></Guard>}/>
+          <Route path="operations/reports/import" element={<Guard permission="ops-report:import"><ReportImportPage/></Guard>}/>
+          <Route path="operations/reports/:id/reopen" element={<Guard permission="ops-report:reopen"><ReportReopenPage/></Guard>}/>
+          <Route path="operations/reports/:id/review" element={<Guard permission="ops-report:read"><ExtractionReviewPage/></Guard>}/>
+          <Route path="operations/reports/:id" element={<Guard permission="ops-report:read"><OperationsReportPage/></Guard>}/>
           <Route path="operations/summary" element={<Guard permission="ops-report:read"><OperationsSummary/></Guard>}/>
           <Route path="operations/guide" element={<GuardAny permissions={['ops-report:read', 'ops-plan:read', 'ops-doc:read', 'ops-master:read']}><OperationsGuide/></GuardAny>}/>
           <Route path="operations/analytics" element={<Guard permission="ops-analytics:read"><OperationsAnalytics/></Guard>}/>
+          <Route path="operations/calculation" element={<Guard permission="ops-dashboard:read"><CalculatorPage/></Guard>}/>
           <Route path="operations/library" element={<Guard permission="ops-master:read"><OperationsLibrary/></Guard>}/>
           <Route path="operations/settings" element={<Guard permission="ops-settings:read"><OperationsSettings/></Guard>}/>
           <Route path="operations/plans" element={<Guard permission="ops-plan:read"><OperationsPlans/></Guard>}/>
+          <Route path="operations/plans/:id" element={<Guard permission="ops-plan:read"><ProgrammePage/></Guard>}/>
+          <Route path="operations/reports/:id/assign" element={<Guard permission="ops-report:update"><AssignSequencePage/></Guard>}/>
           <Route path="operations/well-path" element={<GuardAny permissions={['ops-dashboard:read', 'ops-report:read', 'ops-analytics:read']}><OperationsWellPath/></GuardAny>}/>
           {/* An unknown address says so, and offers the way back, instead of
               silently pretending the user asked for the landing page. */}

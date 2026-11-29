@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   Box,
   Button,
@@ -16,6 +16,7 @@ import { DataTable } from '../../DataTable'
 import { allocationName, type OpsBlock, type OpsReportTimelineCodes } from '../../../lib/operations'
 import { formatWatShort, fromWatDateTimeInput, parseInstant, toWatDateTimeInput, WAT_LABEL } from '../../../lib/time'
 import { hours, STATE_LABELS } from './sequenceBudget'
+import { SplitCodeButton } from '../console'
 
 /**
  * The day's activity log, compacted (rework plan §4.1, figure 01).
@@ -48,6 +49,12 @@ type Props = {
   canExport: boolean
   onExport?: (kind: 'csv' | 'xlsx' | 'pdf', recordCount: number) => Promise<void> | void
   exportName: string
+  /**
+   * The day's unaccounted (or over-logged) minutes, printed as a synthetic
+   * final row so the gap is data in the grid — assignable or correctable —
+   * instead of a footnote. Null/undefined hides the row.
+   */
+  unaccountedMinutes?: number | null
 }
 
 /** The line's own hours: the engineer's corrected figure, else the logged duration. */
@@ -83,30 +90,29 @@ function SequenceCell({
   const byItem = codesFor(codes)
   const code = block.timeline_plan_item_id ? byItem.get(block.timeline_plan_item_id) : undefined
   const split = block.timeline_split_state === 'split'
-  const label = block.timeline_code ? `Seq ${block.timeline_code}` : 'Unplanned'
   // The code's balance, not this line's: it stays on the sequence until it closes.
   const left = code?.left_hours ?? null
   const over = left !== null && Number(left) < 0
+  const skipped = code?.state === 'skipped'
+
+  if (isUnaccounted(block)) {
+    return (
+      <Typography variant="caption" color="warning.main" fontWeight={700} noWrap>
+        unaccounted
+      </Typography>
+    )
+  }
 
   return (
     <Box display="flex" flexDirection="column" gap={0.25} minWidth={0}>
-      <Box display="flex" alignItems="center" gap={0.25} minWidth={0}>
-        <Button
-          size="small"
-          variant="text"
-          disabled={!editable}
-          onClick={(e) => setAnchor(e.currentTarget)}
-          aria-label={`Sequence for line ${block.sequence_no}: ${label}${split ? ', hours split between codes' : ''}`}
-          sx={{ minWidth: 0, px: 0.5, justifyContent: 'flex-start', fontSize: 12 }}
-        >
-          <Typography fontSize={12} noWrap fontWeight={700} color={block.timeline_code ? 'text.primary' : 'warning.main'}>
-            {label}
-          </Typography>
-        </Button>
-        <IconButton size="small" aria-label={`Assign a sequence to line ${block.sequence_no}`} disabled={!editable} onClick={onAssign}>
-          <MoreHoriz fontSize="inherit" />
-        </IconButton>
-      </Box>
+      <SplitCodeButton
+        code={block.timeline_code ? String(block.timeline_code) : null}
+        balance={left === null || left === undefined ? null : hours(left)}
+        released={skipped}
+        onOpen={onAssign}
+        onCodeClick={editable ? (event) => setAnchor(event.currentTarget) : undefined}
+        disabled={!editable}
+      />
       <Typography variant="caption" color={over ? 'warning.main' : 'text.secondary'} noWrap>
         {split
           ? 'split between codes'
@@ -168,6 +174,13 @@ function TimeCell({
   onPatch: (patch: Partial<OpsBlock>) => void
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  if (isUnaccounted(block)) {
+    return (
+      <Typography variant="caption" color="text.secondary" fontWeight={700}>
+        —
+      </Typography>
+    )
+  }
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
 
@@ -283,6 +296,13 @@ function RowMenu({
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const close = () => setAnchor(null)
   const edited = (block as unknown as { timeline_actual_edited?: boolean }).timeline_actual_edited
+  if (isUnaccounted(block)) {
+    return (
+      <Typography variant="caption" color="text.secondary" aria-hidden>
+        ·
+      </Typography>
+    )
+  }
   return (
     <>
       <IconButton
@@ -368,6 +388,34 @@ function RowMenu({
   )
 }
 
+export const UNACCOUNTED_ROW_ID = 'unaccounted'
+
+const unaccountedRow = (minutes: number): OpsBlock =>
+  ({
+    id: UNACCOUNTED_ROW_ID,
+    sequence_no: '—',
+    started_at: null,
+    ended_at: null,
+    duration_minutes: Math.abs(minutes),
+    activity_label:
+      minutes >= 0
+        ? 'Unaccounted time — no line claims it'
+        : 'Over-logged time — lines exceed the period',
+    narrative: 'Assign it to a line, or correct a line — nothing here is written to the ledger until you do.',
+    allocation: 'PT',
+    classification: 'Planned',
+    classification_source: 'reviewer',
+    is_productive: false,
+    review_state: 'needs_review',
+    timeline_code: null,
+    timeline_plan_item_id: null,
+    timeline_split_state: 'unplanned',
+    confidence: '1',
+  } as unknown as OpsBlock)
+
+const isUnaccounted = (row: OpsBlock | undefined): boolean =>
+  !!row && row.id === UNACCOUNTED_ROW_ID
+
 export function ActivityGrid({
   blocks,
   editable,
@@ -383,14 +431,22 @@ export function ActivityGrid({
   canExport,
   onExport,
   exportName,
+  unaccountedMinutes = null,
 }: Props) {
   const byItem = codesFor(codes)
+  const showUnaccounted = unaccountedMinutes !== null && unaccountedMinutes !== undefined && Math.abs(unaccountedMinutes) >= 1
+  const rows = useMemo(
+    () => (showUnaccounted ? [...blocks, unaccountedRow(unaccountedMinutes as number)] : blocks),
+    [blocks, showUnaccounted, unaccountedMinutes],
+  )
   return (
     <DataTable
-      rows={blocks}
+      rows={rows}
       selectable={selectable}
       selectionResetKey={selectionKey}
-      onSelectionChange={onSelectionChange as never}
+      isRowSelectable={(row) => row.id !== UNACCOUNTED_ROW_ID}
+      onSelectionChange={((selected: OpsBlock[]) =>
+        onSelectionChange?.(selected.filter((row) => row.id !== UNACCOUNTED_ROW_ID))) as never}
       canExport={canExport}
       exportName={exportName}
       onExport={onExport}
@@ -401,7 +457,10 @@ export function ActivityGrid({
           headerName: '#',
           width: 62,
           sortable: false,
-          onCellClicked: ({ data }) => data && onInspect(data as OpsBlock),
+          valueGetter: ({ data }) => (isUnaccounted(data as OpsBlock | undefined) ? '—' : (data as OpsBlock | undefined)?.sequence_no),
+          onCellClicked: ({ data }) => {
+            if (data && !isUnaccounted(data as OpsBlock)) onInspect(data as OpsBlock)
+          },
         },
         {
           field: 'started_at',
@@ -418,6 +477,14 @@ export function ActivityGrid({
           width: 96,
           valueGetter: ({ data }) =>
             data ? `${data.duration_minutes} min · ${(data.duration_minutes / 60).toFixed(2)} h` : '—',
+          cellRenderer: ({ data }: { data: OpsBlock }) =>
+            data && isUnaccounted(data) ? (
+              <Box display="flex" alignItems="center" height="100%">
+                <Typography fontSize={12} fontWeight={700} color="warning.main" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {`${data.duration_minutes} min · ${(data.duration_minutes / 60).toFixed(2)} h`}
+                </Typography>
+              </Box>
+            ) : null,
         },
         {
           field: 'activity_label',
@@ -429,7 +496,7 @@ export function ActivityGrid({
           cellRenderer: ({ data }: { data: OpsBlock }) =>
             data ? (
               <Box minWidth={0} display="flex" flexDirection="column" justifyContent="center" height="100%">
-                <Typography fontSize={12.5} fontWeight={600} noWrap title={data.narrative}>
+                <Typography fontSize={12.5} fontWeight={700} noWrap title={data.narrative} color={isUnaccounted(data) ? 'warning.main' : undefined}>
                   {data.activity_label || data.operation_name || '—'}
                 </Typography>
                 {data.narrative && (
@@ -464,6 +531,7 @@ export function ActivityGrid({
           filter: false,
           valueGetter: ({ data }) => {
             if (!data) return '—'
+            if (isUnaccounted(data)) return 'unaccounted'
             const own = lineHours(data)
             const code = data.timeline_plan_item_id ? byItem.get(data.timeline_plan_item_id) : undefined
             if (!code) return own === null ? 'unplanned' : `${own.toFixed(3)} / —`
@@ -471,6 +539,13 @@ export function ActivityGrid({
           },
           cellRenderer: ({ data }: { data: OpsBlock }) => {
             if (!data) return null
+            if (isUnaccounted(data)) {
+              return (
+                <Typography fontSize={12} fontWeight={700} color="warning.main" noWrap>
+                  unaccounted
+                </Typography>
+              )
+            }
             const own = lineHours(data)
             const code = data.timeline_plan_item_id ? byItem.get(data.timeline_plan_item_id) : undefined
             return (
@@ -486,7 +561,7 @@ export function ActivityGrid({
           field: 'allocation',
           headerName: 'Allocation',
           width: 104,
-          valueFormatter: (p) => allocationName(p.value),
+          valueFormatter: (p) => (p.value ? allocationName(p.value) : '—'),
         },
         {
           field: 'review_state',
@@ -494,14 +569,15 @@ export function ActivityGrid({
           width: 128,
           valueGetter: ({ data }) => {
             if (!data) return ''
+            if (isUnaccounted(data)) return 'needs an activity'
             const seq = data.timeline_sequence_state
             return `${data.review_state}${seq ? ` · ${STATE_LABELS[seq] ?? seq}` : ''}`
           },
           cellRenderer: ({ data }: { data: OpsBlock }) =>
             data ? (
               <Box minWidth={0} display="flex" flexDirection="column" justifyContent="center" height="100%">
-                <Typography fontSize={12} noWrap>
-                  {data.review_state}
+                <Typography fontSize={12} noWrap color={isUnaccounted(data) ? 'warning.main' : undefined} fontWeight={isUnaccounted(data) ? 700 : 400}>
+                  {isUnaccounted(data) ? 'needs an activity' : data.review_state}
                 </Typography>
                 <Typography variant="caption" color="text.secondary" noWrap>
                   {data.timeline_split_state === 'split'

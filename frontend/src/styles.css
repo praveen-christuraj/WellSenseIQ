@@ -56,6 +56,25 @@
   --wcp-radius-md: 8px;
   --wcp-radius-lg: 10px;
 
+  /* Operations console (module-only layer under /operations/*, plan §5). */
+  --wcp-ops-rail-width: 214px;
+  --wcp-ops-row: 40px;
+  --wcp-ops-row-stateful: 46px;
+  --wcp-ops-grid-header: 40px;
+  --wcp-ops-page-header: 96px;
+  --wcp-ops-kpi: 25px;
+  --wcp-ops-kpi-rail: 19px;
+  --wcp-ops-figure: 9.6px;
+  --wcp-ops-eyebrow: 8.8px;
+  --wcp-ops-title: 21px;
+  --wcp-ops-fact: 9.8px;
+  --wcp-ops-spend-track: rgba(13, 27, 34, 0.10);
+  --wcp-ops-spend-logged: #A9782B;
+  --wcp-ops-spend-line: #1E636E;
+  --wcp-ops-spend-over: #A3211A;
+  --wcp-ops-hatch: repeating-linear-gradient(-45deg, transparent 0 3px, rgba(13, 27, 34, 0.28) 3px 4px);
+  --wcp-ops-npt: #3E4C54;
+
   --wcp-motion-fast: 120ms;
   --wcp-motion-base: 160ms;
   --wcp-ease: cubic-bezier(0.2, 0, 0, 1);
@@ -102,6 +121,14 @@ html[data-theme='dark'] {
   --wcp-rail-active: rgba(121, 185, 193, 0.16);
   --wcp-rail-active-text: #BFE8ED;
   --wcp-rail-accent: #79B9C1;
+
+  --wcp-ops-spend-track: rgba(231, 239, 241, 0.14);
+  --wcp-ops-spend-logged: #D6B271;
+  --wcp-ops-spend-line: #79B9C1;
+  --wcp-ops-spend-over: #E79C97;
+  --wcp-ops-hatch: repeating-linear-gradient(-45deg, transparent 0 3px, rgba(231, 239, 241, 0.34) 3px 4px);
+  --wcp-ops-npt: #A8B6BC;
+
   --wcp-tone-neutral-bg: #1A2B32;   --wcp-tone-neutral-fg: #A9BEC5;   --wcp-tone-neutral-border: #263B43;
   --wcp-tone-info-bg: #0C2D34;      --wcp-tone-info-fg: #8CCAD4;      --wcp-tone-info-border: #2A4C54;
   --wcp-tone-success-bg: #122C21;   --wcp-tone-success-fg: #8AC9A6;   --wcp-tone-success-border: #27503B;
@@ -982,3 +1009,139 @@ thead .sticky-action-cell { z-index: 2; }
 .wcp-expandable-chart { display: grid; grid-template-rows: auto minmax(0, 1fr); width: 100%; height: 100%; min-width: 0; }
 .wcp-expandable-chart__tools { display: flex; justify-content: flex-end; }
 .wcp-expandable-chart__plot { min-width: 0; min-height: 0; }
+
+/* ---------------------------------------------------------------------------
+ * Operations console — the module-only workbench layer (plan §5).
+ * Everything here is scoped under .ops-console so the rest of the application
+ * keeps its current density and type. One scroll region per page; the header,
+ * filter row and footer are pinned by the primitives that render them.
+ * ------------------------------------------------------------------------- */
+.ops-console {
+  background: var(--wcp-canvas);
+  color: var(--wcp-text);
+  font-family: var(--wcp-font-ui);
+  font-size: 11px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+.ops-console .ops-eyebrow {
+  font-size: var(--wcp-ops-eyebrow);
+  font-weight: 700;
+  letter-spacing: 1.1px;
+  text-transform: uppercase;
+  color: var(--wcp-text-muted);
+}
+.ops-console .ops-title {
+  font-family: var(--wcp-font-display);
+  font-size: var(--wcp-ops-title);
+  line-height: 1.25;
+  font-weight: 800;
+  letter-spacing: -0.028em;
+  color: var(--wcp-text);
+  margin: 0;
+}
+.ops-console .ops-fact {
+  font-size: var(--wcp-ops-fact);
+  color: var(--wcp-text-muted);
+}
+.ops-console .ops-figure,
+.ops-console .ops-mono {
+  font-family: var(--wcp-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--wcp-ops-figure);
+}
+.ops-console .ops-kpi {
+  font-size: var(--wcp-ops-kpi);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+.ops-console .ops-panel {
+  background: var(--wcp-paper);
+  border: 1px solid var(--wcp-line);
+  border-radius: var(--wcp-radius-lg);
+  box-shadow: var(--wcp-shadow-subtle);
+}
+.ops-console .ops-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px 6px;
+  border-bottom: 1px solid var(--wcp-line);
+}
+.ops-console .ops-workbench {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.ops-console .ops-workbench thead th {
+  font-size: var(--wcp-ops-eyebrow);
+  font-weight: 700;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  color: var(--wcp-text-muted);
+  text-align: left;
+  padding: 0 10px;
+  height: var(--wcp-ops-grid-header);
+  border-bottom: 1px solid var(--wcp-line-strong);
+  white-space: nowrap;
+}
+.ops-console .ops-workbench thead th.ops-num { text-align: right; }
+.ops-console .ops-workbench tbody td {
+  height: var(--wcp-ops-row);
+  padding: 0 10px;
+  border-bottom: 1px solid var(--wcp-line);
+  vertical-align: middle;
+}
+.ops-console .ops-workbench tbody tr:last-child td { border-bottom: 0; }
+.ops-console .ops-workbench tbody tr.ops-stateful td { height: var(--wcp-ops-row-stateful); }
+.ops-console .ops-workbench tbody tr.ops-row-selected { background: var(--wcp-selected); }
+.ops-console .ops-workbench tbody tr.ops-row-disabled { color: var(--wcp-text-disabled); }
+.ops-console .ops-work-area { overflow: auto; min-height: 0; }
+.ops-console .ops-spend-track { background: var(--wcp-ops-spend-track); }
+.ops-console .ops-spend-logged { background: var(--wcp-ops-spend-logged); }
+.ops-console .ops-spend-line { background: var(--wcp-ops-spend-line); }
+.ops-console .ops-spend-over { background: var(--wcp-ops-spend-over); }
+.ops-console .ops-skip-hatch { background-image: var(--wcp-ops-hatch); }
+.ops-console .ops-lag-overrun { background: var(--wcp-ops-spend-over); }
+.ops-console .ops-lag-sp { background: var(--wcp-ops-spend-logged); }
+.ops-console .ops-lag-npt { background: var(--wcp-ops-npt, #3E4C54); }
+.ops-console .ops-lag-upa { background: var(--wcp-primary); }
+.ops-console .ops-footer-strip {
+  border-top: 1px solid var(--wcp-line);
+  padding: 6px 14px;
+  font-size: 9.8px;
+  color: var(--wcp-text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ops-console .ops-tinted {
+  background: var(--wcp-selected);
+  border: 1px solid var(--wcp-line);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.ops-console .ops-tinted-title {
+  font-size: 8.8px;
+  font-weight: 700;
+  letter-spacing: 1.1px;
+  text-transform: uppercase;
+  color: var(--wcp-text-muted);
+  margin-bottom: 6px;
+}
+.ops-console .ops-stat-tile {
+  border: 1px solid var(--wcp-line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--wcp-surface-2, transparent);
+}
+.ops-console .ops-chip-draft {
+  border: 1px solid var(--wcp-ops-spend-logged);
+  color: var(--wcp-ops-spend-logged);
+}
+@media print {
+  .ops-console .ops-no-print { display: none !important; }
+}

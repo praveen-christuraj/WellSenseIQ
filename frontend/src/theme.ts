@@ -85,6 +85,25 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
           },
           '::-webkit-scrollbar-thumb:hover': { background: s.textDisabled, backgroundClip: 'padding-box' },
           '::-webkit-scrollbar-corner': { background: 'transparent' },
+          // ----------------------------------------------------------
+          // Operations console (module-only, /operations/*): denser MUI
+          // controls under .ops-console. Every rule is scoped; the rest of
+          // the application keeps its density and type exactly as before.
+          // ----------------------------------------------------------
+          '.ops-console .MuiButton-root': { fontSize: 11, fontWeight: 700, minHeight: 30, padding: '0 12px' },
+          '.ops-console .MuiButton-containedPrimary': { boxShadow: 'none' },
+          '.ops-console .MuiChip-root': { height: 20, fontSize: 9.8, fontWeight: 700 },
+          '.ops-console .MuiTableCell-root': { padding: '0 10px', fontSize: 11, borderBottom: `1px solid ${s.divider}` },
+          '.ops-console .MuiTableCell-head': {
+            fontSize: 8.8, fontWeight: 700, letterSpacing: '0.9px', textTransform: 'uppercase',
+            color: s.textMuted, height: 40, borderBottom: `1px solid ${s.dividerStrong}`,
+          },
+          '.ops-console .MuiInputBase-root': { fontSize: 11 },
+          '.ops-console .MuiInputBase-input': { paddingTop: 7, paddingBottom: 7, fontSize: 11 },
+          '.ops-console .MuiOutlinedInput-notchedOutline': { borderColor: s.dividerStrong },
+          '.ops-console .MuiIconButton-sizeSmall': { padding: 6 },
+          '.ops-console .MuiDivider-root': { borderColor: s.divider },
+          '.ops-console .MuiPaper-root': { boxShadow: 'none' },
           // Autofill must not paint a light box into a dark-mode field.
           'input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus, textarea:-webkit-autofill': {
             WebkitTextFillColor: s.text,

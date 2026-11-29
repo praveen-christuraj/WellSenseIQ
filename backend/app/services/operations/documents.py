@@ -1,7 +1,9 @@
 """Document vault service."""
 
 import hashlib
+import tempfile
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -260,3 +262,90 @@ def download_document(db: Session, organization_id: str, doc_id: str):
     if not doc.content:
         raise HTTPException(404, "Document has no stored content")
     return doc
+
+
+#: Rendered pages are capped exactly like uploads: 25 MB, never more.
+PAGE_IMAGE_LIMIT_BYTES = 25 * 1024 * 1024
+
+
+def page_image(db: Session, organization_id: str, doc_id: str, page_no: int) -> tuple[bytes, str]:
+    """Render one page of a filed document to a PNG (B4, figure 16).
+
+    The source pane of the extraction review shows the page the lines were read
+    from, with the flagged region shaded on the client. Rendering happens once per
+    content-addressed cache key and is reused after that. If this server cannot
+    rasterize (no imaging library, or the format is not renderable), it answers
+    501 and the pane falls back to the stored text evidence — it never invents a
+    picture and never blocks the review.
+    """
+    if page_no < 1:
+        raise HTTPException(422, "Page numbers start at 1.")
+    doc = get_document(db, organization_id, doc_id)
+    content = doc.content
+    if not content:
+        raise HTTPException(404, "Document has no stored content")
+    content_type = (doc.content_type or "").lower()
+    name = (doc.file_name or "").lower()
+
+    # An image document is its own page — no rasterizer needed.
+    if content_type.startswith("image/"):
+        if page_no != 1:
+            raise HTTPException(404, "An image document has exactly one page.")
+        return bytes(content), content_type
+
+    is_pdf = "pdf" in content_type or name.endswith(".pdf")
+    if not is_pdf:
+        raise HTTPException(
+            501,
+            "Page images are not rendered for this document type on this server. "
+            "The lines below were read from the page; the pane shows the stored evidence instead.",
+        )
+
+    try:
+        import fitz  # PyMuPDF — the optional rasterizer; never a hard dependency.
+    except Exception as exc:  # pragma: no cover - depends on the host image
+        raise HTTPException(
+            501,
+            "Page images are not available on this server (no imaging library). "
+            "The lines below were read from the page; the pane shows the stored evidence instead.",
+        ) from exc
+
+    # Content-addressed file cache: same bytes + same page → same file.
+    try:
+        cache_dir = Path(tempfile.gettempdir()) / "wcp-page-cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        key = hashlib.sha256(
+            hashlib.sha256(bytes(content[:65536])).digest()
+            + str(len(content)).encode()
+            + f":{page_no}".encode()
+        ).hexdigest()
+        cached = cache_dir / f"{key}.png"
+        if cached.exists():
+            png = cached.read_bytes()
+            if len(png) <= PAGE_IMAGE_LIMIT_BYTES:
+                return png, "image/png"
+    except OSError:
+        cached = None
+
+    try:
+        with fitz.open(stream=bytes(content), filetype="pdf") as pdf:
+            if page_no > pdf.page_count:
+                raise HTTPException(404, f"This document has {pdf.page_count} page(s).")
+            page = pdf.load_page(page_no - 1)
+            # 150 dpi: legible for time logs, comfortably under the 25 MB cap.
+            pixmap = page.get_pixmap(matrix=fitz.Matrix(150 / 72, 150 / 72), alpha=False)
+            png = pixmap.tobytes("png")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(422, f"The page could not be rendered: {exc}") from exc
+
+    if len(png) > PAGE_IMAGE_LIMIT_BYTES:
+        raise HTTPException(413, "The rendered page exceeds the 25 MB limit for page images.")
+
+    try:
+        if cached is not None:
+            cached.write_bytes(png)
+    except OSError:
+        pass
+    return png, "image/png"

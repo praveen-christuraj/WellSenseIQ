@@ -84,6 +84,9 @@ export type OpsTimelineCode = {
   /** The planned hours a skipped code released (its own row's figure). */
   saved_planned_hours?: string | null
   skip_reason?: string
+  /** The hours of the selection the caller named, when it did (B1). */
+  selection_hours?: string | null
+  skip_credit?: boolean
 }
 
 /** Why an activity was skipped. Three meanings, three effects on the arithmetic. */
@@ -135,6 +138,9 @@ export type OpsSequenceTotals = {
   npt_hours: string | null
   upa_hours: string | null
   sp_hours: string | null
+  planned_overrun_hours?: string | null
+  credited_hours?: string | null
+  provenance?: OpsLagProvenance | null
 }
 
 export type OpsReportTimelineCodes = {
@@ -147,6 +153,62 @@ export type OpsReportTimelineCodes = {
   totals: OpsSequenceTotals | null
   findings: { kind: string; message: string; item_id: string | null; severity: string }[]
   schedule_position_days: string | null
+  provenance?: OpsLagProvenance
+}
+
+/** Where the lag came from, per bucket (B3). Buckets sum; SP is a label, never a fifth subtraction. */
+export type OpsLagProvenance = {
+  overrun: string | null
+  sp: string | null
+  npt: string | null
+  upa: string | null
+  other: string | null
+}
+
+/** One line that spends a sequence — figure 17's right-hand panel. */
+export type OpsLedgerLine = {
+  block_id: string
+  report_id: string | null
+  report_date: string | null
+  report_type: string
+  report_no_text: string
+  day_number: number | null
+  line_seq_no: number | null
+  narrative: string
+  hours: string | null
+  allocation: string | null
+  confirmed: boolean
+}
+
+export type OpsLedgerCode = OpsTimelineCode & {
+  outcome_hours?: string | null
+  outcome_days?: string | null
+  progress_pct?: string | null
+  comparison?: 'ahead' | 'behind' | 'on'
+  report_count?: number
+  saved_cum_days?: string | null
+  closed_at?: string | null
+  close_source?: string
+  close_note?: string
+  budget?: OpsSequenceBudget
+  skip_credit?: boolean
+  lines: OpsLedgerLine[]
+}
+
+/** `GET /operations/ledger?plan_id=` — figure 17 as one call (B2). */
+export type OpsLedger = {
+  plan_version_id: string | null
+  plan_label: string
+  plan_status: string
+  basis: string
+  codes: OpsLedgerCode[]
+  unplanned: OpsTimelineUnplanned & { sp_hours?: string | null; variance_hours?: string | null }
+  totals: OpsSequenceTotals & OpsTimelineTotals
+  provenance: OpsLagProvenance
+  policy: OpsSequencePolicy
+  schedule_position_days: string | null
+  schedule_position_basis: string
+  message: string
 }
 
 export type OpsSeqCodePreview = {
@@ -293,6 +355,8 @@ export type OpsTimelineTotals = {
   total_lag_hours?: string | null
   outcome_basis?: string
   auto_confirmed_count?: number
+  planned_overrun_hours?: string | null
+  credited_hours?: string | null
 }
 
 export type OpsTimelineFinding = {
@@ -321,6 +385,7 @@ export type OpsTimelineRollup = {
   /** Where the well is against the programme today — a different question. */
   schedule_position_days: string | null
   schedule_position_basis: string
+  provenance?: OpsLagProvenance
 }
 
 export type OpsSurveyPreview = {
@@ -1131,6 +1196,8 @@ export type OpsSettings = {
   sequence_auto_confirm_overrun: boolean
   /** Whether the SP / NPT / UPA split is printed beside the outcome. */
   sequence_lag_provenance: 'shown' | 'hidden'
+  /** What the skip board opens on: `separate` (write-off) or `net` (credit). */
+  sequence_skip_credit_default: 'separate' | 'net'
   created_at: string
   updated_at: string
 }
@@ -1900,8 +1967,11 @@ export const reportSequenceSummary = (wellId: string, scope: string) =>
   )
 
 /** The baseline programme a report is compared against, and its linkable sequence codes. */
-export const reportTimelineCodes = (reportId: string) =>
-  api<OpsReportTimelineCodes>(`/operations/reports/${reportId}/timeline-codes`, { action: 'Load sequence codes' })
+export const reportTimelineCodes = (reportId: string, blockIds?: string[]) =>
+  api<OpsReportTimelineCodes>(
+    `/operations/reports/${reportId}/timeline-codes${blockIds?.length ? `?block_ids=${encodeURIComponent(blockIds.join(','))}` : ''}`,
+    { action: 'Load sequence codes' },
+  )
 
 export type OpsSeqCodeSelection = { block_ids: string[]; sequence_no?: number; item_id?: string }
 
@@ -1943,6 +2013,8 @@ export type OpsSequenceStateOut = {
   disposition?: OpsSkipDisposition | ''
   relief_item_id?: string | null
   moved_lines?: number
+  skip_credit?: boolean
+  credited_hours?: string | null
   summary: string
 }
 
@@ -1963,6 +2035,8 @@ export const setSequenceState = (
     relief_item_id?: string | null
     block_ids?: string[]
     expected_updated_at?: string | null
+    /** Disposition A only: count the released hours in the outcome (H3/R4). */
+    credit?: boolean
   },
 ) =>
   api<OpsSequenceStateOut>(`/operations/plans/${planId}/items/${itemId}/state`, {
@@ -2021,6 +2095,32 @@ export const sequenceExport = (planId: string) =>
   api<OpsSequenceExport>(`/operations/plans/${planId}/sequence-export`, {
     action: 'Load the sequence register',
   })
+/**
+ * One rendered page of a filed document (B4, figure 16), as a blob URL.
+ * The source pane needs the bytes, not a download: the caller renders them and
+ * revokes the URL. Throws the server's own message when the page cannot be
+ * rendered (501), so the pane can fall back to the text evidence and say why.
+ */
+export async function opsDocumentPageUrl(documentId: string, page: number): Promise<string> {
+  const { getAccessToken } = await import('./api')
+  const headers: Record<string, string> = {}
+  const token = getAccessToken()
+  if (token) headers.Authorization = `Bearer ${token}`
+  const response = await fetch(`/api/v1/operations/documents/${encodeURIComponent(documentId)}/page/${page}`, {
+    headers,
+    credentials: 'include',
+  })
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}))
+    throw new Error((payload as { detail?: string }).detail || `The page could not be rendered (${response.status}).`)
+  }
+  return URL.createObjectURL(await response.blob())
+}
+
+/** The sequence ledger as one call (B2, figure 17). Read-only. */
+export const sequenceLedger = (planId: string) =>
+  api<OpsLedger>(`/operations/ledger?plan_id=${encodeURIComponent(planId)}`, { action: 'Load the sequence ledger' })
+
 /** Per-code planned vs actual hours across the baseline programme's whole scope. */
 export const timelineRollup = (planId: string) =>
   api<OpsTimelineRollup>(`/operations/plans/${planId}/timeline-rollup`, { action: 'Load sequence rollup' })

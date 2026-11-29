@@ -67,8 +67,13 @@ class OpsSettingsIn(_Strict):
     #: submitted (``close_source = "system-overrun"``). On by default: an open code means
     #: the month has no outcome at all. A draft never closes anything.
     sequence_auto_confirm_overrun: bool = True
-    #: Whether the SP / NPT / UPA provenance split is printed beside the outcome.
+    #: Whether the SP / NPT / UPA split is printed beside the outcome.
     sequence_lag_provenance: Literal["shown", "hidden"] = "shown"
+    #: The skip decision board's starting choice. ``separate`` — the board opens on
+    #: *write off* (the honest default: never claim a saving nobody chose); offered
+    #: with *credit* beside it. ``net`` — the board opens on *credit*. Pre-selects the
+    #: radio only; the ledger behaviour stays ``sequence_skipped_credit``.
+    sequence_skip_credit_default: Literal["separate", "net"] = "separate"
 
     document_types: list[Annotated[str, Field(min_length=1, max_length=20)]] | None = Field(
         default=None, min_length=1, max_length=80
@@ -787,6 +792,11 @@ class OpsTimelineCodeOut(_Strict):
     held_hours: Decimal | None = None
     auto_confirmed: bool = False
     skip_disposition: str = ""
+    #: The hours of the selection the caller is asking about, when it named one
+    #: (B1). Same figure on every code; the picker prints it once, per row's own
+    #: ``left_after``. None when no selection was named.
+    selection_hours: Decimal | None = None
+    skip_credit: bool = False
 
 
 class OpsSequenceBudgetOut(_Strict):
@@ -826,6 +836,9 @@ class OpsSequenceTotalsOut(_Strict):
     npt_hours: Decimal | None = None
     upa_hours: Decimal | None = None
     sp_hours: Decimal | None = None
+    planned_overrun_hours: Decimal | None = None
+    credited_hours: Decimal | None = None
+    provenance: dict | None = None
 
 
 class OpsSequencePolicyOut(_Strict):
@@ -1011,6 +1024,10 @@ class OpsSequenceStateIn(_Strict):
     relief_item_id: str | None = Field(default=None, max_length=36)
     #: Which coded lines move (B) or become unplanned (C). Empty means all of them.
     block_ids: list[str] = Field(default_factory=list, max_length=500)
+    #: Disposition ``not_needed`` only: the engineer chose to count the released
+    #: hours as lead ("add that skipped time to take account in lead"). Recorded in
+    #: the audit log as a decision — never a policy side effect.
+    credit: bool = False
     #: A stale screen must not overwrite a fresher decision.
     expected_updated_at: datetime | None = None
 

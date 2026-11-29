@@ -552,7 +552,7 @@ export default function OperationsAnalytics() {
               ? [{ field: 'activity_no' as const, headerName: 'Activity no.' }]
               : [{ field: 'depth_m' as const, headerName: 'MD (m)' }]),
             { field: 'rop_display', headerName: 'ROP (m/h)' },
-            { field: 'lag_days', headerName: 'Lag (days)' },
+            { field: 'lag_days', headerName: 'Schedule position (days)' },
             { field: 'baseline', headerName: 'Baseline version' },
             { field: 'comparison', headerName: 'Comparison basis' },
           ]}
