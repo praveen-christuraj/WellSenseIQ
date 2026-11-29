@@ -299,6 +299,31 @@ def download_document(document_id: str, request: Request, db: Db, user: Current)
     )
 
 
+@router.get("/documents/{document_id}/page/{page_no}", dependencies=[Depends(require("ops-doc:read"))])
+def document_page(document_id: str, page_no: int, request: Request, db: Db, user: Current):
+    """One rendered page of a filed document (B4), audited like a download.
+
+    501 when this server cannot rasterize: the extraction review then falls back to
+    the stored text evidence and says so. Read-only; permission is the read right.
+    """
+    from fastapi.responses import Response
+
+    content, media_type = docs_svc.page_image(db, user.organization_id, document_id, page_no)
+    audit_record(
+        db,
+        organization_id=user.organization_id,
+        actor=user,
+        action="view",
+        entity_type="ops_document",
+        entity_id=document_id,
+        entity_label=f"page {page_no}",
+        summary=f"Viewed source page {page_no}",
+        request=request,
+    )
+    db.commit()
+    return Response(content=content, media_type=media_type, headers={"Cache-Control": "private, max-age=300"})
+
+
 @router.post("/documents/upload", response_model=OpsDocumentOut, dependencies=[Depends(require("ops-doc:upload"))])
 async def upload_document(
     request: Request,
@@ -879,9 +904,15 @@ def review_timeline(report_id: str, data: OpsTimelineReviewIn, request: Request,
     response_model=OpsReportTimelineCodesOut,
     dependencies=[Depends(require("ops-report:read"))],
 )
-def report_timeline_codes(report_id: str, db: Db, user: Current):
-    """The baseline programme this report is compared against, and its linkable codes."""
-    return seq_codes_svc.report_codes(db, user.organization_id, report_id)
+def report_timeline_codes(report_id: str, db: Db, user: Current, block_ids: str = ""):
+    """The baseline programme this report is compared against, and its linkable codes.
+
+    With ``block_ids`` (comma separated), every code also returns ``selection_hours``
+    and ``left_after`` for that selection, so the assignment page needs no second
+    round-trip to answer "does this line fit?" (B1).
+    """
+    wanted = [part for part in (block_ids or "").split(",") if part.strip()]
+    return seq_codes_svc.report_codes(db, user.organization_id, report_id, wanted or None)
 
 
 @router.post(
@@ -922,6 +953,13 @@ def timeline_codes_split(data: OpsSeqCodeSplitIn, request: Request, db: Db, user
 def timeline_codes_clear(data: OpsSeqCodeClearIn, request: Request, db: Db, user: Current):
     """Remove the code from these lines, deliberately making the hours unplanned."""
     return seq_codes_svc.clear_codes(db, user.organization_id, data, user, request)
+
+
+@router.get("/ledger", dependencies=[Depends(require("ops-report:read"))])
+def sequence_ledger(plan_id: str, db: Db, user: Current):
+    """The sequence ledger as one call (B2, figure 17): codes with their lines,
+    provenance of the lag, totals. Read-only."""
+    return seq_codes_svc.ledger_detail(db, user.organization_id, plan_id)
 
 
 @router.post(

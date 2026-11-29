@@ -195,6 +195,8 @@ def dashboard(db, organization_id, well_id=None, rig_id=None, date_from=None, da
             # obvious and stops a stray block from ever producing one.
             "avg_rop": None if scope == "completion" or not hours else round(gain / hours, 3),
             "lag_days": lag,
+            # B6: the key stays for API stability; this names what the number is.
+            "label": "schedule position",
             "wells_covered": len({r.well_id for r in reports}),
             "wells_total": sum(
                 any(available(w, s) for s in ((scope,) if scope else ("drilling", "completion"))) for w in wells

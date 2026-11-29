@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   Autocomplete,
@@ -16,6 +16,7 @@ import {
 } from '@mui/material'
 import {
   closeSequence,
+  opsSettingsGet,
   setSequenceState,
   type OpsBlock,
   type OpsReference,
@@ -694,6 +695,22 @@ function SkipPanel({
   const [disposition, setDisposition] = useState<OpsSkipDisposition>('not_needed')
   const [relief, setRelief] = useState('')
   const [reason, setReason] = useState('')
+  // D5/H3: option A carries the credit vs write-off decision on the form itself.
+  // The workspace switch only decides where the board starts; the choice is the
+  // engineer's and is recorded as their decision, never as a policy side effect.
+  const [credit, setCredit] = useState(false)
+  const creditTouched = useRef(false)
+  useEffect(() => {
+    let on = true
+    opsSettingsGet()
+      .then((s) => {
+        if (on && !creditTouched.current && s.sequence_skip_credit_default === 'net') setCredit(true)
+      })
+      .catch(() => undefined)
+    return () => {
+      on = false
+    }
+  }, [])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -737,6 +754,7 @@ function SkipPanel({
         disposition,
         relief_item_id: disposition === 'completed_elsewhere' ? relief : null,
         block_ids: disposition === 'not_needed' ? [] : chosenLines,
+        ...(disposition === 'not_needed' ? { credit } : {}),
       })
       onAction(result.summary)
       onClosePanel()
@@ -783,6 +801,51 @@ function SkipPanel({
           </Box>
         ))}
       </RadioGroup>
+      {disposition === 'not_needed' && (
+        <Box>
+          <Typography sx={{ fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary' }} mb={0.5}>
+            What happens to the outcome
+          </Typography>
+          {[
+            {
+              value: false,
+              title: 'Write off the release',
+              body: `The ${hours(code.planned_hours)} h leave the plan and the curve moves ${(Number(code.planned_hours ?? 0) / 24).toFixed(3)} d earlier; the outcome is unchanged.`,
+            },
+            {
+              value: true,
+              title: 'Credit the release to the outcome',
+              body: `The outcome rises by ${hours(code.planned_hours)} h = ${(Number(code.planned_hours ?? 0) / 24).toFixed(3)} d, recorded as your decision in the Audit Log.`,
+            },
+          ].map((option) => (
+            <Box
+              key={option.title}
+              role="radio"
+              aria-checked={credit === option.value}
+              tabIndex={0}
+              onClick={() => { creditTouched.current = true; setCredit(option.value) }}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); creditTouched.current = true; setCredit(option.value) } }}
+              sx={{
+                border: '1px solid',
+                borderColor: credit === option.value ? 'primary.main' : 'divider',
+                borderRadius: 2,
+                p: 1,
+                mb: 0.75,
+                cursor: 'pointer',
+                '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main' },
+              }}
+            >
+              <Typography fontSize={12} fontWeight={700}>
+                {option.title}
+                {option.value === credit && <Box component="span" sx={{ ml: 0.75, color: 'primary.main' }}>●</Box>}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" display="block">
+                {option.body}
+              </Typography>
+            </Box>
+          ))}
+        </Box>
+      )}
       {disposition === 'completed_elsewhere' && (
         <TextField
           select
@@ -846,7 +909,7 @@ function SkipPanel({
           Cancel
         </Button>
         <Button size="small" variant="contained" onClick={() => void run()} disabled={busy || !editable}>
-          {busy ? 'Skipping…' : 'Skip the activity'}
+          {busy ? 'Skipping…' : `Skip sequence ${code.sequence_no} · option ${{ not_needed: 'A', completed_elsewhere: 'B', charge_time: 'C' }[disposition]}${disposition === 'not_needed' ? (credit ? ' · credit' : '') : ''}`}
         </Button>
       </Stack>
     </Stack>
@@ -965,7 +1028,11 @@ function ClosePanel({
             }
           }}
         >
-          {busy ? 'Finishing…' : 'Finish the activity'}
+          {busy
+            ? 'Finishing…'
+            : variance === null
+              ? `Finish sequence ${code.sequence_no}`
+              : `Finish sequence ${code.sequence_no} · ${variance >= 0 ? '+' : '−'}${Math.abs(variance).toFixed(3)} h = ${variance >= 0 ? '+' : '−'}${Math.abs(variance / 24).toFixed(3)} d`}
         </Button>
       </Stack>
     </Stack>

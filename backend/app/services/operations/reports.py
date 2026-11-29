@@ -224,6 +224,7 @@ def _plan_rows(db: Session, baseline: OpsPlanVersion) -> list[sequence.PlanRow]:
             closed_actual_hours=_as_decimal(getattr(item, "closed_actual_hours", None)),
             skip_disposition=getattr(item, "skip_disposition", "") or "",
             skip_relief_item_id=getattr(item, "skip_relief_item_id", None),
+            skip_credit=bool(getattr(item, "skip_credit", False)),
         )
         for item in items
     ]

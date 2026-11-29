@@ -39,6 +39,7 @@ SEQUENCE_SETTINGS = (
     "sequence_current_run_only",
     "sequence_auto_confirm_overrun",
     "sequence_lag_provenance",
+    "sequence_skip_credit_default",
 )
 
 

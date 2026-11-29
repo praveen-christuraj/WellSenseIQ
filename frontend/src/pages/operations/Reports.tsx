@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Link as RouterLink, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { AddRounded, EditOutlined, FileOpenOutlined, LockOpenOutlined, RestoreRounded } from '@mui/icons-material'
-import { Alert, Box, Button, Chip, MenuItem, Stack, Tab, Tabs, TextField, Typography } from '@mui/material'
+import { Link as RouterLink, useNavigate } from 'react-router-dom'
+import { AddRounded, EditOutlined, FileOpenOutlined, LockOpenOutlined, RestoreRounded, VisibilityOutlined } from '@mui/icons-material'
+import { Alert, Box, Button, Chip, IconButton, MenuItem, Stack, Tab, Tabs, TextField, Typography } from '@mui/material'
 import { DataTable } from '../../components/DataTable'
-import { ErrorMessage, FormDialog, PageHeading } from '../../components/Common'
-import { ImportDialog } from '../../components/ImportDialog'
+import { ErrorMessage, FormDialog } from '../../components/Common'
 import {
   directorySearch,
   FolderFields,
@@ -16,12 +15,10 @@ import {
 } from '../../components/operations/ScopeDirectory'
 import { SourceDialog } from '../../components/operations/SourceDialog'
 import { editableReport, useRegisterActions } from '../../components/operations/RegisterActions'
-import { api, body } from '../../lib/api'
 import { useAuth } from '../../context/AuthContext'
 import {
   auditExport,
   createReport,
-  reopenReport,
   reportSequenceSummary,
   type OpsReport,
   type OpsReportSequenceSummary,
@@ -30,23 +27,21 @@ import { ReportSequenceSummary } from '../../components/operations/report/Report
 import { WAT_LABEL, watTodayIso } from '../../lib/time'
 
 import OperationsReportDetail from './ReportDetail'
+import { OpsConsoleFrame, OpsPageHeader, OpsWorkArea } from '../../components/operations/console'
 
 export default function OperationsReports() {
   const { can } = useAuth()
   const go = useNavigate()
-  const { id } = useParams()
-  const { state } = useLocation()
   const register = useOperationsRegister('reports')
   const { reference: ref, rows, deleted, refresh, location } = register
   const [busy, setBusy] = useState(false)
-  const [dialog, setDialog] = useState<'' | 'manual' | 'extract' | 'import'>(''),
+  const [peekId, setPeekId] = useState<string | null>(null)
+  const [dialog, setDialog] = useState<'' | 'manual' | 'extract'>(''),
     [formError, setFormError] = useState('')
   const [dest, setDest] = useState<Folder>({ well_id: '', scope: 'drilling' }),
     [day, setDay] = useState(''),
     [no, setNo] = useState(''),
-    [reportType, setReportType] = useState('DDR'),
-    [reopenTarget, setReopenTarget] = useState<OpsReport | null>(null),
-    [reopenRemarks, setReopenRemarks] = useState('')
+    [reportType, setReportType] = useState('DDR')
   // The register's second view. The flat table stays the default export surface; this
   // one answers "how is the programme going" without opening each report (G12/P5).
   const [view, setView] = useState<'days' | 'programme'>('days')
@@ -89,22 +84,6 @@ export default function OperationsReports() {
     setFormError('')
     setDialog('manual')
   }
-  const confirmReopen = async () => {
-    if (!reopenTarget) return
-    setBusy(true)
-    setFormError('')
-    try {
-      const updated = await reopenReport(reopenTarget.id, reopenRemarks.trim())
-      setReopenTarget(null)
-      setReopenRemarks('')
-      await refresh()
-      openReport(updated, recordLocation(updated))
-    } catch (e) {
-      setFormError((e as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
   const create = async () => {
     setBusy(true)
     setFormError('')
@@ -120,12 +99,12 @@ export default function OperationsReports() {
     }
   }
   return (
-    <Box>
-      <PageHeading
+    <OpsConsoleFrame>
+      <OpsPageHeader
         eyebrow="Well Operations"
         title={deleted ? 'Deleted daily reports' : 'Daily reports'}
-        subtitle={`Review extracted MDs, TVDs, wellbore parameters and activity hours (${WAT_LABEL}), then submit the daily record. Submitted and approved reports can be reopened to draft with audit remarks.`}
-        action={
+        facts={`Review extracted MDs, TVDs and activity hours (${WAT_LABEL}) · submit · reopen with audit remarks`}
+        actions={
           <Box display="flex" gap={1} flexWrap="wrap">
             <Button
               component={RouterLink}
@@ -136,7 +115,7 @@ export default function OperationsReports() {
                   : '/operations/summary'
               }
             >
-              Operation summary
+              Sequence ledger
             </Button>
             <Button component={RouterLink} to="/operations/guide">
               Ask &amp; guide
@@ -157,7 +136,7 @@ export default function OperationsReports() {
               </Button>
             )}
             {!deleted && can('ops-report:import') && !location.well && (
-              <Button onClick={() => setDialog('import')}>Import report headers</Button>
+              <Button component={RouterLink} to="/operations/reports/import">Import report headers</Button>
             )}
             <Button
               variant="outlined"
@@ -172,6 +151,7 @@ export default function OperationsReports() {
           </Box>
         }
       />
+      <OpsWorkArea>
       {register.error && <ErrorMessage message={register.error} />}
       <ScopeDirectory {...register} resource="reports" />
       {location.well &&
@@ -218,7 +198,8 @@ export default function OperationsReports() {
               exportName="daily-operations-reports"
               canExport={can('ops-report:export')}
               onExport={auditExport('reports')}
-              onImport={!deleted && can('ops-report:import') ? () => setDialog('import') : undefined}
+              columnsControl
+              onImport={!deleted && can('ops-report:import') ? () => go('/operations/reports/import') : undefined}
               columns={[
                 { field: 'report_date', headerName: 'Report date' },
                 { field: 'rig_code_snapshot', headerName: 'Rig' },
@@ -264,6 +245,14 @@ export default function OperationsReports() {
                       >
                         {can('ops-report:update') && editableReport(r) ? 'Edit' : 'Open'}
                       </Button>
+                      <IconButton
+                        size="small"
+                        aria-label={`Peek at the daily report for ${r.report_date} without leaving the register`}
+                        title="Peek (read-only)"
+                        onClick={() => setPeekId(r.id)}
+                      >
+                        <VisibilityOutlined fontSize="inherit" />
+                      </IconButton>
                       {!deleted &&
                         (r.status === 'submitted' || r.status === 'approved') &&
                         can('ops-report:reopen') && (
@@ -271,11 +260,7 @@ export default function OperationsReports() {
                             size="small"
                             color="warning"
                             startIcon={<LockOpenOutlined />}
-                            onClick={() => {
-                              setReopenRemarks('')
-                              setFormError('')
-                              setReopenTarget(r)
-                            }}
+                            onClick={() => go(`/operations/reports/${r.id}/reopen`)}
                           >
                             Reopen
                           </Button>
@@ -342,89 +327,17 @@ export default function OperationsReports() {
           {formError && <Alert severity="error">{formError}</Alert>}
         </Box>
       </FormDialog>
-      {dialog === 'import' && (
-        <ImportDialog
-          open
-          title="Import daily report headers"
-          subtitle="Creates draft headers only. To extract activity blocks, use Extract PDF / Excel."
-          headers={['well_code', 'report_date', 'scope']}
-          optionalHeaders={[
-            'rig_code',
-            'report_type',
-            'report_no_text',
-            'depth_start_m',
-            'depth_end_m',
-            'operation_summary',
-          ]}
-          templateName="daily-operations-reports.csv"
-          headerAliases={{
-            Well: 'well_code',
-            Rig: 'rig_code',
-            Scope: 'scope',
-            'Report date': 'report_date',
-            'Report no.': 'report_no_text',
-            Type: 'report_type',
-            'Depth (m)': 'depth_end_m',
-            'Start MD (m)': 'depth_start_m',
-            Summary: 'operation_summary',
-          }}
-          onClose={() => setDialog('')}
-          onRows={async (rows) => {
-            const result = await api<{ created_count: number; errors: string[] }>('/operations/reports/import', {
-              method: 'POST',
-              body: body({
-                rows: rows.map((r) => ({
-                  ...r,
-                  report_type: r.report_type || (r.scope === 'completion' ? 'DCR' : 'DDR'),
-                  depth_start_m: r.depth_start_m || null,
-                  depth_end_m: r.depth_end_m || null,
-                })),
-              }),
-            })
-            await refresh()
-            return result.errors
-          }}
-        />
-      )}
-      <FormDialog
-        open={!!reopenTarget}
-        title={`Reopen ${reopenTarget?.report_type ?? ''} ${reopenTarget?.report_no_text ?? ''} (${reopenTarget?.report_date ?? ''})?`}
-        subtitle="Returns this submitted or approved daily report to editable draft so you can revise measurements, time blocks, surveys or narratives and re-submit. Reports older than 30 days also require the ops-report:amend capability. This reopen action is permanently recorded in the Audit Log."
-        submitLabel="Reopen as draft"
-        busyLabel="Reopening…"
-        onClose={() => setReopenTarget(null)}
-        onSubmit={confirmReopen}
-        busy={busy}
-        submitDisabled={reopenRemarks.trim().length < 3}
-        maxWidth="sm"
-      >
-        <Box display="grid" gap={2} pt={1}>
-          <TextField
-            required
-            label="Reason for reopening (audit log)"
-            multiline
-            minRows={3}
-            value={reopenRemarks}
-            onChange={(e) => setReopenRemarks(e.target.value)}
-            slotProps={{ htmlInput: { maxLength: 500 } }}
-            helperText="Minimum 3 characters. State what correction or addition is needed."
-          />
-          {formError && <Alert severity="error">{formError}</Alert>}
-        </Box>
-      </FormDialog>
-      {id && (
+      {peekId && (
         <OperationsReportDetail
-          key={id}
-          id={id}
+          key={peekId}
+          id={peekId}
           includeDeleted={deleted}
+          peek
           onChanged={refresh}
-          onClose={(r) => {
-            const parent = location.well ? location : r ? recordLocation(r) : { rig: '' }
-            if (state?.returnToFolder) go(-1)
-            else go(`/operations/reports?${directorySearch(parent, r?.is_deleted ?? deleted)}`, { replace: true })
-          }}
+          onClose={() => setPeekId(null)}
         />
       )}
-    </Box>
+      </OpsWorkArea>
+    </OpsConsoleFrame>
   )
 }

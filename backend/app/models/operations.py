@@ -121,6 +121,13 @@ class OpsSettings(Base):
     sequence_lag_provenance: Mapped[str] = mapped_column(
         String(12), default="shown", server_default="shown", nullable=False
     )
+    #: The skip decision board starts from this: ``separate`` — the board opens on
+    #: *write off* (the honest default: never claim a saving nobody chose), offered
+    #: with *credit* beside it; ``net`` — the board opens on *credit*. The workspace's
+    #: ledger behaviour is ``sequence_skipped_credit`` and is unchanged by this.
+    sequence_skip_credit_default: Mapped[str] = mapped_column(
+        String(12), default="separate", server_default="separate", nullable=False
+    )
     document_max_mb: Mapped[int] = mapped_column(Integer, default=25, nullable=False)
     retention_years: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
     extraction_timeout_seconds: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
@@ -912,6 +919,10 @@ class OpsPlanItem(Base):
     skip_relief_item_id: Mapped[str | None] = mapped_column(
         ForeignKey("ops_plan_items.id", ondelete="SET NULL"), nullable=True
     )
+    #: A per-skip decision, audited: count this skipped row's released hours as lead.
+    #: Only a human sets it, only on a row skipped as ``not_needed``, and un-skipping
+    #: clears it. Never read as a policy: the workspace switch decides the default.
+    skip_credit: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false(), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now, nullable=False)
 

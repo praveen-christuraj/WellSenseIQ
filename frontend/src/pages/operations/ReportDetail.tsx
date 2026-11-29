@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Link as RouterLink } from 'react-router-dom'
-import { AutoAwesomeOutlined, DownloadRounded, LockOpenOutlined, UploadRounded } from '@mui/icons-material'
+import { Link as RouterLink, useNavigate } from 'react-router-dom'
+import { AutoAwesomeOutlined, DownloadRounded, ExpandMoreRounded, LockOpenOutlined, UploadRounded } from '@mui/icons-material'
 import {
   Alert,
   Box,
@@ -13,8 +13,6 @@ import {
   MenuItem,
   Stack,
   Switch,
-  Tab,
-  Tabs,
   TextField,
   Typography,
 } from '@mui/material'
@@ -22,7 +20,7 @@ import { AiStatusAlert } from '../../components/assistant/AiStatusAlert'
 import { ErrorMessage, FormDialog, PanelDialog, useUnsavedChangesGuard } from '../../components/Common'
 import { Caution, RestoreCautions } from '../../components/ui/Caution'
 import { BulkAssignDialog } from '../../components/operations/BulkAssignDialog'
-import { AssignmentPopover } from '../../components/operations/AssignmentPopover'
+import { OpsConsoleFrame, OpsPageHeader, OpsWorkArea } from '../../components/operations/console'
 import { ActivityGrid } from '../../components/operations/report/ActivityGrid'
 import { ProgrammeRail } from '../../components/operations/report/ProgrammeRail'
 import { RowInspector, type InspectorMode } from '../../components/operations/report/RowInspector'
@@ -191,14 +189,24 @@ export default function OperationsReportDetail({
   includeDeleted,
   onClose,
   onChanged,
+  peek = false,
 }: {
   id: string
   includeDeleted: boolean
   onClose: (report: OpsReport | null) => void
   onChanged: () => Promise<void>
+  /**
+   * Read-only peek from the register (decision D2): the report opens in a
+   * dialog over the register with every edit action off. The full page at
+   * /operations/reports/:id is the editing surface.
+   */
+  peek?: boolean
 }) {
   const { can } = useAuth()
-  const [tab, setTab] = useState<'log' | 'details' | 'sources'>('log')
+  // The page is one work area: the activity log. Everything else is a
+  // collapsible band under the header — never a tab that hides the grid.
+  const [band, setBand] = useState<'' | 'measurements' | 'sources'>('')
+  const openBand = (name: 'measurements' | 'sources') => setBand((current) => (current === name ? '' : name))
   const [report, setReport] = useState<OpsReport | null>(null)
   const [ref, setRef] = useState<OpsReference | null>(null)
   const [brief, setBrief] = useState('')
@@ -223,7 +231,7 @@ export default function OperationsReportDetail({
   // stacked over another dialog.
   const [inspectId, setInspectId] = useState<string | null>(null)
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>('line')
-  const [assignTarget, setAssignTarget] = useState<Block[] | null>(null)
+  const navigate = useNavigate()
   const [surveyImportOpen, setSurveyImportOpen] = useState(false)
   const [timelineCodes, setTimelineCodes] = useState<OpsReportTimelineCodes | null>(null)
   const [selected, setSelected] = useState<Block[]>([])
@@ -305,7 +313,7 @@ export default function OperationsReportDetail({
     }
   }, [id, includeDeleted])
 
-  /** Re-read the report after a bulk or review action, keeping the current tab. */
+  /** Re-read the report after a bulk or review action, keeping the bands as they are. */
   const load = () => {
     void refreshReadiness()
     return Promise.all([getReport(id, includeDeleted), reportTimelineCodes(id).catch(() => null)])
@@ -325,6 +333,7 @@ export default function OperationsReportDetail({
 
   const editable =
     !!report &&
+    !peek &&
     !report.is_deleted &&
     ['draft', 'in_review', 'rejected'].includes(report.status) &&
     can('ops-report:update')
@@ -345,6 +354,14 @@ export default function OperationsReportDetail({
     !report.is_deleted &&
     ['submitted', 'approved'].includes(report.status) &&
     can('ops-report:reopen')
+
+  // The assign surface is a full page (figure 13, decision D3); the in-cell
+  // sequence menu in the grid stays for fast re-coding.
+  const openAssign = (lines: Block[]) => {
+    const ids = lines.map((b) => b.id).filter(Boolean)
+    if (!ids.length) return
+    navigate(`/operations/reports/${report?.id ?? id}/assign?blocks=${encodeURIComponent(ids.join(','))}`)
+  }
 
   const updateHeader = (patch: Partial<OpsReport>) => {
     setDirty(true)
@@ -530,7 +547,7 @@ export default function OperationsReportDetail({
     setInspectId(id)
     setInspectorMode('line')
     setDirty(true)
-    setTab('log')
+    setBand('')
   }
 
   const guard = useUnsavedChangesGuard({
@@ -592,15 +609,11 @@ export default function OperationsReportDetail({
     />
   )
 
-  return (
-    <>
-      <PanelDialog
-        open
-        maxWidth={false}
-        onClose={() => onClose(report)}
-        title={`${report.is_deleted ? 'Deleted daily report' : report.extraction_status === 'needs_review' ? 'Review extracted report' : 'Daily report'} · ${report.well_code_snapshot} · ${report.report_date}`}
-        subtitle={`${report.rig_code_snapshot || 'Rig —'} / ${report.scope} · ${report.report_type} ${report.report_no_text} · ${report.status} · ${WAT_LABEL}`}
-        footer={
+  const reportHeading = `${report.is_deleted ? 'Deleted daily report' : report.extraction_status === 'needs_review' ? 'Review extracted report' : 'Daily report'} · ${report.well_code_snapshot} · ${report.report_date}`
+  const reportSub = `${report.rig_code_snapshot || 'Rig —'} / ${report.scope} · ${report.report_type} ${report.report_no_text} · ${report.status} · ${WAT_LABEL}`
+
+  // The page header's actions (console) — the same buttons the dialog footer carried.
+  const headerActions = (
           <Box display="flex" gap={1} alignItems="center" flexWrap="wrap" width="100%" justifyContent="flex-end">
             <Button onClick={() => onClose(report)} disabled={busy} color="inherit">
               {editable ? 'Cancel' : 'Close'}
@@ -622,6 +635,16 @@ export default function OperationsReportDetail({
                   Well path &amp; diagram
                 </Button>
               </>
+            )}
+            {!dirty && report.extraction_status === 'needs_review' && (
+              <Button
+                component={RouterLink}
+                to={`/operations/reports/${report.id}/review`}
+                variant="contained"
+                color="warning"
+              >
+                Review extraction
+              </Button>
             )}
             {can('ops-report:print') && (
               <Button onClick={print} disabled={busy || dirty}>
@@ -680,9 +703,10 @@ export default function OperationsReportDetail({
               </>
             )}
           </Box>
-        }
-      >
-        <Stack spacing={1.25} mb={1}>
+  )
+
+  const pageBody = (
+    <>
           <RestoreCautions page={CAUTION_PAGE}/>
           {error && <ErrorMessage message={error} />}
           {notice && (
@@ -789,176 +813,30 @@ export default function OperationsReportDetail({
               label="I checked the source, scope, MD/TVD depths, wellbore parameters and WAT time allocations. Accept the remaining suggestions when I save."
             />
           )}
-        </Stack>
 
-        <Tabs value={tab} onChange={(_, v) => setTab(v)} aria-label="Report editor sections" sx={{ mb: 1.5 }}>
-          <Tab value="log" label={`Activity log (${blocks.length})`} />
-          <Tab value="details" label="Measurements, wellbore & narratives" />
-          <Tab value="sources" label={`Sources & surveys (${surveys.length})`} />
-        </Tabs>
+        {/* Collapsible bands: the grid stays the page; the rest is one disclosure away. */}
+        <Box display="flex" gap={0.75} mb={1.25} flexWrap="wrap" role="group" aria-label="Report sections">
+          <Button
+            size="small"
+            variant={band === 'measurements' ? 'contained' : 'outlined'}
+            onClick={() => openBand('measurements')}
+            aria-expanded={band === 'measurements'}
+            startIcon={<ExpandMoreRounded sx={{ transform: band === 'measurements' ? 'rotate(180deg)' : 'none', transition: 'transform 160ms' }} />}
+          >
+            Measurements, wellbore & narratives
+          </Button>
+          <Button
+            size="small"
+            variant={band === 'sources' ? 'contained' : 'outlined'}
+            onClick={() => openBand('sources')}
+            aria-expanded={band === 'sources'}
+            startIcon={<ExpandMoreRounded sx={{ transform: band === 'sources' ? 'rotate(180deg)' : 'none', transition: 'transform 160ms' }} />}
+          >
+            Sources & surveys ({surveys.length})
+          </Button>
+        </Box>
 
-        {tab === 'log' && (
-          <Box>
-            {/* The programme strip: the three numbers, each named for its own question. */}
-            <ProgrammeRail codes={timelineCodes} />
-            <Box
-              display="grid"
-              // The rail sits *beside* the grid, not over it: the day and the line
-              // being read stay visible together (plan §4.1, figure 01).
-              gridTemplateColumns={{ xs: 'minmax(0,1fr)', xl: 'minmax(0,1fr) 340px' }}
-              sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}
-            >
-              <Box minWidth={0}>
-                <Box
-                  display="flex"
-                  alignItems="center"
-                  gap={1}
-                  flexWrap="wrap"
-                  sx={{ px: 1.5, py: 1, borderBottom: '1px solid', borderColor: 'divider' }}
-                >
-                  <Box flex={1} minWidth={0}>
-                    <Typography fontWeight={800} fontSize={13}>
-                      Activity log ({blocks.length})
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      Times are entered and shown in {WAT_LABEL}. Durations come from the start and end clocks.
-                      Every field lives in the inspector beside the grid.
-                    </Typography>
-                  </Box>
-                  {editable && (
-                    <Stack direction="row" gap={0.75} flexWrap="wrap">
-                      {(report.source_document_id || blocks.length > 0) && (
-                        <Button
-                          variant="outlined"
-                          size="small"
-                          startIcon={prefillBusy ? <CircularProgress size={13} /> : <AutoAwesomeOutlined fontSize="small" />}
-                          disabled={dirty || busy || prefillBusy}
-                          onClick={() => void runAiPrefill()}
-                        >
-                          {prefillBusy ? 'Refining…' : 'AI Prefill Gaps'}
-                        </Button>
-                      )}
-                      <Button
-                        variant="outlined"
-                        size="small"
-                        disabled={!blocks.length}
-                        onClick={() => setBulkOpen(true)}
-                      >
-                        Assign codes in bulk{selected.length ? ` (${selected.length})` : ''}
-                      </Button>
-                      <Button
-                        variant="outlined"
-                        size="small"
-                        disabled={!blocks.length}
-                        onClick={() => setAssignTarget(selected.length ? selected : blocks)}
-                      >
-                        Sequence budget{selected.length ? ` (${selected.length})` : ''}
-                      </Button>
-                      <Button
-                        variant="outlined"
-                        size="small"
-                        disabled={!blocks.length}
-                        onClick={() => setTimelineOpen(true)}
-                      >
-                        Review hours
-                      </Button>
-                      <Button variant="contained" size="small" onClick={addBlock}>
-                        Add block
-                      </Button>
-                    </Stack>
-                  )}
-                </Box>
-
-                <Box display="flex" alignItems="center" gap={1} flexWrap="wrap" sx={{ px: 1.5, py: 1 }}>
-                  {Object.entries(totals).map(([k, v]) => (
-                    <Chip key={k} size="small" label={`${k}: ${(v / 60).toFixed(3)} h · ${(v / 1440).toFixed(3)} d`} />
-                  ))}
-                  <Chip
-                    size="small"
-                    label={`Productive ${(blocks.reduce((n, b) => n + (b.is_productive ? b.duration_minutes : 0), 0) / 60).toFixed(3)} h · Nonproductive ${(blocks.reduce((n, b) => n + (b.is_productive ? 0 : b.duration_minutes), 0) / 60).toFixed(3)} h`}
-                  />
-                  <Chip size="small" label={`Period balance: ${gap} min`} />
-                  {report.scope === 'completion' && <Chip size="small" variant="outlined" label="ROP: N/A" />}
-                  {(report.depth_end_m || report.tvd_m) && (
-                    <Chip
-                      size="small"
-                      color="primary"
-                      variant="outlined"
-                      label={`MD: ${report.depth_start_m ?? '—'}→${report.depth_end_m ?? '—'} m · TVD: ${report.tvd_m ?? '—'} m${report.bit_depth_m ? ` · Bit: ${report.bit_depth_m} m` : ''}`}
-                    />
-                  )}
-                </Box>
-
-                <ActivityGrid
-                  blocks={blocks as unknown as OpsBlock[]}
-                  editable={Boolean(editable)}
-                  codes={timelineCodes}
-                  selectable={Boolean(editable)}
-                  selectionKey={selectionKey}
-                  onSelectionChange={(rows) => setSelected(rows as unknown as Block[])}
-                  onInspect={(b) => {
-                    setInspectId(b.id)
-                    setInspectorMode('line')
-                  }}
-                  onPatch={(blockId, patch) => {
-                    // A grid edit is a draft edit, exactly like an inspector field:
-                    // held until Save draft, and it never writes a code sideways.
-                    setBlocks((current) =>
-                      current.map((x) => (x.id === blockId ? ({ ...x, ...patch } as Block) : x)),
-                    )
-                    setDirty(true)
-                  }}
-                  onRemove={(b) => setRemove(b as unknown as Block)}
-                  onAssign={(b) => setAssignTarget([b as unknown as Block])}
-                  onSource={report.source_document_id ? (b) => {
-                    setInspectId(b.id)
-                    setSource(true)
-                  } : undefined}
-                  canExport={can('ops-report:export')}
-                  exportName={`${report.well_code_snapshot}-${report.report_date}-activities`}
-                  onExport={auditExport('reports')}
-                />
-              </Box>
-
-              <Box
-                sx={{
-                  borderLeft: { xs: 0, xl: '1px solid' },
-                  borderTop: { xs: '1px solid', xl: 0 },
-                  borderColor: 'divider',
-                  // Its own scroll, so a long day never pushes the grid's header away.
-                  maxHeight: { xs: 640, xl: 720 },
-                  overflow: 'auto',
-                }}
-              >
-                <RowInspector
-                  block={(blocks.find((b) => b.id === inspectId) ?? null) as unknown as OpsBlock | null}
-                  blocks={blocks as unknown as OpsBlock[]}
-                  mode={inspectorMode}
-                  editable={Boolean(editable)}
-                  reference={ref}
-                  codes={timelineCodes}
-                  scope={report.scope}
-                  onPatch={(patch) => {
-                    if (!inspectId) return
-                    setBlocks((current) =>
-                      current.map((x) => (x.id === inspectId ? ({ ...x, ...patch } as Block) : x)),
-                    )
-                    setDirty(true)
-                  }}
-                  onMode={setInspectorMode}
-                  onClose={() => setInspectId(null)}
-                  onAction={async (message) => {
-                    setNotice(message)
-                    await load()
-                    void onChanged()
-                  }}
-                />
-              </Box>
-            </Box>
-          </Box>
-        )}
-
-        {tab === 'details' && (
+        {band === 'measurements' && (
           <Box display="grid" gap={2} gridTemplateColumns={{ xs: 'minmax(0,1fr)', lg: 'minmax(0,3fr) minmax(0,2fr)' }}>
             <Stack spacing={2}>
               <SectionCard
@@ -1220,7 +1098,7 @@ export default function OperationsReportDetail({
           </Box>
         )}
 
-        {tab === 'sources' && (
+        {band === 'sources' && (
           <Stack spacing={2}>
             <SectionCard
               title="Source documents & extraction notes"
@@ -1378,11 +1256,154 @@ export default function OperationsReportDetail({
                 reset(r)
                 void refreshBrief()
                 void onChanged()
-                setTab('log')
+                setBand('')
               }
               setSource(false)
             }}
           />
+        )}
+
+        {(
+          <Box>
+            {/* The programme strip: the three numbers, each named for its own question. */}
+            <ProgrammeRail codes={timelineCodes} />
+            <Box
+              display="grid"
+              // The rail sits *beside* the grid, not over it: the day and the line
+              // being read stay visible together (plan §4.1, figure 01).
+              gridTemplateColumns={{ xs: 'minmax(0,1fr)', xl: 'minmax(0,1fr) 340px' }}
+              sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}
+            >
+              <Box minWidth={0}>
+                <Box
+                  display="flex"
+                  alignItems="center"
+                  gap={1}
+                  flexWrap="wrap"
+                  sx={{ px: 1.5, py: 1, borderBottom: '1px solid', borderColor: 'divider' }}
+                >
+                  <Box flex={1} minWidth={0}>
+                    <Typography fontWeight={800} fontSize={13}>
+                      Activity log ({blocks.length})
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Times are entered and shown in {WAT_LABEL}. Durations come from the start and end clocks.
+                      Every field lives in the inspector beside the grid.
+                    </Typography>
+                  </Box>
+                  {editable && (
+                    <Stack direction="row" gap={0.75} flexWrap="wrap">
+                      {(report.source_document_id || blocks.length > 0) && (
+                        <Button
+                          variant="outlined"
+                          size="small"
+                          startIcon={prefillBusy ? <CircularProgress size={13} /> : <AutoAwesomeOutlined fontSize="small" />}
+                          disabled={dirty || busy || prefillBusy}
+                          onClick={() => void runAiPrefill()}
+                        >
+                          {prefillBusy ? 'Refining…' : 'AI Prefill Gaps'}
+                        </Button>
+                      )}
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        disabled={!blocks.length}
+                        onClick={() => setBulkOpen(true)}
+                      >
+                        Assign codes in bulk{selected.length ? ` (${selected.length})` : ''}
+                      </Button>
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        disabled={!blocks.length}
+                        onClick={() => openAssign((selected.length ? selected : blocks) as unknown as Block[])}
+                      >
+                        Sequence budget{selected.length ? ` (${selected.length})` : ''}
+                      </Button>
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        disabled={!blocks.length}
+                        onClick={() => setTimelineOpen(true)}
+                      >
+                        Review hours
+                      </Button>
+                      <Button variant="contained" size="small" onClick={addBlock}>
+                        Add block
+                      </Button>
+                    </Stack>
+                  )}
+                </Box>
+
+
+                <ActivityGrid
+                  blocks={blocks as unknown as OpsBlock[]}
+                  editable={Boolean(editable)}
+                  codes={timelineCodes}
+                  selectable={Boolean(editable)}
+                  selectionKey={selectionKey}
+                  onSelectionChange={(rows) => setSelected(rows as unknown as Block[])}
+                  onInspect={(b) => {
+                    setInspectId(b.id)
+                    setInspectorMode('line')
+                  }}
+                  onPatch={(blockId, patch) => {
+                    // A grid edit is a draft edit, exactly like an inspector field:
+                    // held until Save draft, and it never writes a code sideways.
+                    setBlocks((current) =>
+                      current.map((x) => (x.id === blockId ? ({ ...x, ...patch } as Block) : x)),
+                    )
+                    setDirty(true)
+                  }}
+                  onRemove={(b) => setRemove(b as unknown as Block)}
+                  unaccountedMinutes={gap}
+                  onAssign={(b) => openAssign([b as unknown as Block])}
+                  onSource={report.source_document_id ? (b) => {
+                    setInspectId(b.id)
+                    setSource(true)
+                  } : undefined}
+                  canExport={can('ops-report:export')}
+                  exportName={`${report.well_code_snapshot}-${report.report_date}-activities`}
+                  onExport={auditExport('reports')}
+                />
+              </Box>
+
+              <Box
+                sx={{
+                  borderLeft: { xs: 0, xl: '1px solid' },
+                  borderTop: { xs: '1px solid', xl: 0 },
+                  borderColor: 'divider',
+                  // Its own scroll, so a long day never pushes the grid's header away.
+                  maxHeight: { xs: 640, xl: 720 },
+                  overflow: 'auto',
+                }}
+              >
+                <RowInspector
+                  block={(blocks.find((b) => b.id === inspectId) ?? null) as unknown as OpsBlock | null}
+                  blocks={blocks as unknown as OpsBlock[]}
+                  mode={inspectorMode}
+                  editable={Boolean(editable)}
+                  reference={ref}
+                  codes={timelineCodes}
+                  scope={report.scope}
+                  onPatch={(patch) => {
+                    if (!inspectId) return
+                    setBlocks((current) =>
+                      current.map((x) => (x.id === inspectId ? ({ ...x, ...patch } as Block) : x)),
+                    )
+                    setDirty(true)
+                  }}
+                  onMode={setInspectorMode}
+                  onClose={() => setInspectId(null)}
+                  onAction={async (message) => {
+                    setNotice(message)
+                    await load()
+                    void onChanged()
+                  }}
+                />
+              </Box>
+            </Box>
+          </Box>
         )}
 
         <BulkAssignDialog
@@ -1393,26 +1414,6 @@ export default function OperationsReportDetail({
           onClose={() => setBulkOpen(false)}
           onApplied={() => {
             void load()
-            void onChanged()
-          }}
-        />
-
-        {/* The assignment picker prints the budget before and after, and opens over
-            the page rather than inside the report's own scroll region. */}
-        <AssignmentPopover
-          open={assignTarget !== null}
-          title={
-            assignTarget && assignTarget.length === 1
-              ? `Assign line ${assignTarget[0].sequence_no} to a sequence`
-              : `Assign ${assignTarget?.length ?? 0} lines to a sequence`
-          }
-          codes={timelineCodes}
-          blocks={(assignTarget ?? []) as unknown as OpsBlock[]}
-          canEdit={Boolean(editable)}
-          onClose={() => setAssignTarget(null)}
-          onApplied={async (message) => {
-            setNotice(`${message}. Sequence budget recomputed; save the report if you have other unsaved edits.`)
-            await load()
             void onChanged()
           }}
         />
@@ -1529,7 +1530,96 @@ export default function OperationsReportDetail({
             </Box>
           </FormDialog>
         )}
-      </PanelDialog>
+
+        {/* Pinned footer: the day's arithmetic, always in view. The unaccounted
+            row in the grid is the action; this strip is the verdict. */}
+        <Box
+          component="footer"
+          sx={{
+            position: 'sticky',
+            bottom: 0,
+            zIndex: 2,
+            px: 1.5,
+            py: 0.75,
+            borderTop: '1px solid',
+            borderColor: 'divider',
+            bgcolor: 'background.paper',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1,
+            flexWrap: 'wrap',
+          }}
+        >
+          {Object.entries(totals).map(([k, v]) => (
+            <Chip key={k} size="small" label={`${k}: ${(v / 60).toFixed(3)} h · ${(v / 1440).toFixed(3)} d`} />
+          ))}
+          <Chip
+            size="small"
+            label={`Productive ${(blocks.reduce((n, b) => n + (b.is_productive ? b.duration_minutes : 0), 0) / 60).toFixed(3)} h · Nonproductive ${(blocks.reduce((n, b) => n + (b.is_productive ? 0 : b.duration_minutes), 0) / 60).toFixed(3)} h`}
+          />
+          <Chip
+            size="small"
+            color={Math.abs(gap) >= 1 ? 'warning' : 'default'}
+            variant={Math.abs(gap) >= 1 ? 'outlined' : 'filled'}
+            label={`Period balance: ${gap} min${Math.abs(gap) >= 1 ? (gap > 0 ? ' · unaccounted time below' : ' · over-logged') : ''}`}
+          />
+          {report.scope === 'completion' && <Chip size="small" variant="outlined" label="ROP: N/A" />}
+          {(report.depth_end_m || report.tvd_m) && (
+            <Chip
+              size="small"
+              color="primary"
+              variant="outlined"
+              label={`MD: ${report.depth_start_m ?? '—'}→${report.depth_end_m ?? '—'} m · TVD: ${report.tvd_m ?? '—'} m${report.bit_depth_m ? ` · Bit: ${report.bit_depth_m} m` : ''}`}
+            />
+          )}
+        </Box>
+    </>
+  )
+
+  const reportLogged = (blocks.reduce((sum, b) => sum + (b.duration_minutes || 0), 0) / 60).toFixed(3)
+  const title = report.is_deleted
+    ? `Deleted daily report · ${report.well_code_snapshot} · ${report.report_date}`
+    : report.extraction_status === 'needs_review'
+      ? `Review extracted report · ${report.report_type}-${report.report_no_text} · ${report.report_date}`
+      : `Daily report · ${report.report_type}-${report.report_no_text} · ${report.report_date}`
+
+  if (peek) {
+    return (
+      <>
+        <PanelDialog
+          open
+          maxWidth={false}
+          onClose={() => onClose(report)}
+          title={reportHeading}
+          subtitle={reportSub}
+          footer={<Button onClick={() => onClose(report)} color="inherit">Close</Button>}
+        >
+          {pageBody}
+        </PanelDialog>
+        {guard}
+      </>
+    )
+  }
+
+  return (
+    <>
+      <OpsConsoleFrame>
+        <OpsPageHeader
+          eyebrow={<>Well Operations · {report.well_code_snapshot} · Daily reports</>}
+          title={title}
+          facts={
+            <>
+              {report.rig_code_snapshot || 'Rig —'} / {report.scope} · {report.report_type} {report.report_no_text}
+              {report.day_number ? ` · day ${report.day_number}` : ''} · {report.status}
+              {' · '}{blocks.length} lines · {reportLogged} h logged of {(report.period_minutes / 60).toFixed(3)} h
+            </>
+          }
+          actions={headerActions}
+        />
+        <OpsWorkArea>
+          {pageBody}
+        </OpsWorkArea>
+      </OpsConsoleFrame>
       {guard}
     </>
   )

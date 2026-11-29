@@ -308,3 +308,53 @@ export const gridThemeParams = (mode: Mode) => {
     spacing: 8,
   }
 }
+
+/**
+ * Operations console — sub-tokens for the module-only workbench layer under
+ * `/operations/*` (plan: docs/reviews/well-operations-console-plan.md §5).
+ *
+ * Deliberately additive and colour-free: every value references an existing
+ * token, radius, motion step or font, so the console reads as the same product
+ * at a denser setting — an ERP workbench, not a new brand. The CSS mirror lives
+ * in `styles.css` as `--wcp-ops-*`; keep them in sync. Nothing outside
+ * `/operations/*` consumes these.
+ */
+export const ops = {
+  /** Rail scoped to one well/scope on console pages. */
+  railWidth: 214,
+  /** Workbench geometry. */
+  rowHeight: 40,
+  rowHeightStateful: 46,
+  gridHeader: 40,
+  /** Page header: taller than the app bar's default density on purpose. */
+  pageHeaderHeight: 96,
+  /** Type (IBM Plex Mono / Inter already loaded app-wide). */
+  type: {
+    title: { fontFamily: fonts.display, fontSize: 21, lineHeight: 1.25, fontWeight: 800, letterSpacing: '-0.028em' },
+    fact: { fontFamily: fonts.ui, fontSize: 9.8, lineHeight: 1.4, fontWeight: 400 },
+    eyebrow: { fontFamily: fonts.ui, fontSize: 8.8, lineHeight: 1.3, fontWeight: 700, letterSpacing: '1.1px' },
+    body: { fontFamily: fonts.ui, fontSize: 11, lineHeight: 1.5, fontWeight: 400 },
+    bodySmall: { fontFamily: fonts.ui, fontSize: 9.8, lineHeight: 1.4, fontWeight: 400 },
+    figure: { fontFamily: fonts.mono, fontSize: 9.6, lineHeight: 1.3, fontWeight: 500 },
+    kpi: { fontFamily: fonts.ui, fontSize: 25, lineHeight: 1.1, fontWeight: 800, letterSpacing: '-0.02em' },
+    kpiRail: { fontFamily: fonts.ui, fontSize: 19, lineHeight: 1.1, fontWeight: 800, letterSpacing: '-0.02em' },
+    tableHeader: { fontFamily: fonts.ui, fontSize: 8.8, lineHeight: 1.2, fontWeight: 700, letterSpacing: '0.9px' },
+  },
+  /** Spend-bar ramp. Brass = logged inside plan; brand = this line's share; red = over plan. */
+  spend: {
+    logged: brass[500],
+    loggedDark: brass[300],
+    thisLine: brand[600],
+    thisLineDark: brand[300],
+    over: '#A3211A',
+    overDark: '#E79C97',
+    track: 'var(--wcp-ops-spend-track, rgba(13, 27, 34, 0.10))',
+    /** The lag decomposition's NPT bucket — a slate that stays legible on both themes. */
+    npt: '#3E4C54',
+    nptDark: '#A8B6BC',
+  },
+  /** One scroll region per page; header/filters/footer pinned. */
+  hitArea: 44,
+} as const
+
+export type OpsTokens = typeof ops

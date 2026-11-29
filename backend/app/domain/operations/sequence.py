@@ -213,6 +213,10 @@ class PlanRow:
     skip_disposition: str = ""
     #: Option B's receiving sequence — for audit and for re-display. Never guessed.
     skip_relief_item_id: str | None = None
+    #: A per-skip decision, recorded in the audit log: count this skipped row's
+    #: released hours as lead in the realised outcome. Never a policy side effect —
+    #: it exists only because an engineer chose it for this row, this once.
+    skip_credit: bool = False
 
 
 @dataclass(frozen=True)
@@ -283,6 +287,9 @@ class CodeRow:
     skip_disposition: str = ""
     #: The sequence that received the work under disposition B, when one is recorded.
     skip_relief_item_id: str | None = None
+    #: The engineer chose to count this skipped row's hours as lead (per-skip credit,
+    #: audited). Only meaningful on a skipped row; never set by a policy.
+    skip_credit: bool = False
 
 
 @dataclass
@@ -340,6 +347,13 @@ class Totals:
     outcome_basis: str = BASIS_FINISHED
     #: Codes the workspace policy closed on submission (``close_source`` says so).
     auto_confirmed_count: int = 0
+    #: How far the *finished* codes ran past their plans, summed. One bucket of the
+    #: lag decomposition; named here so the console can print it once (B3).
+    planned_overrun_hours: Decimal | None = None
+    #: Skipped rows whose released hours the engineer asked to count as lead (A +
+    #: credit). Only counted when the workspace policy is ``separate``; under
+    #: ``net`` every skipped row is already credited, so this names the decision.
+    credited_hours: Decimal | None = None
 
 
 @dataclass
@@ -645,6 +659,7 @@ def build_ledger(
                 auto_confirmed=row.close_source == CLOSE_SYSTEM_OVERRUN,
                 skip_disposition=row.skip_disposition or "",
                 skip_relief_item_id=row.skip_relief_item_id,
+                skip_credit=bool(row.skip_credit),
             )
         )
 
@@ -732,6 +747,15 @@ def build_ledger(
         realised = rounded(realised + planned_saved)
     if realised is None and policy.skipped_credit == "net" and planned_saved is not None:
         realised = rounded(planned_saved)
+    # The per-skip credit decision ("add that skipped time to take account in lead"):
+    # hours an engineer explicitly chose to count, row by row. Under a ``net`` policy
+    # every skipped row is already credited, so this changes nothing; under the
+    # default ``separate`` policy only the chosen rows rise into the outcome, and
+    # only by their own released hours. Recorded in the audit log, never a policy
+    # side effect.
+    credited = _sum(row.planned_hours for row in ordered if row.skipped and row.skip_credit)
+    if credited and policy.skipped_credit != "net":
+        realised = rounded((realised if realised is not None else Decimal(0)) + credited)
     realised_days = to_days(realised)
     comparison = "on"
     if realised is not None:
@@ -756,7 +780,7 @@ def build_ledger(
         outcome_basis = BASIS_UNCODED_EXCLUDED
     elif policy.npt == "exclude" and npt_hours:
         outcome_basis = BASIS_NPT_EXCLUDED
-    elif policy.skipped_credit == "net" and planned_saved:
+    elif (policy.skipped_credit == "net" and planned_saved) or credited:
         outcome_basis = BASIS_PLUS_RELEASED
     else:
         outcome_basis = BASIS_FINISHED
@@ -830,6 +854,8 @@ def build_ledger(
         total_lag_hours=total_lag,
         outcome_basis=outcome_basis,
         auto_confirmed_count=sum(1 for row in codes if row.auto_confirmed),
+        planned_overrun_hours=planned_overrun,
+        credited_hours=credited,
     )
     return Ledger(
         codes=codes,

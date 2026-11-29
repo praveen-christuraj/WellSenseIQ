@@ -1,39 +1,78 @@
+/**
+ * The sequence ledger (figure 17) — “where every hour went”.
+ *
+ * The page answers “sequence vs actual activity mapping”: one row per sequence
+ * with the plan it carries, the hours logged against it, the balance still owed,
+ * a spend bar, its line count and — once it is finished — its outcome. On the
+ * right, the selected sequence's own lines, each with its report and day (drafts
+ * shown but never counted), the provenance of any lag, and a plain-words reading
+ * of the row. Nothing on this page is new arithmetic: every figure is the same
+ * ledger the report, the programme and the command centre read (B2).
+ *
+ * The flat cumulative register survives intact as the “By day” sibling view —
+ * same tabs, same columns, same exports — behind the segmented switch in the
+ * header. All 29 operation-log fields are reachable in that view through the
+ * pinned identity group and the table's Columns control; nothing is dropped.
+ */
 import { useEffect, useMemo, useState } from 'react'
 import { Link as RouterLink, useSearchParams } from 'react-router-dom'
 import {
   Alert,
   Box,
   Button,
+  Chip,
   CircularProgress,
   FormControlLabel,
+  InputAdornment,
   MenuItem,
+  Paper,
   Stack,
   Switch,
   Tab,
   Tabs,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
 } from '@mui/material'
 import {
   DescriptionOutlined,
+  DownloadOutlined,
   PictureAsPdfOutlined,
+  SearchRounded,
   TableChartOutlined,
   TableViewOutlined,
 } from '@mui/icons-material'
 import type { ColDef } from 'ag-grid-community'
-import { ErrorMessage, PageHeading, Tag, type Tone } from '../../components/Common'
+import { ErrorMessage, Tag, type Tone } from '../../components/Common'
 import { Caution, RestoreCautions } from '../../components/ui/Caution'
 import { DataTable } from '../../components/DataTable'
 import { OpsAiReviewPanel } from '../../components/operations/OpsAiReviewPanel'
+import {
+  AmountFigure,
+  BudgetBar,
+  Eyebrow,
+  Figure,
+  Hairline,
+  OpsConsoleFrame,
+  OpsPageHeader,
+  OpsWorkArea,
+  Workbench,
+} from '../../components/operations/console'
 import { SectionCard } from '../../components/ui/SectionCard'
-import { StatCard } from '../../components/ui/StatCard'
 import { useAuth } from '../../context/AuthContext'
 import {
   allocationName,
   auditSummaryExport,
   getWellOperationSummary,
+  listPlans,
   opsScopeReference,
+  sequenceLedger,
+  type OpsLedger,
+  type OpsLedgerCode,
+  type OpsLedgerLine,
   type OpsScopeReference,
+  type OpsSequenceState,
   type OpsSummaryActivity,
   type OpsSummaryBreakdown,
   type OpsSummaryDay,
@@ -41,14 +80,17 @@ import {
   type OpsSummarySurvey,
   type OpsWellSummary,
 } from '../../lib/operations'
+import { exportCsv, type ExportColumn } from '../../lib/export'
 import {
   exportWellSummaryCsv,
   exportWellSummaryPdf,
   exportWellSummaryXlsx,
 } from '../../lib/operationsPdf'
-import { formatWatDateTime, WAT_LABEL } from '../../lib/time'
+import { formatWatDateTime, watTodayIso } from '../../lib/time'
+import { DISPOSITION_LABELS, STATE_LABELS } from '../../components/operations/report/sequenceBudget'
 
 type SummaryTab = 'activities' | 'daily' | 'breakdown' | 'phases' | 'surveys'
+type LedgerView = 'sequence' | 'day'
 
 const fmtNum = (v: number | string | null | undefined, suffix = ''): string => {
   if (v === null || v === undefined || v === '') return '—'
@@ -56,6 +98,19 @@ const fmtNum = (v: number | string | null | undefined, suffix = ''): string => {
   if (!Number.isFinite(n)) return String(v)
   const text = Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { maximumFractionDigits: 3 })
   return `${text}${suffix}`
+}
+
+const num = (v: number | string | null | undefined): number | null =>
+  v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null
+
+/** Signed figure, three decimals, explicit sign: `+1.000`, `−2.000`. */
+const f3 = (v: number | string | null | undefined): string => {
+  const n = num(v)
+  return n === null ? '—' : n.toFixed(3)
+}
+const s3 = (v: number | string | null | undefined): string => {
+  const n = num(v)
+  return n === null ? '—' : `${n >= 0 ? '+' : '−'}${Math.abs(n).toFixed(3)}`
 }
 
 const allocTone = (alloc: string): Tone => {
@@ -74,6 +129,7 @@ const statusTone = (status: string): Tone => {
 }
 
 const CAUTION_PAGE = 'operations-summary'
+const mono = { fontFamily: 'var(--wcp-font-mono)', fontVariantNumeric: 'tabular-nums' } as const
 
 export default function OperationsSummary() {
   const { can } = useAuth()
@@ -85,13 +141,33 @@ export default function OperationsSummary() {
   const [from, setFrom] = useState(params.get('from') || '')
   const [to, setTo] = useState(params.get('to') || '')
   const [includeDrafts, setIncludeDrafts] = useState(params.get('drafts') !== 'false')
+  const [view, setView] = useState<LedgerView>(params.get('view') === 'day' ? 'day' : 'sequence')
   const [tab, setTab] = useState<SummaryTab>('activities')
+
   const [summary, setSummary] = useState<OpsWellSummary | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [exporting, setExporting] = useState<'' | 'pdf' | 'xlsx' | 'csv'>('')
+  const [dayLoading, setDayLoading] = useState(false)
+  const [ledger, setLedger] = useState<OpsLedger | null>(null)
+  const [ledgerLoading, setLedgerLoading] = useState(false)
+  const [baselinePlanId, setBaselinePlanId] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const [ledgerError, setLedgerError] = useState('')
+  const [exporting, setExporting] = useState<'' | 'pdf' | 'xlsx' | 'csv'>('')
+
+  // Sequence-view filters — the ones the ledger payload can actually answer.
+  const [query, setQuery] = useState('')
+  const [stateFilter, setStateFilter] = useState<'' | OpsSequenceState>('')
+  const [onlyBalance, setOnlyBalance] = useState(false)
+  const [onlyOverPlan, setOnlyOverPlan] = useState(false)
+  const [onlyFinished, setOnlyFinished] = useState(false)
+  const [onlySkipped, setOnlySkipped] = useState(false)
+  const [selectedItemId, setSelectedItemId] = useState(params.get('code') ?? '')
 
   const mayExport = can('ops-report:export') || can('ops-analytics:export')
+  const selectedWell = useMemo(
+    () => (ref?.wells ?? []).find((w) => w.id === well) ?? null,
+    [ref, well],
+  )
+  const wellCode = selectedWell?.well_code ?? ''
 
   useEffect(() => {
     opsScopeReference()
@@ -116,19 +192,25 @@ export default function OperationsSummary() {
     if (rig) next.set('rig', rig)
     if (well) next.set('well', well)
     if (scope) next.set('scope', scope)
-    if (from) next.set('from', from)
-    if (to) next.set('to', to)
-    if (!includeDrafts) next.set('drafts', 'false')
+    if (view === 'day') next.set('view', 'day')
+    // The register's own window belongs to the by-day sibling; the ledger is plan-scoped.
+    if (view === 'day') {
+      if (from) next.set('from', from)
+      if (to) next.set('to', to)
+      if (!includeDrafts) next.set('drafts', 'false')
+    }
+    if (view === 'sequence' && selectedItemId) next.set('code', selectedItemId)
     setParams(next, { replace: true })
-  }, [rig, well, scope, from, to, includeDrafts, setParams])
+  }, [rig, well, scope, from, to, includeDrafts, view, selectedItemId, setParams])
 
+  // The by-day register is compiled on demand — it is the expensive read on this page.
   useEffect(() => {
-    if (!well) {
+    if (view !== 'day' || !well) {
       setSummary(null)
       return
     }
     let active = true
-    setLoading(true)
+    setDayLoading(true)
     setError('')
     getWellOperationSummary({
       well_id: well,
@@ -144,14 +226,151 @@ export default function OperationsSummary() {
         if (active) setError((e as Error).message)
       })
       .finally(() => {
-        if (active) setLoading(false)
+        if (active) setDayLoading(false)
       })
     return () => {
       active = false
     }
-  }, [well, scope, from, to, includeDrafts])
+  }, [view, well, scope, from, to, includeDrafts])
 
-  const handleExport = async (kind: 'pdf' | 'xlsx' | 'csv') => {
+  // The ledger is one call: codes + their lines + provenance + totals (B2).
+  useEffect(() => {
+    if (view !== 'sequence' || !well) {
+      setLedger(null)
+      setBaselinePlanId(null)
+      return
+    }
+    let active = true
+    setLedgerLoading(true)
+    setLedgerError('')
+    setLedger(null)
+    listPlans(well, scope || undefined)
+      .then(async (plans) => {
+        const chosen = [...plans]
+          .filter((p) => p.status === 'active')
+          .sort((a, b) => b.version_no - a.version_no)[0] ?? null
+        if (!active) return
+        setBaselinePlanId(chosen?.id ?? null)
+        if (!chosen) return
+        const loaded = await sequenceLedger(chosen.id)
+        if (active) setLedger(loaded)
+      })
+      .catch((e) => {
+        if (active) setLedgerError((e as Error).message)
+      })
+      .finally(() => {
+        if (active) setLedgerLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [view, well, scope])
+
+  const codes = useMemo(() => ledger?.codes ?? [], [ledger])
+
+  // Keep the URL's `code` honest: fall back to the first open row once the ledger lands.
+  useEffect(() => {
+    if (!codes.length) return
+    if (selectedItemId && codes.some((c) => c.item_id === selectedItemId)) return
+    const preferred =
+      codes.find((c) => c.state === 'in_progress' || c.state === 'overrun_open') ??
+      codes.find((c) => c.state === 'not_started') ??
+      codes.find((c) => c.state !== 'skipped') ??
+      codes[0]
+    setSelectedItemId(preferred?.item_id ?? '')
+  }, [codes, selectedItemId])
+
+  const sequenceFiltersActive = Boolean(query.trim() || stateFilter || onlyBalance || onlyOverPlan || onlyFinished || onlySkipped)
+  const clearSequenceFilters = () => {
+    setQuery('')
+    setStateFilter('')
+    setOnlyBalance(false)
+    setOnlyOverPlan(false)
+    setOnlyFinished(false)
+    setOnlySkipped(false)
+  }
+
+  const filteredCodes = useMemo(() => {
+    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    return codes.filter((code) => {
+      if (terms.length) {
+        const hay = `${code.sequence_no} ${code.description} ${STATE_LABELS[code.state] ?? ''}`.toLowerCase()
+        if (!terms.every((term) => hay.includes(term))) return false
+      }
+      if (stateFilter && code.state !== stateFilter) return false
+      const left = num(code.left_hours)
+      const over = num(code.overrun_hours)
+      if (onlyBalance && !(left !== null && left > 0)) return false
+      if (onlyOverPlan && !((over !== null && over > 0) || code.state === 'overrun_open')) return false
+      if (onlyFinished && code.state !== 'complete') return false
+      if (onlySkipped && code.state !== 'skipped') return false
+      return true
+    })
+  }, [codes, query, stateFilter, onlyBalance, onlyOverPlan, onlyFinished, onlySkipped])
+
+  const filteredStats = useMemo(() => {
+    let lines = 0
+    let confirmed = 0
+    let logged = 0
+    let planned = 0
+    const reports = new Set<string>()
+    for (const code of filteredCodes) {
+      planned += num(code.planned_hours) ?? 0
+      for (const line of code.lines) {
+        lines += 1
+        if (line.report_id) reports.add(line.report_id)
+        if (line.confirmed) {
+          confirmed += 1
+          logged += num(line.hours) ?? 0
+        }
+      }
+    }
+    return { lines, confirmed, logged, planned, reports: reports.size }
+  }, [filteredCodes])
+
+  const selected = useMemo(() => {
+    if (!codes.length) return null
+    return codes.find((c) => c.item_id === selectedItemId) ?? codes[0] ?? null
+  }, [codes, selectedItemId])
+
+  const selectedLines = selected?.lines ?? []
+  const draftLineHours = useMemo(
+    () => selectedLines.filter((l) => !l.confirmed).reduce((acc, l) => acc + (num(l.hours) ?? 0), 0),
+    [selectedLines],
+  )
+  const draftLineCount = selectedLines.filter((l) => !l.confirmed).length
+
+  const totals = ledger?.totals ?? null
+  const provenance = ledger?.provenance ?? null
+
+  const exportLedgerCsv = async () => {
+    if (!ledger) return
+    setExporting('csv')
+    setError('')
+    try {
+      const rows = filteredCodes
+      const stamp = watTodayIso()
+      await auditSummaryExport('csv', rows.length).catch(() => undefined)
+      const ledgerCols: ExportColumn<OpsLedgerCode>[] = [
+        { header: 'Seq', value: (c) => String(c.sequence_no) },
+        { header: 'Activity', value: (c) => c.description },
+        { header: 'State', value: (c) => STATE_LABELS[c.state] ?? c.state },
+        { header: 'Planned (h)', value: (c) => f3(c.planned_hours) },
+        { header: 'Logged (h)', value: (c) => f3(c.budget?.logged_hours ?? c.actual_hours) },
+        { header: 'Left (h)', value: (c) => (c.state === 'skipped' ? 'released' : f3(c.left_hours)) },
+        { header: 'Lines', value: (c) => String(c.lines.length) },
+        { header: 'Outcome (h)', value: (c) => (c.state === 'complete' ? f3(c.outcome_hours) : '') },
+        { header: 'Outcome (d)', value: (c) => (c.state === 'complete' ? f3(c.outcome_days) : '') },
+      ]
+      exportCsv(`${wellCode || 'well'}-sequence-ledger-${stamp}.csv`, rows, ledgerCols)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setExporting('')
+    }
+  }
+
+  const handleDayExport = async (kind: 'pdf' | 'xlsx' | 'csv') => {
     if (!summary || exporting) return
     setExporting(kind)
     setError('')
@@ -166,10 +385,11 @@ export default function OperationsSummary() {
     }
   }
 
+  // ---- the by-day register's column sets (unchanged; identity pinned left) ----
   const activityCols = useMemo<ColDef<OpsSummaryActivity>[]>(
     () => [
-      { field: 'line_no', headerName: '#', minWidth: 68, maxWidth: 82 },
-      { field: 'report_date', headerName: 'DATE', minWidth: 112 },
+      { field: 'line_no', headerName: '#', minWidth: 68, maxWidth: 82, pinned: 'left', lockPinned: true },
+      { field: 'report_date', headerName: 'DATE', minWidth: 112, pinned: 'left', lockPinned: true },
       { field: 'scope', headerName: 'SCOPE', minWidth: 105 },
       {
         field: 'report_no',
@@ -239,7 +459,7 @@ export default function OperationsSummary() {
 
   const dailyCols = useMemo<ColDef<OpsSummaryDay>[]>(
     () => [
-      { field: 'report_date', headerName: 'DATE', minWidth: 115 },
+      { field: 'report_date', headerName: 'DATE', minWidth: 115, pinned: 'left', lockPinned: true },
       { field: 'scope', headerName: 'SCOPE', minWidth: 105 },
       {
         field: 'report_no',
@@ -303,7 +523,7 @@ export default function OperationsSummary() {
 
   const breakdownCols = useMemo<ColDef<OpsSummaryBreakdown>[]>(
     () => [
-      { field: 'classification', headerName: 'ACTIVITY TYPE', minWidth: 130 },
+      { field: 'classification', headerName: 'ACTIVITY TYPE', minWidth: 130, pinned: 'left', lockPinned: true },
       {
         field: 'allocation',
         headerName: 'ALLOCATION',
@@ -331,7 +551,7 @@ export default function OperationsSummary() {
 
   const phaseCols = useMemo<ColDef<OpsSummaryPhase>[]>(
     () => [
-      { field: 'phase', headerName: 'PHASE', minWidth: 185 },
+      { field: 'phase', headerName: 'PHASE', minWidth: 185, pinned: 'left', lockPinned: true },
       { field: 'hole_section', headerName: 'HOLE SECTION', minWidth: 150 },
       { field: 'events', headerName: 'BLOCKS', minWidth: 95 },
       { field: 'total_hours', headerName: 'TOTAL HRS', minWidth: 110, valueFormatter: (p) => fmtNum(p.value) },
@@ -350,7 +570,7 @@ export default function OperationsSummary() {
 
   const surveyCols = useMemo<ColDef<OpsSummarySurvey>[]>(
     () => [
-      { field: 'report_date', headerName: 'DATE', minWidth: 115 },
+      { field: 'report_date', headerName: 'DATE', minWidth: 115, pinned: 'left', lockPinned: true },
       { field: 'report_no', headerName: 'REPORT #', minWidth: 105 },
       { field: 'scope', headerName: 'SCOPE', minWidth: 105 },
       { field: 'md_m', headerName: 'MD (M)', minWidth: 115, valueFormatter: (p) => fmtNum(p.value) },
@@ -378,82 +598,161 @@ export default function OperationsSummary() {
   )
 
   const k = summary?.kpis
+  const scopeLabel = scope === 'drilling' ? 'drilling' : scope === 'completion' ? 'completion' : 'drilling & completion'
+  const facts = (
+    <>
+      {wellCode || 'no well'} · {scopeLabel}
+      {view === 'sequence'
+        ? ledger
+          ? ` · ${ledger.basis}`
+          : ' · programme ledger'
+        : summary
+          ? ` · ${summary.first_report_date ?? '—'} → ${summary.last_report_date ?? '—'}`
+          : ''}
+      {view === 'day' && summary ? ` · compiled ${formatWatDateTime(summary.generated_at)}` : ''}
+    </>
+  )
+
+  const planLink = baselinePlanId ? `/operations/plans/${baselinePlanId}` : '/operations/plans'
+
+  const renderLine = (line: OpsLedgerLine) => {
+    const label = `${line.report_type}${line.report_no_text ? `-${line.report_no_text}` : ''}`.trim()
+    const hours = num(line.hours)
+    return (
+      <Box
+        key={line.block_id}
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0,1fr) auto',
+          gap: 1,
+          alignItems: 'center',
+          py: 0.75,
+          borderBottom: '1px solid',
+          borderColor: 'divider',
+          '&:last-of-type': { borderBottom: 'none' },
+        }}
+      >
+        <Box minWidth={0}>
+          <Typography fontSize={11} fontWeight={600} noWrap title={line.narrative}>
+            {line.narrative || 'Untitled line'}
+          </Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ ...mono }}>
+            {label || 'Report'}
+            {hours !== null ? ` · ${hours.toFixed(3)} h` : ''}
+            {line.day_number !== null && line.day_number !== undefined ? ` · day ${line.day_number}` : ''}
+          </Typography>
+        </Box>
+        <Stack direction="row" spacing={0.75} alignItems="center">
+          <AmountFigure value={hours} unit="h" size={11} />
+          {line.allocation && (
+            <Typography variant="caption" sx={{ ...mono, color: 'text.secondary', fontSize: 9 }}>
+              {line.allocation}
+            </Typography>
+          )}
+          <Chip
+            size="small"
+            label={line.confirmed ? 'confirmed' : 'draft'}
+            color={line.confirmed ? 'success' : 'warning'}
+            variant={line.confirmed ? 'filled' : 'outlined'}
+            sx={{ height: 18, fontSize: 9, fontWeight: 700, letterSpacing: '.04em' }}
+          />
+        </Stack>
+      </Box>
+    )
+  }
+
+  const selPlanned = selected ? num(selected.planned_hours) : null
+  const selLogged = selected ? num(selected.budget?.logged_hours ?? selected.actual_hours) : null
+  const selLeft = selected ? num(selected.left_hours) ?? (selPlanned !== null && selLogged !== null ? selPlanned - selLogged : null) : null
+  const selOver = selected ? num(selected.overrun_hours) ?? (selPlanned !== null && selLogged !== null ? Math.max(0, selLogged - selPlanned) : null) : null
+  const selPct = selected && selPlanned && selPlanned > 0 && selLogged !== null ? Math.min(999, (selLogged / selPlanned) * 100) : null
+  const selSkipped = selected?.state === 'skipped'
+  const selComplete = selected?.state === 'complete'
+  const selOutcomeDays = selected ? num(selected.outcome_days) : null
+  const selVerdictHours = selLeft
 
   return (
-    <Box display="grid" gap={2.5}>      <RestoreCautions page={CAUTION_PAGE}/>
-
-      <PageHeading
-        eyebrow="Well Operations"
-        title="Well Operation Summary"
-        subtitle={`Complete multi-day cumulative drilling and completion summary for a well — depths (MD & TVD), bit progress, ROP, PT/UPA/NPT/SP breakdown, chronological operations log and directional surveys in ${WAT_LABEL}.`}
-        meta={
-          summary ? (
-            <>
-              <Tag tone="info">{summary.timezone_label}</Tag>
-              <Tag tone="neutral">{summary.scope_label}</Tag>
-              {summary.first_report_date && summary.last_report_date && (
-                <Tag tone="neutral">
-                  {summary.first_report_date} → {summary.last_report_date}
-                </Tag>
-              )}
-              <Typography variant="caption" color="text.secondary">
-                Compiled {formatWatDateTime(summary.generated_at)}
-              </Typography>
-            </>
-          ) : undefined
-        }
-        action={
+    <OpsConsoleFrame>
+      <OpsPageHeader
+        eyebrow={<>Well Operations{wellCode ? ` · ${wellCode}` : ''}</>}
+        title="Sequence ledger · where every hour went"
+        facts={facts}
+        actions={
           <>
-            <Button component={RouterLink} to="/operations/reports" variant="outlined" startIcon={<DescriptionOutlined />}>
-              Daily reports
-            </Button>
-            {mayExport && (
-              <>
-                <Button
-                  variant="outlined"
-                  startIcon={exporting === 'csv' ? <CircularProgress size={14} /> : <TableChartOutlined />}
-                  disabled={!summary || !!exporting || (!summary.activities.length && !summary.daily_rollup.length)}
-                  onClick={() => void handleExport('csv')}
-                >
-                  Export CSV
-                </Button>
-                <Button
-                  variant="outlined"
-                  startIcon={exporting === 'xlsx' ? <CircularProgress size={14} /> : <TableViewOutlined />}
-                  disabled={!summary || !!exporting || (!summary.activities.length && !summary.daily_rollup.length)}
-                  onClick={() => void handleExport('xlsx')}
-                >
-                  Export Excel (.xlsx)
-                </Button>
-                <Button
-                  variant="contained"
-                  startIcon={exporting === 'pdf' ? <CircularProgress size={14} color="inherit" /> : <PictureAsPdfOutlined />}
-                  disabled={!summary || !!exporting || (!summary.activities.length && !summary.daily_rollup.length)}
-                  onClick={() => void handleExport('pdf')}
-                >
-                  Export PDF
-                </Button>
-              </>
+            {view === 'sequence' ? (
+              <Button
+                size="small"
+                variant="outlined"
+                disabled={!ledger || exporting === 'csv'}
+                onClick={() => void exportLedgerCsv()}
+                startIcon={exporting === 'csv' ? <CircularProgress size={14} /> : <DownloadOutlined />}
+              >
+                Export CSV
+              </Button>
+            ) : (
+              mayExport && (
+                <>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={exporting === 'csv' ? <CircularProgress size={14} /> : <TableChartOutlined />}
+                    disabled={!summary || !!exporting || (!summary.activities.length && !summary.daily_rollup.length)}
+                    onClick={() => void handleDayExport('csv')}
+                  >
+                    Export CSV
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={exporting === 'xlsx' ? <CircularProgress size={14} /> : <TableViewOutlined />}
+                    disabled={!summary || !!exporting || (!summary.activities.length && !summary.daily_rollup.length)}
+                    onClick={() => void handleDayExport('xlsx')}
+                  >
+                    Export Excel (.xlsx)
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    startIcon={exporting === 'pdf' ? <CircularProgress size={14} color="inherit" /> : <PictureAsPdfOutlined />}
+                    disabled={!summary || !!exporting || (!summary.activities.length && !summary.daily_rollup.length)}
+                    onClick={() => void handleDayExport('pdf')}
+                  >
+                    Export PDF
+                  </Button>
+                </>
+              )
             )}
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={view}
+              onChange={(_, next: LedgerView | null) => {
+                if (next) setView(next)
+              }}
+              aria-label="Ledger views"
+            >
+              <ToggleButton value="sequence" sx={{ textTransform: 'none', fontSize: 11.5, px: 1.5 }}>
+                By sequence
+              </ToggleButton>
+              <ToggleButton value="day" sx={{ textTransform: 'none', fontSize: 11.5, px: 1.5 }}>
+                By day
+              </ToggleButton>
+            </ToggleButtonGroup>
           </>
         }
       />
 
-      <SectionCard
-        title="Well & Period Selection"
-        subtitle="Select a well and optional scope or date window to compile its complete multi-day operational history."
-      >
-        <Box
-          display="grid"
-          gap={1.5}
-          alignItems="center"
-          gridTemplateColumns={{ xs: '1fr', sm: 'repeat(2,minmax(0,1fr))', lg: 'repeat(6,minmax(0,1fr))' }}
-        >
+      <OpsWorkArea>
+        <RestoreCautions page={CAUTION_PAGE} />
+
+        {/* One filter bar, honest about which view it feeds. */}
+        <Box display="flex" flexWrap="wrap" gap={1} alignItems="center" sx={{ mb: 1.5 }}>
           <TextField
             select
             size="small"
             label="Rig"
             value={rig}
+            sx={{ minWidth: 150 }}
             onChange={(e) => {
               const nextRig = e.target.value
               setRig(nextRig)
@@ -469,14 +768,7 @@ export default function OperationsSummary() {
             ))}
           </TextField>
 
-          <TextField
-            select
-            size="small"
-            label="Well"
-            value={well}
-            disabled={!wells.length}
-            onChange={(e) => setWell(e.target.value)}
-          >
+          <TextField select size="small" label="Well" value={well} disabled={!wells.length} onChange={(e) => setWell(e.target.value)} sx={{ minWidth: 170 }}>
             {wells.map((w) => (
               <MenuItem key={w.id} value={w.id}>
                 {w.display_name}
@@ -484,7 +776,7 @@ export default function OperationsSummary() {
             ))}
           </TextField>
 
-          <TextField select size="small" label="Scope" value={scope} onChange={(e) => setScope(e.target.value)}>
+          <TextField select size="small" label="Scope" value={scope} onChange={(e) => setScope(e.target.value)} sx={{ minWidth: 165 }}>
             <MenuItem value="">Drilling & Completion</MenuItem>
             <MenuItem value="drilling">Drilling</MenuItem>
             <MenuItem value="completion">Completion</MenuItem>
@@ -497,6 +789,9 @@ export default function OperationsSummary() {
             InputLabelProps={{ shrink: true }}
             value={from}
             onChange={(e) => setFrom(e.target.value)}
+            disabled={view === 'sequence'}
+            sx={{ width: 150 }}
+            title={view === 'sequence' ? 'The ledger reads the programme, not a date window' : undefined}
           />
           <TextField
             size="small"
@@ -505,233 +800,514 @@ export default function OperationsSummary() {
             InputLabelProps={{ shrink: true }}
             value={to}
             onChange={(e) => setTo(e.target.value)}
+            disabled={view === 'sequence'}
+            sx={{ width: 150 }}
+            title={view === 'sequence' ? 'The ledger reads the programme, not a date window' : undefined}
           />
           <FormControlLabel
-            control={<Switch size="small" checked={includeDrafts} onChange={(_, v) => setIncludeDrafts(v)} />}
-            label={<Typography fontSize={12.5}>Include draft reports</Typography>}
+            control={<Switch size="small" checked={includeDrafts} onChange={(_, v) => setIncludeDrafts(v)} disabled={view === 'sequence'} />}
+            label={<Typography fontSize={12}>Include draft reports</Typography>}
+            sx={{ ml: 0.5 }}
+            title={view === 'sequence' ? 'Drafts are listed per sequence and never enter the confirmed total' : undefined}
           />
-        </Box>
-      </SectionCard>
-
-      <ErrorMessage message={error} />
-
-      {!well && !loading && (
-        <Caution cautionKey="no-well-selected" page={CAUTION_PAGE} severity="info" signature={[wells.length]}>
-          No wells are registered yet, or no well is selected. Choose a well above to compile its multi-day Well Operation Summary.
-        </Caution>
-      )}
-
-      {loading && (
-        <Box display="flex" alignItems="center" gap={1.5} py={4} justifyContent="center">
-          <CircularProgress size={22} />
-          <Typography color="text.secondary" fontSize={13}>
-            Compiling multi-day well operation summary…
-          </Typography>
-        </Box>
-      )}
-
-      {summary && k && !loading && (
-        <>
-          <Box
-            display="grid"
-            gap={1.5}
-            gridTemplateColumns={{ xs: '1fr', sm: 'repeat(2,minmax(0,1fr))', lg: 'repeat(6,minmax(0,1fr))' }}
-          >
-            <StatCard
-              label="Reports & Logged Time"
-              value={`${k.total_reports} d · ${fmtNum(k.total_logged_hours, ' h')}`}
-              hint={`${k.approved_reports} appr · ${k.submitted_reports} sub · ${k.draft_reports} draft (${k.total_blocks} blocks)`}
-            />
-            <StatCard
-              label="Current Measured Depth"
-              value={k.current_md_m != null ? fmtNum(k.current_md_m, ' m MD') : '—'}
-              hint={`Start ${fmtNum(k.start_md_m, ' m')} · Max ${fmtNum(k.max_md_m, ' m')} · Auth ${fmtNum(k.authorized_md_m, ' m')}`}
-            />
-            <StatCard
-              label="True Vertical Depth"
-              value={k.current_tvd_m != null ? fmtNum(k.current_tvd_m, ' m TVD') : '—'}
-              hint={`Max TVD ${fmtNum(k.max_tvd_m, ' m')} · Bit ${fmtNum(k.latest_bit_depth_m, ' m')}`}
-            />
-            <StatCard
-              label="Footage & Avg ROP"
-              value={
-                scope === 'completion' || (k.completion_reports > 0 && k.drilling_reports === 0)
-                  ? 'N/A'
-                  : fmtNum(k.total_footage_m, ' m')
-              }
-              hint={
-                scope === 'completion' || (k.completion_reports > 0 && k.drilling_reports === 0)
-                  ? 'Avg ROP N/A (completion operation)'
-                  : `Avg ROP ${fmtNum(k.avg_rop_m_per_hr, ' m/h')} · Rot ${fmtNum(k.total_rotating_hours, ' h')}`
-              }
-            />
-            <StatCard
-              label="Productive Time (PT)"
-              value={`${fmtNum(k.pt_hours, ' h')} (${k.productive_pct}%)`}
-              tone="positive"
-              hint={`UPA ${fmtNum(k.upa_hours, ' h')} (${k.upa_pct}%) · SP ${fmtNum(k.sp_hours, ' h')}`}
-            />
-            <StatCard
-              label="Non-Productive (NPT)"
-              value={`${fmtNum(k.npt_hours, ' h')} (${k.npt_pct}%)`}
-              tone={k.npt_hours > 0 ? 'warning' : 'default'}
-              hint={
-                k.planned_days != null
-                  ? `Logged ${fmtNum(k.total_logged_days, ' d')} vs plan ${fmtNum(k.planned_days, ' d')}`
-                  : `${fmtNum(k.total_logged_days, ' d')} logged · Unacc ${fmtNum(k.unaccounted_hours, ' h')}`
-              }
-            />
-          </Box>
-
-          <SectionCard
-            title={`${summary.well_code} — ${summary.well_name}`}
-            subtitle={[
-              summary.rig_code ? `Rig: ${summary.rig_code}` : '',
-              summary.block_text ? `Block: ${summary.block_text}` : '',
-              summary.field_site ? `Field/Site: ${summary.field_site}` : '',
-              summary.customer ? `Operator: ${summary.customer}` : '',
-              summary.uwi ? `UWI: ${summary.uwi}` : '',
-              summary.datum ? `Datum: ${summary.datum}` : '',
-              summary.spud_date ? `Spud: ${summary.spud_date}` : '',
-            ]
-              .filter(Boolean)
-              .join(' · ') || 'Wellbore configuration & latest daily report state'}
-          >
-            <Box
-              display="grid"
-              gap={1.5}
-              gridTemplateColumns={{ xs: '1fr', sm: 'repeat(2,minmax(0,1fr))', lg: 'repeat(4,minmax(0,1fr))' }}
-            >
-              <Box>
-                <Typography variant="caption" color="text.secondary" fontWeight={700}>
-                  HOLE SECTION & LAST CASING
-                </Typography>
-                <Typography fontSize={13} fontWeight={600}>
-                  {summary.latest_hole_section || '—'} · {summary.last_casing || 'No casing shoe recorded'}
-                </Typography>
-              </Box>
-              <Box>
-                <Typography variant="caption" color="text.secondary" fontWeight={700}>
-                  LATEST MUD SYSTEM & POB
-                </Typography>
-                <Typography fontSize={13} fontWeight={600}>
-                  {summary.latest_mud || '—'}
-                  {k.latest_pob != null ? ` · POB ${k.latest_pob}` : ''}
-                </Typography>
-              </Box>
-              <Box>
-                <Typography variant="caption" color="text.secondary" fontWeight={700}>
-                  LATEST BHA & TRAJECTORY
-                </Typography>
-                <Typography fontSize={13} fontWeight={600}>
-                  {summary.latest_bha || '—'}
-                  {k.survey_count > 0
-                    ? ` · ${k.survey_count} surveys (max inc ${fmtNum(k.max_inc_deg, '°')}, DLS ${fmtNum(k.max_dls_deg_per_30m, '°/30m')})`
-                    : ''}
-                </Typography>
-              </Box>
-              <Box>
-                <Typography variant="caption" color="text.secondary" fontWeight={700}>
-                  LATEST REPORTED STATUS
-                </Typography>
-                <Typography fontSize={13} fontWeight={600}>
-                  {summary.latest_status || '—'}
-                </Typography>
-              </Box>
-            </Box>
-          </SectionCard>
-
-          {k.total_reports === 0 ? (
-            <Alert severity="info">
-              No daily operation reports match the selected filter for <strong>{summary.well_code}</strong>.
-              {!includeDrafts ? ' Enable “Include draft reports” or submit a report in Daily reports.' : ' Upload and extract a DDR/DCR or create a daily report first.'}
-            </Alert>
-          ) : (
-            <SectionCard
-              title="Cumulative Well Operations Ledger"
-              subtitle={`All timestamps shown in ${summary.timezone_label}. Export PDF or Excel (.xlsx) above for the full multi-tab report package, or use any table’s export menu.`}
-            >
-              <Tabs
-                value={tab}
-                onChange={(_, v: SummaryTab) => setTab(v)}
-                variant="scrollable"
-                scrollButtons="auto"
-                sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}
-              >
-                <Tab value="activities" label={`Operations Log (${summary.activities.length})`} />
-                <Tab value="daily" label={`Daily Rollup (${summary.daily_rollup.length})`} />
-                <Tab value="breakdown" label={`PT / UPA / NPT Breakdown (${summary.pt_npt_breakdown.length})`} />
-                <Tab value="phases" label={`Phase & Section Summary (${summary.phase_breakdown.length})`} />
-                <Tab value="surveys" label={`Directional Surveys (${summary.surveys.length})`} />
-              </Tabs>
-
-              {tab === 'activities' && (
-                <DataTable
-                  rows={summary.activities}
-                  columns={activityCols}
-                  rowKey="id"
-                  exportName={`${summary.well_code}-operations-log`}
-                  searchPlaceholder="Search operation description, phase, vendor, code, reason…"
-                  canExport={mayExport}
-                  onExport={auditSummaryExport}
-                />
-              )}
-              {tab === 'daily' && (
-                <DataTable
-                  rows={summary.daily_rollup}
-                  columns={dailyCols}
-                  rowKey="report_id"
-                  exportName={`${summary.well_code}-daily-rollup`}
-                  searchPlaceholder="Search date, report #, hole section, mud, 24-hr summary…"
-                  canExport={mayExport}
-                  onExport={auditSummaryExport}
-                />
-              )}
-              {tab === 'breakdown' && (
-                <DataTable
-                  rows={summary.pt_npt_breakdown}
-                  columns={breakdownCols}
-                  rowKey="id"
-                  exportName={`${summary.well_code}-pt-npt-breakdown`}
-                  searchPlaceholder="Search hole section, phase, activity, operations, cause, agency…"
-                  canExport={mayExport}
-                  onExport={auditSummaryExport}
-                />
-              )}
-              {tab === 'phases' && (
-                <DataTable
-                  rows={summary.phase_breakdown}
-                  columns={phaseCols}
-                  rowKey="id"
-                  exportName={`${summary.well_code}-phase-summary`}
-                  searchPlaceholder="Search phase or hole section…"
-                  canExport={mayExport}
-                  onExport={auditSummaryExport}
-                />
-              )}
-              {tab === 'surveys' && (
-                <DataTable
-                  rows={summary.surveys}
-                  columns={surveyCols}
-                  rowKey={(r) => `${r.report_id}-${r.md_m}-${r.tvd_m}-${r.inc_deg}`}
-                  exportName={`${summary.well_code}-directional-surveys`}
-                  searchPlaceholder="Search survey depth, date, report # or tool…"
-                  canExport={mayExport}
-                  onExport={auditSummaryExport}
-                />
-              )}
-            </SectionCard>
+          {view === 'day' && (
+            <Button component={RouterLink} to="/operations/reports" variant="text" size="small" startIcon={<DescriptionOutlined />} sx={{ ml: 'auto' }}>
+              Daily reports
+            </Button>
           )}
+        </Box>
 
-          <OpsAiReviewPanel
-            wellId={well}
-            rigId={rig || undefined}
-            scope={scope || undefined}
-            dateFrom={from || undefined}
-            dateTo={to || undefined}
-          />
-        </>
-      )}
-    </Box>
+        <ErrorMessage message={error} />
+
+        {!well && !dayLoading && !ledgerLoading && (
+          <Caution cautionKey="no-well-selected" page={CAUTION_PAGE} severity="info" signature={[wells.length]}>
+            No wells are registered yet, or no well is selected. Choose a well above to read its sequence ledger.
+          </Caution>
+        )}
+
+        {/* -------------------------------------------------- by sequence */}
+        {view === 'sequence' && (
+          <>
+            {ledgerLoading && (
+              <Box display="flex" alignItems="center" gap={1.5} py={4} justifyContent="center" role="status">
+                <CircularProgress size={22} />
+                <Typography color="text.secondary" fontSize={13}>
+                  Reading the programme ledger…
+                </Typography>
+              </Box>
+            )}
+            {ledgerError && <ErrorMessage message={ledgerError} />}
+            {!ledgerLoading && !ledgerError && well && !baselinePlanId && (
+              <Caution cautionKey="no-baseline" page={CAUTION_PAGE} severity="info" signature={[well, scope]}>
+                No active programme for this well and scope yet — the ledger needs a baseline to code against. Activate one in
+                Plans &amp; timeline, or switch to “By day” for the flat register.
+              </Caution>
+            )}
+
+            {ledger && selected && (
+              <>
+                {/* Filter chips + the counts they select. */}
+                <Box display="flex" flexWrap="wrap" gap={1} alignItems="center" justifyContent="space-between" sx={{ mb: 1.25 }}>
+                  <Box display="flex" gap={1} alignItems="center" flexWrap="wrap">
+                    <TextField
+                      size="small"
+                      placeholder="Search sequences…"
+                      aria-label="Search sequences"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      sx={{ width: { xs: '100%', sm: 220 } }}
+                      InputProps={{
+                        startAdornment: (
+                          <InputAdornment position="start">
+                            <SearchRounded sx={{ color: 'text.secondary', fontSize: 19 }} />
+                          </InputAdornment>
+                        ),
+                      }}
+                    />
+                    <TextField select size="small" label="State" value={stateFilter} onChange={(e) => setStateFilter(e.target.value as '' | OpsSequenceState)} sx={{ minWidth: 175 }}>
+                      <MenuItem value="">Any state</MenuItem>
+                      {(Object.keys(STATE_LABELS) as OpsSequenceState[]).map((state) => (
+                        <MenuItem key={state} value={state}>
+                          {STATE_LABELS[state]}
+                        </MenuItem>
+                      ))}
+                    </TextField>
+                    <Chip size="small" variant={onlyBalance ? 'filled' : 'outlined'} color={onlyBalance ? 'primary' : 'default'} label="Has a balance left" onClick={() => setOnlyBalance((v) => !v)} />
+                    <Chip size="small" variant={onlyOverPlan ? 'filled' : 'outlined'} color={onlyOverPlan ? 'primary' : 'default'} label="Over plan" onClick={() => setOnlyOverPlan((v) => !v)} />
+                    <Chip size="small" variant={onlyFinished ? 'filled' : 'outlined'} color={onlyFinished ? 'primary' : 'default'} label="Finished" onClick={() => setOnlyFinished((v) => !v)} />
+                    <Chip size="small" variant={onlySkipped ? 'filled' : 'outlined'} color={onlySkipped ? 'primary' : 'default'} label="Skipped" onClick={() => setOnlySkipped((v) => !v)} />
+                    {sequenceFiltersActive && (
+                      <Button size="small" color="inherit" onClick={clearSequenceFilters} sx={{ minWidth: 0 }}>
+                        Clear
+                      </Button>
+                    )}
+                  </Box>
+                  <Typography variant="caption" sx={{ ...mono, color: 'text.secondary', whiteSpace: 'nowrap' }}>
+                    {filteredStats.lines} lines · {filteredStats.reports} reports · {filteredStats.logged.toFixed(3)} h logged · {filteredStats.planned.toFixed(3)} h planned
+                  </Typography>
+                </Box>
+
+                <Box display="grid" gap={1.5} gridTemplateColumns={{ xs: '1fr', xl: 'minmax(0,1fr) 384px' }} alignItems="start">
+                  {/* ------------------------------------------------ the table */}
+                  <Workbench
+                    eyebrow="The programme, spent"
+                    title="One row per sequence — budget, burn, outcome"
+                    columns={[
+                      { header: 'Seq', width: 46 },
+                      { header: 'Activity · State' },
+                      { header: 'Planned', align: 'right', width: 92 },
+                      { header: 'Logged', align: 'right', width: 92 },
+                      { header: 'Left', align: 'right', width: 96 },
+                      { header: 'Budget spent', width: 150 },
+                      { header: 'Lines', align: 'right', width: 56 },
+                      { header: 'Outcome', align: 'right', width: 108 },
+                    ]}
+                    footer={
+                      <>
+                        <span>The outcome is printed once per finished sequence. An open sequence shows what it still owes.</span>
+                        <span className="tnum" style={{ textAlign: 'right' }}>
+                          Totals: outcome {s3(totals?.realised_variance)} h · {s3(totals?.realised_variance_days)} d · overrun{' '}
+                          {f3(totals?.planned_overrun_hours)} h · unplanned {f3(totals?.unplanned_hours)} h · released{' '}
+                          {f3(totals?.planned_released)} h
+                        </span>
+                      </>
+                    }
+                  >
+                    <tbody>
+                      {filteredCodes.length === 0 ? (
+                        <tr>
+                          <td colSpan={8}>
+                            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', py: 1.5 }}>
+                              Nothing matches these filters. Clear them to see every sequence on the programme.
+                            </Typography>
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredCodes.map((code) => {
+                          const planned = num(code.planned_hours)
+                          const logged = num(code.budget?.logged_hours ?? code.actual_hours)
+                          const left = num(code.left_hours)
+                          const outcome = num(code.outcome_hours)
+                          const outcomeDays = num(code.outcome_days)
+                          const isSelected = code.item_id === selectedItemId
+                          const skipped = code.state === 'skipped'
+                          const complete = code.state === 'complete'
+                          return (
+                            <tr
+                              key={code.item_id}
+                              className={isSelected ? 'ops-row-selected' : undefined}
+                              data-selected={isSelected || undefined}
+                              tabIndex={0}
+                              role="row"
+                              aria-selected={isSelected}
+                              aria-label={`Sequence ${code.sequence_no}: ${code.description}. ${STATE_LABELS[code.state] ?? code.state}.`}
+                              style={{ cursor: 'pointer' }}
+                              onClick={() => setSelectedItemId(code.item_id)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault()
+                                  setSelectedItemId(code.item_id)
+                                }
+                              }}
+                            >
+                              <td className="ops-num" style={{ ...mono, fontWeight: 700 }}>
+                                {String(code.sequence_no).padStart(2, '0')}
+                              </td>
+                              <td>
+                                <Typography fontSize={11} fontWeight={600} noWrap title={code.description} sx={{ maxWidth: 340 }}>
+                                  {code.description}
+                                </Typography>
+                                <Typography variant="caption" color="text.secondary">
+                                  {STATE_LABELS[code.state] ?? code.state}
+                                  {code.auto_confirmed ? ' · auto-confirmed' : ''}
+                                </Typography>
+                              </td>
+                              <td className="ops-num" style={mono}>
+                                {f3(planned)}
+                              </td>
+                              <td className="ops-num" style={mono}>
+                                {f3(logged)}
+                              </td>
+                              <td className="ops-num" style={{ ...mono, fontWeight: left !== null && left < 0 ? 700 : 400 }}>
+                                {skipped ? (
+                                  <Typography variant="caption" color="text.secondary" sx={{ fontStyle: 'italic' }}>
+                                    released
+                                  </Typography>
+                                ) : left === null ? (
+                                  '—'
+                                ) : left >= 0 ? (
+                                  left.toFixed(3)
+                                ) : (
+                                  <Figure value={left} size={9.6} />
+                                )}
+                              </td>
+                              <td>
+                                <BudgetBar planned={planned} logged={logged} released={skipped} height={6} />
+                              </td>
+                              <td className="ops-num" style={mono}>
+                                {code.lines.length}
+                              </td>
+                              <td className="ops-num">
+                                {skipped ? (
+                                  <Typography variant="caption" color="text.secondary" sx={{ fontStyle: 'italic' }}>
+                                    released
+                                  </Typography>
+                                ) : complete ? (
+                                  <Stack alignItems="flex-end" spacing={0}>
+                                    <Figure value={outcome} unit="h" size={9.6} />
+                                    <Figure value={outcomeDays} unit="d" size={8.2} tone="muted" />
+                                  </Stack>
+                                ) : (
+                                  <Typography variant="caption" color="text.disabled">
+                                    —
+                                  </Typography>
+                                )}
+                              </td>
+                            </tr>
+                          )
+                        })
+                      )}
+                    </tbody>
+                  </Workbench>
+
+                  {/* ---------------------------------------------- the inspector */}
+                  <Paper variant="outlined" className="ops-panel" sx={{ overflow: 'hidden', position: 'sticky', top: 8 }}>
+                    <Box className="ops-panel-head">
+                      <Box minWidth={0}>
+                        <Eyebrow>
+                          Sequence {selected.sequence_no} · the {selectedLines.filter((l) => l.confirmed).length}{' '}
+                          {selectedLines.filter((l) => l.confirmed).length === 1 ? 'line' : 'lines'} that spend it
+                        </Eyebrow>
+                        <Typography component="h2" fontSize={15} fontWeight={800} lineHeight={1.3} sx={{ mt: 0.25 }}>
+                          {selected.description}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          planned {f3(selPlanned)} h
+                          {selected.target_depth_m ? ` · target ${selected.target_depth_m} m` : ''}
+                          {selected.skip_disposition ? ` · ${DISPOSITION_LABELS[selected.skip_disposition as keyof typeof DISPOSITION_LABELS] ?? selected.skip_disposition}` : ''}
+                        </Typography>
+                      </Box>
+                    </Box>
+
+                    <Box px={1.5} py={1.25}>
+                      {/* The four figures, stated before any reading of them. */}
+                      <Box display="grid" gridTemplateColumns="repeat(4,minmax(0,1fr))" gap={1}>
+                        {[
+                          { label: 'Planned', value: f3(selPlanned), unit: 'h' },
+                          { label: 'Logged', value: f3(selLogged), unit: 'h' },
+                          { label: 'Left', value: selSkipped ? 'released' : f3(selLeft), unit: selSkipped ? '' : 'h' },
+                          { label: 'Over plan', value: selOver && selOver > 0 ? f3(selOver) : '0.000', unit: 'h', alert: Boolean(selOver && selOver > 0) },
+                        ].map((tile) => (
+                          <Box
+                            key={tile.label}
+                            sx={{
+                              border: '1px solid',
+                              borderColor: tile.alert ? 'error.main' : 'divider',
+                              borderRadius: 1.5,
+                              px: 1,
+                              py: 0.75,
+                            }}
+                          >
+                            <Typography variant="caption" color="text.secondary" sx={{ fontSize: 8.4, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', display: 'block' }}>
+                              {tile.label}
+                            </Typography>
+                            <Typography className="ops-num" sx={{ ...mono, fontSize: 13.5, fontWeight: 700, color: tile.alert ? 'error.main' : 'text.primary' }}>
+                              {tile.value}
+                              {tile.unit && (
+                                <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.25 }}>
+                                  {tile.unit}
+                                </Typography>
+                              )}
+                            </Typography>
+                          </Box>
+                        ))}
+                      </Box>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
+                        {selSkipped
+                          ? 'Skipped — the planned hours were released to the curve.'
+                          : selOver && selOver > 0
+                            ? `${selOver.toFixed(3)} h over plan · a burn past the plan, not a lead`
+                            : `${selPct !== null ? selPct.toFixed(0) : 0}% spent · ${selLeft !== null && selLeft >= 0 ? selLeft.toFixed(3) : '0.000'} h still owed, not a lead`}
+                      </Typography>
+
+                      <Hairline sx={{ my: 1.25 }} />
+
+                      {/* The lines that spend it. */}
+                      <Box display="flex" justifyContent="space-between" alignItems="baseline" gap={1}>
+                        <Eyebrow>Logged lines</Eyebrow>
+                        <Typography variant="caption" sx={{ fontSize: 8.4, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary' }}>
+                          Allocation · Hours
+                        </Typography>
+                      </Box>
+                      <Box sx={{ mt: 0.5, maxHeight: 220, overflow: 'auto' }}>
+                        {selectedLines.length === 0 ? (
+                          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', py: 1 }}>
+                            No lines are coded to this sequence yet — its balance is the whole plan.
+                          </Typography>
+                        ) : (
+                          selectedLines.map(renderLine)
+                        )}
+                      </Box>
+                      {draftLineCount > 0 && (
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+                          Drafts are shown on their own line and never enter the confirmed total.
+                        </Typography>
+                      )}
+
+                      <Hairline sx={{ my: 1.25 }} />
+
+                      {/* Where the lag would come from — stated, never inferred. */}
+                      <Eyebrow>If this sequence runs over, where would the lag come from?</Eyebrow>
+                      <Box sx={{ mt: 0.5 }}>
+                        {[
+                          { label: 'planned overrun', value: provenance?.overrun },
+                          { label: 'slow progress (SP)', value: provenance?.sp },
+                          { label: 'NPT', value: provenance?.npt },
+                          { label: 'UPA', value: provenance?.upa },
+                        ].map((row) => (
+                          <Box key={row.label} display="flex" justifyContent="space-between" alignItems="baseline" sx={{ py: 0.25 }}>
+                            <Typography variant="caption" fontSize={10.5}>
+                              <Box component="span" sx={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', mr: 0.75, bgcolor: row.label === 'planned overrun' ? 'error.main' : row.label === 'slow progress (SP)' ? 'warning.main' : row.label === 'NPT' ? 'text.secondary' : 'primary.main' }} />
+                              {row.label}
+                            </Typography>
+                            <AmountFigure value={num(row.value)} unit="h" size={9.6} muted={!num(row.value)} />
+                          </Box>
+                        ))}
+                      </Box>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+                        Nothing here is inferred. NPT and UPA appear only when a line is allocated so.
+                      </Typography>
+
+                      {/* The three interpretations, in plain words. */}
+                      <Box className="ops-tinted" sx={{ mt: 1.25 }}>
+                        <Box className="ops-tinted-title">Reading this row</Box>
+                        <Stack spacing={0.5}>
+                          <Typography variant="caption" component="div">
+                            {selSkipped
+                              ? 'Released to the curve. The planned hours are gone from the scope and every later activity has moved earlier.'
+                              : selLeft !== null && selLeft >= 0
+                                ? `${selLeft.toFixed(3)} h left. Hours still owed on this sequence, not hours saved.`
+                                : `${(selOver ?? 0).toFixed(3)} h over plan. Hours owed beyond the plan, never called a lead.`}
+                          </Typography>
+                          {selPct !== null && !selSkipped && (
+                            <Typography variant="caption" component="div">
+                              {selPct.toFixed(0)}% spent. A burn. It is not a verdict and is never called a lead.
+                            </Typography>
+                          )}
+                          <Typography variant="caption" component="div">
+                            {selComplete
+                              ? `Finished at ${f3(selLogged)} h. Outcome ${s3(selected.outcome_hours)} h = ${s3(selOutcomeDays)} d, printed once, here.`
+                              : selSkipped
+                                ? selected.skip_credit
+                                  ? 'Credit chosen at skip — the outcome rises by the released hours, recorded as a decision in the audit log.'
+                                  : 'The outcome is unchanged by the skip; the released hours move the curve, not the verdict.'
+                                : `Finishing at ${f3(selLogged)} h would print ${s3(selVerdictHours)} h = ${s3((selVerdictHours ?? 0) / 24)} d of lead.`}
+                          </Typography>
+                          {draftLineCount > 0 && (
+                            <Typography variant="caption" component="div">
+                              The {draftLineHours.toFixed(3)} h of draft {draftLineCount === 1 ? 'line is' : 'lines are'} shown but
+                              excluded until the report is submitted.
+                            </Typography>
+                          )}
+                        </Stack>
+                      </Box>
+                    </Box>
+
+                    <Box px={1.5} py={1.25} sx={{ borderTop: '1px solid', borderColor: 'divider' }}>
+                      <Box display="flex" gap={1} flexWrap="wrap">
+                        {selComplete ? (
+                          <Button size="small" variant="contained" component={RouterLink} to={`${planLink}?code=${encodeURIComponent(selected.item_id)}`}>
+                            Reopen sequence
+                          </Button>
+                        ) : selSkipped ? (
+                          <Button size="small" variant="contained" component={RouterLink} to={`${planLink}?code=${encodeURIComponent(selected.item_id)}`}>
+                            Restore sequence
+                          </Button>
+                        ) : (
+                          <>
+                            <Button size="small" variant="contained" component={RouterLink} to={`${planLink}?code=${encodeURIComponent(selected.item_id)}`}>
+                              Mark finished
+                            </Button>
+                            <Button size="small" variant="outlined" component={RouterLink} to={`${planLink}?code=${encodeURIComponent(selected.item_id)}`}>
+                              Skip
+                            </Button>
+                          </>
+                        )}
+                        <Button size="small" variant="text" component={RouterLink} to={`${planLink}?code=${encodeURIComponent(selected.item_id)}`}>
+                          Reopen a line's code
+                        </Button>
+                      </Box>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
+                        {selComplete
+                          ? 'Reopening withdraws the verdict and keeps the hours.'
+                          : 'Finishing asks for the confirmed actual hours, then prints the outcome in hours and days.'}
+                      </Typography>
+                    </Box>
+                  </Paper>
+                </Box>
+              </>
+            )}
+          </>
+        )}
+
+        {/* -------------------------------------------------------- by day */}
+        {view === 'day' && (
+          <>
+            {dayLoading && (
+              <Box display="flex" alignItems="center" gap={1.5} py={4} justifyContent="center" role="status">
+                <CircularProgress size={22} />
+                <Typography color="text.secondary" fontSize={13}>
+                  Compiling multi-day well operation summary…
+                </Typography>
+              </Box>
+            )}
+
+            {summary && k && !dayLoading && (
+              <>
+                <SectionCard
+                  title="The register, by day"
+                  subtitle={`All timestamps shown in ${summary.timezone_label}. Export PDF or Excel (.xlsx) above for the full multi-tab report package, or use any table’s export menu. Every column is available through the pinned group and the Columns control.`}
+                >
+                  <Tabs
+                    value={tab}
+                    onChange={(_, v: SummaryTab) => setTab(v)}
+                    variant="scrollable"
+                    scrollButtons="auto"
+                    sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}
+                  >
+                    <Tab value="activities" label={`Operations Log (${summary.activities.length})`} />
+                    <Tab value="daily" label={`Daily Rollup (${summary.daily_rollup.length})`} />
+                    <Tab value="breakdown" label={`PT / UPA / NPT Breakdown (${summary.pt_npt_breakdown.length})`} />
+                    <Tab value="phases" label={`Phase & Section Summary (${summary.phase_breakdown.length})`} />
+                    <Tab value="surveys" label={`Directional Surveys (${summary.surveys.length})`} />
+                  </Tabs>
+
+                  {tab === 'activities' && (
+                    <DataTable
+                      rows={summary.activities}
+                      columns={activityCols}
+                      rowKey="id"
+                      exportName={`${summary.well_code}-operations-log`}
+                      searchPlaceholder="Search operation description, phase, vendor, code, reason…"
+                      canExport={mayExport}
+                      onExport={auditSummaryExport}
+                      columnsControl
+                    />
+                  )}
+                  {tab === 'daily' && (
+                    <DataTable
+                      rows={summary.daily_rollup}
+                      columns={dailyCols}
+                      rowKey="report_id"
+                      exportName={`${summary.well_code}-daily-rollup`}
+                      searchPlaceholder="Search date, report #, hole section, mud, 24-hr summary…"
+                      canExport={mayExport}
+                      onExport={auditSummaryExport}
+                      columnsControl
+                    />
+                  )}
+                  {tab === 'breakdown' && (
+                    <DataTable
+                      rows={summary.pt_npt_breakdown}
+                      columns={breakdownCols}
+                      rowKey="id"
+                      exportName={`${summary.well_code}-pt-npt-breakdown`}
+                      searchPlaceholder="Search hole section, phase, activity, operations, cause, agency…"
+                      canExport={mayExport}
+                      onExport={auditSummaryExport}
+                      columnsControl
+                    />
+                  )}
+                  {tab === 'phases' && (
+                    <DataTable
+                      rows={summary.phase_breakdown}
+                      columns={phaseCols}
+                      rowKey="id"
+                      exportName={`${summary.well_code}-phase-summary`}
+                      searchPlaceholder="Search phase or hole section…"
+                      canExport={mayExport}
+                      onExport={auditSummaryExport}
+                      columnsControl
+                    />
+                  )}
+                  {tab === 'surveys' && (
+                    <DataTable
+                      rows={summary.surveys}
+                      columns={surveyCols}
+                      rowKey={(r) => `${r.report_id}-${r.md_m}-${r.tvd_m}-${r.inc_deg}`}
+                      exportName={`${summary.well_code}-directional-surveys`}
+                      searchPlaceholder="Search survey depth, date, report # or tool…"
+                      canExport={mayExport}
+                      onExport={auditSummaryExport}
+                      columnsControl
+                    />
+                  )}
+                </SectionCard>
+
+                {k.total_reports === 0 && (
+                  <Alert severity="info" sx={{ mt: 1.5 }}>
+                    No daily operation reports match the selected filter for <strong>{summary.well_code}</strong>.
+                    {!includeDrafts
+                      ? ' Enable “Include draft reports” or submit a report in Daily reports.'
+                      : ' Upload and extract a DDR/DCR or create a daily report first.'}
+                  </Alert>
+                )}
+
+                <Box mt={1.5}>
+                  <OpsAiReviewPanel
+                    wellId={well}
+                    rigId={rig || undefined}
+                    scope={scope || undefined}
+                    dateFrom={from || undefined}
+                    dateTo={to || undefined}
+                  />
+                </Box>
+              </>
+            )}
+
+          </>
+        )}
+      </OpsWorkArea>
+    </OpsConsoleFrame>
   )
 }

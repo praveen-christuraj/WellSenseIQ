@@ -203,6 +203,21 @@ export default function OperationsSettings() {
                 <MenuItem value="net">Net the saved hours into the verdict</MenuItem>
               </TextField>
               <TextField
+                select
+                label="Skip credit on the decision board"
+                value={draft.sequence_skip_credit_default}
+                disabled={!write}
+                onChange={(e) =>
+                  change({
+                    sequence_skip_credit_default: e.target.value as OpsSettings['sequence_skip_credit_default'],
+                  })
+                }
+                helperText="What the skip board opens on. Write-off claims nothing nobody chose; credit counts the released hours as lead. The engineer still decides, skip by skip."
+              >
+                <MenuItem value="separate">Write off — the board opens on write-off, credit offered beside it</MenuItem>
+                <MenuItem value="net">Credit — the board opens on crediting the released hours</MenuItem>
+              </TextField>
+              <TextField
                 type="number"
                 label="Auto-close suggestion (%)"
                 value={Number(draft.sequence_auto_close_tolerance_pct)}
