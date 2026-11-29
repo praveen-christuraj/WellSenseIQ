@@ -9,21 +9,17 @@
  * "check this figure" instead of an argument.
  */
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material'
 import { ArrowBackRounded } from '@mui/icons-material'
-import { useNavigate } from 'react-router-dom'
-import {
-  OpsConsoleFrame,
-  OpsPageHeader,
-  OpsWorkArea,
-} from '../../components/operations/console'
+import { OpsShellV2 } from '../../components/operations/v2'
 import {
   opsScopeReference,
   reportSequenceSummary,
   type OpsReportSequenceSummary,
   type OpsScopeReference,
 } from '../../lib/operations'
+import { WAT_SHORT } from '../../lib/time'
 
 const mono = { fontFamily: 'var(--wcp-font-mono)', fontVariantNumeric: 'tabular-nums' } as const
 const num = (value: string | number | null | undefined): number | null =>
@@ -98,173 +94,176 @@ export default function CalculatorPage() {
   const bucketTotal = buckets.slice(0, 1).reduce((s, [, v]) => s + v, 0) + buckets.slice(2).reduce((s, [, v]) => s + v, 0)
 
   return (
-    <OpsConsoleFrame>
-      <OpsPageHeader
-        eyebrow="Well Operations · The calculation"
-        title="The calculation, on one page"
-        facts="hours ÷ 24 · three decimals · nothing nets twice · SP is a label, never a subtraction"
-        actions={
-          <Button size="small" startIcon={<ArrowBackRounded />} onClick={() => navigate(-1)}>
-            Back
-          </Button>
-        }
-      />
-      <OpsWorkArea sx={{ maxWidth: 1080 }}>
-        <Stack spacing={2}>
-          {/* ------------------------------- 1 · three questions */}
-          <Box component="section">
-            <Typography variant="overline" color="text.secondary">1 · Three numbers, three questions</Typography>
-            <Box display="grid" gap={1.25} sx={{ gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'repeat(3, minmax(0,1fr))' }, mt: 0.5 }}>
-              {(
-                [
-                  ['Does this line fit in that sequence?', 'the budget', 'planned · logged · left before · this line · left after', 'grid cell · rail · picker · ledger row'],
-                  ['Did the finished work cost its hours?', 'the sequence outcome', 'lead / lag, once per finished sequence, ÷ 24 for days', 'programme register · ledger · rail'],
-                  ['Where is the well against the curve?', 'schedule position', 'days, from elapsed vs planned cumulative — from the last confirmed checkpoint', 'command centre · programme · analytics'],
-                ] as const
-              ).map(([question, name, figures, where]) => (
-                <Box key={name} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.5, bgcolor: 'background.paper' }}>
-                  <Typography fontSize={11} color="text.secondary">{question}</Typography>
-                  <Typography fontSize={15} fontWeight={800} mt={0.25}>{name}</Typography>
-                  <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>{figures}</Typography>
-                  <Typography variant="caption" sx={{ ...mono, display: 'block', mt: 0.5, fontSize: 9.5 }} color="text.secondary">prints on: {where}</Typography>
-                </Box>
-              ))}
-            </Box>
-          </Box>
-
-          {/* ------------------------------- 2 · worked example */}
-          <Box component="section">
-            <Typography variant="overline" color="text.secondary">2 · Your example, worked</Typography>
-            <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'hidden', mt: 0.5 }}>
-              {EXAMPLE.map(({ step, figure, note }) => (
-                <Box key={step} display="flex" alignItems="baseline" gap={2} sx={{ px: 1.5, py: 1, borderBottom: '1px solid', borderColor: 'divider', '&:last-child': { borderBottom: 0 } }}>
-                  <Typography fontSize={11.5} sx={{ flex: 1 }}>{step}</Typography>
-                  <Typography className="ops-num" sx={{ ...mono, fontWeight: 700, whiteSpace: 'nowrap' }}>{figure}</Typography>
-                  <Typography variant="caption" color="text.secondary" sx={{ width: 260, display: { xs: 'none', md: 'block' } }}>{note}</Typography>
-                </Box>
-              ))}
-              <Box sx={{ px: 1.5, py: 1, bgcolor: 'action.hover' }}>
-                <Typography variant="caption">
-                  The 1.000 h left on sequence 12 stays on sequence 12 until it finishes or is skipped — it is visible, countable, and it becomes{' '}
-                  <strong>+1.000 h of lead</strong> the moment the sequence is finished. Nothing moves to sequence 14. If 12 is skipped instead, the
-                  1.000 h is <strong>released</strong> and reported once; every later activity's effective position moves <strong>0.042 d</strong> earlier.
+    <OpsShellV2
+      eyebrow={`Well Operations · The Calculation · ${WAT_SHORT}`}
+      title="The calculation, on one page"
+      facts="hours ÷ 24 · three decimals · nothing nets twice · SP is a label, never a subtraction"
+      actions={
+        <Button size="small" variant="outlined" startIcon={<ArrowBackRounded />} onClick={() => navigate(-1)}>
+          Back
+        </Button>
+      }
+    >
+      <Stack spacing={2.5} sx={{ maxWidth: 1120 }}>
+        {/* ------------------------------- 1 · three questions */}
+        <Box component="section">
+          <Typography className="ops2-eyebrow" sx={{ mb: 1 }}>1 · Three numbers, three questions</Typography>
+          <Box display="grid" gap={1.5} sx={{ gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'repeat(3, minmax(0,1fr))' } }}>
+            {(
+              [
+                ['Does this line fit in that sequence?', 'the budget', 'planned · logged · left before · this line · left after', 'grid cell · rail · picker · ledger row'],
+                ['Did the finished work cost its hours?', 'the sequence outcome', 'lead / lag, once per finished sequence, ÷ 24 for days', 'programme register · ledger · rail'],
+                ['Where is the well against the curve?', 'schedule position', 'days, from elapsed vs planned cumulative — from the last confirmed checkpoint', 'command centre · programme · analytics'],
+              ] as const
+            ).map(([question, name, figures, where]) => (
+              <Box
+                key={name}
+                className="ops2-panel"
+                sx={{ p: 2 }}
+              >
+                <Typography fontSize={12.5} color="var(--ops-text-secondary)">{question}</Typography>
+                <Typography fontSize={16} fontWeight={800} mt={0.35}>{name}</Typography>
+                <Typography sx={{ fontSize: 12.5, color: 'var(--ops-text-secondary)', mt: 0.75 }}>{figures}</Typography>
+                <Typography className="ops2-mono" sx={{ display: 'block', mt: 0.75, fontSize: 11.5, color: 'var(--ops-text-muted)' }}>
+                  prints on: {where}
                 </Typography>
               </Box>
-            </Box>
+            ))}
           </Box>
+        </Box>
 
-          {/* ------------------------------- 3 · four sources */}
-          <Box component="section">
-            <Typography variant="overline" color="text.secondary">3 · Where lag comes from — and who owns each</Typography>
-            <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'hidden', mt: 0.5 }}>
-              {SOURCES.map(({ source, owner, arithmetic }) => (
-                <Box key={source} display="grid" gap={1} sx={{ gridTemplateColumns: { xs: 'minmax(0,1fr)', md: '220px 200px minmax(0,1fr)' }, px: 1.5, py: 1, borderBottom: '1px solid', borderColor: 'divider', '&:last-child': { borderBottom: 0 } }}>
-                  <Typography fontSize={11.5} fontWeight={700}>{source}</Typography>
-                  <Typography variant="caption" color="text.secondary">{owner}</Typography>
-                  <Typography variant="caption">{arithmetic}</Typography>
-                </Box>
-              ))}
-              <Box sx={{ px: 1.5, py: 1, bgcolor: 'action.hover' }}>
-                <Typography variant="caption" sx={mono}>
-                  realised outcome = lead − planned overrun − unplanned (NPT + UPA + other)
-                </Typography>
-                <Typography variant="caption" color="text.secondary" display="block">
-                  SP appears beside that line as “of which X.XXX h flagged slow progress” — never as a fifth subtraction.
-                </Typography>
+        {/* ------------------------------- 2 · worked example */}
+        <Box component="section">
+          <Typography className="ops2-eyebrow" sx={{ mb: 1 }}>2 · Your example, worked</Typography>
+          <Box className="ops2-panel">
+            {EXAMPLE.map(({ step, figure, note }) => (
+              <Box key={step} display="flex" alignItems="baseline" gap={2} sx={{ px: 2, py: 1.15, borderBottom: '1px solid var(--ops-border)' }}>
+                <Typography fontSize={13} fontWeight={600} sx={{ flex: 1 }}>{step}</Typography>
+                <Typography className="ops2-mono" sx={{ ...mono, fontWeight: 700, fontSize: 13, whiteSpace: 'nowrap' }}>{figure}</Typography>
+                <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)', width: 310, display: { xs: 'none', md: 'block' } }}>{note}</Typography>
               </Box>
+            ))}
+            <Box sx={{ px: 2, py: 1.25, bgcolor: 'var(--ops-surface-2)' }}>
+              <Typography fontSize={12.5}>
+                The 1.000 h left on sequence 12 stays on sequence 12 until it finishes or is skipped — it is visible, countable, and it becomes{' '}
+                <strong>+1.000 h of lead</strong> the moment the sequence is finished. Nothing moves to sequence 14. If 12 is skipped instead, the
+                1.000 h is <strong>released</strong> and reported once; every later activity’s effective position moves <strong>0.042 d</strong> earlier.
+              </Typography>
             </Box>
           </Box>
+        </Box>
 
-          {/* ------------------------------- 4 · the well's own figures */}
-          <Box component="section">
-            <Typography variant="overline" color="text.secondary">4 · Your well, right now</Typography>
-            <Box display="grid" gap={1.5} sx={{ gridTemplateColumns: { xs: '1fr', sm: 'repeat(3,minmax(0,1fr))' }, mt: 0.5, mb: 1 }}>
-              <TextField select size="small" label="Rig" value={rig} onChange={(e) => { setRig(e.target.value); setWell('') }}>
-                <MenuItem value="">All rigs</MenuItem>
-                {ref?.rigs.map((r) => <MenuItem key={r.id} value={r.id}>{r.display_name}</MenuItem>)}
-              </TextField>
-              <TextField select size="small" label="Well" value={well} onChange={(e) => setWell(e.target.value)}>
-                <MenuItem value="">All wells</MenuItem>
-                {ref?.wells.filter((w) => !rig || w.rig_id === rig).map((w) => <MenuItem key={w.id} value={w.id}>{w.display_name}</MenuItem>)}
-              </TextField>
-              <TextField select size="small" label="Scope" value={scope} onChange={(e) => setScope(e.target.value)}>
-                <MenuItem value="">Both</MenuItem>
-                <MenuItem value="drilling">Drilling</MenuItem>
-                <MenuItem value="completion">Completion</MenuItem>
-              </TextField>
+        {/* ------------------------------- 3 · four sources */}
+        <Box component="section">
+          <Typography className="ops2-eyebrow" sx={{ mb: 1 }}>3 · Where lag comes from — and who owns each</Typography>
+          <Box className="ops2-panel">
+            {SOURCES.map(({ source, owner, arithmetic }) => (
+              <Box key={source} display="grid" gap={1.25} sx={{ gridTemplateColumns: { xs: 'minmax(0,1fr)', md: '220px 210px minmax(0,1fr)' }, px: 2, py: 1.15, borderBottom: '1px solid var(--ops-border)' }}>
+                <Typography fontSize={13} fontWeight={700}>{source}</Typography>
+                <Typography fontSize={12.5} color="var(--ops-text-secondary)">{owner}</Typography>
+                <Typography fontSize={12.5}>{arithmetic}</Typography>
+              </Box>
+            ))}
+            <Box sx={{ px: 2, py: 1.25, bgcolor: 'var(--ops-surface-2)' }}>
+              <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700 }}>
+                realised outcome = lead − planned overrun − unplanned (NPT + UPA + other)
+              </Typography>
+              <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)', mt: 0.35 }}>
+                SP appears beside that line as “of which X.XXX h flagged slow progress” — never as a fifth subtraction.
+              </Typography>
             </Box>
-            {summaryError && <Typography variant="caption" color="warning.main">The programme could not be read: {summaryError}</Typography>}
-            {!well || !scope ? (
-              <Typography variant="body2" color="text.secondary">Pick one well and one scope — the decomposition is per programme, never mixed across wells.</Typography>
-            ) : !summary ? (
-              <Typography variant="body2" color="text.secondary">Reading the programme…</Typography>
-            ) : summary.totals === null ? (
-              <Typography variant="body2" color="text.secondary">{summary.message || 'No baseline programme is active for this well and scope.'}</Typography>
-            ) : (
-              <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.5, bgcolor: 'background.paper' }}>
-                <Box display="flex" gap={2.5} flexWrap="wrap">
-                  <Box>
-                    <Typography variant="caption" color="text.secondary">Planned in scope</Typography>
-                    <Typography className="ops-num" sx={{ ...mono, fontSize: 18, fontWeight: 800 }}>{Number(summary.totals.planned_in_scope ?? 0).toFixed(3)} h</Typography>
-                  </Box>
-                  <Box>
-                    <Typography variant="caption" color="text.secondary">Sequence outcome (finished)</Typography>
-                    <Typography className="ops-num" sx={{ ...mono, fontSize: 18, fontWeight: 800 }}>
-                      {summary.totals.closed_code_count === 0 ? 'no verdict yet' : `${Number(summary.totals.realised_variance ?? 0) >= 0 ? '+' : ''}${Number(summary.totals.realised_variance ?? 0).toFixed(3)} h (${Number(summary.totals.realised_variance_days ?? 0).toFixed(3)} d)`}
-                    </Typography>
-                  </Box>
-                  <Box>
-                    <Typography variant="caption" color="text.secondary">Schedule position</Typography>
-                    <Typography className="ops-num" sx={{ ...mono, fontSize: 18, fontWeight: 800 }}>
-                      {summary.schedule_position_days === null ? 'no checkpoint' : `${Number(summary.schedule_position_days) >= 0 ? '+' : ''}${Number(summary.schedule_position_days).toFixed(3)} d`}
-                    </Typography>
-                  </Box>
+          </Box>
+        </Box>
+
+        {/* ------------------------------- 4 · the well's own figures */}
+        <Box component="section">
+          <Typography className="ops2-eyebrow" sx={{ mb: 1 }}>4 · Your well, right now</Typography>
+          <Box display="grid" gap={1.5} sx={{ gridTemplateColumns: { xs: '1fr', sm: 'repeat(3,minmax(0,1fr))' }, mb: 1.25 }}>
+            <TextField select size="small" label="Rig" value={rig} onChange={(e) => { setRig(e.target.value); setWell('') }}>
+              <MenuItem value="">All rigs</MenuItem>
+              {ref?.rigs.map((r) => <MenuItem key={r.id} value={r.id}>{r.display_name}</MenuItem>)}
+            </TextField>
+            <TextField select size="small" label="Well" value={well} onChange={(e) => setWell(e.target.value)}>
+              <MenuItem value="">All wells</MenuItem>
+              {ref?.wells.filter((w) => !rig || w.rig_id === rig).map((w) => <MenuItem key={w.id} value={w.id}>{w.display_name}</MenuItem>)}
+            </TextField>
+            <TextField select size="small" label="Scope" value={scope} onChange={(e) => setScope(e.target.value)}>
+              <MenuItem value="">Both</MenuItem>
+              <MenuItem value="drilling">Drilling</MenuItem>
+              <MenuItem value="completion">Completion</MenuItem>
+            </TextField>
+          </Box>
+          {summaryError && <Typography fontSize={12.5} color="warning.main">The programme could not be read: {summaryError}</Typography>}
+          {!well || !scope ? (
+            <Typography fontSize={13} color="var(--ops-text-secondary)">Pick one well and one scope — the decomposition is per programme, never mixed across wells.</Typography>
+          ) : !summary ? (
+            <Typography fontSize={13} color="var(--ops-text-secondary)">Reading the programme…</Typography>
+          ) : summary.totals === null ? (
+            <Typography fontSize={13} color="var(--ops-text-secondary)">{summary.message || 'No baseline programme is active for this well and scope.'}</Typography>
+          ) : (
+            <Box className="ops2-panel" sx={{ p: 2 }}>
+              <Box display="flex" gap={3} flexWrap="wrap">
+                <Box>
+                  <Typography className="ops2-eyebrow">Planned in scope</Typography>
+                  <Typography className="ops2-mono" sx={{ ...mono, fontSize: 20, fontWeight: 800, mt: 0.25 }}>{Number(summary.totals.planned_in_scope ?? 0).toFixed(3)} h</Typography>
                 </Box>
-                {buckets.length > 0 && (
-                  <Box mt={1.5}>
-                    <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '.08em', fontWeight: 700 }}>
-                      Where the lag came from (confirmed record)
-                    </Typography>
-                    <Stack spacing={0.25} mt={0.5}>
-                      {buckets.map(([label, value]) => (
-                        <Box key={label} display="flex" justifyContent="space-between" gap={2}>
-                          <Typography variant="caption">{label}</Typography>
-                          <Typography variant="caption" sx={mono}>{value.toFixed(3)} h</Typography>
-                        </Box>
-                      ))}
-                      <Box display="flex" justifyContent="space-between" gap={2} sx={{ borderTop: '1px solid', borderColor: 'divider', pt: 0.5, mt: 0.5 }}>
-                        <Typography variant="caption" fontWeight={700}>Overrun + unplanned (the lag)</Typography>
-                        <Typography variant="caption" sx={{ ...mono, fontWeight: 700 }}>{bucketTotal.toFixed(3)} h</Typography>
+                <Box>
+                  <Typography className="ops2-eyebrow">Sequence outcome (finished)</Typography>
+                  <Typography className="ops2-mono" sx={{ ...mono, fontSize: 20, fontWeight: 800, mt: 0.25 }}>
+                    {summary.totals.closed_code_count === 0 ? 'no verdict yet' : `${Number(summary.totals.realised_variance ?? 0) >= 0 ? '+' : ''}${Number(summary.totals.realised_variance ?? 0).toFixed(3)} h (${Number(summary.totals.realised_variance_days ?? 0).toFixed(3)} d)`}
+                  </Typography>
+                </Box>
+                <Box>
+                  <Typography className="ops2-eyebrow">Schedule position</Typography>
+                  <Typography className="ops2-mono" sx={{ ...mono, fontSize: 20, fontWeight: 800, mt: 0.25 }}>
+                    {summary.schedule_position_days === null ? 'no checkpoint' : `${Number(summary.schedule_position_days) >= 0 ? '+' : ''}${Number(summary.schedule_position_days).toFixed(3)} d`}
+                  </Typography>
+                </Box>
+              </Box>
+              {buckets.length > 0 && (
+                <Box mt={2} pt={1.5} sx={{ borderTop: '1px solid var(--ops-border)' }}>
+                  <Typography className="ops2-eyebrow" sx={{ mb: 0.75 }}>
+                    Where the lag came from (confirmed record)
+                  </Typography>
+                  <Stack spacing={0.5}>
+                    {buckets.map(([label, value]) => (
+                      <Box key={label} display="flex" justifyContent="space-between" gap={2}>
+                        <Typography fontSize={12.5}>{label}</Typography>
+                        <Typography fontSize={12.5} sx={mono}>{value.toFixed(3)} h</Typography>
                       </Box>
-                    </Stack>
-                  </Box>
-                )}
-              </Box>
-            )}
-          </Box>
-
-          {/* ------------------------------- 5 · house rules */}
-          <Box component="section">
-            <Typography variant="overline" color="text.secondary">5 · House rules</Typography>
-            <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.5, bgcolor: 'background.paper' }}>
-              {[
-                'hours ÷ 24 converts days. Nothing else converts: no 8 h shifts, no duty rotations.',
-                'Three decimals everywhere. A displayed 1.000 h is exactly one hour, not a rounded 1.',
-                'The budget carries forward inside its own sequence until it finishes or is skipped. Nothing is silently moved to “the next one”.',
-                'Skipped means three things, chosen explicitly: not needed (A), done inside another sequence (B), time still counts (C). A may also credit the outcome — your decision, not a policy.',
-                'Drafts never enter confirmed totals. Reopening withdraws a verdict and keeps the hours.',
-                'SP changes the reason, never the size. NPT and UPA are statements the engineer makes; planned overrun is inferred from hours.',
-                'No number is ever printed without its unit, and no figure is printed without the question it answers.',
-              ].map((rule) => (
-                <Typography key={rule} variant="body2" sx={{ display: 'flex', gap: 1, py: 0.35 }}>
-                  <Box component="span" sx={{ color: 'text.secondary' }}>—</Box>
-                  {rule}
-                </Typography>
-              ))}
+                    ))}
+                    <Box display="flex" justifyContent="space-between" gap={2} sx={{ borderTop: '1px solid var(--ops-border)', pt: 0.75, mt: 0.5 }}>
+                      <Typography fontSize={12.5} fontWeight={700}>Overrun + unplanned (the lag)</Typography>
+                      <Typography fontSize={12.5} sx={{ ...mono, fontWeight: 700 }}>{bucketTotal.toFixed(3)} h</Typography>
+                    </Box>
+                  </Stack>
+                </Box>
+              )}
             </Box>
+          )}
+        </Box>
+
+        {/* ------------------------------- 5 · house rules */}
+        <Box component="section">
+          <Typography className="ops2-eyebrow" sx={{ mb: 1 }}>5 · House rules</Typography>
+          <Box className="ops2-panel" sx={{ p: 2 }}>
+            {[
+              'hours ÷ 24 converts days. Nothing else converts: no 8 h shifts, no duty rotations.',
+              'Three decimals everywhere. A displayed 1.000 h is exactly one hour, not a rounded 1.',
+              'The budget carries forward inside its own sequence until it finishes or is skipped. Nothing is silently moved to “the next one”.',
+              'Skipped means three things, chosen explicitly: not needed (A), done inside another sequence (B), time still counts (C). A may also credit the outcome — your decision, not a policy.',
+              'Drafts never enter confirmed totals. Reopening withdraws a verdict and keeps the hours.',
+              'SP changes the reason, never the size. NPT and UPA are statements the engineer makes; planned overrun is inferred from hours.',
+              'No number is ever printed without its unit, and no figure is printed without the question it answers.',
+            ].map((rule) => (
+              <Typography key={rule} fontSize={13} sx={{ display: 'flex', gap: 1, py: 0.45 }}>
+                <Box component="span" sx={{ color: 'var(--ops-text-muted)' }}>—</Box>
+                {rule}
+              </Typography>
+            ))}
           </Box>
-        </Stack>
-      </OpsWorkArea>
-    </OpsConsoleFrame>
+        </Box>
+      </Stack>
+    </OpsShellV2>
   )
 }

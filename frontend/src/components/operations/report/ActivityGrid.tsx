@@ -6,17 +6,15 @@ import {
   IconButton,
   Menu,
   MenuItem,
-  Popover,
-  Stack,
-  TextField,
   Typography,
 } from '@mui/material'
 import { MoreHoriz } from '@mui/icons-material'
 import { DataTable } from '../../DataTable'
 import { allocationName, type OpsBlock, type OpsReportTimelineCodes } from '../../../lib/operations'
-import { formatWatShort, fromWatDateTimeInput, parseInstant, toWatDateTimeInput, WAT_LABEL } from '../../../lib/time'
+import { formatWatInterval } from '../../../lib/time'
 import { hours, STATE_LABELS } from './sequenceBudget'
 import { SplitCodeButton } from '../console'
+import { OpsAllocationBadge, WatIntervalPicker } from '../v2'
 
 /**
  * The day's activity log, compacted (rework plan §4.1, figure 01).
@@ -55,6 +53,7 @@ type Props = {
    * instead of a footnote. Null/undefined hides the row.
    */
   unaccountedMinutes?: number | null
+  tourEndAt?: string | null
 }
 
 /** The line's own hours: the engineer's corrected figure, else the logged duration. */
@@ -163,114 +162,82 @@ function SequenceCell({
   )
 }
 
-/** The two time fields, edited on the row the user is already looking at. */
+/** The two time fields, edited on the row the user is already looking at via unambiguous WAT interval picker. */
 function TimeCell({
   block,
   editable,
+  tourEndAt,
   onPatch,
 }: {
   block: OpsBlock
   editable: boolean
+  tourEndAt?: string | null
   onPatch: (patch: Partial<OpsBlock>) => void
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   if (isUnaccounted(block)) {
     return (
-      <Typography variant="caption" color="text.secondary" fontWeight={700}>
+      <Typography sx={{ fontSize: 12, color: 'var(--ops-text-muted)', fontWeight: 700 }}>
         —
       </Typography>
     )
   }
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
 
-  const minutes = (() => {
-    const a = parseInstant(fromWatDateTimeInput(from) || '')
-    const b = parseInstant(fromWatDateTimeInput(to) || '')
-    if (!a || !b) return 0
-    return Math.round((b.getTime() - a.getTime()) / 60000)
-  })()
-
-  const open = (element: HTMLElement) => {
-    setFrom(toWatDateTimeInput(block.started_at))
-    setTo(toWatDateTimeInput(block.ended_at))
-    setAnchor(element)
-  }
+  const iv = formatWatInterval(block.started_at, block.ended_at, block.duration_minutes)
 
   return (
     <>
-      <Box display="flex" flexDirection="column" gap={0.2} minWidth={0}>
+      <Box display="flex" flexDirection="column" justifyContent="center" gap={0.25} minWidth={0} width="100%">
         <Button
           size="small"
           variant="text"
           disabled={!editable}
-          onClick={(e) => open(e.currentTarget)}
+          onClick={(e) => {
+            e.stopPropagation()
+            setAnchor(e.currentTarget)
+          }}
           aria-label={`From and to times for line ${block.sequence_no}`}
-          sx={{ minWidth: 0, px: 0.5, justifyContent: 'flex-start' }}
+          sx={{
+            minWidth: 0,
+            px: 0.5,
+            py: 0.1,
+            justifyContent: 'flex-start',
+            textTransform: 'none',
+            color: 'var(--ops-text)',
+          }}
         >
-          <Typography fontSize={12} noWrap>
-            {formatWatShort(block.started_at)}
+          <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700 }} noWrap>
+            {iv.clockRange}
           </Typography>
         </Button>
-        <Typography variant="caption" color="text.secondary" noWrap>
-          → {formatWatShort(block.ended_at)}
+        <Typography
+          sx={{
+            fontSize: 11.5,
+            px: 0.5,
+            color: iv.crossesMidnight ? 'var(--ops-amber)' : 'var(--ops-text-muted)',
+            fontWeight: iv.crossesMidnight ? 700 : 500,
+          }}
+          noWrap
+        >
+          {iv.crossesMidnight ? `${iv.dateRange} · +1d WAT` : `${iv.dateRange} WAT`}
         </Typography>
       </Box>
-      <Popover
-        open={Boolean(anchor)}
+      <WatIntervalPicker
         anchorEl={anchor}
+        open={Boolean(anchor)}
+        startAt={block.started_at}
+        endAt={block.ended_at}
+        tourEndAt={tourEndAt}
         onClose={() => setAnchor(null)}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
-      >
-        <Box sx={{ p: 1.75, width: 300 }}>
-          <Typography fontWeight={700} fontSize={13} mb={1}>
-            Line {block.sequence_no} · {WAT_LABEL}
-          </Typography>
-          <Stack spacing={1.25}>
-            {(
-              [
-                ['From', from, setFrom],
-                ['To', to, setTo],
-              ] as const
-            ).map(([label, value, setValue]) => (
-              <TextField
-                key={label}
-                type="datetime-local"
-                size="small"
-                label={label}
-                slotProps={{ inputLabel: { shrink: true } }}
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-              />
-            ))}
-            <Typography variant="caption" color={minutes > 0 && minutes <= 1440 ? 'text.secondary' : 'error.main'}>
-              {minutes > 0 && minutes <= 1440
-                ? `Duration ${minutes} min (${(minutes / 60).toFixed(3)} h)`
-                : 'A line must last longer than zero and no more than 1,440 minutes.'}
-            </Typography>
-            <Stack direction="row" gap={1} justifyContent="flex-end">
-              <Button size="small" onClick={() => setAnchor(null)}>
-                Cancel
-              </Button>
-              <Button
-                size="small"
-                variant="contained"
-                disabled={!(minutes > 0 && minutes <= 1440)}
-                onClick={() => {
-                  onPatch({
-                    started_at: fromWatDateTimeInput(from) ?? block.started_at,
-                    ended_at: fromWatDateTimeInput(to) ?? block.ended_at,
-                    duration_minutes: minutes,
-                  })
-                  setAnchor(null)
-                }}
-              >
-                Apply
-              </Button>
-            </Stack>
-          </Stack>
-        </Box>
-      </Popover>
+        onApply={(nextStartIso, nextEndIso) => {
+          const mins = Math.max(1, Math.round((new Date(nextEndIso).getTime() - new Date(nextStartIso).getTime()) / 60_000))
+          onPatch({
+            started_at: nextStartIso,
+            ended_at: nextEndIso,
+            duration_minutes: mins,
+          })
+        }}
+      />
     </>
   )
 }
@@ -432,6 +399,7 @@ export function ActivityGrid({
   onExport,
   exportName,
   unaccountedMinutes = null,
+  tourEndAt = null,
 }: Props) {
   const byItem = codesFor(codes)
   const showUnaccounted = unaccountedMinutes !== null && unaccountedMinutes !== undefined && Math.abs(unaccountedMinutes) >= 1
@@ -442,11 +410,15 @@ export function ActivityGrid({
   return (
     <DataTable
       rows={rows}
+      rowHeight={60}
       selectable={selectable}
       selectionResetKey={selectionKey}
       isRowSelectable={(row) => row.id !== UNACCOUNTED_ROW_ID}
       onSelectionChange={((selected: OpsBlock[]) =>
         onSelectionChange?.(selected.filter((row) => row.id !== UNACCOUNTED_ROW_ID))) as never}
+      onRowClicked={(row) => {
+        if (!isUnaccounted(row)) onInspect(row)
+      }}
       canExport={canExport}
       exportName={exportName}
       onExport={onExport}
@@ -455,33 +427,49 @@ export function ActivityGrid({
         {
           field: 'sequence_no',
           headerName: '#',
-          width: 62,
+          width: 58,
+          minWidth: 54,
           sortable: false,
           valueGetter: ({ data }) => (isUnaccounted(data as OpsBlock | undefined) ? '—' : (data as OpsBlock | undefined)?.sequence_no),
-          onCellClicked: ({ data }) => {
-            if (data && !isUnaccounted(data as OpsBlock)) onInspect(data as OpsBlock)
-          },
+          cellRenderer: ({ data }: { data: OpsBlock }) =>
+            data ? (
+              <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700, color: isUnaccounted(data) ? 'var(--ops-amber)' : 'var(--ops-text-secondary)' }}>
+                {isUnaccounted(data) ? '—' : String(data.sequence_no).padStart(2, '0')}
+              </Typography>
+            ) : null,
         },
         {
           field: 'started_at',
           headerName: 'Time (WAT)',
-          width: 96,
+          width: 178,
+          minWidth: 168,
           sortable: false,
           cellRenderer: ({ data }: { data: OpsBlock }) =>
-            data ? <TimeCell block={data} editable={editable} onPatch={(patch) => onPatch(data.id, patch)} /> : null,
-          valueFormatter: (p) => formatWatShort(p.value),
+            data ? <TimeCell block={data} editable={editable} tourEndAt={tourEndAt} onPatch={(patch) => onPatch(data.id, patch)} /> : null,
+          valueFormatter: (p) => formatWatInterval(p.data?.started_at, p.data?.ended_at, p.data?.duration_minutes).fullLabel,
         },
         {
           field: 'duration_minutes',
           headerName: 'Duration',
-          width: 96,
+          width: 112,
+          minWidth: 104,
           valueGetter: ({ data }) =>
-            data ? `${data.duration_minutes} min · ${(data.duration_minutes / 60).toFixed(2)} h` : '—',
+            data ? `${(data.duration_minutes / 60).toFixed(2)} h · ${data.duration_minutes}m` : '—',
           cellRenderer: ({ data }: { data: OpsBlock }) =>
-            data && isUnaccounted(data) ? (
-              <Box display="flex" alignItems="center" height="100%">
-                <Typography fontSize={12} fontWeight={700} color="warning.main" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                  {`${data.duration_minutes} min · ${(data.duration_minutes / 60).toFixed(2)} h`}
+            data ? (
+              <Box display="flex" flexDirection="column" justifyContent="center">
+                <Typography
+                  className="ops2-mono"
+                  sx={{
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    color: isUnaccounted(data) ? 'var(--ops-amber)' : 'var(--ops-text)',
+                  }}
+                >
+                  {(data.duration_minutes / 60).toFixed(2)} h
+                </Typography>
+                <Typography className="ops2-mono" sx={{ fontSize: 11.5, color: 'var(--ops-text-muted)' }}>
+                  {data.duration_minutes} min
                 </Typography>
               </Box>
             ) : null,
@@ -489,18 +477,26 @@ export function ActivityGrid({
         {
           field: 'activity_label',
           headerName: 'Activity',
-          minWidth: 230,
+          minWidth: 240,
           flex: 2,
           tooltipField: 'narrative',
           valueGetter: ({ data }) => data?.activity_label || data?.operation_name || '—',
           cellRenderer: ({ data }: { data: OpsBlock }) =>
             data ? (
-              <Box minWidth={0} display="flex" flexDirection="column" justifyContent="center" height="100%">
-                <Typography fontSize={12.5} fontWeight={700} noWrap title={data.narrative} color={isUnaccounted(data) ? 'warning.main' : undefined}>
+              <Box minWidth={0} display="flex" flexDirection="column" justifyContent="center" gap={0.25} width="100%">
+                <Typography
+                  sx={{
+                    fontSize: 13,
+                    fontWeight: 700,
+                    color: isUnaccounted(data) ? 'var(--ops-amber)' : 'var(--ops-text)',
+                  }}
+                  noWrap
+                  title={data.narrative}
+                >
                   {data.activity_label || data.operation_name || '—'}
                 </Typography>
                 {data.narrative && (
-                  <Typography variant="caption" color="text.secondary" noWrap>
+                  <Typography sx={{ fontSize: 11.5, color: 'var(--ops-text-secondary)' }} noWrap title={data.narrative}>
                     {data.narrative}
                   </Typography>
                 )}
@@ -510,7 +506,8 @@ export function ActivityGrid({
         {
           field: 'timeline_code',
           headerName: 'Sequence · hours left',
-          width: 168,
+          width: 196,
+          minWidth: 184,
           sortable: false,
           filter: false,
           cellRenderer: ({ data }: { data: OpsBlock }) =>
@@ -525,8 +522,9 @@ export function ActivityGrid({
             ) : null,
         },
         {
-          headerName: 'Line ÷ code plan',
-          width: 138,
+          headerName: 'Line ÷ plan',
+          width: 126,
+          minWidth: 118,
           sortable: false,
           filter: false,
           valueGetter: ({ data }) => {
@@ -541,7 +539,7 @@ export function ActivityGrid({
             if (!data) return null
             if (isUnaccounted(data)) {
               return (
-                <Typography fontSize={12} fontWeight={700} color="warning.main" noWrap>
+                <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--ops-amber)' }} noWrap>
                   unaccounted
                 </Typography>
               )
@@ -549,10 +547,14 @@ export function ActivityGrid({
             const own = lineHours(data)
             const code = data.timeline_plan_item_id ? byItem.get(data.timeline_plan_item_id) : undefined
             return (
-              <Typography fontSize={12} noWrap color={code ? 'text.primary' : 'text.secondary'}>
+              <Typography
+                className="ops2-mono"
+                sx={{ fontSize: 12, color: code ? 'var(--ops-text)' : 'var(--ops-text-muted)' }}
+                noWrap
+              >
                 {code
-                  ? `${(own ?? 0).toFixed(3)} / ${Number(code.planned_hours ?? 0).toFixed(3)}`
-                  : 'unplanned activity'}
+                  ? `${(own ?? 0).toFixed(2)} / ${Number(code.planned_hours ?? 0).toFixed(2)} h`
+                  : 'unplanned'}
               </Typography>
             )
           },
@@ -560,13 +562,17 @@ export function ActivityGrid({
         {
           field: 'allocation',
           headerName: 'Allocation',
-          width: 104,
+          width: 96,
+          minWidth: 90,
           valueFormatter: (p) => (p.value ? allocationName(p.value) : '—'),
+          cellRenderer: ({ data }: { data: OpsBlock }) =>
+            data && !isUnaccounted(data) ? <OpsAllocationBadge allocation={data.allocation} /> : null,
         },
         {
           field: 'review_state',
           headerName: 'State',
-          width: 128,
+          width: 140,
+          minWidth: 132,
           valueGetter: ({ data }) => {
             if (!data) return ''
             if (isUnaccounted(data)) return 'needs an activity'
@@ -575,13 +581,21 @@ export function ActivityGrid({
           },
           cellRenderer: ({ data }: { data: OpsBlock }) =>
             data ? (
-              <Box minWidth={0} display="flex" flexDirection="column" justifyContent="center" height="100%">
-                <Typography fontSize={12} noWrap color={isUnaccounted(data) ? 'warning.main' : undefined} fontWeight={isUnaccounted(data) ? 700 : 400}>
-                  {isUnaccounted(data) ? 'needs an activity' : data.review_state}
+              <Box minWidth={0} display="flex" flexDirection="column" justifyContent="center" gap={0.2} width="100%">
+                <Typography
+                  sx={{
+                    fontSize: 12,
+                    color: isUnaccounted(data) ? 'var(--ops-amber)' : 'var(--ops-text)',
+                    fontWeight: isUnaccounted(data) ? 700 : 600,
+                    textTransform: 'capitalize',
+                  }}
+                  noWrap
+                >
+                  {isUnaccounted(data) ? 'needs activity' : data.review_state.replace(/_/g, ' ')}
                 </Typography>
-                <Typography variant="caption" color="text.secondary" noWrap>
+                <Typography sx={{ fontSize: 11.5, color: 'var(--ops-text-muted)' }} noWrap>
                   {data.timeline_split_state === 'split'
-                    ? 'split between codes'
+                    ? 'split codes'
                     : data.timeline_split_state === 'unplanned'
                       ? 'unplanned'
                       : data.timeline_sequence_state
@@ -595,6 +609,7 @@ export function ActivityGrid({
         {
           headerName: '',
           width: 56,
+          minWidth: 52,
           sortable: false,
           filter: false,
           cellRenderer: ({ data }: { data: OpsBlock }) =>

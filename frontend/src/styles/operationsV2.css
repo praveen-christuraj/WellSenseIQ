@@ -1,0 +1,295 @@
+/* ---------------------------------------------------------------------------
+ * Operations v2 — "RigFloor Telemetry & Spatial Command"
+ *
+ * Completely distinct visual identity mounted exclusively under `.ops-v2`
+ * (routes matching `/operations/*`). Non-operations modules keep their exact
+ * petrol/paper surfaces, typography, and DataTable defaults untouched.
+ *
+ * Key ergonomic guarantees:
+ * 1. Zero micro-text: minimum 11.5px CSS across eyebrows, headers, and tabular numerals.
+ * 2. Zero AG Grid multi-line overlap: resets `.ag-cell { line-height }` to 1.35.
+ * 3. Distinct telemetry hues separating PT (cyan), SP (amber), NPT (crimson), UPA (violet).
+ * 4. Full-bleed edge-to-edge cockpit with crisp 1px structural framing.
+ * ------------------------------------------------------------------------- */
+
+.ops-v2 {
+  --ops-canvas: #ECEEEA;
+  --ops-surface-1: #F7F8F6;
+  --ops-surface-2: #FFFFFF;
+  --ops-surface-3: #E3E6E0;
+  --ops-hover: #EEF1EC;
+  --ops-selected: #DDF0F4;
+  --ops-border: #CFD5CD;
+  --ops-border-strong: #AEB8AC;
+  --ops-text: #11181F;
+  --ops-text-secondary: #3E4B56;
+  --ops-text-muted: #586670;
+
+  --ops-cyan: #0C6E82;
+  --ops-cyan-soft: rgba(12, 110, 130, 0.11);
+  --ops-amber: #B45309;
+  --ops-amber-soft: rgba(180, 83, 9, 0.11);
+  --ops-emerald: #15803D;
+  --ops-emerald-soft: rgba(21, 128, 61, 0.11);
+  --ops-crimson: #C81E32;
+  --ops-crimson-soft: rgba(200, 30, 50, 0.11);
+  --ops-violet: #6D28D9;
+  --ops-violet-soft: rgba(109, 40, 217, 0.11);
+
+  --ops-spend-track: rgba(17, 24, 31, 0.11);
+  --ops-hatch: repeating-linear-gradient(-45deg, transparent 0 4px, rgba(17, 24, 31, 0.22) 4px 6px);
+  --ops-gap-hatch: repeating-linear-gradient(-45deg, rgba(200, 30, 50, 0.16) 0 4px, rgba(200, 30, 50, 0.04) 4px 8px);
+
+  background: var(--ops-canvas);
+  color: var(--ops-text);
+  font-family: var(--wcp-font-ui);
+  font-size: 13px;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+  min-height: calc(var(--wcp-screen-h) - 64px);
+}
+
+html[data-theme='dark'] .ops-v2 {
+  --ops-canvas: #090D12;
+  --ops-surface-1: #111720;
+  --ops-surface-2: #17202B;
+  --ops-surface-3: #1E2A38;
+  --ops-hover: #202D3C;
+  --ops-selected: #13313D;
+  --ops-border: #263344;
+  --ops-border-strong: #394B61;
+  --ops-text: #EDF2F7;
+  --ops-text-secondary: #9FB0C3;
+  --ops-text-muted: #7C8FA4;
+
+  --ops-cyan: #22D3EE;
+  --ops-cyan-soft: rgba(34, 211, 238, 0.14);
+  --ops-amber: #F59E0B;
+  --ops-amber-soft: rgba(245, 158, 11, 0.15);
+  --ops-emerald: #10B981;
+  --ops-emerald-soft: rgba(16, 185, 129, 0.15);
+  --ops-crimson: #F43F5E;
+  --ops-crimson-soft: rgba(244, 63, 94, 0.16);
+  --ops-violet: #A78BFA;
+  --ops-violet-soft: rgba(167, 139, 250, 0.16);
+
+  --ops-spend-track: rgba(237, 242, 247, 0.12);
+  --ops-hatch: repeating-linear-gradient(-45deg, transparent 0 4px, rgba(237, 242, 247, 0.24) 4px 6px);
+  --ops-gap-hatch: repeating-linear-gradient(-45deg, rgba(244, 63, 94, 0.24) 0 4px, rgba(244, 63, 94, 0.06) 4px 8px);
+}
+
+/* Full-bleed Layout override when inside Well Operations */
+.page-shell--ops-bleed {
+  padding: 0 !important;
+  max-width: none !important;
+  width: 100%;
+  min-width: 0;
+}
+
+/* Typography primitives (no text below 11.5px) */
+.ops-v2 .ops2-eyebrow {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ops-text-muted);
+  line-height: 1.25;
+}
+.ops-v2 .ops2-title {
+  font-family: var(--wcp-font-display);
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  color: var(--ops-text);
+  margin: 0;
+}
+.ops-v2 .ops2-section-title {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  color: var(--ops-text);
+}
+.ops-v2 .ops2-mono {
+  font-family: var(--wcp-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Structural panels */
+.ops-v2 .ops2-panel {
+  background: var(--ops-surface-1);
+  border: 1px solid var(--ops-border);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+.ops-v2 .ops2-panel-elevated {
+  background: var(--ops-surface-2);
+  border: 1px solid var(--ops-border);
+  border-radius: 8px;
+  min-width: 0;
+}
+.ops-v2 .ops2-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--ops-border);
+  background: var(--ops-surface-2);
+}
+
+/* MUI Surface & Control overrides strictly inside .ops-v2 */
+.ops-v2 .MuiPaper-outlined {
+  background-color: var(--ops-surface-1);
+  border-color: var(--ops-border);
+  box-shadow: none;
+}
+.ops-v2 .MuiDivider-root {
+  border-color: var(--ops-border);
+}
+.ops-v2 .MuiOutlinedInput-root {
+  background-color: var(--ops-surface-2);
+  color: var(--ops-text);
+  font-size: 13px;
+}
+.ops-v2 .MuiOutlinedInput-notchedOutline {
+  border-color: var(--ops-border-strong);
+}
+.ops-v2 .MuiInputLabel-root {
+  font-size: 12.5px;
+  color: var(--ops-text-secondary);
+}
+.ops-v2 .MuiButton-root {
+  font-size: 12.5px;
+  font-weight: 700;
+  border-radius: 6px;
+}
+.ops-v2 .MuiButton-containedPrimary {
+  background-color: var(--ops-cyan);
+  color: #061318;
+}
+html:not([data-theme='dark']) .ops-v2 .MuiButton-containedPrimary {
+  color: #FFFFFF;
+}
+.ops-v2 .MuiButton-containedPrimary:hover {
+  filter: brightness(1.06);
+  background-color: var(--ops-cyan);
+}
+.ops-v2 .MuiChip-root {
+  font-size: 11.5px;
+  font-weight: 700;
+  height: 24px;
+  border-radius: 5px;
+}
+.ops-v2 .MuiTab-root {
+  font-size: 13px;
+  font-weight: 700;
+  min-height: 44px;
+}
+
+/* CRITICAL OVERLAP FIX: AG Grid multi-line cell geometry inside .ops-v2.
+   Global styles.css forces `.ag-cell { line-height: var(--ag-row-height); }`
+   which vertically collides any 2-line cell renderer. Inside .ops-v2 we restore
+   normal line-height and flexbox vertical centering, plus custom telemetry skins. */
+.ops-v2 .ag-theme-quartz,
+.ops-v2 .ag-root-wrapper {
+  --ag-background-color: var(--ops-surface-1);
+  --ag-foreground-color: var(--ops-text);
+  --ag-border-color: var(--ops-border);
+  --ag-header-background-color: var(--ops-surface-2);
+  --ag-header-foreground-color: var(--ops-text-secondary);
+  --ag-odd-row-background-color: var(--ops-surface-1);
+  --ag-row-hover-color: var(--ops-hover);
+  --ag-selected-row-background-color: var(--ops-selected);
+  --ag-font-size: 13px;
+}
+.ops-v2 .ag-theme-quartz .ag-header-cell,
+.ops-v2 .ag-header-cell {
+  font-size: 11.5px !important;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ops-text-secondary);
+}
+.ops-v2 .ag-theme-quartz .ag-cell,
+.ops-v2 .ag-cell {
+  line-height: 1.35 !important;
+  display: flex;
+  align-items: center;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.ops-v2 .ag-cell-wrapper,
+.ops-v2 .ag-cell-value {
+  width: 100%;
+  min-width: 0;
+  line-height: 1.35 !important;
+}
+
+/* Native HTML workbench tables inside .ops-v2 */
+.ops-v2 .ops2-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.ops-v2 .ops2-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--ops-surface-2);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ops-text-muted);
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ops-border-strong);
+  white-space: nowrap;
+}
+.ops-v2 .ops2-table thead th.num {
+  text-align: right;
+}
+.ops-v2 .ops2-table tbody td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ops-border);
+  vertical-align: middle;
+  color: var(--ops-text);
+}
+.ops-v2 .ops2-table tbody tr:hover td {
+  background: var(--ops-hover);
+}
+.ops-v2 .ops2-table tbody tr.is-selected td {
+  background: var(--ops-selected);
+}
+.ops-v2 .ops2-table tbody tr.is-disabled td {
+  opacity: 0.56;
+}
+.ops-v2 .ops2-table tbody td.num {
+  text-align: right;
+  font-family: var(--wcp-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ops-v2 *,
+  .ops-v2 *::before,
+  .ops-v2 *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+@media print {
+  .ops-v2 .ops-no-print {
+    display: none !important;
+  }
+}

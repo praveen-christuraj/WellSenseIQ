@@ -1,66 +1,69 @@
 /**
- * The command centre (figure 11) — the operations dashboard, rebuilt.
+ * Command Centre — RigFloor Telemetry & Spatial Command (`.ops-v2`).
  *
- * Five question-shaped answers on top, then the four things this well answers
- * before anyone opens a report: the programme as bars, today hours of 24,
- * the lag decomposed by owner, and the report queue. Nothing here is new
- * arithmetic — every figure comes from the ledger the report and the
- * programme read; this page only lays it out so the four questions answer on
- * one screen.
+ * Full-bleed operational cockpit wired to the exact dashboard, scope reference,
+ * sequence summary, and submit readiness endpoints. Eliminates fleet-mode dead
+ * space by rendering interactive well-scope launchers, daily trend telemetry,
+ * and downtime breakdowns alongside active-well sequence gauges.
  */
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Box, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material'
 import { ErrorMessage } from '../../components/Common'
 import {
-  BudgetBar,
-  KpiCard,
-  KpiDelta,
-  OpsConsoleFrame,
-  OpsPageHeader,
-  OpsWorkArea,
-  Workbench,
-} from '../../components/operations/console'
-import { Caution, RestoreCautions } from '../../components/ui/Caution'
+  OpsAllocationBadge,
+  OpsKpiTile,
+  OpsShellV2,
+  OpsStatusBadge,
+  SequenceBudgetGauge,
+  TourTimelineBar,
+  useOpsScopeContext,
+} from '../../components/operations/v2'
+import { RestoreCautions } from '../../components/ui/Caution'
 import { useAuth } from '../../context/AuthContext'
 import {
   opsDashboard,
-  opsScopeReference,
   reportSequenceSummary,
   submitReadiness,
   type OpsDashboard,
   type OpsReport,
   type OpsReportSequenceSummary,
-  type OpsScopeReference,
   type OpsSubmitReadiness,
 } from '../../lib/operations'
 import { STATE_LABELS } from '../../components/operations/report/sequenceBudget'
-import { WAT_LABEL, watTodayIso } from '../../lib/time'
+import { formatTourWindow, formatWatAudit, formatWatDisplayDate, WAT_SHORT, watTodayIso } from '../../lib/time'
 
 const CAUTION_PAGE = 'operations-command-centre'
 
 const num = (value: string | number | null | undefined): number | null =>
   value === null || value === undefined || value === '' ? null : Number(value)
 
-const mono = { fontFamily: 'var(--wcp-font-mono)', fontVariantNumeric: 'tabular-nums' } as const
-
 export default function CommandCentre() {
   const { can } = useAuth()
-  const [ref, setRef] = useState<OpsScopeReference | null>(null)
+  const {
+    reference: ref,
+    rigId: rig,
+    wellId: well,
+    scope,
+    selectedWell,
+    setRigId: setRig,
+    setWellId: setWell,
+    setScope,
+  } = useOpsScopeContext({ syncUrl: true })
+
   const [data, setData] = useState<OpsDashboard | null>(null)
   const [summary, setSummary] = useState<OpsReportSequenceSummary | null>(null)
   const [error, setError] = useState('')
-  const [rig, setRig] = useState('')
-  const [well, setWell] = useState('')
-  const [scope, setScope] = useState('')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
-
-  useEffect(() => {
-    opsScopeReference()
-      .then(setRef)
-      .catch((e: unknown) => setError((e as Error).message))
-  }, [])
 
   useEffect(() => {
     let current = true
@@ -78,7 +81,6 @@ export default function CommandCentre() {
     }
   }, [well, rig, scope, from, to])
 
-  // The programme figures follow the filtered well + scope; fleet view shows a caution.
   useEffect(() => {
     let current = true
     setSummary(null)
@@ -95,7 +97,6 @@ export default function CommandCentre() {
     }
   }, [well, scope])
 
-  // Today's report, if one was opened for the filtered well + scope.
   const today = watTodayIso()
   const todayReport: OpsReport | null = useMemo(() => {
     if (!data) return null
@@ -121,15 +122,15 @@ export default function CommandCentre() {
     }
   }, [todayReport?.id, todayReport?.status])
 
-  /** Today's split by allocation, from the day's own lines (never inferred). */
   const todaySplit = useMemo(() => {
     if (!todayReport) return null
     const split = { PT: 0, SP: 0, NPT: 0, UPA: 0, other: 0 }
     for (const block of todayReport.blocks ?? []) {
       if (block.is_deleted) continue
-      const key = block.allocation === 'PT' || block.allocation === 'SP' || block.allocation === 'NPT' || block.allocation === 'UPA'
-        ? block.allocation
-        : 'other'
+      const key =
+        block.allocation === 'PT' || block.allocation === 'SP' || block.allocation === 'NPT' || block.allocation === 'UPA'
+          ? block.allocation
+          : 'other'
       split[key] += block.duration_minutes
     }
     const logged = Object.values(split).reduce((a, b) => a + b, 0)
@@ -145,441 +146,763 @@ export default function CommandCentre() {
   const provRows = provenance
     ? (
         [
-          ['Planned overrun', num(provenance.overrun) ?? 0],
-          ['Slow progress', num(provenance.sp) ?? 0],
-          ['NPT', num(provenance.npt) ?? 0],
-          ['UPA / other unplanned', (num(provenance.upa) ?? 0) + (num(provenance.other) ?? 0)],
+          { key: 'overrun', label: 'Planned overrun', color: 'var(--ops-cyan)', value: num(provenance.overrun) ?? 0 },
+          { key: 'sp', label: 'Slow progress (SP)', color: 'var(--ops-amber)', value: num(provenance.sp) ?? 0 },
+          { key: 'npt', label: 'NPT', color: 'var(--ops-crimson)', value: num(provenance.npt) ?? 0 },
+          {
+            key: 'upa',
+            label: 'UPA / unplanned',
+            color: 'var(--ops-violet)',
+            value: (num(provenance.upa) ?? 0) + (num(provenance.other) ?? 0),
+          },
         ] as const
       )
     : []
-  const provTotal = provRows.reduce((sum, [, v]) => sum + v, 0)
-
+  const provTotal = provRows.reduce((sum, r) => sum + r.value, 0)
   const planPath = summary?.plan_version_id ? `/operations/plans/${summary.plan_version_id}` : null
 
-  return (
-    <OpsConsoleFrame>
-      <OpsPageHeader
-        eyebrow={<>Well Operations · Command centre · {WAT_LABEL}</>}
-        title="Command centre"
-        facts={
-          well && scope
-            ? `${ref?.wells.find((w) => w.id === well)?.display_name ?? 'Well'} · ${scope} · the figures below follow this filter`
-            : 'Fleet view — pick one well and one scope for the programme panels'
-        }
-        actions={
-          <>
-            {can('ops-report:read') && (
-              <>
-                <Button variant="outlined" size="small" component={Link} to={`/operations/summary${well ? `?well=${encodeURIComponent(well)}${scope ? `&scope=${encodeURIComponent(scope)}` : ''}` : ''}`}>
-                  Operation summary
-                </Button>
-                <Button variant="contained" size="small" component={Link} to="/operations/reports">
-                  Daily reports
-                </Button>
-              </>
-            )}
-            {can('ops-plan:read') && (
-              <Button variant="outlined" size="small" component={Link} to="/operations/plans">
-                Plans &amp; timeline
-              </Button>
-            )}
-            {can('ops-analytics:read') && (
-              <Button variant="outlined" size="small" component={Link} to="/operations/analytics">
-                Analytics
-              </Button>
-            )}
-            <Button variant="outlined" size="small" component={Link} to={`/operations/calculation${well && scope ? `?well=${encodeURIComponent(well)}&scope=${encodeURIComponent(scope)}` : ''}`}>
-              How this is calculated
-            </Button>
-          </>
-        }
-      />
-      <OpsWorkArea>
-        {error && <ErrorMessage message={error} />}
-        <RestoreCautions page={CAUTION_PAGE} />
+  const fleetWells = useMemo(() => {
+    const list = ref?.wells ?? []
+    return rig ? list.filter((w) => w.rig_id === rig) : list
+  }, [ref, rig])
 
-        {/* ---------------------------------------------------- scope picker */}
+  const loggedSpark = useMemo(() => trend.slice(-14).map((t) => t.logged_hours), [trend])
+  const nptSpark = useMemo(() => trend.slice(-14).map((t) => t.npt_hours + t.upa_hours), [trend])
+
+  return (
+    <OpsShellV2
+      eyebrow={`Well Operations · Command Centre · ${WAT_SHORT}`}
+      title="Command centre"
+      scopeControl={{
+        reference: ref,
+        rigId: rig,
+        wellId: well,
+        scope,
+        onRigChange: setRig,
+        onWellChange: setWell,
+        onScopeChange: setScope,
+        allowAllScope: true,
+      }}
+      facts={
+        well && scope ? (
+          <>
+            <span>{selectedWell?.display_name ?? 'Well'}</span>
+            <span>·</span>
+            <strong style={{ textTransform: 'capitalize' }}>{scope}</strong>
+            <span>·</span>
+            <span>Active programme &amp; tour telemetry follow this context</span>
+          </>
+        ) : (
+          <span>Fleet telemetry mode — select a well &amp; scope above or click a rig card below to enter single-well programme view.</span>
+        )
+      }
+      actions={
+        <>
+          {can('ops-report:read') && (
+            <>
+              <Button
+                variant="outlined"
+                size="small"
+                component={Link}
+                to={`/operations/summary${well ? `?well=${encodeURIComponent(well)}${scope ? `&scope=${encodeURIComponent(scope)}` : ''}` : ''}`}
+              >
+                Sequence ledger
+              </Button>
+              <Button variant="contained" size="small" component={Link} to="/operations/reports">
+                Daily reports
+              </Button>
+            </>
+          )}
+          {can('ops-plan:read') && (
+            <Button variant="outlined" size="small" component={Link} to="/operations/plans">
+              Plans &amp; timeline
+            </Button>
+          )}
+          {can('ops-analytics:read') && (
+            <Button variant="outlined" size="small" component={Link} to="/operations/analytics">
+              Analytics
+            </Button>
+          )}
+          <Button
+            variant="outlined"
+            size="small"
+            component={Link}
+            to={`/operations/calculation${well && scope ? `?well=${encodeURIComponent(well)}&scope=${encodeURIComponent(scope)}` : ''}`}
+          >
+            How this is calculated
+          </Button>
+        </>
+      }
+    >
+      <RestoreCautions page={CAUTION_PAGE} />
+      {error && <ErrorMessage message={error} />}
+
+      {/* Date Range Strip (WAT) */}
+      <Box
+        display="flex"
+        alignItems="center"
+        justifyContent="space-between"
+        flexWrap="wrap"
+        gap={1.25}
+        sx={{
+          px: 1.5,
+          py: 1,
+          borderRadius: '8px',
+          bgcolor: 'var(--ops-surface-1)',
+          border: '1px solid var(--ops-border)',
+        }}
+      >
+        <Typography className="ops2-eyebrow">Window Filter (WAT Date)</Typography>
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+          <TextField
+            size="small"
+            type="date"
+            label="From (WAT)"
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+            slotProps={{ inputLabel: { shrink: true } }}
+            sx={{ width: 165 }}
+          />
+          <TextField
+            size="small"
+            type="date"
+            label="To (WAT)"
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+            slotProps={{ inputLabel: { shrink: true } }}
+            sx={{ width: 165 }}
+          />
+          {(from || to) && (
+            <Button
+              size="small"
+              onClick={() => {
+                setFrom('')
+                setTo('')
+              }}
+            >
+              Clear dates
+            </Button>
+          )}
+        </Stack>
+      </Box>
+
+      {/* Top 5 Telemetry KPIs */}
+      {k && (
         <Box
           display="grid"
           gap={1.5}
-          gridTemplateColumns={{ xs: '1fr', sm: 'repeat(2,minmax(0,1fr))', lg: 'repeat(5,minmax(0,1fr))' }}
-          sx={{ mb: 1.5 }}
+          gridTemplateColumns={{ xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(5, minmax(0, 1fr))' }}
         >
-          <TextField select size="small" label="Rig" value={rig} onChange={(e) => { setRig(e.target.value); setWell('') }}>
-            <MenuItem value="">All rigs</MenuItem>
-            {ref?.rigs.map((r) => (
-              <MenuItem key={r.id} value={r.id}>{r.display_name}</MenuItem>
-            ))}
-          </TextField>
-          <TextField select size="small" label="Well" value={well} onChange={(e) => setWell(e.target.value)}>
-            <MenuItem value="">All wells</MenuItem>
-            {ref?.wells.filter((w) => !rig || w.rig_id === rig).map((w) => (
-              <MenuItem key={w.id} value={w.id}>{w.display_name}</MenuItem>
-            ))}
-          </TextField>
-          <TextField select size="small" label="Scope" value={scope} onChange={(e) => setScope(e.target.value)}>
-            <MenuItem value="">Both</MenuItem>
-            <MenuItem value="drilling">Drilling</MenuItem>
-            <MenuItem value="completion">Completion</MenuItem>
-          </TextField>
-          <TextField size="small" type="date" label="From" value={from} onChange={(e) => setFrom(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
-          <TextField size="small" type="date" label="To" value={to} onChange={(e) => setTo(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
+          <OpsKpiTile
+            label="Reports in scope"
+            value={String(k.total_reports)}
+            badge={k.reports_awaiting_review ? `${k.reports_awaiting_review} review` : 'Clear'}
+            accent={k.reports_awaiting_review ? 'amber' : 'emerald'}
+            detail={`${k.wells_covered} of ${k.wells_total || k.wells_covered} wells reporting`}
+          />
+          <OpsKpiTile
+            label="Verified hours"
+            value={k.total_logged_hours.toFixed(2)}
+            unit="h"
+            accent="cyan"
+            sparkValues={loggedSpark}
+            detail={`${k.planned_hours} PT · ${k.npt_hours} NPT · ${k.upa_hours} UPA`}
+          />
+          <OpsKpiTile
+            label="Schedule position"
+            value={k.lag_days === null ? '—' : `${k.lag_days >= 0 ? '+' : ''}${k.lag_days}`}
+            unit={k.lag_days === null ? '' : 'd'}
+            accent={k.lag_days === null ? 'neutral' : k.lag_days < 0 ? 'crimson' : 'emerald'}
+            badge={k.lag_days === null ? 'No checkpoint' : k.lag_days < 0 ? 'Behind curve' : 'Ahead'}
+            detail="Depth / checkpoint position vs baseline"
+          />
+          <OpsKpiTile
+            label="Productive share"
+            value={String(k.productive_pct)}
+            unit="%"
+            accent={k.npt_pct > 10 ? 'amber' : 'emerald'}
+            sparkValues={nptSpark}
+            detail={`${k.npt_pct}% NPT of confirmed hours`}
+          />
+          <OpsKpiTile
+            label="Weighted ROP"
+            value={scope === 'completion' ? 'N/A' : k.avg_rop === null ? '—' : String(k.avg_rop)}
+            unit={scope === 'completion' || k.avg_rop === null ? '' : 'm/h'}
+            accent="violet"
+            detail={scope === 'completion' ? 'Not applicable to completion' : 'Rotating hours basis'}
+          />
         </Box>
+      )}
 
-        {/* ------------------------------------------- the four answers */}
-        {k && (
-          <Box
-            display="grid"
-            gap={1.25}
-            sx={{
-              gridTemplateColumns: { xs: 'repeat(2, minmax(0,1fr))', lg: 'repeat(5, minmax(0,1fr))' },
-              mb: 1.5,
-            }}
-          >
-            <KpiCard
-              label="Reports"
-              value={String(k.total_reports)}
-              caption={<KpiDelta tone={k.reports_awaiting_review ? 'behind' : 'on'}>{k.reports_awaiting_review} awaiting review</KpiDelta>}
-              foot={`${k.wells_covered} wells reporting`}
-            />
-            <KpiCard
-              label="Verified hours"
-              value={k.total_logged_hours.toFixed(3)}
-              unit="h"
-              caption={<KpiDelta tone="neutral">{k.planned_hours} planned · {k.npt_hours} NPT · {k.upa_hours} UPA</KpiDelta>}
-              foot="submitted & approved"
-            />
-            {/* The renamed figure (B6): where the well is against the curve, never
-                a sequence outcome — the two used to share the name “lag”. */}
-            <KpiCard
-              label="Schedule position"
-              value={k.lag_days === null ? '—' : String(k.lag_days)}
-              unit="d"
-              tone={k.lag_days === null ? 'neutral' : k.lag_days < 0 ? 'warning' : 'success'}
-              caption={<KpiDelta tone={k.lag_days === null ? 'neutral' : k.lag_days < 0 ? 'behind' : 'ahead'}>{k.lag_days === null ? 'no checkpoint' : k.lag_days < 0 ? 'behind the curve' : 'ahead of the curve'}</KpiDelta>}
-              foot="not a sequence outcome"
-            />
-            <KpiCard
-              label="Productive time"
-              value={String(k.productive_pct)}
-              unit="%"
-              caption={<KpiDelta tone="neutral">{k.npt_pct}% NPT of logged</KpiDelta>}
-              foot="of logged hours"
-            />
-            <KpiCard
-              label="Weighted ROP"
-              value={scope === 'completion' ? 'N/A' : k.avg_rop === null ? '—' : String(k.avg_rop)}
-              unit={scope === 'completion' ? '' : 'm/h'}
-              caption={<KpiDelta tone="neutral">{scope === 'completion' ? 'not applicable to completion' : `${k.productive_pct}% productive`}</KpiDelta>}
-              foot="rotating basis"
-            />
-          </Box>
-        )}
-
-        <Box display="grid" gap={1.5} sx={{ gridTemplateColumns: { xs: 'minmax(0,1fr)', xl: 'minmax(0,3fr) minmax(0,2fr)' }, alignItems: 'start' }}>
-          <Stack spacing={1.5} sx={{ minWidth: 0 }}>
-            {/* -------------------------------- programme strip + ledger */}
-            {well && scope ? (
-              <Box className="ops-console-panel" sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper', overflow: 'hidden' }}>
-                <Box className="ops-panel-head" sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', px: 1.5, py: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
+      {/* Main 12-Column Telemetry Workspace */}
+      <Box
+        display="grid"
+        gap={2}
+        gridTemplateColumns={{ xs: 'minmax(0,1fr)', xl: 'minmax(0,7fr) minmax(0,5fr)' }}
+        alignItems="start"
+      >
+        {/* LEFT COLUMN */}
+        <Stack spacing={2} minWidth={0}>
+          {well && scope ? (
+            <>
+              {/* Programme Bars */}
+              <Box className="ops2-panel">
+                <Box className="ops2-panel-head">
                   <Box>
-                    <Box className="ops-eyebrow">Programme · {summary?.plan_label || 'baseline'}</Box>
-                    <Typography fontSize={11} fontWeight={700}>The plan as hours, sequence by sequence</Typography>
+                    <Typography className="ops2-eyebrow">Programme · {summary?.plan_label || 'Active baseline'}</Typography>
+                    <Typography className="ops2-section-title">Hours budget by sequence</Typography>
                   </Box>
                   {planPath && (
-                    <Button size="small" variant="outlined" component={Link} to={planPath} sx={{ fontSize: 10.5 }}>
-                      Open the register →
+                    <Button size="small" variant="outlined" component={Link} to={planPath}>
+                      Open decision board →
                     </Button>
                   )}
                 </Box>
-                <Box sx={{ maxHeight: 300, overflow: 'auto', px: 1.5, py: 1 }}>
+                <Box sx={{ p: 1.75, maxHeight: 380, overflow: 'auto' }}>
                   {summary === null ? (
-                    <Typography variant="caption" color="text.secondary">Reading the programme…</Typography>
+                    <Typography sx={{ color: 'var(--ops-text-secondary)' }}>Loading programme budgets…</Typography>
                   ) : codes.length === 0 ? (
-                    <Typography variant="caption" color="text.secondary">{summary.message || 'No baseline programme is active for this well and scope.'}</Typography>
+                    <Typography sx={{ color: 'var(--ops-text-secondary)' }}>
+                      {summary.message || 'No active baseline programme found for this well and scope.'}
+                    </Typography>
                   ) : (
-                    <Stack spacing={0.75}>
-                      {codes.map((code) => (
-                        <Box
-                          key={code.item_id}
-                          component={Link}
-                          to={planPath ? `${planPath}?code=${encodeURIComponent(code.item_id)}` : '/operations/plans'}
-                          aria-label={`Sequence ${code.sequence_no}: ${code.description}. Logged ${num(code.logged_hours) ?? 0} of ${num(code.planned_hours) ?? 0} h. Open its decision board.`}
-                          sx={{
-                            display: 'grid',
-                            gridTemplateColumns: '34px minmax(0,1fr) auto',
-                            gap: 1,
-                            alignItems: 'center',
-                            textDecoration: 'none',
-                            color: 'inherit',
-                            p: 0.5,
-                            borderRadius: 1,
-                            '&:hover': { bgcolor: 'action.hover' },
-                            '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main' },
-                          }}
-                        >
-                          <Typography className="ops-num" sx={{ ...mono, fontWeight: 700, fontSize: 11 }}>{code.sequence_no}</Typography>
-                          <Box minWidth={0}>
-                            <BudgetBar
-                              planned={num(code.planned_hours)}
-                              logged={num(code.logged_hours)}
-                              released={code.state === 'skipped'}
-                              height={9}
-                              title={`${code.description} — planned ${num(code.planned_hours) ?? 0} h, logged ${num(code.logged_hours) ?? 0} h`}
-                            />
-                            <Typography variant="caption" color="text.secondary" noWrap>
-                              {code.description}
+                    <Stack spacing={1.25}>
+                      {codes.map((code) => {
+                        const logged = num(code.logged_hours)
+                        const planned = num(code.planned_hours)
+                        const left = num(code.left_hours)
+                        return (
+                          <Box
+                            key={code.item_id}
+                            component={Link}
+                            to={planPath ? `${planPath}?code=${encodeURIComponent(code.item_id)}` : '/operations/plans'}
+                            sx={{
+                              display: 'grid',
+                              gridTemplateColumns: '42px minmax(0, 1fr) auto',
+                              gap: 1.25,
+                              alignItems: 'center',
+                              textDecoration: 'none',
+                              color: 'inherit',
+                              p: 0.75,
+                              borderRadius: '6px',
+                              border: '1px solid var(--ops-border)',
+                              bgcolor: 'var(--ops-surface-2)',
+                              '&:hover': { borderColor: 'var(--ops-cyan)', bgcolor: 'var(--ops-hover)' },
+                            }}
+                          >
+                            <Typography className="ops2-mono" sx={{ fontWeight: 800, fontSize: 13, color: 'var(--ops-cyan)', textAlign: 'center' }}>
+                              {String(code.sequence_no).padStart(2, '0')}
                             </Typography>
+                            <Box minWidth={0}>
+                              <Typography sx={{ fontSize: 12.5, fontWeight: 700, mb: 0.5 }} noWrap>
+                                {code.description}
+                              </Typography>
+                              <SequenceBudgetGauge
+                                plannedHours={planned}
+                                loggedHours={logged}
+                                skipped={code.state === 'skipped'}
+                                closed={code.state === 'complete'}
+                              />
+                            </Box>
+                            <Box textAlign="right" sx={{ minWidth: 94 }}>
+                              <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700 }}>
+                                {code.state === 'skipped'
+                                  ? 'Released'
+                                  : code.outcome_hours !== null && code.outcome_hours !== undefined
+                                    ? `${Number(code.outcome_hours) >= 0 ? '+' : ''}${Number(code.outcome_hours).toFixed(2)} h`
+                                    : `${left?.toFixed(2) ?? '—'} h left`}
+                              </Typography>
+                              <Typography sx={{ fontSize: 11.5, color: 'var(--ops-text-muted)' }}>
+                                {STATE_LABELS[code.state] ?? code.state}
+                              </Typography>
+                            </Box>
                           </Box>
-                          <Typography className="ops-num" sx={{ ...mono, fontSize: 9, color: 'text.secondary', whiteSpace: 'nowrap' }}>
-                            {code.state === 'skipped'
-                              ? 'released'
-                              : code.outcome_hours !== null && code.outcome_hours !== undefined
-                                ? `${Number(code.outcome_hours) >= 0 ? '+' : ''}${Number(code.outcome_hours).toFixed(3)} h`
-                                : `${num(code.left_hours)?.toFixed(3) ?? '—'} h left`}
-                          </Typography>
-                        </Box>
-                      ))}
+                        )
+                      })}
                     </Stack>
                   )}
                 </Box>
-                <Box className="ops-footer-strip" sx={{ px: 1.5, py: 0.75, borderTop: '1px solid', borderColor: 'divider' }}>
-                  <Typography variant="caption" color="text.secondary">
-                    Hours per sequence across confirmed reports · hatch = skipped · red = over plan · click any bar for its decision board
-                  </Typography>
+              </Box>
+
+              {/* Sequence Ledger Table */}
+              <Box className="ops2-panel">
+                <Box className="ops2-panel-head">
+                  <Box>
+                    <Typography className="ops2-eyebrow">Sequence Ledger</Typography>
+                    <Typography className="ops2-section-title">Remaining hours &amp; finished outcomes</Typography>
+                  </Box>
+                  {can('ops-report:read') && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      component={Link}
+                      to={`/operations/summary${well ? `?well=${encodeURIComponent(well)}${scope ? `&scope=${encodeURIComponent(scope)}` : ''}` : ''}`}
+                    >
+                      Open full month →
+                    </Button>
+                  )}
+                </Box>
+                <Box sx={{ overflowX: 'auto' }}>
+                  <table className="ops2-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 52 }}>Seq</th>
+                        <th style={{ minWidth: 190 }}>Activity</th>
+                        <th className="num">Plan (h)</th>
+                        <th className="num">Logged (h)</th>
+                        <th className="num">Left (h)</th>
+                        <th className="num">Outcome (h)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {codes.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} style={{ color: 'var(--ops-text-muted)' }}>
+                            No baseline sequences active for this well and scope.
+                          </td>
+                        </tr>
+                      ) : (
+                        codes.slice(0, 12).map((code) => {
+                          const left = num(code.left_hours)
+                          const variance = num(code.outcome_hours)
+                          return (
+                            <tr key={code.item_id}>
+                              <td className="ops2-mono" style={{ fontWeight: 700 }}>{String(code.sequence_no).padStart(2, '0')}</td>
+                              <td>
+                                <Typography sx={{ fontSize: 12.5, fontWeight: 700 }} noWrap title={code.description}>
+                                  {code.description}
+                                </Typography>
+                                <Typography sx={{ fontSize: 11.5, color: 'var(--ops-text-muted)' }}>
+                                  {STATE_LABELS[code.state] ?? code.state}
+                                </Typography>
+                              </td>
+                              <td className="num">{num(code.planned_hours)?.toFixed(2) ?? '—'}</td>
+                              <td className="num">{num(code.logged_hours)?.toFixed(2) ?? '—'}</td>
+                              <td
+                                className="num"
+                                style={{
+                                  color: left !== null && left < 0 ? 'var(--ops-amber)' : undefined,
+                                  fontWeight: left !== null && left < 0 ? 700 : 500,
+                                }}
+                              >
+                                {left === null ? '—' : `${left >= 0 ? '' : '−'}${Math.abs(left).toFixed(2)}`}
+                              </td>
+                              <td
+                                className="num"
+                                style={{
+                                  fontWeight: variance !== null ? 700 : 400,
+                                  color:
+                                    variance === null
+                                      ? 'var(--ops-text-muted)'
+                                      : variance >= 0
+                                        ? 'var(--ops-emerald)'
+                                        : 'var(--ops-crimson)',
+                                }}
+                              >
+                                {variance === null ? 'Open' : `${variance >= 0 ? '+' : ''}${variance.toFixed(2)}`}
+                              </td>
+                            </tr>
+                          )
+                        })
+                      )}
+                    </tbody>
+                  </table>
                 </Box>
               </Box>
-            ) : (
-              <Caution cautionKey="programme-scope" page={CAUTION_PAGE} severity="info" icon={false}>
-                Select one well and one scope to see its baseline programme — the sequences, their budgets and what the lag is
-                made of. The fleet view does not mix wells into one programme.
-              </Caution>
-            )}
-
-            {/* -------------------------------- ledger by sequence */}
-            <Workbench
-              eyebrow="Sequence ledger"
-              title="Remaining hours and outcomes, per sequence"
-              actions={
-                can('ops-report:read') && (
-                  <Button size="small" variant="outlined" component={Link} to={`/operations/summary${well ? `?well=${encodeURIComponent(well)}${scope ? `&scope=${encodeURIComponent(scope)}` : ''}` : ''}`} sx={{ fontSize: 10.5 }}>
-                    The month in full →
-                  </Button>
-                )
-              }
-              columns={[
-                { header: 'Seq', width: 48 },
-                { header: 'Sequence', minWidth: 150 },
-                { header: 'Plan', align: 'right', width: 70 },
-                { header: 'Logged', align: 'right', width: 70 },
-                { header: 'Left', align: 'right', width: 82 },
-                { header: 'Spend', width: 110 },
-                { header: 'Outcome', align: 'right', width: 84 },
-              ]}
-              footer={
-                <Typography variant="caption" color="text.secondary">
-                  Outcomes exist only for finished sequences — until then the row prints the budget still owed, not a verdict.
-                  Drafts never enter these figures.
-                </Typography>
-              }
-            >
-              <tbody>
-                {codes.length === 0 ? (
-                  <tr><td colSpan={7}><Typography variant="caption" color="text.secondary" sx={{ display: 'block', py: 1 }}>
-                    {well && scope ? 'No active baseline programme — nothing to code against yet.' : 'Pick a well and a scope to read its programme.'}
-                  </Typography></td></tr>
-                ) : (
-                  codes.slice(0, 10).map((code) => {
-                    const left = num(code.left_hours)
-                    const variance = num(code.outcome_hours)
+            </>
+          ) : (
+            <>
+              {/* Fleet Active Well Cards — Zero empty whitespace */}
+              <Box className="ops2-panel">
+                <Box className="ops2-panel-head">
+                  <Box>
+                    <Typography className="ops2-eyebrow">Fleet Wells</Typography>
+                    <Typography className="ops2-section-title">Select a well &amp; scope for programme telemetry</Typography>
+                  </Box>
+                  <Typography className="ops2-mono" sx={{ fontSize: 12, color: 'var(--ops-text-muted)' }}>
+                    {fleetWells.length} well{fleetWells.length === 1 ? '' : 's'}
+                  </Typography>
+                </Box>
+                <Box
+                  sx={{
+                    p: 1.75,
+                    display: 'grid',
+                    gap: 1.25,
+                    gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' },
+                  }}
+                >
+                  {fleetWells.map((w) => {
+                    const rigObj = ref?.rigs.find((r) => r.id === w.rig_id)
                     return (
-                      <tr key={code.item_id}>
-                        <td className="ops-num" style={{ ...mono, fontWeight: 700 }}>{code.sequence_no}</td>
+                      <Box
+                        key={w.id}
+                        sx={{
+                          p: 1.5,
+                          borderRadius: '8px',
+                          bgcolor: 'var(--ops-surface-2)',
+                          border: '1px solid var(--ops-border)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          justifyContent: 'space-between',
+                          gap: 1,
+                        }}
+                      >
+                        <Box>
+                          <Typography className="ops2-eyebrow">{rigObj?.rig_code || 'Rig unassigned'}</Typography>
+                          <Typography sx={{ fontSize: 14.5, fontWeight: 800, mt: 0.25 }}>{w.well_code}</Typography>
+                          <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }} noWrap>
+                            {w.well_name}
+                          </Typography>
+                        </Box>
+                        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                          {w.drilling_available && (
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              onClick={() => {
+                                setWell(w.id)
+                                setScope('drilling')
+                              }}
+                            >
+                              Drilling cockpit
+                            </Button>
+                          )}
+                          {w.completion_available && (
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              onClick={() => {
+                                setWell(w.id)
+                                setScope('completion')
+                              }}
+                            >
+                              Completion cockpit
+                            </Button>
+                          )}
+                        </Stack>
+                      </Box>
+                    )
+                  })}
+                  {fleetWells.length === 0 && (
+                    <Typography sx={{ color: 'var(--ops-text-secondary)' }}>
+                      No configured wells match the current rig filter.
+                    </Typography>
+                  )}
+                </Box>
+              </Box>
+
+              {/* Daily Trend Telemetry Bars */}
+              <Box className="ops2-panel">
+                <Box className="ops2-panel-head">
+                  <Box>
+                    <Typography className="ops2-eyebrow">Daily Telemetry</Typography>
+                    <Typography className="ops2-section-title">Logged vs NPT &amp; UPA by WAT date</Typography>
+                  </Box>
+                </Box>
+                <Box sx={{ p: 1.75 }}>
+                  {trend.length === 0 ? (
+                    <Typography sx={{ color: 'var(--ops-text-secondary)' }}>No daily trend points in this window.</Typography>
+                  ) : (
+                    <Stack spacing={1}>
+                      {trend.slice(-10).map((row) => {
+                        const logged = row.logged_hours || 0
+                        const npt = row.npt_hours || 0
+                        const upa = row.upa_hours || 0
+                        const pt = Math.max(0, logged - npt - upa)
+                        return (
+                          <Box
+                            key={row.date}
+                            sx={{
+                              display: 'grid',
+                              gridTemplateColumns: '130px minmax(0, 1fr) 92px',
+                              gap: 1.25,
+                              alignItems: 'center',
+                            }}
+                          >
+                            <Typography className="ops2-mono" sx={{ fontSize: 12 }}>
+                              {formatWatDisplayDate(row.date, false) || row.date}
+                            </Typography>
+                            <Box
+                              sx={{
+                                height: 10,
+                                borderRadius: 99,
+                                overflow: 'hidden',
+                                display: 'flex',
+                                bgcolor: 'var(--ops-surface-3)',
+                              }}
+                            >
+                              {pt > 0 && <Box sx={{ width: `${(pt / Math.max(logged, 24)) * 100}%`, bgcolor: 'var(--ops-cyan)' }} />}
+                              {npt > 0 && <Box sx={{ width: `${(npt / Math.max(logged, 24)) * 100}%`, bgcolor: 'var(--ops-crimson)' }} />}
+                              {upa > 0 && <Box sx={{ width: `${(upa / Math.max(logged, 24)) * 100}%`, bgcolor: 'var(--ops-violet)' }} />}
+                            </Box>
+                            <Typography className="ops2-mono" sx={{ fontSize: 12, textAlign: 'right', fontWeight: 700 }}>
+                              {logged.toFixed(1)} h
+                            </Typography>
+                          </Box>
+                        )
+                      })}
+                    </Stack>
+                  )}
+                </Box>
+              </Box>
+            </>
+          )}
+        </Stack>
+
+        {/* RIGHT COLUMN */}
+        <Stack spacing={2} minWidth={0}>
+          {/* Today's Tour Card */}
+          <Box className="ops2-panel">
+            <Box className="ops2-panel-head">
+              <Box>
+                <Typography className="ops2-eyebrow">Today · {formatWatDisplayDate(today) || today}</Typography>
+                <Typography className="ops2-section-title">Current 24-hour tour</Typography>
+              </Box>
+              {todayReport && <OpsStatusBadge status={todayReport.status} />}
+            </Box>
+            <Box sx={{ p: 1.75 }}>
+              {todayReport ? (
+                <Stack spacing={1.5}>
+                  <Box display="flex" justifyContent="space-between" alignItems="baseline" flexWrap="wrap" gap={1}>
+                    <Typography className="ops2-mono" sx={{ fontSize: 24, fontWeight: 800 }}>
+                      {((todaySplit?.logged ?? 0) / 60).toFixed(2)} <Box component="span" sx={{ fontSize: 13, fontWeight: 600, color: 'var(--ops-text-muted)' }}>/ 24.00 h</Box>
+                    </Typography>
+                    <Typography className="ops2-mono" sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>
+                      {formatTourWindow(todayReport.period_start_at, todayReport.period_end_at, todayReport.report_date)}
+                    </Typography>
+                  </Box>
+
+                  <TourTimelineBar
+                    blocks={todayReport.blocks ?? []}
+                    periodStart={todayReport.period_start_at}
+                    periodEnd={todayReport.period_end_at}
+                    reportDate={todayReport.report_date}
+                  />
+
+                  <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                    {(['PT', 'SP', 'NPT', 'UPA'] as const).map((key) => (
+                      <Chip
+                        key={key}
+                        size="small"
+                        variant="outlined"
+                        label={`${key}: ${((todaySplit?.split[key] ?? 0) / 60).toFixed(2)} h`}
+                        className="ops2-mono"
+                      />
+                    ))}
+                    {(todayReport.unaccounted_minutes ?? 0) > 0 && (
+                      <Chip
+                        size="small"
+                        label={`Gap: ${((todayReport.unaccounted_minutes ?? 0) / 60).toFixed(2)} h`}
+                        sx={{ bgcolor: 'var(--ops-amber-soft)', color: 'var(--ops-amber)', border: '1px solid var(--ops-amber)' }}
+                      />
+                    )}
+                  </Stack>
+
+                  {['draft', 'in_review', 'rejected'].includes(todayReport.status) && (
+                    <Box sx={{ pt: 1, borderTop: '1px solid var(--ops-border)' }}>
+                      <Typography className="ops2-eyebrow" sx={{ mb: 0.5 }}>Submit readiness</Typography>
+                      {readiness === null ? (
+                        <Typography sx={{ fontSize: 12.5, color: 'var(--ops-text-muted)' }}>Checking readiness…</Typography>
+                      ) : readiness.ready ? (
+                        <Typography sx={{ fontSize: 12.5, color: 'var(--ops-emerald)', fontWeight: 700 }}>
+                          All checks pass — ready to submit.
+                        </Typography>
+                      ) : (
+                        <Box component="ul" sx={{ m: 0, pl: 2.25 }}>
+                          {readiness.blockers.slice(0, 4).map((b) => (
+                            <Typography key={b} component="li" sx={{ fontSize: 12, color: 'var(--ops-amber)' }}>
+                              {b}
+                            </Typography>
+                          ))}
+                        </Box>
+                      )}
+                    </Box>
+                  )}
+
+                  <Button size="small" variant="contained" component={Link} to={`/operations/reports/${todayReport.id}`} sx={{ alignSelf: 'flex-start' }}>
+                    Open today’s report →
+                  </Button>
+                </Stack>
+              ) : (
+                <Stack spacing={1}>
+                  <Typography sx={{ fontSize: 13, color: 'var(--ops-text-secondary)' }}>
+                    No report opened for today{well ? ' on this well' : ''}. Logged hours today: {todayTrend?.logged_hours?.toFixed(2) ?? '0.00'} h.
+                  </Typography>
+                  <Button size="small" variant="outlined" component={Link} to="/operations/reports" sx={{ alignSelf: 'flex-start' }}>
+                    Open daily reports register →
+                  </Button>
+                </Stack>
+              )}
+            </Box>
+          </Box>
+
+          {/* Lag Provenance OR Fleet Downtime Breakdown */}
+          {well && scope ? (
+            <Box className="ops2-panel">
+              <Box className="ops2-panel-head">
+                <Box>
+                  <Typography className="ops2-eyebrow">Lag Provenance</Typography>
+                  <Typography className="ops2-section-title">What accounts for lost hours</Typography>
+                </Box>
+              </Box>
+              <Box sx={{ p: 1.75 }}>
+                {provRows.length === 0 || provTotal <= 0 ? (
+                  <Typography sx={{ fontSize: 12.5, color: 'var(--ops-text-secondary)' }}>
+                    No lag recorded in confirmed sequences yet — either the programme is on schedule or sequences remain open.
+                  </Typography>
+                ) : (
+                  <Stack spacing={1.25}>
+                    <Box
+                      display="flex"
+                      sx={{ height: 14, borderRadius: '6px', overflow: 'hidden', border: '1px solid var(--ops-border)' }}
+                      role="img"
+                      aria-label={`Lag decomposition: ${provRows.map((r) => `${r.label} ${r.value.toFixed(2)} h`).join(', ')}`}
+                    >
+                      {provRows.map((row) =>
+                        row.value > 0 ? (
+                          <Box key={row.key} sx={{ width: `${(row.value / provTotal) * 100}%`, bgcolor: row.color }} />
+                        ) : null,
+                      )}
+                    </Box>
+                    {provRows.map((row) => (
+                      <Box key={row.key} display="flex" justifyContent="space-between" alignItems="center">
+                        <Stack direction="row" spacing={0.75} alignItems="center">
+                          <Box sx={{ width: 9, height: 9, borderRadius: '2px', bgcolor: row.color }} />
+                          <Typography sx={{ fontSize: 12.5 }}>{row.label}</Typography>
+                        </Stack>
+                        <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700 }}>
+                          {row.value.toFixed(3)} h
+                        </Typography>
+                      </Box>
+                    ))}
+                  </Stack>
+                )}
+              </Box>
+            </Box>
+          ) : (
+            <Box className="ops2-panel">
+              <Box className="ops2-panel-head">
+                <Box>
+                  <Typography className="ops2-eyebrow">Downtime Attribution</Typography>
+                  <Typography className="ops2-section-title">Top NPT causes &amp; agencies</Typography>
+                </Box>
+              </Box>
+              <Box sx={{ p: 1.75 }}>
+                {(data?.npt_by_code?.length ?? 0) === 0 ? (
+                  <Typography sx={{ fontSize: 12.5, color: 'var(--ops-text-secondary)' }}>
+                    No NPT hours recorded across this filter window.
+                  </Typography>
+                ) : (
+                  <Stack spacing={1}>
+                    {data?.npt_by_code.slice(0, 6).map((item) => (
+                      <Box key={item.code} display="flex" justifyContent="space-between" alignItems="center" gap={1}>
+                        <Box minWidth={0}>
+                          <Typography sx={{ fontSize: 12.5, fontWeight: 700 }} noWrap>
+                            {item.code} · {item.name}
+                          </Typography>
+                        </Box>
+                        <OpsAllocationBadge allocation="NPT" compact />
+                        <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700 }}>
+                          {item.hours.toFixed(2)} h
+                        </Typography>
+                      </Box>
+                    ))}
+                  </Stack>
+                )}
+              </Box>
+            </Box>
+          )}
+        </Stack>
+      </Box>
+
+      {/* Missing Daily Logs Banner */}
+      {Boolean(data?.missing_reports.length) && (
+        <Alert severity="warning">
+          <Typography fontWeight={700} fontSize={13} mb={0.5}>
+            Missing daily logs ({data?.missing_reports.length})
+          </Typography>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            {data?.missing_reports.slice(0, 8).map((g) => (
+              <Chip
+                key={`${g.well_code}-${g.date}-${g.scope}`}
+                size="small"
+                variant="outlined"
+                label={`${formatWatDisplayDate(g.date, false) || g.date} · ${g.well_code} (${g.scope})`}
+              />
+            ))}
+          </Stack>
+        </Alert>
+      )}
+
+      {/* Recent Reports Queue */}
+      {can('ops-report:read') && (
+        <Box className="ops2-panel">
+          <Box className="ops2-panel-head">
+            <Box>
+              <Typography className="ops2-eyebrow">Report Queue</Typography>
+              <Typography className="ops2-section-title">Recent daily reports (WAT)</Typography>
+            </Box>
+            <Button size="small" variant="outlined" component={Link} to="/operations/reports">
+              Open register →
+            </Button>
+          </Box>
+          <Box sx={{ overflowX: 'auto' }}>
+            <table className="ops2-table">
+              <thead>
+                <tr>
+                  <th>Report Date (WAT)</th>
+                  <th>Tour Window</th>
+                  <th>Rig · Well</th>
+                  <th>Scope · Type</th>
+                  <th>Status</th>
+                  <th>Updated</th>
+                  <th className="num">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(data?.recent_reports ?? []).length === 0 ? (
+                  <tr>
+                    <td colSpan={7} style={{ color: 'var(--ops-text-muted)' }}>
+                      No daily reports match this selection.
+                    </td>
+                  </tr>
+                ) : (
+                  (data?.recent_reports ?? []).map((r) => {
+                    const aud = formatWatAudit(r.approved_at || r.submitted_at || r.updated_at)
+                    return (
+                      <tr key={r.id}>
+                        <td className="ops2-mono" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+                          {formatWatDisplayDate(r.report_date) || r.report_date}
+                        </td>
+                        <td className="ops2-mono" style={{ fontSize: 12, color: 'var(--ops-text-secondary)', whiteSpace: 'nowrap' }}>
+                          {formatTourWindow(r.period_start_at, r.period_end_at, r.report_date)}
+                        </td>
+                        <td style={{ fontWeight: 600 }}>
+                          {r.rig_code_snapshot || '—'} · {r.well_code_snapshot}
+                        </td>
+                        <td style={{ textTransform: 'capitalize' }}>
+                          {r.scope} · {r.report_type} {r.report_no_text}
+                        </td>
                         <td>
-                          <Typography fontSize={11} fontWeight={600} noWrap title={code.description}>{code.description}</Typography>
-                          <Typography variant="caption" color="text.secondary">{STATE_LABELS[code.state] ?? code.state}</Typography>
+                          <OpsStatusBadge status={r.status} />
                         </td>
-                        <td className="ops-num" style={mono}>{num(code.planned_hours)?.toFixed(3) ?? '—'}</td>
-                        <td className="ops-num" style={mono}>{num(code.logged_hours)?.toFixed(3) ?? '—'}</td>
-                        <td className="ops-num" style={{ ...mono, color: left !== null && left < 0 ? 'var(--mui-palette-warning-main, inherit)' : undefined, fontWeight: left !== null && left < 0 ? 700 : 400 }}>
-                          {left === null ? '—' : `${left >= 0 ? '' : '−'}${Math.abs(left).toFixed(3)}`}
+                        <td className="ops2-mono" style={{ fontSize: 12, color: 'var(--ops-text-muted)', whiteSpace: 'nowrap' }}>
+                          {aud.primary}
                         </td>
-                        <td><BudgetBar planned={num(code.planned_hours)} logged={num(code.logged_hours)} released={code.state === 'skipped'} height={6} /></td>
-                        <td className="ops-num" style={{ ...mono, fontWeight: variance !== null ? 700 : 400 }}>
-                          {variance === null || variance === undefined ? '—' : `${variance >= 0 ? '+' : ''}${variance.toFixed(3)}`}
+                        <td className="num">
+                          <Button component={Link} to={`/operations/reports/${r.id}`} size="small" variant="outlined">
+                            Open report
+                          </Button>
                         </td>
                       </tr>
                     )
                   })
                 )}
               </tbody>
-            </Workbench>
-          </Stack>
-
-          <Stack spacing={1.5} sx={{ minWidth: 0 }}>
-            {/* -------------------------------- today */}
-            <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper', overflow: 'hidden' }}>
-              <Box className="ops-panel-head" sx={{ px: 1.5, py: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
-                <Box className="ops-eyebrow">Today · {today}</Box>
-                <Typography fontSize={11} fontWeight={700}>The day so far</Typography>
-              </Box>
-              <Box sx={{ px: 1.5, py: 1.25 }}>
-                {todayReport ? (
-                  <>
-                    <Box display="flex" alignItems="baseline" gap={1} flexWrap="wrap">
-                      <Typography className="ops-num" sx={{ ...mono, fontSize: 22, fontWeight: 800 }}>
-                        {((todaySplit?.logged ?? 0) / 60).toFixed(3)}
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary">of 24.000 h today · {todayReport.report_type} {todayReport.report_no_text} · {todayReport.status}</Typography>
-                    </Box>
-                    <Box mt={1} sx={{ maxWidth: 320 }}>
-                      <BudgetBar planned={1440} logged={todaySplit?.logged ?? 0} height={8} title={`Logged ${((todaySplit?.logged ?? 0) / 60).toFixed(3)} h of a 24 h day`} />
-                    </Box>
-                    <Stack direction="row" gap={0.5} mt={1} flexWrap="wrap">
-                      {(['PT', 'SP', 'NPT', 'UPA'] as const).map((key) => (
-                        <Chip key={key} size="small" variant="outlined" label={`${key}: ${((todaySplit?.split[key] ?? 0) / 60).toFixed(3)} h`} sx={{ fontSize: 10 }} />
-                      ))}
-                      {(todayReport.unaccounted_minutes ?? 0) > 0 && (
-                        <Chip size="small" color="warning" variant="outlined" label={`Unaccounted: ${((todayReport.unaccounted_minutes ?? 0) / 60).toFixed(3)} h`} sx={{ fontSize: 10 }} />
-                      )}
-                    </Stack>
-                    {/* The same checklist the report shows, before anyone is surprised at submit. */}
-                    {todayReport && ['draft', 'in_review', 'rejected'].includes(todayReport.status) && (
-                      <Box mt={1.25}>
-                        <Typography variant="caption" sx={{ textTransform: 'uppercase', letterSpacing: '.08em', fontWeight: 700, color: 'text.secondary' }}>
-                          Ready to submit?
-                        </Typography>
-                        {readiness === null ? (
-                          <Typography variant="caption" color="text.secondary" display="block">Checking…</Typography>
-                        ) : readiness.ready ? (
-                          <Typography variant="caption" color="success.main" fontWeight={700} display="block">
-                            Nothing is missing — the report can be submitted.
-                          </Typography>
-                        ) : (
-                          <Box component="ul" sx={{ m: '2px 0 0', pl: 2.25 }}>
-                            {readiness.blockers.slice(0, 5).map((blocker) => (
-                              <Typography key={blocker} component="li" variant="caption" color="warning.main">
-                                {blocker}
-                              </Typography>
-                            ))}
-                            {readiness.blockers.length > 5 && (
-                              <Typography component="li" variant="caption" color="text.secondary">
-                                +{readiness.blockers.length - 5} more — open the report to see them all.
-                              </Typography>
-                            )}
-                          </Box>
-                        )}
-                        <Button size="small" component={Link} to={`/operations/reports/${todayReport.id}`} sx={{ mt: 0.5, fontSize: 10.5 }}>
-                          Open the report →
-                        </Button>
-                      </Box>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <Typography variant="body2" color="text.secondary">
-                      No report for today{well ? ' on this well' : ''} yet — hours logged today: {todayTrend?.logged_hours?.toFixed(3) ?? '—'} h.
-                    </Typography>
-                    <Button size="small" variant="outlined" component={Link} to="/operations/reports" sx={{ mt: 0.75, fontSize: 10.5 }}>
-                      Open the register →
-                    </Button>
-                  </>
-                )}
-              </Box>
-            </Box>
-
-            {/* --------------------- what the lag is made of */}
-            <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper', overflow: 'hidden' }}>
-              <Box className="ops-panel-head" sx={{ px: 1.5, py: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
-                <Box className="ops-eyebrow">The lag, decomposed</Box>
-                <Typography fontSize={11} fontWeight={700}>Who owns the lost hours</Typography>
-              </Box>
-              <Box sx={{ px: 1.5, py: 1.25 }}>
-                {provRows.length === 0 || provTotal <= 0 ? (
-                  <Typography variant="caption" color="text.secondary">
-                    {well && scope ? 'No lag recorded in the confirmed record — either the plan is holding or nothing has finished yet.' : 'Pick a well and a scope to read the decomposition.'}
-                  </Typography>
-                ) : (
-                  <>
-                    <Box display="flex" sx={{ height: 14, borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }} role="img" aria-label={`Lag decomposition: ${provRows.map(([l, v]) => `${l} ${v.toFixed(3)} h`).join(', ')}`}>
-                      {provRows.map(([label, value], index) =>
-                        value > 0 ? (
-                          <Box
-                            key={label}
-                            className={`ops-lag-${['overrun', 'sp', 'npt', 'upa'][index]}`}
-                            sx={{ width: `${(value / provTotal) * 100}%` }}
-                          />
-                        ) : null,
-                      )}
-                    </Box>
-                    <Stack spacing={0.5} mt={1}>
-                      {provRows.map(([label, value]) => (
-                        <Box key={label} display="flex" justifyContent="space-between" gap={1}>
-                          <Typography variant="caption">{label}</Typography>
-                          <Typography variant="caption" sx={{ ...mono, color: value > 0 ? 'text.primary' : 'text.secondary' }}>
-                            {value.toFixed(3)} h
-                          </Typography>
-                        </Box>
-                      ))}
-                    </Stack>
-                    <Typography variant="caption" color="text.secondary" display="block" mt={1}>
-                      SP is a label on hours already inside the lag — it names the reason, it is never added twice.
-                      Only the last three buckets are statements a person makes; planned overrun is inferred from the hours.
-                    </Typography>
-                  </>
-                )}
-              </Box>
-            </Box>
-          </Stack>
+            </table>
+          </Box>
         </Box>
-
-        {/* -------------------------------- missing + recent */}
-        {Boolean(data?.missing_reports.length) && (
-          <Box mt={1.5} sx={{ border: '1px solid', borderColor: 'warning.main', borderRadius: 2, p: 1.25 }}>
-            <Typography variant="caption" sx={{ textTransform: 'uppercase', letterSpacing: '.08em', fontWeight: 700 }} color="warning.main">
-              Missing daily logs
-            </Typography>
-            {data?.missing_reports.slice(0, 8).map((g) => (
-              <Typography key={`${g.well_code}-${g.date}-${g.scope}`} variant="body2">
-                {g.date} · {g.well_code} / {g.scope}
-              </Typography>
-            ))}
-          </Box>
-        )}
-        {can('ops-report:read') && (
-          <Box mt={1.5} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
-            <Box className="ops-panel-head" sx={{ px: 1.5, py: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
-              <Box className="ops-eyebrow">The queue</Box>
-              <Typography fontSize={11} fontWeight={700}>Recent reports</Typography>
-            </Box>
-            {(data?.recent_reports ?? []).length ? (
-              (data?.recent_reports ?? []).map((r) => (
-                <Box
-                  key={r.id}
-                  py={1}
-                  px={1.5}
-                  display="flex"
-                  alignItems="center"
-                  gap={1}
-                  flexWrap="wrap"
-                  justifyContent="space-between"
-                  sx={{ borderBottom: 1, borderColor: 'divider', '&:last-child': { borderBottom: 0 } }}
-                >
-                  <Typography variant="body2">
-                    {r.report_date} · {r.rig_code_snapshot} / {r.well_code_snapshot} · {r.scope} · {r.report_type}{' '}
-                    {r.report_no_text} · {r.status}
-                  </Typography>
-                  <Button component={Link} to={`/operations/reports/${r.id}`} size="small">
-                    Open report
-                  </Button>
-                </Box>
-              ))
-            ) : (
-              <Box px={1.5} py={1}><Typography variant="caption" color="text.secondary">No reports in this selection.</Typography></Box>
-            )}
-          </Box>
-        )}
-      </OpsWorkArea>
-    </OpsConsoleFrame>
+      )}
+    </OpsShellV2>
   )
 }

@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Alert, Box, Button, Chip, MenuItem, Tab, Tabs, TextField, Typography } from '@mui/material'
 import { AddRounded, DeleteForeverOutlined, DeleteOutlineRounded, RestoreRounded } from '@mui/icons-material'
-import { FormDialog, PageHeading } from '../../components/Common'
+import { FormDialog } from '../../components/Common'
 import { CorrelationsPanel } from '../../components/operations/CorrelationsPanel'
 import { DataTable } from '../../components/DataTable'
 import { ImportDialog } from '../../components/ImportDialog'
+import { OpsShellV2 } from '../../components/operations/v2'
 import { useAuth } from '../../context/AuthContext'
 import { api, body } from '../../lib/api'
 import {
@@ -147,6 +148,7 @@ function DefaultCodes() {
           </TextField>
           <DataTable
             rows={codes.filter((c) => !family || c.family === family)}
+            rowHeight={52}
             fillHeight
             searchPlaceholder="Search code or meaning…"
             canExport={can('ops-master:export')}
@@ -300,31 +302,31 @@ export default function OperationsLibrary() {
   const activeSelection = useMemo(() => selected.filter((r) => linkedCount(r) === 0), [selected])
 
   return (
-    <Box>
-      <PageHeading
-        eyebrow="Well Operations"
-        title="Code library"
-        subtitle="Define this workspace’s Operations, Sub-Phases, Cause Codes, Responsible Agency labels and source-mark rules. Hole Sections, Phases, Activities and Service Vendors are Master Data, so they are maintained on the Master Data page and are referenced here, never duplicated."
-        action={
-          <>
-            {!isDefault && !isCorrelations && !deleted && can('ops-master:create') && (
-              <Button variant="contained" startIcon={<AddRounded />} onClick={() => edit()}>
-                New code
-              </Button>
-            )}
-            {!isDefault && !isCorrelations && (
-              <Button variant="outlined" startIcon={<RestoreRounded />} onClick={() => setDeleted(!deleted)}>
-                {deleted ? 'Active entries' : 'Deleted entries'}
-              </Button>
-            )}
-          </>
-        }
-      />
+    <OpsShellV2
+      eyebrow="Well Operations · Code Vocabulary"
+      title="Code library"
+      facts="Workspace Operations, Sub-Phases, Cause Codes, Agencies & source-mark rules · Hole Sections, Phases, Activities & Vendors link from Master Data"
+      actions={
+        <>
+          {!isDefault && !isCorrelations && !deleted && can('ops-master:create') && (
+            <Button variant="contained" size="small" startIcon={<AddRounded />} onClick={() => edit()}>
+              New code
+            </Button>
+          )}
+          {!isDefault && !isCorrelations && (
+            <Button variant="outlined" size="small" startIcon={<RestoreRounded />} onClick={() => setDeleted(!deleted)}>
+              {deleted ? 'Active entries' : 'Deleted entries'}
+            </Button>
+          )}
+        </>
+      }
+    >
       <Tabs
         variant="scrollable"
         value={tab}
         onChange={(_, v: TabValue) => setParams(v === 'default-codes' ? {} : { tab: v })}
         aria-label="Code library tabs"
+        sx={{ borderBottom: '1px solid var(--ops-border)' }}
       >
         <Tab value="default-codes" label="Default Codes" />
         <Tab value="correlations" label="Correlations" />
@@ -389,6 +391,7 @@ export default function OperationsLibrary() {
           <DataTable
             key={`${kind}/${deleted}`}
             rows={rows}
+            rowHeight={52}
             fillHeight
             selectable
             exportSelected
@@ -416,7 +419,7 @@ export default function OperationsLibrary() {
                 minWidth: 130,
                 cellRenderer: ({ data: r }: { data: Row }) => {
                   const count = linkedCount(r)
-                  if (!count) return <Chip size="small" variant="outlined" label="Unlinked" sx={{ height: 20, fontSize: 10.5 }} />
+                  if (!count) return <Chip size="small" variant="outlined" label="Unlinked" sx={{ height: 22, fontSize: 11.5 }} />
                   return (
                     <Button
                       size="small"
@@ -424,7 +427,7 @@ export default function OperationsLibrary() {
                       onClick={() => openRules(r)}
                       sx={{ minWidth: 0, fontSize: 11.5, px: 1 }}
                     >
-                      <Chip size="small" color="primary" variant="outlined" label={`${count} rule${count === 1 ? '' : 's'}`} sx={{ height: 20, fontSize: 10.5, cursor: 'pointer' }} />
+                      <Chip size="small" color="primary" variant="outlined" label={`${count} rule${count === 1 ? '' : 's'}`} sx={{ height: 22, fontSize: 11.5, cursor: 'pointer' }} />
                     </Button>
                   )
                 },
@@ -628,6 +631,6 @@ export default function OperationsLibrary() {
           )}
         </Box>
       )}
-    </Box>
+    </OpsShellV2>
   )
 }

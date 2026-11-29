@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Alert, Box, Button, MenuItem, TextField, Typography } from '@mui/material'
-import { ChevronRightRounded, FolderOpenOutlined } from '@mui/icons-material'
-import { DataTable } from '../DataTable'
+import { Alert, Box, Button, Chip, InputAdornment, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import { ChevronRightRounded, FolderOpenOutlined, SearchRounded } from '@mui/icons-material'
 import {
   operationsFolders,
   operationsRecords,
@@ -201,7 +200,7 @@ export function useOperationsRegister<K extends Register>(resource: K) {
   }
 }
 
-/** Only rig folders are visible at entry; the well register is mounted after drill-down. */
+/** Visual Rig & Well directory bar + 1-click well-scope cards when no well is active yet. */
 export function ScopeDirectory({
   folders,
   location,
@@ -215,6 +214,9 @@ export function ScopeDirectory({
   loading: boolean
   resource: Register
 }) {
+  const [filterText, setFilterText] = useState('')
+  const countLabel = resource === 'plans' ? 'programmes' : resource === 'reports' ? 'reports' : 'documents'
+
   const rigs = useMemo(() => {
     const rows = new Map<string, { id: string; name: string; wells: Set<string>; count: number }>()
     for (const f of folders) {
@@ -230,29 +232,37 @@ export function ScopeDirectory({
     }
     return [...rows.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
   }, [folders])
+
   const wells = useMemo(() => {
-    const rows = new Map<string, { id: string; code: string; name: string; count: number; scopes: string[] }>()
-    for (const f of folders.filter((f) => f.rig_key === location.rig)) {
-      const w = rows.get(f.well_key) ?? {
+    const rows = new Map<string, { id: string; rigKey: string; rigName: string; code: string; name: string; count: number; scopes: { scope: string; count: number }[] }>()
+    const source = location.rig ? folders.filter((f) => f.rig_key === location.rig) : folders
+    for (const f of source) {
+      const key = `${f.rig_key}::${f.well_key}`
+      const w = rows.get(key) ?? {
         id: f.well_key,
+        rigKey: f.rig_key,
+        rigName: f.rig_code || 'Unassigned rig',
         code: f.well_code || 'Unassigned well',
         name: f.well_name,
         count: 0,
         scopes: [],
       }
       w.count += f.record_count
-      w.scopes.push(f.scope)
-      rows.set(f.well_key, w)
+      w.scopes.push({ scope: f.scope, count: f.record_count })
+      rows.set(key, w)
     }
     return [...rows.values()].sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }))
   }, [folders, location.rig])
+
+  const filteredWells = useMemo(() => {
+    const q = filterText.trim().toLowerCase()
+    if (!q) return wells
+    return wells.filter((w) => `${w.code} ${w.name} ${w.rigName}`.toLowerCase().includes(q))
+  }, [wells, filterText])
+
   const well = wells.find((w) => w.id === location.well)
   const rig = rigs.find((r) => r.id === location.rig)
-  const open = (label: string, handler: () => void, type: string) => (
-    <Button size="small" startIcon={<FolderOpenOutlined />} aria-label={`Open ${type} ${label}`} onClick={handler}>
-      Open {type}
-    </Button>
-  )
+
   return (
     <Box mb={1.5}>
       <Box
@@ -262,14 +272,23 @@ export function ScopeDirectory({
         alignItems="center"
         gap={1}
         flexWrap="wrap"
-        sx={{ borderBlock: 1, borderColor: 'divider', py: 1, mb: 1.5 }}
+        sx={{
+          px: 1.5,
+          py: 1,
+          mb: 1.5,
+          borderRadius: '8px',
+          border: '1px solid var(--ops-border)',
+          bgcolor: 'var(--ops-surface-1)',
+        }}
       >
         {location.rig ? (
           <Button size="small" onClick={() => change({ rig: '' })}>
-            All rigs
+            All rigs ({rigs.length})
           </Button>
         ) : (
-          <Typography fontWeight={700}>Rig folders</Typography>
+          <Typography fontWeight={700} fontSize={13}>
+            Rig &amp; well directory
+          </Typography>
         )}
         {location.rig && (
           <>
@@ -279,21 +298,21 @@ export function ScopeDirectory({
                 {rig?.name || 'Rig'} wells
               </Button>
             ) : (
-              <Typography fontWeight={700}>{rig?.name || 'Rig'} wells</Typography>
+              <Typography fontWeight={700} fontSize={13}>{rig?.name || 'Rig'} wells</Typography>
             )}
           </>
         )}
         {location.well && (
           <>
             <ChevronRightRounded fontSize="small" aria-hidden />
-            <Typography fontWeight={700} aria-current="location">
+            <Typography fontWeight={700} fontSize={13} aria-current="location">
               {well?.code || 'Well folder'}
             </Typography>
             <TextField
               size="small"
               select
               label="Scope"
-              sx={{ minWidth: 145, ml: { sm: 'auto' } }}
+              sx={{ minWidth: 155, ml: { sm: 'auto' } }}
               value={location.scope ?? ''}
               onChange={(e) => change({ ...location, scope: e.target.value })}
             >
@@ -304,62 +323,127 @@ export function ScopeDirectory({
           </>
         )}
       </Box>
+
       {!location.well &&
         (loading ? (
           <Typography role="status">Loading folders…</Typography>
-        ) : location.rig ? (
-          wells.length ? (
-            <DataTable
-              key={location.rig}
-              rows={wells}
-              canExport={false}
-              fillHeight
-              searchPlaceholder="Find a well…"
-              columns={[
-                { field: 'code', headerName: 'Well code' },
-                { field: 'name', headerName: 'Well name' },
-                {
-                  field: 'scopes',
-                  headerName: 'Scopes',
-                  valueFormatter: (p) => (p.value as string[]).map((s) => scopeNames[s] ?? s).join(', '),
-                },
-                {
-                  field: 'count',
-                  headerName: resource === 'plans' ? 'Plan versions' : resource === 'reports' ? 'Reports' : 'Documents',
-                },
-                {
-                  headerName: 'Actions',
-                  cellRenderer: ({ data }: { data: (typeof wells)[number] }) =>
-                    open(data.code, () => change({ rig: location.rig, well: data.id }), 'well'),
-                },
-              ]}
-            />
-          ) : (
-            <Alert severity="info">No wells in this rig folder.</Alert>
-          )
-        ) : rigs.length ? (
-          <DataTable
-            key="rigs"
-            rows={rigs.map((r) => ({ ...r, wellCount: r.wells.size }))}
-            canExport={false}
-            fillHeight
-            searchPlaceholder="Find a rig…"
-            columns={[
-              { field: 'name', headerName: 'Rig' },
-              { field: 'wellCount', headerName: 'Wells' },
-              {
-                field: 'count',
-                headerName: resource === 'plans' ? 'Plan versions' : resource === 'reports' ? 'Reports' : 'Documents',
-              },
-              {
-                headerName: 'Actions',
-                cellRenderer: ({ data }: { data: (typeof rigs)[number] }) =>
-                  open(data.name, () => change({ rig: data.id }), 'rig'),
-              },
-            ]}
-          />
         ) : (
-          <Alert severity="info">No rig folders to show here.</Alert>
+          <Stack spacing={1.5}>
+            {/* Filter & Rig Strip */}
+            <Box display="flex" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1.25}>
+              <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                <Chip
+                  label={`All rigs (${rigs.length})`}
+                  onClick={() => change({ rig: '' })}
+                  variant={!location.rig ? 'filled' : 'outlined'}
+                  sx={{
+                    bgcolor: !location.rig ? 'var(--ops-cyan-soft)' : 'transparent',
+                    color: !location.rig ? 'var(--ops-cyan)' : 'var(--ops-text-secondary)',
+                    borderColor: !location.rig ? 'var(--ops-cyan)' : 'var(--ops-border)',
+                  }}
+                />
+                {rigs.map((r) => {
+                  const active = location.rig === r.id
+                  return (
+                    <Chip
+                      key={r.id}
+                      label={`${r.name} · ${r.wells.size} wells · ${r.count}`}
+                      onClick={() => change({ rig: r.id })}
+                      variant={active ? 'filled' : 'outlined'}
+                      sx={{
+                        bgcolor: active ? 'var(--ops-cyan-soft)' : 'transparent',
+                        color: active ? 'var(--ops-cyan)' : 'var(--ops-text-secondary)',
+                        borderColor: active ? 'var(--ops-cyan)' : 'var(--ops-border)',
+                      }}
+                    />
+                  )
+                })}
+              </Stack>
+              <TextField
+                size="small"
+                placeholder="Filter wells or rigs…"
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+                slotProps={{
+                  input: {
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <SearchRounded sx={{ fontSize: 17 }} />
+                      </InputAdornment>
+                    ),
+                  },
+                }}
+                sx={{ width: { xs: '100%', sm: 260 } }}
+              />
+            </Box>
+
+            {filteredWells.length > 0 ? (
+              <Box
+                display="grid"
+                gap={1.5}
+                gridTemplateColumns={{ xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))', xl: 'repeat(4, minmax(0, 1fr))' }}
+              >
+                {filteredWells.map((w) => (
+                  <Box
+                    key={`${w.rigKey}-${w.id}`}
+                    sx={{
+                      p: 1.75,
+                      borderRadius: '8px',
+                      bgcolor: 'var(--ops-surface-1)',
+                      border: '1px solid var(--ops-border)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      gap: 1.25,
+                      transition: 'border-color 140ms ease',
+                      '&:hover': { borderColor: 'var(--ops-cyan)' },
+                    }}
+                  >
+                    <Box>
+                      <Box display="flex" justifyContent="space-between" alignItems="center" gap={1}>
+                        <Typography className="ops2-eyebrow">{w.rigName}</Typography>
+                        <Typography className="ops2-mono" sx={{ fontSize: 12, fontWeight: 700, color: 'var(--ops-cyan)' }}>
+                          {w.count} {countLabel}
+                        </Typography>
+                      </Box>
+                      <Typography sx={{ fontSize: 15, fontWeight: 800, color: 'var(--ops-text)', mt: 0.4 }}>
+                        {w.code}
+                      </Typography>
+                      {w.name && (
+                        <Typography sx={{ fontSize: 12.5, color: 'var(--ops-text-secondary)' }} noWrap title={w.name}>
+                          {w.name}
+                        </Typography>
+                      )}
+                    </Box>
+
+                    <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                      <Button
+                        size="small"
+                        variant="contained"
+                        startIcon={<FolderOpenOutlined sx={{ fontSize: 16 }} />}
+                        aria-label={`Open well ${w.code}`}
+                        onClick={() => change({ rig: w.rigKey, well: w.id })}
+                      >
+                        Open all
+                      </Button>
+                      {w.scopes.map((s) => (
+                        <Button
+                          key={s.scope}
+                          size="small"
+                          variant="outlined"
+                          onClick={() => change({ rig: w.rigKey, well: w.id, scope: s.scope })}
+                        >
+                          {scopeNames[s.scope] ?? s.scope} ({s.count})
+                        </Button>
+                      ))}
+                    </Stack>
+                  </Box>
+                ))}
+              </Box>
+            ) : (
+              <Alert severity="info">No wells match the current filter.</Alert>
+            )}
+          </Stack>
         ))}
     </Box>
   )

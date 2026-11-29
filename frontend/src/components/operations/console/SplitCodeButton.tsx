@@ -41,8 +41,8 @@ export function SplitCodeButton({
         disabled={disabled}
         aria-label="Assign a sequence code to this line"
         sx={{
-          height: 26, px: 1.25, borderRadius: 1, border: '1px dashed', borderColor: 'warning.main',
-          color: 'warning.main', fontSize: 10, fontWeight: 700, gap: 0.5, whiteSpace: 'nowrap',
+          height: 28, px: 1.25, borderRadius: 1, border: '1px dashed', borderColor: 'warning.main',
+          color: 'warning.main', fontSize: 11.5, fontWeight: 700, gap: 0.5, whiteSpace: 'nowrap',
         }}
       >
         Unplanned · no code
@@ -53,7 +53,7 @@ export function SplitCodeButton({
     <Box
       role="group"
       aria-label={`Sequence ${code}, ${balance ?? '—'} h left. Open the sequence picker.`}
-      sx={{ display: 'inline-flex', height: 26, borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}
+      sx={{ display: 'inline-flex', height: 28, borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}
     >
       {onCodeClick ? (
         <ButtonBase
@@ -65,7 +65,7 @@ export function SplitCodeButton({
             borderRight: '1px solid', borderColor: 'divider',
           }}
         >
-          <Typography component="span" sx={{ ...mono, fontSize: 11, fontWeight: 700 }}>{code}</Typography>
+          <Typography component="span" sx={{ ...mono, fontSize: 12, fontWeight: 700 }}>{code}</Typography>
         </ButtonBase>
       ) : (
         <Box
@@ -74,18 +74,18 @@ export function SplitCodeButton({
             borderRight: '1px solid', borderColor: 'divider',
           }}
         >
-          <Typography component="span" sx={{ ...mono, fontSize: 11, fontWeight: 700 }}>{code}</Typography>
+          <Typography component="span" sx={{ ...mono, fontSize: 12, fontWeight: 700 }}>{code}</Typography>
         </Box>
       )}
-      <Box sx={{ display: 'flex', alignItems: 'center', pl: 0.75, pr: 0.25, gap: 0.25, bgcolor: 'background.paper' }}>
-        <Typography component="span" sx={{ ...mono, fontSize: 9.6, color: released ? 'text.secondary' : 'text.primary', whiteSpace: 'nowrap' }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', pl: 0.85, pr: 0.35, gap: 0.35, bgcolor: 'background.paper' }}>
+        <Typography component="span" sx={{ ...mono, fontSize: 11.5, color: released ? 'text.secondary' : 'text.primary', whiteSpace: 'nowrap' }}>
           {released ? 'released' : balance !== null && balance !== undefined ? `${balance} h left` : '—'}
         </Typography>
         <ButtonBase
           onClick={onOpen}
           disabled={disabled}
           aria-label={`Open the sequence picker for sequence ${code}`}
-          sx={{ width: 20, height: 22, borderRadius: 0.5, color: 'text.secondary' }}
+          sx={{ width: 22, height: 24, borderRadius: 0.5, color: 'text.secondary' }}
         >
           <KeyboardArrowDownRounded sx={{ fontSize: 18 }} />
         </ButtonBase>

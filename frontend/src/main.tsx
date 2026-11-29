@@ -9,6 +9,7 @@ import { ThemeModeProvider } from './context/ThemeContext'
 import { AuthProvider } from './context/AuthContext'
 import App from './App'
 import './styles.css'
+import './styles/operationsV2.css'
 
 const router = createBrowserRouter([{ path: '*', element: <App/> }])
 

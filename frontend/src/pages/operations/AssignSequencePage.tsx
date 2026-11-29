@@ -19,13 +19,15 @@ import {
 import { SearchRounded, ArrowBackRounded, CheckRounded } from '@mui/icons-material'
 import { ErrorMessage } from '../../components/Common'
 import {
-  OpsConsoleFrame, OpsPageHeader, OpsWorkArea, Workbench, BudgetBar, SpendCaption, Eyebrow,
-} from '../../components/operations/console'
+  OpsShellV2,
+  SequenceBudgetGauge,
+} from '../../components/operations/v2'
 import { useAuth } from '../../context/AuthContext'
 import {
   applyTimelineCodes, getReport, reportTimelineCodes,
   type OpsReport, type OpsReportTimelineCodes, type OpsTimelineCode,
 } from '../../lib/operations'
+import { formatWatDisplayDate, formatWatInterval } from '../../lib/time'
 import { hours, STATE_LABELS } from '../../components/operations/report/sequenceBudget'
 
 type Segment = 'open' | 'finished' | 'skipped'
@@ -34,11 +36,6 @@ const num = (value: string | number | null | undefined): number | null =>
   value === null || value === undefined || value === '' ? null : Number(value)
 
 const isOpen = (state: string) => state === 'not_started' || state === 'in_progress' || state === 'overrun_open'
-const fmtDay = (iso: string | null | undefined) => {
-  if (!iso) return ''
-  const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? iso.slice(0, 10) : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-}
 
 export default function AssignSequencePage() {
   const { id, reportId } = useParams<{ id: string; reportId: string }>()
@@ -126,9 +123,10 @@ export default function AssignSequencePage() {
     }
   }, [codes])
 
+  const singleIv = single ? formatWatInterval(blocks[0]?.started_at, blocks[0]?.ended_at, blocks[0]?.duration_minutes) : null
   const lineDetail = single
-    ? `${fmtDay(blocks[0]?.started_at)}–${fmtDay(blocks[0]?.ended_at)} · ${selection.toFixed(3)} h · allocation ${blocks[0]?.allocation} · currently coded to sequence ${blocks[0]?.timeline_code ?? 'no code'}`
-    : `${blocks.length} lines selected · ${selection.toFixed(3)} h in total · they will be coded to the same sequence`
+    ? `${singleIv?.fullLabel || '—'} · allocation ${blocks[0]?.allocation} · currently coded to sequence ${blocks[0]?.timeline_code ?? 'none (unplanned)'}`
+    : `${blocks.length} lines selected · ${selection.toFixed(3)} h in total · assigned together to one sequence`
 
   const apply = useCallback(async () => {
     if (!focused || busy || !canEdit) return
@@ -192,212 +190,238 @@ export default function AssignSequencePage() {
     : ''
 
   return (
-    <OpsConsoleFrame>
-      <OpsPageHeader
-        eyebrow={<>Well Operations · {report?.well_code_snapshot || '…'} · Daily reports</>}
-        title={<>Assign a sequence · {blocks.length} {single ? 'line' : 'lines'} · {selection.toFixed(3)} h</>}
-        facts={<>Daily report {report?.report_no_text || reportKey} · {fmtDay(report?.report_date)} · the sequence is a budget; every line spends it, and what is left stays on the sequence</>}
-        actions={
-          <>
-            <Button variant="outlined" onClick={() => navigate(`/operations/reports/${reportKey}`)} startIcon={<ArrowBackRounded sx={{ fontSize: 16 }} />}>
-              Cancel
-            </Button>
-            <Button
-              variant="contained"
-              disabled={!canEdit || busy || !focused}
-              onClick={() => void apply()}
-              startIcon={<CheckRounded sx={{ fontSize: 16 }} />}
-            >
-              Assign {selection.toFixed(3)} h to sequence {focused?.sequence_no ?? '—'}
-            </Button>
-          </>
-        }
-      />
-      <OpsWorkArea sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
-        {error && <ErrorMessage message={error} />}
-        {/* Context strip — the line, the hours, the consequence. */}
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)' }, gap: 0, border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'hidden', bgcolor: 'background.paper' }}>
-          <Box sx={{ p: 1.25, borderRight: { md: '1px solid' }, borderColor: 'divider' }}>
-            <Eyebrow>{single ? 'The line this applies to' : 'The lines this applies to'}</Eyebrow>
-            <Typography sx={{ fontSize: 12, fontWeight: 750, lineHeight: 1.35, mt: 0.25 }} noWrap title={single ? blocks[0]?.narrative : undefined}>
-              {single ? (blocks[0]?.narrative || `Line ${blocks[0]?.sequence_no}`) : `${blocks.length} lines`}
-            </Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25, fontSize: 9.5 }}>
-              {lineDetail}
+    <OpsShellV2
+      eyebrow={`Well Operations · ${report?.well_code_snapshot || '…'} · Sequence Assignment`}
+      title={`Assign a sequence · ${blocks.length} ${single ? 'line' : 'lines'} · ${selection.toFixed(3)} h`}
+      facts={
+        <>
+          <span>Daily report {report?.report_no_text || reportKey}</span>
+          <span>·</span>
+          <span className="ops2-mono">{formatWatDisplayDate(report?.report_date) || report?.report_date || '—'} (WAT)</span>
+          <span>·</span>
+          <span>Each sequence is a budget; assigned lines spend it and remaining hours carry forward.</span>
+        </>
+      }
+      actions={
+        <>
+          <Button variant="outlined" onClick={() => navigate(`/operations/reports/${reportKey}`)} startIcon={<ArrowBackRounded sx={{ fontSize: 16 }} />}>
+            Back to report
+          </Button>
+          <Button
+            variant="contained"
+            disabled={!canEdit || busy || !focused}
+            onClick={() => void apply()}
+            startIcon={<CheckRounded sx={{ fontSize: 16 }} />}
+          >
+            Assign {selection.toFixed(3)} h to sequence {focused?.sequence_no ?? '—'}
+          </Button>
+        </>
+      }
+    >
+      {error && <ErrorMessage message={error} />}
+
+      {/* Context strip — the line, the hours, the consequence. */}
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', md: 'minmax(0,2fr) repeat(3, minmax(0,1fr))' },
+          border: '1px solid var(--ops-border)',
+          borderRadius: '8px',
+          overflow: 'hidden',
+          bgcolor: 'var(--ops-surface-1)',
+        }}
+      >
+        <Box sx={{ p: 1.5, borderRight: { md: '1px solid var(--ops-border)' } }}>
+          <Typography className="ops2-eyebrow">{single ? 'Target line' : 'Target lines'}</Typography>
+          <Typography sx={{ fontSize: 13.5, fontWeight: 700, mt: 0.4 }} noWrap title={single ? blocks[0]?.narrative : undefined}>
+            {single ? (blocks[0]?.narrative || blocks[0]?.activity_label || `Line ${blocks[0]?.sequence_no}`) : `${blocks.length} lines`}
+          </Typography>
+          <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)', mt: 0.35 }}>
+            {lineDetail}
+          </Typography>
+        </Box>
+        {[
+          ['Hours to assign', `${selection.toFixed(3)} h`],
+          ['Selected sequence', focused ? `Seq ${focused.sequence_no} (${hours(planned)} h plan)` : '—'],
+          ['Write mode', 'Preview until applied'],
+        ].map(([label, value], index) => (
+          <Box
+            key={label}
+            sx={{
+              p: 1.5,
+              borderLeft: { md: index > 0 ? '1px solid var(--ops-border)' : 0 },
+              borderTop: { xs: '1px solid var(--ops-border)', md: 0 },
+            }}
+          >
+            <Typography className="ops2-eyebrow">{label}</Typography>
+            <Typography className="ops2-mono" sx={{ fontSize: 14, fontWeight: 700, mt: 0.4 }}>
+              {value}
             </Typography>
           </Box>
-          {[
-            ['This line', `${selection.toFixed(3)} h`],
-            ['After assigning', focused ? `sequence ${focused.sequence_no} at ${hours(planned)} h` : '—'],
-            ['Changes', 'nothing until you apply'],
-          ].map(([label, value], index) => (
-            <Box key={label} sx={{ p: 1.25, borderLeft: { md: '1px solid' }, borderColor: 'divider', borderTop: { xs: index ? '1px solid' : 0, md: 0 } }}>
-              <Eyebrow>{label}</Eyebrow>
-              <Typography sx={{ fontSize: 12, fontWeight: 750, mt: 0.25, fontFamily: label === 'This line' ? 'var(--wcp-font-mono)' : undefined }}>
-                {value}
-              </Typography>
-            </Box>
+        ))}
+      </Box>
+
+      {/* Toolbar */}
+      <Box display="flex" alignItems="center" gap={1.25} flexWrap="wrap">
+        <TextField
+          size="small"
+          placeholder="Search sequence no. or activity…"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          slotProps={{ input: { startAdornment: <InputAdornment position="start"><SearchRounded sx={{ fontSize: 18 }} /></InputAdornment> } }}
+          sx={{ width: { xs: '100%', sm: 280 } }}
+        />
+        <Box role="group" aria-label="Which sequences to list" sx={{ display: 'inline-flex', border: '1px solid var(--ops-border-strong)', borderRadius: '6px', overflow: 'hidden' }}>
+          {([
+            ['open', `Open · ${counts.open}`],
+            ['finished', `Finished · ${counts.finished}`],
+            ['skipped', `Skipped · ${counts.skipped}`],
+          ] as [Segment, string][]).map(([value, label]) => (
+            <Button
+              key={value}
+              size="small"
+              variant={segment === value ? 'contained' : 'text'}
+              onClick={() => setSegment(value)}
+              sx={{ borderRadius: 0, minWidth: 98, fontWeight: 700 }}
+              disableElevation
+            >
+              {label}
+            </Button>
           ))}
         </Box>
-
-        {/* Toolbar — search, segmented state filter, group/sort captions. */}
-        <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
-          <TextField
-            size="small"
-            placeholder="Search 12, casing, cement…"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            slotProps={{ input: { startAdornment: <InputAdornment position="start"><SearchRounded sx={{ fontSize: 18 }} /></InputAdornment> } }}
-            sx={{ width: 260 }}
-          />
-          <Box role="group" aria-label="Which sequences to list" sx={{ display: 'inline-flex', border: '1px solid', borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }}>
-            {([
-              ['open', `Open · ${counts.open}`],
-              ['finished', `Finished · ${counts.finished}`],
-              ['skipped', `Skipped · ${counts.skipped}`],
-            ] as [Segment, string][]).map(([value, label]) => (
-              <Button
-                key={value}
-                size="small"
-                variant={segment === value ? 'contained' : 'text'}
-                onClick={() => setSegment(value)}
-                sx={{ borderRadius: 0, minWidth: 92, fontWeight: 700 }}
-                disableElevation
-              >
-                {label}
-              </Button>
-            ))}
-          </Box>
-          <Box sx={{ flex: 1 }} />
-          <Typography variant="caption" color="text.secondary" sx={{ fontSize: 9.5 }}>
-            Grouped by programme order
-          </Typography>
-          <TextField
-            select
-            size="small"
-            value={sort}
-            onChange={(e) => setSort(e.target.value as 'programme' | 'left')}
-            label="Sort"
-            sx={{ width: 170 }}
-          >
-            <MenuItem value="programme">programme order</MenuItem>
-            <MenuItem value="left">most left first</MenuItem>
-          </TextField>
-        </Box>
-
-        {/* The candidate rows — six figures each, before anything is written. */}
-        <Workbench
-          eyebrow="The programme · pick the sequence this line spends"
-          columns={[
-            { header: 'Seq', width: 56 },
-            { header: 'Activity', minWidth: 220 },
-            { header: 'Planned', align: 'right', width: 92 },
-            { header: 'Logged', align: 'right', width: 92 },
-            { header: 'Left before', align: 'right', width: 100 },
-            { header: 'This line', align: 'right', width: 96 },
-            { header: 'Left after', align: 'right', width: 100 },
-            { header: 'Spend', width: 190 },
-          ]}
-          sx={{ flex: 1, minHeight: 220 }}
-          footer={
-            <>
-              <Box>Nothing is written until you apply. A skipped or finished sequence is disabled with its reason.</Box>
-              <Box sx={{ fontFamily: 'var(--wcp-font-mono)' }}>Enter applies to the focused row · Esc cancels</Box>
-            </>
-          }
+        <Box sx={{ flex: 1 }} />
+        <TextField
+          select
+          size="small"
+          value={sort}
+          onChange={(e) => setSort(e.target.value as 'programme' | 'left')}
+          label="Sort order"
+          sx={{ width: 185 }}
         >
-          <tbody>
-            {rows.map((code) => {
-              const enabled = enable(code)
-              const selected = code.item_id === focusedId
-              const after = leftAfterOf(code)
-              const before = leftBefore(code)
-              const issue = enabled ? issueFor(code) : null
-              return (
-                <tr
-                  key={code.item_id}
-                  ref={(el) => { if (el) rowRefs.set(code.item_id, el) }}
-                  tabIndex={enabled ? 0 : -1}
-                  aria-selected={selected}
-                  onClick={() => enabled && setFocusedId(code.item_id)}
-                  onKeyDown={(event) => { if (enabled && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setFocusedId(code.item_id) } }}
-                  className={`ops-stateful${selected ? ' ops-row-selected' : ''}${!enabled ? ' ops-row-disabled' : ''}`}
-                  style={{
-                    cursor: enabled ? 'pointer' : 'not-allowed',
-                    borderLeft: selected ? '3px solid var(--wcp-primary, #15515B)' : '3px solid transparent',
-                    outline: 'none',
-                  }}
-                >
-                  <td><Box component="span" className="ops-mono" sx={{ fontWeight: 700 }}>{String(code.sequence_no).padStart(2, '0')}</Box></td>
-                  <td>
-                    <Box sx={{ fontSize: 10.5, fontWeight: 600, lineHeight: 1.3 }}>{code.description}</Box>
-                    {code.is_skipped ? (
-                      <Box sx={{ fontSize: 8.6, color: 'error.main', mt: 0.125 }}>
-                        skipped · {hours(code.saved_planned_hours ?? code.planned_hours)} h released to the curve
-                      </Box>
-                    ) : code.state === 'complete' ? (
-                      <Box sx={{ fontSize: 8.6, color: 'text.secondary', mt: 0.125 }}>finished · reopen it first</Box>
-                    ) : issue ? (
-                      <Box sx={{ fontSize: 8.6, color: issue.tone === 'error' ? 'error.main' : 'warning.main', mt: 0.125 }}>{issue.text}</Box>
-                    ) : (
-                      <Box sx={{ fontSize: 8.6, color: 'text.secondary', mt: 0.125 }}>{STATE_LABELS[code.state]}</Box>
-                    )}
-                  </td>
-                  <td align="right"><Box className="ops-mono">{hours(code.planned_hours)}</Box></td>
-                  <td align="right"><Box className="ops-mono">{hours(code.actual_hours)}</Box></td>
-                  <td align="right"><Box className="ops-mono">{code.is_skipped ? 'released' : hours(before)}</Box></td>
-                  <td align="right">
-                    {selected && enabled && single ? (
-                      <Box
-                        component="input"
-                        readOnly
-                        value={selection.toFixed(3)}
-                        aria-label="This line's hours"
-                        data-no-arrow
-                        sx={{
-                          width: 64, textAlign: 'right', fontFamily: 'var(--wcp-font-mono)', fontSize: 9.6,
-                          px: 0.5, py: 0.125, border: '1px solid', borderColor: 'primary.main', borderRadius: 1, bgcolor: 'background.paper',
-                        }}
+          <MenuItem value="programme">Programme order</MenuItem>
+          <MenuItem value="left">Most hours left first</MenuItem>
+        </TextField>
+      </Box>
+
+      {/* Candidate Sequences Table */}
+      <Box className="ops2-panel">
+        <Box className="ops2-panel-head">
+          <Box>
+            <Typography className="ops2-eyebrow">Baseline Programme</Typography>
+            <Typography className="ops2-section-title">Select the sequence this line spends</Typography>
+          </Box>
+          <Typography className="ops2-mono" sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>
+            ↑/↓ move · Enter applies · Esc returns
+          </Typography>
+        </Box>
+        <Box sx={{ overflowX: 'auto' }}>
+          <table className="ops2-table">
+            <thead>
+              <tr>
+                <th style={{ width: 64 }}>Seq</th>
+                <th style={{ minWidth: 240 }}>Activity</th>
+                <th className="num" style={{ width: 96 }}>Planned</th>
+                <th className="num" style={{ width: 96 }}>Logged</th>
+                <th className="num" style={{ width: 108 }}>Left before</th>
+                <th className="num" style={{ width: 98 }}>This line</th>
+                <th className="num" style={{ width: 108 }}>Left after</th>
+                <th style={{ minWidth: 240 }}>Budget impact</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((code) => {
+                const enabled = enable(code)
+                const selected = code.item_id === focusedId
+                const after = leftAfterOf(code)
+                const before = leftBefore(code)
+                const issue = enabled ? issueFor(code) : null
+                return (
+                  <tr
+                    key={code.item_id}
+                    ref={(el) => { if (el) rowRefs.set(code.item_id, el) }}
+                    tabIndex={enabled ? 0 : -1}
+                    aria-selected={selected}
+                    onClick={() => enabled && setFocusedId(code.item_id)}
+                    onKeyDown={(event) => { if (enabled && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setFocusedId(code.item_id) } }}
+                    className={`${selected ? 'is-selected' : ''} ${!enabled ? 'is-disabled' : ''}`}
+                    style={{
+                      cursor: enabled ? 'pointer' : 'not-allowed',
+                      borderLeft: selected ? '3px solid var(--ops-cyan)' : '3px solid transparent',
+                      outline: 'none',
+                    }}
+                  >
+                    <td className="ops2-mono" style={{ fontWeight: 700 }}>{String(code.sequence_no).padStart(2, '0')}</td>
+                    <td>
+                      <Typography sx={{ fontSize: 13, fontWeight: 700, lineHeight: 1.35 }}>{code.description}</Typography>
+                      {code.is_skipped ? (
+                        <Typography sx={{ fontSize: 11.5, color: 'var(--ops-crimson)', mt: 0.25 }}>
+                          Skipped · {hours(code.saved_planned_hours ?? code.planned_hours)} h released
+                        </Typography>
+                      ) : code.state === 'complete' ? (
+                        <Typography sx={{ fontSize: 11.5, color: 'var(--ops-text-muted)', mt: 0.25 }}>
+                          Finished · reopen first to add hours
+                        </Typography>
+                      ) : issue ? (
+                        <Typography sx={{ fontSize: 11.5, color: issue.tone === 'error' ? 'var(--ops-crimson)' : 'var(--ops-amber)', mt: 0.25 }}>
+                          {issue.text}
+                        </Typography>
+                      ) : (
+                        <Typography sx={{ fontSize: 11.5, color: 'var(--ops-text-secondary)', mt: 0.25 }}>
+                          {STATE_LABELS[code.state]}
+                        </Typography>
+                      )}
+                    </td>
+                    <td className="num">{hours(code.planned_hours)}</td>
+                    <td className="num">{hours(code.actual_hours)}</td>
+                    <td className="num">{code.is_skipped ? 'released' : hours(before)}</td>
+                    <td className="num" style={{ fontWeight: selected ? 800 : 500, color: selected ? 'var(--ops-cyan)' : undefined }}>
+                      {enabled ? selection.toFixed(3) : '—'}
+                    </td>
+                    <td
+                      className="num"
+                      style={{
+                        color: after !== null && after < 0 ? 'var(--ops-crimson)' : undefined,
+                        fontWeight: after !== null && after < 0 ? 700 : 500,
+                      }}
+                    >
+                      {code.is_skipped || after === null ? '—' : after.toFixed(3)}
+                    </td>
+                    <td>
+                      <SequenceBudgetGauge
+                        plannedHours={num(code.planned_hours)}
+                        loggedHours={num(code.actual_hours)}
+                        previewHours={enabled ? selection : 0}
+                        skipped={code.is_skipped}
+                        closed={code.state === 'complete'}
                       />
-                    ) : (
-                      <Box className="ops-mono">{enabled ? selection.toFixed(3) : '—'}</Box>
-                    )}
-                  </td>
-                  <td align="right">
-                    <Box className="ops-mono" sx={{ color: after !== null && after < 0 ? 'error.main' : undefined, fontWeight: after !== null && after < 0 ? 700 : 400 }}>
-                      {code.is_skipped || after === null ? (code.is_skipped ? '—' : '—') : after.toFixed(3)}
+                    </td>
+                  </tr>
+                )
+              })}
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan={8}>
+                    <Box py={4} textAlign="center" color="var(--ops-text-secondary)">
+                      No sequence matches “{filter}” in this segment.
                     </Box>
                   </td>
-                  <td>
-                    <BudgetBar planned={num(code.planned_hours)} logged={num(code.actual_hours)} thisLine={enabled ? selection : 0} released={code.is_skipped} />
-                    <SpendCaption planned={num(code.planned_hours)} logged={num(code.actual_hours)} />
-                  </td>
                 </tr>
-              )
-            })}
-            {rows.length === 0 && (
-              <tr>
-                <td colSpan={8}>
-                  <Box px={1.5} py={3} textAlign="center" color="text.secondary" fontSize={11}>
-                    No sequence matches “{filter}” in this view.
-                  </Box>
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </Workbench>
+              )}
+            </tbody>
+          </table>
+        </Box>
+      </Box>
 
-        {/* Before you apply — the arithmetic in one sentence. */}
-        {focused && (
-          <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper', px: 1.5, py: 1 }}>
-            <Eyebrow>Before you apply</Eyebrow>
-            <Typography sx={{ fontSize: 11.5, fontWeight: 700, mt: 0.25 }}>{beforeYouApply}</Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25, fontSize: 9.5 }}>
-              The overrun stays “over plan, still open” until you mark the sequence finished; it is never a lead, and it is not NPT or UPA unless you allocate the excess that way on the line — slow progress is a reason, not a second number.
-            </Typography>
-          </Box>
-        )}
-      </OpsWorkArea>
-    </OpsConsoleFrame>
+      {/* Before you apply */}
+      {focused && (
+        <Box className="ops2-panel-elevated" sx={{ p: 1.75 }}>
+          <Typography className="ops2-eyebrow">Before you apply</Typography>
+          <Typography sx={{ fontSize: 13.5, fontWeight: 700, mt: 0.4 }}>{beforeYouApply}</Typography>
+          <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)', mt: 0.4 }}>
+            An overrun stays “over plan, still open” until the sequence is finished; it is never NPT or UPA unless allocated on the activity row itself.
+          </Typography>
+        </Box>
+      )}
+    </OpsShellV2>
   )
 }

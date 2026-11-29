@@ -28,31 +28,31 @@ export function DecisionBoard({
 }) {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-      <Box sx={{ px: 1.5, pt: 1.25, pb: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
+      <Box sx={{ px: 1.75, pt: 1.25, pb: 1.1, borderBottom: '1px solid var(--ops-border, rgba(128,128,128,0.22))' }}>
         <Button
           size="small"
           variant="text"
           startIcon={<ArrowBackRounded sx={{ fontSize: 16 }} />}
           onClick={onBack}
-          sx={{ px: 0.5, minHeight: 24, fontSize: 10, color: 'text.secondary' }}
+          sx={{ px: 0.5, minHeight: 26, fontSize: 12, color: 'text.secondary' }}
         >
           {backLabel}
         </Button>
-        <Eyebrow sx={{ mt: 0.5 }}>{eyebrow}</Eyebrow>
-        <Typography component="h2" sx={{ fontSize: 13.5, fontWeight: 750, lineHeight: 1.35, mt: 0.25 }}>
+        <Eyebrow sx={{ mt: 0.5, fontSize: '11.5px' }}>{eyebrow}</Eyebrow>
+        <Typography component="h2" sx={{ fontSize: 14.5, fontWeight: 800, lineHeight: 1.35, mt: 0.25 }}>
           {title}
         </Typography>
         {subtitle && (
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25, fontSize: 9.8 }}>
+          <Typography color="text.secondary" sx={{ display: 'block', mt: 0.25, fontSize: 12 }}>
             {subtitle}
           </Typography>
         )}
       </Box>
-      <Box sx={{ flex: 1, overflow: 'auto', minHeight: 0, px: 1.5, py: 1.25 }}>
+      <Box sx={{ flex: 1, overflow: 'auto', minHeight: 0, px: 1.75, py: 1.5 }}>
         {children}
       </Box>
       {footer && (
-        <Box sx={{ px: 1.5, py: 1.25, borderTop: '1px solid', borderColor: 'divider', bgcolor: 'background.paper' }}>
+        <Box sx={{ px: 1.75, py: 1.25, borderTop: '1px solid var(--ops-border, rgba(128,128,128,0.22))', bgcolor: 'var(--ops-surface-1, background.paper)' }}>
           {footer}
         </Box>
       )}
