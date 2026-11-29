@@ -2,13 +2,15 @@ import { useEffect, useState } from 'react'
 import { CloudUploadOutlined, DownloadOutlined, RestoreRounded } from '@mui/icons-material'
 import { Alert, Box, Button, MenuItem, TextField, Typography } from '@mui/material'
 import { DataTable } from '../../components/DataTable'
-import { ErrorMessage, FormDialog, PageHeading } from '../../components/Common'
+import { ErrorMessage, FormDialog } from '../../components/Common'
 import { recordLocation, ScopeDirectory, useOperationsRegister } from '../../components/operations/ScopeDirectory'
 import { SourceDialog } from '../../components/operations/SourceDialog'
 import { useRegisterActions } from '../../components/operations/RegisterActions'
+import { OpsShellV2 } from '../../components/operations/v2'
 import { useAuth } from '../../context/AuthContext'
 import { api, body, downloadFile } from '../../lib/api'
 import { auditExport, type OpsDocument } from '../../lib/operations'
+import { formatWatDisplayDate, WAT_SHORT } from '../../lib/time'
 
 export default function OperationsDocuments() {
   const { can } = useAuth()
@@ -24,36 +26,37 @@ export default function OperationsDocuments() {
     controls.clear()
   }, [location.rig, location.well, location.scope, deleted])
   return (
-    <Box>
-      <PageHeading
-        eyebrow="Well Operations"
-        title={deleted ? 'Deleted documents' : 'Documents'}
-        subtitle="Original reports filed by rig, well and scope. Use Daily reports to extract a draft from a filed document."
-        action={
-          <Box display="flex" gap={1} flexWrap="wrap">
-            {!deleted && can('ops-doc:upload') && (
-              <Button
-                variant="contained"
-                startIcon={<CloudUploadOutlined />}
-                disabled={!ref || register.loading}
-                onClick={() => setUpload(true)}
-              >
-                Upload documents
-              </Button>
-            )}
+    <OpsShellV2
+      eyebrow={`Well Operations · Document Vault · ${WAT_SHORT}`}
+      title={deleted ? 'Deleted documents' : 'Documents'}
+      facts="Original DDR/DCR reports filed by rig, well and scope · extract drafts from Daily reports"
+      actions={
+        <Box display="flex" gap={1} flexWrap="wrap">
+          {!deleted && can('ops-doc:upload') && (
             <Button
-              variant="outlined"
-              startIcon={<RestoreRounded />}
-              onClick={() => {
-                controls.clear()
-                register.change({ rig: '' }, !deleted)
-              }}
+              variant="contained"
+              size="small"
+              startIcon={<CloudUploadOutlined />}
+              disabled={!ref || register.loading}
+              onClick={() => setUpload(true)}
             >
-              {deleted ? 'Active documents' : 'Deleted entries'}
+              Upload documents
             </Button>
-          </Box>
-        }
-      />
+          )}
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={<RestoreRounded />}
+            onClick={() => {
+              controls.clear()
+              register.change({ rig: '' }, !deleted)
+            }}
+          >
+            {deleted ? 'Active documents' : 'Deleted entries'}
+          </Button>
+        </Box>
+      }
+    >
       {(register.error || error) && <ErrorMessage message={register.error || error} />}
       <ScopeDirectory {...register} resource="documents" />
       {location.well &&
@@ -65,6 +68,7 @@ export default function OperationsDocuments() {
             <DataTable
               key={JSON.stringify([location, deleted])}
               rows={rows}
+              rowHeight={54}
               selectable
               exportSelected
               onSelectionChange={controls.setSelected}
@@ -75,20 +79,25 @@ export default function OperationsDocuments() {
               onExport={auditExport('documents')}
               columns={[
                 { field: 'file_name', headerName: 'File name', minWidth: 230 },
-                { field: 'document_type', headerName: 'Type' },
-                { field: 'document_date', headerName: 'Document date' },
-                { field: 'rig_code_snapshot', headerName: 'Rig' },
-                { field: 'well_code_snapshot', headerName: 'Well' },
-                { field: 'scope', headerName: 'Scope' },
-                { field: 'uploaded_by_name', headerName: 'Filed by' },
-                { field: 'notes', headerName: 'Notes' },
+                { field: 'document_type', headerName: 'Type', minWidth: 100 },
+                {
+                  field: 'document_date',
+                  headerName: 'Document Date (WAT)',
+                  minWidth: 165,
+                  valueFormatter: (p) => (p.value ? formatWatDisplayDate(String(p.value)) || String(p.value) : '—'),
+                },
+                { field: 'rig_code_snapshot', headerName: 'Rig', minWidth: 96 },
+                { field: 'well_code_snapshot', headerName: 'Well', minWidth: 130 },
+                { field: 'scope', headerName: 'Scope', minWidth: 100 },
+                { field: 'uploaded_by_name', headerName: 'Filed by', minWidth: 140 },
+                { field: 'notes', headerName: 'Notes', minWidth: 180 },
                 {
                   headerName: 'Actions',
                   width: 260,
                   minWidth: 245,
                   sortable: false,
                   cellRenderer: ({ data: r }: { data: OpsDocument }) => (
-                    <Box display="flex" alignItems="center" height="100%">
+                    <Box display="flex" alignItems="center" height="100%" gap={0.5}>
                       {!deleted && can('ops-doc:download') && (
                         <Button
                           size="small"
@@ -190,6 +199,6 @@ export default function OperationsDocuments() {
           </Box>
         </FormDialog>
       )}
-    </Box>
+    </OpsShellV2>
   )
 }

@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom'
 import { Box, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material'
 import { RestartAlt, Tune } from '@mui/icons-material'
-import { ErrorMessage, PageHeading } from '../../components/Common'
+import { ErrorMessage } from '../../components/Common'
 import { OpsAiReviewPanel } from '../../components/operations/OpsAiReviewPanel'
+import { OpsShellV2 } from '../../components/operations/v2'
 import { ChartPanel } from '../../components/ui/ChartPanel'
 import { InteractiveChart, type ChartClickEvent } from '../../components/ui/InteractiveChart'
 import { DataTable } from '../../components/DataTable'
+import { WAT_LABEL } from '../../lib/time'
 import { useAuth } from '../../context/AuthContext'
 import { useColorMode } from '../../context/ThemeContext'
 import { chartPalette } from '../../designSystem'
@@ -245,27 +247,39 @@ export default function OperationsAnalytics() {
     : !actual.some((p) => p.depth_m !== null) && !plan.some((p) => p.depth_m !== null)
 
   return (
-    <Box>
-      <PageHeading
-        eyebrow="Well Operations"
-        title="Operations analytics"
-        subtitle="Compare submitted or approved measurements with the active programme (WAT UTC+1:00). Select an actual point to inspect its report, or open Operation Summary for the full multi-day export."
-        action={
-          can('ops-report:read') && well ? (
-            <Button
-              component={RouterLink}
-              to={`/operations/summary?well=${encodeURIComponent(well)}&scope=${encodeURIComponent(scope)}`}
-              variant="outlined"
-            >
-              Operation summary
-            </Button>
-          ) : undefined
-        }
-      />
+    <OpsShellV2
+      eyebrow={`Well Operations · Engineering Studio · ${WAT_LABEL}`}
+      title="Operations analytics"
+      facts="Compare submitted/approved measurements with active programme · click any point to inspect its report"
+      actions={
+        can('ops-report:read') && well ? (
+          <Button
+            component={RouterLink}
+            to={`/operations/summary?well=${encodeURIComponent(well)}&scope=${encodeURIComponent(scope)}`}
+            variant="outlined"
+            size="small"
+          >
+            Operation summary
+          </Button>
+        ) : undefined
+      }
+    >
       {error && <ErrorMessage message={error} />}
-      <Box display="flex" gap={2} flexWrap="wrap" mb={2}>
+      <Box
+        display="flex"
+        gap={1.5}
+        flexWrap="wrap"
+        alignItems="center"
+        sx={{
+          p: 1.5,
+          borderRadius: '8px',
+          bgcolor: 'var(--ops-surface-1)',
+          border: '1px solid var(--ops-border)',
+        }}
+      >
         <TextField
-          sx={{ minWidth: 220 }}
+          size="small"
+          sx={{ minWidth: 230 }}
           select
           label="Well"
           value={well}
@@ -274,9 +288,6 @@ export default function OperationsAnalytics() {
             setScope(ref?.wells.find((w) => w.id === e.target.value)?.drilling_available ? 'drilling' : 'completion')
           }}
         >
-          {/* Always one option: the menu is empty before the reference loads and in
-              a workspace with no configured well, and an empty select cannot show
-              what it is waiting for. */}
           {(ref?.wells ?? []).map((w) => (
             <MenuItem key={w.id} value={w.id}>
               {w.display_name}
@@ -289,11 +300,12 @@ export default function OperationsAnalytics() {
           )}
         </TextField>
         <TextField
+          size="small"
           select
           label="Scope"
           value={scope}
           onChange={(e) => setScope(e.target.value)}
-          sx={{ minWidth: 160 }}
+          sx={{ minWidth: 170 }}
         >
           <MenuItem value="drilling" disabled={!ref?.wells.find((w) => w.id === well)?.drilling_available}>
             Drilling
@@ -540,6 +552,7 @@ export default function OperationsAnalytics() {
             comparison: lag.find((l) => l.report_id === a.report_id)?.basis,
             baseline: lag.find((l) => l.report_id === a.report_id)?.baseline,
           }))}
+          rowHeight={52}
           rowKey="report_id"
           exportName="operations-performance"
           canExport={can('ops-analytics:export')}
@@ -559,6 +572,6 @@ export default function OperationsAnalytics() {
         />
         <OpsAiReviewPanel wellId={well || undefined} scope={scope || undefined} />
       </Box>
-    </Box>
+    </OpsShellV2>
   )
 }

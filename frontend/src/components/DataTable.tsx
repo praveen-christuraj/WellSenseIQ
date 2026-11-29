@@ -60,7 +60,7 @@ function fieldDefs<T extends object>(columns: ColDef<T>[], rows: T[]): FieldDef[
     })
 }
 
-export function DataTable<T extends object>({ rows, columns, rowKey = 'id', searchPlaceholder = 'Search records...', exportName = 'export', onImport, canExport = true, selectable = false, onSelectionChange, onExport, selectionResetKey, exportSelected = false, fillHeight = false, fillReserve = 0, isRowSelectable, columnsControl = false }: {
+export function DataTable<T extends object>({ rows, columns, rowKey = 'id', searchPlaceholder = 'Search records...', exportName = 'export', onImport, canExport = true, selectable = false, onSelectionChange, onExport, selectionResetKey, exportSelected = false, fillHeight = false, fillReserve = 0, isRowSelectable, columnsControl = false, rowHeight, onRowClicked }: {
   rows: T[]
   columns: ColDef<T>[]
   // Field that uniquely identifies a row, or a function that builds one from a row record.
@@ -94,6 +94,10 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
    * column, so a hidden column can never silently vanish from a file.
    */
   columnsControl?: boolean
+  /** Optional override for grid row height when columns render rich 2-line content. */
+  rowHeight?: number
+  /** Optional callback fired when a row is clicked. */
+  onRowClicked?: (row: T) => void
 }) {
   const { mode } = useColorMode()
   const gridApi = useRef<GridApi<T> | null>(null)
@@ -494,8 +498,9 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
         rowData={visible}
         columnDefs={gridColumns}
         defaultColDef={{ sortable: true, resizable: true, flex: 1, minWidth: 120 }}
-        rowHeight={control.gridRow}
+        rowHeight={rowHeight ?? control.gridRow}
         headerHeight={control.gridHeader}
+        onRowClicked={onRowClicked ? (e => { if (e.data) onRowClicked(e.data as T) }) : undefined}
         pagination
         paginationPageSize={pageSize}
         paginationPageSizeSelector={[20, 50, 100]}

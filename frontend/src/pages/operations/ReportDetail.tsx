@@ -20,7 +20,7 @@ import { AiStatusAlert } from '../../components/assistant/AiStatusAlert'
 import { ErrorMessage, FormDialog, PanelDialog, useUnsavedChangesGuard } from '../../components/Common'
 import { Caution, RestoreCautions } from '../../components/ui/Caution'
 import { BulkAssignDialog } from '../../components/operations/BulkAssignDialog'
-import { OpsConsoleFrame, OpsPageHeader, OpsWorkArea } from '../../components/operations/console'
+import { OpsShellV2, OpsStatusBadge, TourTimelineBar } from '../../components/operations/v2'
 import { ActivityGrid } from '../../components/operations/report/ActivityGrid'
 import { ProgrammeRail } from '../../components/operations/report/ProgrammeRail'
 import { RowInspector, type InspectorMode } from '../../components/operations/report/RowInspector'
@@ -59,7 +59,10 @@ import {
 } from '../../lib/operations'
 import { printDailyReport } from '../../lib/operationsPdf'
 import {
+  formatTourWindow,
+  formatWatAudit,
   formatWatDateTime,
+  formatWatDisplayDate,
   fromWatDateTimeInput,
   parseInstant,
   toWatDateTimeInput,
@@ -494,24 +497,25 @@ export default function OperationsReportDetail({
   const h = (field: keyof OpsReport) => (field in header ? header[field] : report?.[field])
 
   /**
-   * Add a line straight into the draft, one hour after the previous line ended.
-   *
-   * The old flow opened a modal over the report to create a row; the grid now owns
-   * creation the way it owns editing — the row appears in the table, the inspector
-   * holds its fields, and nothing is written until the draft is saved.
+   * Add a line straight into the draft, either spanning a clicked TourTimelineBar gap
+   * or one hour after the previous line ended.
    */
-  const addBlock = () => {
-    const startRaw = blocks.at(-1)?.ended_at ?? report?.period_start_at
-    const startDate = parseInstant(startRaw)
+  const addBlock = (customStartIso?: string, customEndIso?: string) => {
+    const startDate = customStartIso
+      ? parseInstant(customStartIso)
+      : parseInstant(blocks.at(-1)?.ended_at ?? report?.period_start_at)
     if (!startDate) return
-    const endDate = new Date(startDate.getTime() + 3600000)
+    const endDate = customEndIso
+      ? parseInstant(customEndIso) ?? new Date(startDate.getTime() + 3600000)
+      : new Date(startDate.getTime() + 3600000)
+    const durationMinutes = Math.max(1, Math.round((endDate.getTime() - startDate.getTime()) / 60_000))
     const id = `new-${Date.now()}`
     const block: Block = {
       id,
       sequence_no: blocks.length + 1,
       started_at: startDate.toISOString(),
       ended_at: endDate.toISOString(),
-      duration_minutes: 60,
+      duration_minutes: durationMinutes,
       phase_raw: '',
       hole_section_id: null,
       phase_id: null,
@@ -609,26 +613,28 @@ export default function OperationsReportDetail({
     />
   )
 
-  const reportHeading = `${report.is_deleted ? 'Deleted daily report' : report.extraction_status === 'needs_review' ? 'Review extracted report' : 'Daily report'} · ${report.well_code_snapshot} · ${report.report_date}`
-  const reportSub = `${report.rig_code_snapshot || 'Rig —'} / ${report.scope} · ${report.report_type} ${report.report_no_text} · ${report.status} · ${WAT_LABEL}`
+  const reportHeading = `${report.is_deleted ? 'Deleted daily report' : report.extraction_status === 'needs_review' ? 'Review extracted report' : 'Daily report'} · ${report.well_code_snapshot} · ${formatWatDisplayDate(report.report_date) || report.report_date}`
+  const reportSub = `${report.rig_code_snapshot || 'Rig —'} / ${report.scope} · ${report.report_type} ${report.report_no_text} · ${formatTourWindow(report.period_start_at, report.period_end_at, report.report_date)}`
 
-  // The page header's actions (console) — the same buttons the dialog footer carried.
+  // The page header's actions — wraps cleanly on any viewport width.
   const headerActions = (
-          <Box display="flex" gap={1} alignItems="center" flexWrap="wrap" width="100%" justifyContent="flex-end">
-            <Button onClick={() => onClose(report)} disabled={busy} color="inherit">
+          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" useFlexGap justifyContent="flex-end">
+            <Button size="small" onClick={() => onClose(report)} disabled={busy} color="inherit">
               {editable ? 'Cancel' : 'Close'}
             </Button>
             {!dirty && (
               <>
                 <Button
+                  size="small"
+                  variant="outlined"
                   component={RouterLink}
                   to={`/operations/summary?well=${encodeURIComponent(report.well_id)}&scope=${encodeURIComponent(report.scope)}`}
                 >
-                  Well summary
+                  Sequence ledger
                 </Button>
-                {/* The drawing is derived from this report's survey table and
-                    casing header, so the report can always show its own well. */}
                 <Button
+                  size="small"
+                  variant="outlined"
                   component={RouterLink}
                   to={`/operations/well-path?well=${encodeURIComponent(report.well_id)}&scope=${encodeURIComponent(report.scope)}`}
                 >
@@ -638,6 +644,7 @@ export default function OperationsReportDetail({
             )}
             {!dirty && report.extraction_status === 'needs_review' && (
               <Button
+                size="small"
                 component={RouterLink}
                 to={`/operations/reports/${report.id}/review`}
                 variant="contained"
@@ -647,12 +654,13 @@ export default function OperationsReportDetail({
               </Button>
             )}
             {can('ops-report:print') && (
-              <Button onClick={print} disabled={busy || dirty}>
+              <Button size="small" variant="outlined" onClick={print} disabled={busy || dirty}>
                 Report PDF
               </Button>
             )}
             {mayReopen && (
               <Button
+                size="small"
                 variant="outlined"
                 color="warning"
                 startIcon={<LockOpenOutlined />}
@@ -667,7 +675,7 @@ export default function OperationsReportDetail({
               </Button>
             )}
             {editable && (
-              <Button variant="contained" disabled={busy} onClick={() => void persist()}>
+              <Button size="small" variant="contained" disabled={busy} onClick={() => void persist()}>
                 {confirmed ? 'Save reviewed draft' : 'Save draft'}
               </Button>
             )}
@@ -675,10 +683,8 @@ export default function OperationsReportDetail({
               can('ops-report:submit') &&
               ['draft', 'in_review', 'rejected'].includes(report.status) && (
                 <Button
+                  size="small"
                   variant="outlined"
-                  // Never silently disabled: a disabled button with no reason is what
-                  // turns a correct refusal into a mystery. Dirty work still blocks the
-                  // request itself, and the checklist below explains everything else.
                   disabled={busy || dirty}
                   onClick={() => void transition('submit')}
                 >
@@ -687,11 +693,13 @@ export default function OperationsReportDetail({
               )}
             {!report.is_deleted && report.status === 'submitted' && can('ops-report:approve') && (
               <>
-                <Button variant="contained" disabled={busy} onClick={() => void transition('approve')}>
+                <Button size="small" variant="contained" disabled={busy} onClick={() => void transition('approve')}>
                   Approve
                 </Button>
                 <Button
+                  size="small"
                   variant="outlined"
+                  color="error"
                   disabled={busy}
                   onClick={() => {
                     setReason('')
@@ -702,7 +710,7 @@ export default function OperationsReportDetail({
                 </Button>
               </>
             )}
-          </Box>
+          </Stack>
   )
 
   const pageBody = (
@@ -1269,10 +1277,13 @@ export default function OperationsReportDetail({
             <ProgrammeRail codes={timelineCodes} />
             <Box
               display="grid"
-              // The rail sits *beside* the grid, not over it: the day and the line
-              // being read stay visible together (plan §4.1, figure 01).
-              gridTemplateColumns={{ xs: 'minmax(0,1fr)', xl: 'minmax(0,1fr) 340px' }}
-              sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}
+              gridTemplateColumns={{ xs: 'minmax(0,1fr)', xl: 'minmax(0,1fr) 400px' }}
+              sx={{
+                border: '1px solid var(--ops-border)',
+                borderRadius: '8px',
+                bgcolor: 'var(--ops-surface-1)',
+                overflow: 'hidden',
+              }}
             >
               <Box minWidth={0}>
                 <Box
@@ -1328,13 +1339,28 @@ export default function OperationsReportDetail({
                       >
                         Review hours
                       </Button>
-                      <Button variant="contained" size="small" onClick={addBlock}>
+                      <Button variant="contained" size="small" onClick={() => addBlock()}>
                         Add block
                       </Button>
                     </Stack>
                   )}
                 </Box>
 
+                {/* Proportional 24h WAT tour timeline ribbon: click block to inspect or gap to fill */}
+                <Box sx={{ px: 1.5, pt: 1.25 }}>
+                  <TourTimelineBar
+                    blocks={blocks as unknown as OpsBlock[]}
+                    periodStart={report.period_start_at}
+                    periodEnd={report.period_end_at}
+                    reportDate={report.report_date}
+                    selectedBlockId={inspectId}
+                    onSelectBlock={(b) => {
+                      setInspectId(b.id)
+                      setInspectorMode('line')
+                    }}
+                    onSelectGap={editable ? (sIso, eIso) => addBlock(sIso, eIso) : undefined}
+                  />
+                </Box>
 
                 <ActivityGrid
                   blocks={blocks as unknown as OpsBlock[]}
@@ -1348,8 +1374,6 @@ export default function OperationsReportDetail({
                     setInspectorMode('line')
                   }}
                   onPatch={(blockId, patch) => {
-                    // A grid edit is a draft edit, exactly like an inspector field:
-                    // held until Save draft, and it never writes a code sideways.
                     setBlocks((current) =>
                       current.map((x) => (x.id === blockId ? ({ ...x, ...patch } as Block) : x)),
                     )
@@ -1357,6 +1381,7 @@ export default function OperationsReportDetail({
                   }}
                   onRemove={(b) => setRemove(b as unknown as Block)}
                   unaccountedMinutes={gap}
+                  tourEndAt={report.period_end_at}
                   onAssign={(b) => openAssign([b as unknown as Block])}
                   onSource={report.source_document_id ? (b) => {
                     setInspectId(b.id)
@@ -1370,11 +1395,10 @@ export default function OperationsReportDetail({
 
               <Box
                 sx={{
-                  borderLeft: { xs: 0, xl: '1px solid' },
-                  borderTop: { xs: '1px solid', xl: 0 },
-                  borderColor: 'divider',
-                  // Its own scroll, so a long day never pushes the grid's header away.
-                  maxHeight: { xs: 640, xl: 720 },
+                  borderLeft: { xs: 0, xl: '1px solid var(--ops-border)' },
+                  borderTop: { xs: '1px solid var(--ops-border)', xl: 0 },
+                  bgcolor: 'var(--ops-surface-1)',
+                  maxHeight: { xs: 680, xl: 780 },
                   overflow: 'auto',
                 }}
               >
@@ -1578,10 +1602,13 @@ export default function OperationsReportDetail({
 
   const reportLogged = (blocks.reduce((sum, b) => sum + (b.duration_minutes || 0), 0) / 60).toFixed(3)
   const title = report.is_deleted
-    ? `Deleted daily report · ${report.well_code_snapshot} · ${report.report_date}`
+    ? `Deleted daily report · ${report.well_code_snapshot} · ${formatWatDisplayDate(report.report_date) || report.report_date}`
     : report.extraction_status === 'needs_review'
-      ? `Review extracted report · ${report.report_type}-${report.report_no_text} · ${report.report_date}`
-      : `Daily report · ${report.report_type}-${report.report_no_text} · ${report.report_date}`
+      ? `Review extracted report · ${report.report_type}-${report.report_no_text} · ${formatWatDisplayDate(report.report_date) || report.report_date}`
+      : `Daily report · ${report.report_type}-${report.report_no_text} · ${formatWatDisplayDate(report.report_date) || report.report_date}`
+
+  const tourWindow = formatTourWindow(report.period_start_at, report.period_end_at, report.report_date)
+  const auditInfo = formatWatAudit(report.approved_at || report.submitted_at || report.reopened_at || report.updated_at)
 
   if (peek) {
     return (
@@ -1594,7 +1621,7 @@ export default function OperationsReportDetail({
           subtitle={reportSub}
           footer={<Button onClick={() => onClose(report)} color="inherit">Close</Button>}
         >
-          {pageBody}
+          <Box className="ops-v2">{pageBody}</Box>
         </PanelDialog>
         {guard}
       </>
@@ -1603,23 +1630,34 @@ export default function OperationsReportDetail({
 
   return (
     <>
-      <OpsConsoleFrame>
-        <OpsPageHeader
-          eyebrow={<>Well Operations · {report.well_code_snapshot} · Daily reports</>}
-          title={title}
-          facts={
-            <>
-              {report.rig_code_snapshot || 'Rig —'} / {report.scope} · {report.report_type} {report.report_no_text}
-              {report.day_number ? ` · day ${report.day_number}` : ''} · {report.status}
-              {' · '}{blocks.length} lines · {reportLogged} h logged of {(report.period_minutes / 60).toFixed(3)} h
-            </>
-          }
-          actions={headerActions}
-        />
-        <OpsWorkArea>
-          {pageBody}
-        </OpsWorkArea>
-      </OpsConsoleFrame>
+      <OpsShellV2
+        eyebrow={`Well Operations · ${report.well_code_snapshot} · Daily Reports`}
+        title={title}
+        facts={
+          <>
+            <OpsStatusBadge status={report.status} />
+            <span className="ops2-mono">{tourWindow}</span>
+            <span>·</span>
+            <span>
+              {report.rig_code_snapshot || 'Rig —'} · {report.scope}
+              {report.day_number ? ` · Day ${report.day_number}` : ''}
+            </span>
+            <span>·</span>
+            <span className="ops2-mono">
+              {blocks.length} lines · {reportLogged} / {(report.period_minutes / 60).toFixed(2)} h
+            </span>
+            {auditInfo.primary !== '—' && (
+              <>
+                <span>·</span>
+                <span className="ops2-mono">Updated {auditInfo.primary}{auditInfo.relative ? ` (${auditInfo.relative})` : ''}</span>
+              </>
+            )}
+          </>
+        }
+        actions={headerActions}
+      >
+        {pageBody}
+      </OpsShellV2>
       {guard}
     </>
   )
@@ -1682,19 +1720,19 @@ function ReportSnapshotStrip({ report, editable }: { report: OpsReport; editable
     <SectionCard
       title="Report snapshot"
       subtitle="The positions this report states, kept separate from the survey table. A tool can move up while the hole bottom stays put."
-      action={<Chip size="small" variant="outlined" label={editable ? 'As entered on this report' : 'Saved record'} sx={{ height: 22, fontSize: 10.5 }} />}
+      action={<Chip size="small" variant="outlined" label={editable ? 'As entered on this report' : 'Saved record'} sx={{ height: 24, fontSize: 11.5 }} />}
     >
       <Box display="grid" gap={1.5} gridTemplateColumns={{ xs: '1fr', sm: '1fr 1fr' }}>
         {rows.map((row) => (
-          <Box key={row.label} sx={{ borderBottom: 1, borderColor: 'divider', pb: 0.75 }}>
-            <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>{row.label}</Typography>
-            <Typography sx={{ fontSize: 13.5, fontWeight: 700 }}>{row.value}</Typography>
-            <Typography sx={{ fontSize: 10.5, color: 'text.secondary', lineHeight: 1.45 }}>{row.note}</Typography>
+          <Box key={row.label} sx={{ borderBottom: '1px solid var(--ops-border)', pb: 0.9 }}>
+            <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>{row.label}</Typography>
+            <Typography className="ops2-mono" sx={{ fontSize: 14, fontWeight: 700, color: 'var(--ops-text)' }}>{row.value}</Typography>
+            <Typography sx={{ fontSize: 11.5, color: 'var(--ops-text-muted)', lineHeight: 1.45 }}>{row.note}</Typography>
           </Box>
         ))}
       </Box>
       {report.current_status && (
-        <Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 1.25 }}>
+        <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)', mt: 1.25 }}>
           Current status as printed: “{report.current_status}”. Long- and short-string positions stay as printed text;
           they are not parsed into separate depths without a typed entry.
         </Typography>

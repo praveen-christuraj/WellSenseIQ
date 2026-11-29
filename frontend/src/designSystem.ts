@@ -358,3 +358,77 @@ export const ops = {
 } as const
 
 export type OpsTokens = typeof ops
+
+/**
+ * Operations v2 — "RigFloor Telemetry & Spatial Command" design tokens.
+ *
+ * Completely distinct visual identity mounted exclusively under `/operations/*`
+ * via `.ops-v2`:
+ * - Control Room Dark (`dark`): matte abyssal obsidian + graphite decks + crisp 1px steel borders.
+ * - Daylight Field (`light`): mineral stone + matte drafting paper (zero harsh white glare).
+ * - Semantic telemetry hues separate PT (cyan), SP (amber), NPT (crimson), UPA (violet), Lead (emerald).
+ * - Readable floor: minimum 11.5px CSS across all UI labels, headers, and tabular numerals.
+ */
+export const opsV2 = {
+  palette: (mode: Mode) =>
+    mode === 'dark'
+      ? {
+          canvas: '#090D12',
+          surface1: '#111720',
+          surface2: '#17202B',
+          surface3: '#1E2A38',
+          hover: '#202D3C',
+          selected: '#13313D',
+          border: '#263344',
+          borderStrong: '#394B61',
+          text: '#EDF2F7',
+          textSecondary: '#9FB0C3',
+          textMuted: '#7C8FA4',
+          signalCyan: '#22D3EE',
+          signalCyanSoft: 'rgba(34, 211, 238, 0.14)',
+          signalAmber: '#F59E0B',
+          signalAmberSoft: 'rgba(245, 158, 11, 0.15)',
+          signalEmerald: '#10B981',
+          signalEmeraldSoft: 'rgba(16, 185, 129, 0.15)',
+          signalCrimson: '#F43F5E',
+          signalCrimsonSoft: 'rgba(244, 63, 94, 0.16)',
+          signalViolet: '#A78BFA',
+          signalVioletSoft: 'rgba(167, 139, 250, 0.16)',
+        }
+      : {
+          canvas: '#ECEEEA',
+          surface1: '#F7F8F6',
+          surface2: '#FFFFFF',
+          surface3: '#E3E6E0',
+          hover: '#EEF1EC',
+          selected: '#DDF0F4',
+          border: '#CFD5CD',
+          borderStrong: '#AEB8AC',
+          text: '#11181F',
+          textSecondary: '#3E4B56',
+          textMuted: '#586670',
+          signalCyan: '#0C6E82',
+          signalCyanSoft: 'rgba(12, 110, 130, 0.11)',
+          signalAmber: '#B45309',
+          signalAmberSoft: 'rgba(180, 83, 9, 0.11)',
+          signalEmerald: '#15803D',
+          signalEmeraldSoft: 'rgba(21, 128, 61, 0.11)',
+          signalCrimson: '#C81E32',
+          signalCrimsonSoft: 'rgba(200, 30, 50, 0.11)',
+          signalViolet: '#6D28D9',
+          signalVioletSoft: 'rgba(109, 40, 217, 0.11)',
+        },
+  density: {
+    compact: { row: 44, header: 40 },
+    standard: { row: 56, header: 42 },
+    comfortable: { row: 66, header: 44 },
+  },
+  type: {
+    pageTitle: 24,
+    sectionTitle: 14,
+    body: 13,
+    eyebrow: 11.5,
+    mono: 12.5,
+    kpi: 26,
+  },
+} as const

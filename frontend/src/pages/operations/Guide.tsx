@@ -14,7 +14,8 @@ import {
 } from '@mui/material'
 import { AiStatusAlert } from '../../components/assistant/AiStatusAlert'
 import { AnswerCard } from '../../components/assistant/AnswerCard'
-import { ErrorMessage, PageHeading } from '../../components/Common'
+import { ErrorMessage } from '../../components/Common'
+import { OpsShellV2 } from '../../components/operations/v2'
 import { SectionCard } from '../../components/ui/SectionCard'
 import { useAuth } from '../../context/AuthContext'
 import type { AiConnectionStatus } from '../../lib/ai'
@@ -69,9 +70,12 @@ export default function OperationsGuide() {
     opsGuideStudy()
       .then((lib) => {
         if (!current) return
-        setStudy(lib)
-        // Open on the first subject so the library is visible, not a blank tab strip.
-        setStudyTopic((existing) => existing || lib.topics[0]?.topic || '')
+        if (lib && Array.isArray(lib.topics)) {
+          setStudy(lib)
+          setStudyTopic((existing) => existing || lib.topics[0]?.topic || '')
+        } else {
+          setStudy(null)
+        }
       })
       .catch(() => {
         // The library is supplementary: its absence must not break the manual or
@@ -113,22 +117,21 @@ export default function OperationsGuide() {
   }
 
   return (
-    <Box display="grid" gap={2}>
-      <PageHeading
-        eyebrow="Well Operations"
-        title="Ask & guide"
-        subtitle={`Query live Well Operations records, Drilling & Completion engineering standards, OpenWells codes, and daily workflows (${WAT_LABEL}). Enable Offline AI to run grounded LAN Ollama analysis.`}
-        action={
-          <Stack direction="row" gap={1} flexWrap="wrap">
-            <Button component={RouterLink} to="/operations/library?tab=correlations" variant="outlined" size="small">
-              Open code correlations
-            </Button>
-            <Button component={RouterLink} to="/operations/library" variant="text" size="small">
-              Code library
-            </Button>
-          </Stack>
-        }
-      />
+    <OpsShellV2
+      eyebrow={`Well Operations · Engineering Assistant · ${WAT_LABEL}`}
+      title="Ask & guide"
+      facts="Query live RBAC-authorized Well Operations records, Drilling & Completion engineering standards & OpenWells workflows"
+      actions={
+        <Stack direction="row" gap={1} flexWrap="wrap">
+          <Button component={RouterLink} to="/operations/library?tab=correlations" variant="outlined" size="small">
+            Open code correlations
+          </Button>
+          <Button component={RouterLink} to="/operations/library" variant="text" size="small">
+            Code library
+          </Button>
+        </Stack>
+      }
+    >
       {can('assistant:read') && (
         <SectionCard
           title="Ask Well Operations & Drilling/Completion AI"
@@ -404,6 +407,6 @@ export default function OperationsGuide() {
         egress), enforce every Well Operations RBAC capability, and keep verified database calculations intact when the
         AI model is unavailable. All operational timestamps are displayed in {WAT_LABEL}.
       </Alert>
-    </Box>
+    </OpsShellV2>
   )
 }

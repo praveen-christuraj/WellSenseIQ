@@ -433,7 +433,14 @@ export default function Layout() {
       </Menu>
 
       <Box component="main" id="main-content" tabIndex={-1} sx={{ flexGrow: 1, minWidth: 0, width: '100%', overflowX: 'clip', '&:focus': { outline: 'none' } }}>
-        <Box className="page-shell" sx={{ px: { xs: 2, sm: 3, lg: 4 }, py: { xs: 2.5, sm: 3.5 } }}><Outlet/></Box>
+        <Box
+          className={`page-shell${location.pathname.startsWith('/operations') ? ' page-shell--ops-bleed' : ''}`}
+          sx={
+            location.pathname.startsWith('/operations')
+              ? { p: 0 }
+              : { px: { xs: 2, sm: 3, lg: 4 }, py: { xs: 2.5, sm: 3.5 } }
+          }
+        ><Outlet/></Box>
       </Box>
     </Box>
 

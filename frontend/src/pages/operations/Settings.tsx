@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Alert, Box, Button, FormControlLabel, MenuItem, Switch, TextField, Typography } from '@mui/material'
-import { ErrorMessage, PageHeading, useUnsavedChangesGuard } from '../../components/Common'
+import { ErrorMessage, useUnsavedChangesGuard } from '../../components/Common'
+import { OpsShellV2 } from '../../components/operations/v2'
 import { SectionCard } from '../../components/ui/SectionCard'
 import { useAuth } from '../../context/AuthContext'
 import { opsSettingsGet, opsSettingsPut, type OpsSettings } from '../../lib/operations'
+import { WAT_LABEL } from '../../lib/time'
 
 export default function OperationsSettings() {
   const { can } = useAuth(),
@@ -57,20 +59,19 @@ export default function OperationsSettings() {
   }
   const guard = useUnsavedChangesGuard({ when: dirty, onSave: save })
   return (
-    <Box>
+    <OpsShellV2
+      eyebrow={`Well Operations · Configuration · ${WAT_LABEL}`}
+      title="Operations settings"
+      facts="Workspace defaults for daily report intake, verification, tour boundaries & sequence outcome rules · independent of costing"
+      actions={
+        write && (
+          <Button variant="contained" size="small" onClick={save} disabled={!dirty || busy}>
+            Save settings
+          </Button>
+        )
+      }
+    >
       {guard}
-      <PageHeading
-        eyebrow="Well Operations"
-        title="Operations settings"
-        subtitle="Workspace defaults for daily report intake and verification. These settings do not change costing."
-        action={
-          write && (
-            <Button variant="contained" onClick={save} disabled={!dirty || busy}>
-              Save settings
-            </Button>
-          )
-        }
-      />
       {error && <ErrorMessage message={error} />}
       {notice && <Alert severity="success">{notice}</Alert>}
       {draft && (
@@ -307,6 +308,6 @@ export default function OperationsSettings() {
           </SectionCard>
         </>
       )}
-    </Box>
+    </OpsShellV2>
   )
 }

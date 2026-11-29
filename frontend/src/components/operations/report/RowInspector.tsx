@@ -25,6 +25,8 @@ import {
 } from '../../../lib/operations'
 import { DISPOSITION_EFFECTS, DISPOSITION_LABELS, hours, signed, STATE_LABELS } from './sequenceBudget'
 import { lineHours } from './ActivityGrid'
+import { formatWatInterval } from '../../../lib/time'
+import { SequenceBudgetGauge } from '../v2'
 
 /**
  * The inspector rail — everything one line is, beside the grid rather than over it.
@@ -118,20 +120,23 @@ export function RowInspector({
     (sp) => !block.phase_id || sp.phase_id === block.phase_id,
   )
 
-  const label = { fontSize: 11, letterSpacing: '.02em', color: 'text.secondary' } as const
+  const label = { fontSize: 11.5, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ops-text-muted)', mb: 0.75 } as const
+  const iv = formatWatInterval(block.started_at, block.ended_at, block.duration_minutes)
 
   return (
-    <Stack spacing={1.25} sx={{ p: 1.75 }}>
+    <Stack spacing={1.5} sx={{ p: 2 }}>
       {/* --------------------------------------------------------------- header */}
-      <Box display="flex" alignItems="flex-start" gap={1}>
+      <Box display="flex" alignItems="flex-start" gap={1} sx={{ pb: 1.25, borderBottom: '1px solid var(--ops-border)' }}>
         <Box minWidth={0} flex={1}>
-          <Typography fontWeight={800} fontSize={13.5} noWrap>
-            Line {block.sequence_no} · {block.activity_label || 'activity'}
+          <Typography fontWeight={800} fontSize={14.5} color="var(--ops-text)" noWrap>
+            Line {String(block.sequence_no).padStart(2, '0')} · {block.activity_label || block.operation_name || 'Activity'}
           </Typography>
-          <Typography variant="caption" color="text.secondary" display="block">
-            {block.duration_minutes} min · {((block.duration_minutes ?? 0) / 60).toFixed(3)} h ·{' '}
-            {block.phase_label || 'unphased'}
-            {block.timeline_split_state === 'split' ? ' · hours split between codes' : ''}
+          <Typography className="ops2-mono" sx={{ fontSize: 12, color: iv.crossesMidnight ? 'var(--ops-amber)' : 'var(--ops-text-secondary)', mt: 0.35 }}>
+            {iv.fullLabel} · {((block.duration_minutes ?? 0) / 60).toFixed(3)} h
+          </Typography>
+          <Typography sx={{ fontSize: 12, color: 'var(--ops-text-muted)', mt: 0.2 }}>
+            {block.phase_label || 'Unphased'}
+            {block.timeline_split_state === 'split' ? ' · split between codes' : ''}
           </Typography>
         </Box>
         <Button size="small" onClick={onClose} aria-label="Close the inspector">
@@ -462,20 +467,24 @@ export function RowInspector({
               </Pair>
               {code && (
                 <>
-                  <Typography variant="caption" color="text.secondary">
-                    Seq {code.sequence_no} · {hours(code.planned_hours)} h planned · {hours(code.actual_hours)} h
-                    logged · {hours(code.left_hours)} h left · {STATE_LABELS[code.state]}
+                  <SequenceBudgetGauge
+                    plannedHours={code.planned_hours !== null ? Number(code.planned_hours) : null}
+                    loggedHours={code.actual_hours !== null ? Number(code.actual_hours) : null}
+                    leftBefore={code.left_hours !== null ? Number(code.left_hours) : null}
+                    leftAfter={after}
+                    overrunHours={code.overrun_hours ? Number(code.overrun_hours) : null}
+                    slowProgressHours={code.slow_progress_hours ? Number(code.slow_progress_hours) : null}
+                    skipped={code.state === 'skipped'}
+                    closed={code.state === 'complete'}
+                  />
+                  <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>
+                    Status: <strong>{STATE_LABELS[code.state]}</strong>
                     {code.auto_confirmed ? ' · closed on submission' : ''}
                   </Typography>
                   {code.state === 'complete' && (
-                    <Alert severity="success" sx={{ py: 0.25 }}>
+                    <Alert severity="success" sx={{ py: 0.35 }}>
                       Sequence outcome {signed(code.left_hours)} h — printed once for the whole code, not per line.
                     </Alert>
-                  )}
-                  {code.slow_progress_hours && Number(code.slow_progress_hours) > 0 && (
-                    <Typography variant="caption" color="warning.main">
-                      {hours(code.slow_progress_hours)} h of this sequence are flagged slow progress (SP).
-                    </Typography>
                   )}
                 </>
               )}
@@ -812,7 +821,7 @@ function SkipPanel({
       </RadioGroup>
       {disposition === 'not_needed' && (
         <Box>
-          <Typography sx={{ fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary' }} mb={0.5}>
+          <Typography sx={{ fontSize: 11.5, fontWeight: 700, letterSpacing: '0.07em', textTransform: 'uppercase', color: 'var(--ops-text-muted)' }} mb={0.5}>
             What happens to the outcome
           </Typography>
           {[

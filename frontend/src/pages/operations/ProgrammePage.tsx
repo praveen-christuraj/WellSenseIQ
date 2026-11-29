@@ -18,18 +18,9 @@ import {
   LockOpenOutlined,
   TimelineRounded,
 } from '@mui/icons-material'
-import { Alert, Box, Button, CircularProgress, Typography } from '@mui/material'
+import { Alert, Box, Button, CircularProgress, Stack, Typography } from '@mui/material'
 import { ErrorMessage } from '../../components/Common'
-import {
-  BudgetBar,
-  KpiCard,
-  KpiDelta,
-  OpsConsoleFrame,
-  OpsPageHeader,
-  OpsWorkArea,
-  SpendCaption,
-  Workbench,
-} from '../../components/operations/console'
+import { OpsKpiTile, OpsShellV2, OpsStatusBadge, SequenceBudgetGauge } from '../../components/operations/v2'
 import { CloseBoard, ReasonBoard, SkipBoard } from '../../components/operations/programme/DecisionBoards'
 import { PlannedSurveyPanel } from '../../components/operations/PlannedSurveyPanel'
 import { StudyPanel } from '../../components/operations/StudyPanel'
@@ -52,15 +43,13 @@ import {
   signed,
   outcomeSentence,
 } from '../../components/operations/report/sequenceBudget'
-import { formatWatDateTime } from '../../lib/time'
+import { formatWatAudit, formatWatDateTime, WAT_SHORT } from '../../lib/time'
 
 const fmt = (value: string | number | null | undefined) => {
   if (value === null || value === undefined || value === '') return '—'
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed.toFixed(3) : String(value)
 }
-
-const mono = { fontFamily: 'var(--wcp-font-mono)', fontVariantNumeric: 'tabular-nums' } as const
 
 export default function ProgrammePage() {
   const { id } = useParams<{ id: string }>()
@@ -195,27 +184,22 @@ export default function ProgrammePage() {
 
   if (loadError) {
     return (
-      <OpsConsoleFrame>
-        <OpsWorkArea>
-          <ErrorMessage message={loadError} />
-          <Button startIcon={<ArrowBackRounded />} onClick={() => navigate('/operations/plans')} sx={{ mt: 1 }}>
-            Back to the plan register
-          </Button>
-        </OpsWorkArea>
-      </OpsConsoleFrame>
+      <OpsShellV2 eyebrow="Well Operations · Programme" title="Timeline unavailable">
+        <ErrorMessage message={loadError} />
+        <Button startIcon={<ArrowBackRounded />} onClick={() => navigate('/operations/plans')} sx={{ alignSelf: 'flex-start' }}>
+          Back to plan register
+        </Button>
+      </OpsShellV2>
     )
   }
 
   if (!plan) {
     return (
-      <OpsConsoleFrame>
-        <OpsPageHeader eyebrow="Well Operations · Programme" title="Timeline" />
-        <OpsWorkArea>
-          <Typography role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <CircularProgress size={16} /> Loading the plan…
-          </Typography>
-        </OpsWorkArea>
-      </OpsConsoleFrame>
+      <OpsShellV2 eyebrow="Well Operations · Programme" title="Timeline">
+        <Typography role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <CircularProgress size={16} /> Loading programme…
+        </Typography>
+      </OpsShellV2>
     )
   }
 
@@ -226,312 +210,297 @@ export default function ProgrammePage() {
   const plannedSaved = Number(totals?.planned_saved ?? 0)
 
   return (
-    <OpsConsoleFrame>
-      <OpsPageHeader
-        eyebrow={<>Well Operations · Programme · {plan.well_code} · {plan.scope}</>}
-        title={`Timeline · ${plan.label}`}
-        facts={
-          <>
-            Version {plan.version_no} · {plan.status}
-            {plan.reopened_at ? ` · reopened ${formatWatDateTime(plan.reopened_at)}` : ''}
-            {plan.planned_start_at ? ` · Start ${formatWatDateTime(plan.planned_start_at)}` : ''}
-            {' · '}{plan.items.length} sequences
-          </>
-        }
-        actions={
-          <>
-            {can('ops-plan:export') && (
-              <Button variant="outlined" size="small" startIcon={<DownloadRounded />} disabled={busy || !rollup} onClick={() => void exportRegister()}>
-                Export the register
-              </Button>
-            )}
-            <Button variant="outlined" size="small" onClick={() => setSurvey((v) => !v)} aria-expanded={survey}>
-              {survey ? 'Hide planned survey' : 'Planned survey'}
+    <OpsShellV2
+      eyebrow={`Well Operations · Programme · ${plan.well_code} · ${plan.scope} · ${WAT_SHORT}`}
+      title={`Timeline · ${plan.label}`}
+      facts={
+        <>
+          <OpsStatusBadge status={plan.status} />
+          <span className="ops2-mono">v{plan.version_no}</span>
+          {plan.reopened_at && <span>· reopened {formatWatAudit(plan.reopened_at).primary}</span>}
+          {plan.planned_start_at && <span>· Start {formatWatDateTime(plan.planned_start_at)}</span>}
+          <span>· {plan.items.length} sequences</span>
+        </>
+      }
+      actions={
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+          {can('ops-plan:export') && (
+            <Button variant="outlined" size="small" startIcon={<DownloadRounded />} disabled={busy || !rollup} onClick={() => void exportRegister()}>
+              Export register
             </Button>
-            {plan.status === 'draft' && can('ops-plan:update') && (
-              <Button variant="outlined" size="small" startIcon={<TimelineRounded />} onClick={() => setEditor(true)}>
-                Edit timeline
-              </Button>
-            )}
-            {(plan.status === 'active' || plan.status === 'superseded') && can('ops-plan:reopen') && (
-              <Button variant="outlined" size="small" color="warning" startIcon={<LockOpenOutlined />} onClick={() => navigate(`/operations/plans?reopen=${encodeURIComponent(plan.id)}`)}>
-                Reopen as draft
-              </Button>
-            )}
-            <Button size="small" variant="outlined" onClick={() => navigate('/operations/calculation')}>
-              How this is calculated
+          )}
+          <Button variant="outlined" size="small" onClick={() => setSurvey((v) => !v)} aria-expanded={survey}>
+            {survey ? 'Hide planned survey' : 'Planned survey'}
+          </Button>
+          {plan.status === 'draft' && can('ops-plan:update') && (
+            <Button variant="outlined" size="small" startIcon={<TimelineRounded />} onClick={() => setEditor(true)}>
+              Edit timeline
             </Button>
-            <Button size="small" onClick={() => navigate('/operations/plans')} startIcon={<ArrowBackRounded />}>
-              Close
+          )}
+          {(plan.status === 'active' || plan.status === 'superseded') && can('ops-plan:reopen') && (
+            <Button variant="outlined" size="small" color="warning" startIcon={<LockOpenOutlined />} onClick={() => navigate(`/operations/plans?reopen=${encodeURIComponent(plan.id)}`)}>
+              Reopen as draft
             </Button>
-          </>
-        }
-      />
-      <OpsWorkArea>
-        {plan.reopened_at && (
-          <Alert severity="info" sx={{ mb: 1.5 }}>
-            Last reopened by <strong>{plan.reopened_by || 'workspace user'}</strong> on{' '}
-            <strong>{formatWatDateTime(plan.reopened_at)}</strong>
-            {plan.reopen_reason ? ` — Reason: ${plan.reopen_reason}` : ''}.
-          </Alert>
-        )}
-        {rollupError && (
-          <Alert severity="warning" sx={{ mb: 1.5 }}>
-            Planned-vs-actual per sequence could not be loaded: {rollupError}
-          </Alert>
-        )}
-        {notice && (
-          <Alert severity="success" sx={{ mb: 1.5 }} onClose={() => setNotice('')}>
-            {notice}
-          </Alert>
-        )}
+          )}
+          <Button size="small" variant="outlined" onClick={() => navigate('/operations/calculation')}>
+            How this is calculated
+          </Button>
+          <Button size="small" onClick={() => navigate('/operations/plans')} startIcon={<ArrowBackRounded />}>
+            Close
+          </Button>
+        </Stack>
+      }
+    >
+      {plan.reopened_at && (
+        <Alert severity="info">
+          Last reopened by <strong>{plan.reopened_by || 'workspace user'}</strong> on{' '}
+          <strong>{formatWatDateTime(plan.reopened_at)}</strong>
+          {plan.reopen_reason ? ` — Reason: ${plan.reopen_reason}` : ''}.
+        </Alert>
+      )}
+      {rollupError && (
+        <Alert severity="warning">
+          Planned-vs-actual per sequence could not be loaded: {rollupError}
+        </Alert>
+      )}
+      {notice && (
+        <Alert severity="success" onClose={() => setNotice('')}>
+          {notice}
+        </Alert>
+      )}
 
-        {rollup && (
-          <Box
-            display="grid"
-            gap={1.25}
-            sx={{ gridTemplateColumns: { xs: 'repeat(2, minmax(0,1fr))', lg: 'repeat(4, minmax(0,1fr))' }, mb: 1.5 }}
-          >
-            <KpiCard
-              label="Planned in scope"
-              value={fmt(totals?.planned_in_scope)}
-              unit="h"
-              caption={plannedSaved > 0 ? <KpiDelta tone="on">{fmt(plannedSaved)} h released by skips</KpiDelta> : <KpiDelta tone="neutral">nothing released yet</KpiDelta>}
-              foot={`${plan.items.length} sequences`}
-            />
-            <KpiCard
-              label="Hours spent"
-              value={fmt(totals?.actual_total)}
-              unit="h"
-              caption={
-                Number(totals?.actual_unplanned ?? 0) > 0 ? (
-                  <KpiDelta tone="behind">{fmt(totals?.actual_unplanned)} h unplanned · {rollup.unplanned.line_count} line(s)</KpiDelta>
-                ) : (
-                  <KpiDelta tone="on">all coded</KpiDelta>
-                )
-              }
-              foot="confirmed reports"
-            />
-            <KpiCard
-              label="Sequence outcome"
-              value={closed === 0 ? '—' : signed(totals?.realised_variance ?? 0)}
-              unit="h"
-              tone={outcome.label.startsWith('Lag') ? 'warning' : outcome.label.startsWith('Lead') ? 'success' : 'neutral'}
-              caption={<KpiDelta tone={outcome.label.startsWith('Lag') ? 'behind' : outcome.label.startsWith('Lead') ? 'ahead' : 'on'}>{outcome.label}</KpiDelta>}
-              foot={closed === 0 ? 'nothing finished' : `${closed} finished${totals?.outcome_basis === 'plus_released' ? ' · includes released credits' : ''}`}
-            />
-            <KpiCard
-              label="Schedule position"
-              value={position === null || position === undefined ? '—' : signed(position)}
-              unit="d"
-              tone={position == null ? 'neutral' : Number(position) < 0 ? 'warning' : 'success'}
-              caption={<KpiDelta tone={position == null ? 'neutral' : Number(position) < 0 ? 'behind' : 'ahead'}>{rollup.schedule_position_basis || 'against the curve'}</KpiDelta>}
-              foot="elapsed vs planned cumulative"
-            />
+      {rollup && (
+        <Box
+          display="grid"
+          gap={1.5}
+          sx={{ gridTemplateColumns: { xs: 'repeat(2, minmax(0,1fr))', lg: 'repeat(4, minmax(0,1fr))' } }}
+        >
+          <OpsKpiTile
+            label="Planned in scope"
+            value={fmt(totals?.planned_in_scope)}
+            unit="h"
+            accent="cyan"
+            badge={plannedSaved > 0 ? `${fmt(plannedSaved)} h released` : 'Baseline'}
+            detail={`${plan.items.length} sequences`}
+          />
+          <OpsKpiTile
+            label="Hours spent"
+            value={fmt(totals?.actual_total)}
+            unit="h"
+            accent={Number(totals?.actual_unplanned ?? 0) > 0 ? 'amber' : 'emerald'}
+            badge={Number(totals?.actual_unplanned ?? 0) > 0 ? `${fmt(totals?.actual_unplanned)} h unplanned` : 'All coded'}
+            detail="Confirmed reports"
+          />
+          <OpsKpiTile
+            label="Sequence outcome"
+            value={closed === 0 ? '—' : signed(totals?.realised_variance ?? 0)}
+            unit={closed === 0 ? '' : 'h'}
+            accent={outcome.label.startsWith('Lag') ? 'crimson' : outcome.label.startsWith('Lead') ? 'emerald' : 'neutral'}
+            badge={outcome.label}
+            detail={closed === 0 ? 'Nothing finished' : `${closed} finished${totals?.outcome_basis === 'plus_released' ? ' · incl. released' : ''}`}
+          />
+          <OpsKpiTile
+            label="Schedule position"
+            value={position === null || position === undefined ? '—' : signed(position)}
+            unit={position == null ? '' : 'd'}
+            accent={position == null ? 'neutral' : Number(position) < 0 ? 'crimson' : 'emerald'}
+            detail={rollup.schedule_position_basis || 'Elapsed vs planned cumulative'}
+          />
+        </Box>
+      )}
+
+      {rollup && rollup.findings.length > 0 && (
+        <Alert severity={rollup.findings.some((f) => f.severity === 'warning') ? 'warning' : 'info'}>
+          {rollup.findings.slice(0, 4).map((finding) => (
+            <Typography key={`${finding.kind}-${finding.item_id ?? finding.block_id ?? ''}`} sx={{ fontSize: 12.5 }}>
+              {finding.message}
+            </Typography>
+          ))}
+        </Alert>
+      )}
+
+      {survey && <PlannedSurveyPanel plan={plan} />}
+
+      <Box display="grid" gap={2} sx={{ gridTemplateColumns: { xs: 'minmax(0,1fr)', xl: 'minmax(0,1fr) 420px' }, alignItems: 'start' }}>
+        {/* Left: Sequence Register */}
+        <Box className="ops2-panel">
+          <Box className="ops2-panel-head">
+            <Box>
+              <Typography className="ops2-eyebrow">Programme {plan.label} · v{plan.version_no}</Typography>
+              <Typography className="ops2-section-title">Every sequence — planned, spent &amp; remaining</Typography>
+            </Box>
           </Box>
-        )}
-
-        {rollup && rollup.findings.length > 0 && (
-          <Alert severity={rollup.findings.some((f) => f.severity === 'warning') ? 'warning' : 'info'} sx={{ mb: 1.5 }}>
-            {rollup.findings.slice(0, 4).map((finding) => (
-              <Typography key={`${finding.kind}-${finding.item_id ?? finding.block_id ?? ''}`} variant="caption" component="p">
-                {finding.message}
-              </Typography>
-            ))}
-          </Alert>
-        )}
-
-        {survey && (
-          <Box sx={{ mb: 1.5 }}>
-            <PlannedSurveyPanel plan={plan} />
-          </Box>
-        )}
-
-        <Box display="grid" gap={1.5} sx={{ gridTemplateColumns: { xs: 'minmax(0,1fr)', xl: 'minmax(0,1fr) 400px' }, alignItems: 'start' }}>
-          {/* ------------------------------------------------ the register */}
-          <Workbench
-            eyebrow={`Programme ${plan.label} · v${plan.version_no}`}
-            title="Every sequence — planned, spent and what is left"
-            columns={[
-              { header: 'Seq', width: 56 },
-              { header: 'Activity', minWidth: 190 },
-              { header: 'Planned', align: 'right', width: 78 },
-              { header: 'Logged', align: 'right', width: 78 },
-              { header: 'Left', align: 'right', width: 84 },
-              { header: 'Spend', width: 128 },
-              { header: 'Outcome', align: 'right', width: 88 },
-              { header: 'State', width: 108 },
-              { header: 'Lines', align: 'right', width: 52 },
-            ]}
-            footer={
-              <Typography variant="caption" color="text.secondary">
-                Hours are summed per sequence across confirmed reports. The outcome is planned − actual, ÷ 24 for
-                days, printed once a sequence is finished. A skipped sequence releases its hours instead — pick a
-                row to see its own board.
-              </Typography>
-            }
-          >
-            <tbody>
-              {rows.map((row) => {
-                const planned = num(row.planned_hours)
-                const logged = num(row.actual_hours)
-                const left = num(row.left_hours)
-                const variance = num(row.variance_hours)
-                const skipped = rollup?.codes.find((c) => c.item_id === row.id)?.state === 'skipped'
-                  || (row as { state?: string }).state === 'skipped'
-                const selected = row.id === selectedId
-                const over = left !== null && left < 0
-                return (
-                  <tr
-                    key={row.id}
-                    data-selected={selected || undefined}
-                    className={selected ? 'ops-row-selected' : undefined}
-                    onClick={() => {
-                      setSelectedId((current) => (current === row.id ? '' : row.id))
-                      setBoardTab(row.close_suggested ? 'finish' : 'skip')
-                    }}
-                    tabIndex={0}
-                    role="button"
-                    aria-pressed={selected}
-                    aria-label={`Sequence ${row.sequence_no}: ${row.description}. Load its decision board.`}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault()
+          <Box sx={{ overflowX: 'auto' }}>
+            <table className="ops2-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 54 }}>Seq</th>
+                  <th style={{ minWidth: 210 }}>Activity</th>
+                  <th className="num">Planned (h)</th>
+                  <th className="num">Logged (h)</th>
+                  <th className="num">Left (h)</th>
+                  <th style={{ width: 145 }}>Spend</th>
+                  <th className="num">Outcome (h)</th>
+                  <th style={{ width: 120 }}>State</th>
+                  <th className="num">Lines</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => {
+                  const planned = num(row.planned_hours)
+                  const logged = num(row.actual_hours)
+                  const left = num(row.left_hours)
+                  const variance = num(row.variance_hours)
+                  const skipped = rollup?.codes.find((c) => c.item_id === row.id)?.state === 'skipped'
+                    || (row as { state?: string }).state === 'skipped'
+                  const rowState = rollup?.codes.find((c) => c.item_id === row.id)?.state ?? (row as { state?: keyof typeof STATE_LABELS }).state ?? 'not_started'
+                  const selected = row.id === selectedId
+                  const over = left !== null && left < 0
+                  return (
+                    <tr
+                      key={row.id}
+                      data-selected={selected || undefined}
+                      className={selected ? 'is-selected' : undefined}
+                      onClick={() => {
                         setSelectedId((current) => (current === row.id ? '' : row.id))
                         setBoardTab(row.close_suggested ? 'finish' : 'skip')
-                      }
-                    }}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <td className="ops-num" style={{ ...mono, fontWeight: 700 }}>{row.sequence_no}</td>
-                    <td>
-                      <Box minWidth={0}>
-                        <Typography fontSize={11.5} fontWeight={600} noWrap title={row.description}>
+                      }}
+                      tabIndex={0}
+                      role="button"
+                      aria-pressed={selected}
+                      aria-label={`Sequence ${row.sequence_no}: ${row.description}. Load its decision board.`}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault()
+                          setSelectedId((current) => (current === row.id ? '' : row.id))
+                          setBoardTab(row.close_suggested ? 'finish' : 'skip')
+                        }
+                      }}
+                      style={{ cursor: 'pointer' }}
+                    >
+                      <td className="ops2-mono" style={{ fontWeight: 700 }}>{String(row.sequence_no).padStart(2, '0')}</td>
+                      <td>
+                        <Typography sx={{ fontSize: 12.5, fontWeight: 700 }} noWrap title={row.description}>
                           {row.description}
                         </Typography>
                         {row.close_suggested && (
-                          <Typography variant="caption" color="primary.main" fontWeight={700}>
+                          <Typography sx={{ fontSize: 11.5, color: 'var(--ops-cyan)', fontWeight: 700 }}>
                             close suggested{row.close_source ? ` · ${row.close_source}` : ''}
                           </Typography>
                         )}
-                      </Box>
-                    </td>
-                    <td className="ops-num" style={mono}>{fmt(row.planned_hours)}</td>
-                    <td className="ops-num" style={mono}>{fmt(row.actual_hours)}</td>
-                    <td className="ops-num" style={{ ...mono, color: over ? 'var(--mui-palette-warning-main, inherit)' : undefined, fontWeight: over ? 700 : 400 }}>
-                      {left === null ? '—' : `${left >= 0 ? '' : '−'}${Math.abs(left).toFixed(3)}`}
-                    </td>
-                    <td>
-                      <BudgetBar planned={planned} logged={logged} released={Boolean(skipped)} height={7} />
-                      <SpendCaption planned={planned} logged={logged} />
-                    </td>
-                    <td className="ops-num" style={{ ...mono, fontWeight: variance !== null ? 700 : 400 }}>
-                      {variance === null || variance === undefined ? '—' : signed(variance)}
-                    </td>
-                    <td>
-                      <Typography variant="caption" noWrap>
-                        {STATE_LABELS[(rollup?.codes.find((c) => c.item_id === row.id)?.state ?? (row as { state?: keyof typeof STATE_LABELS }).state ?? 'not_started') as keyof typeof STATE_LABELS] ?? '—'}
-                      </Typography>
-                    </td>
-                    <td className="ops-num" style={mono}>{row.line_count === undefined ? '—' : row.line_count}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </Workbench>
-
-          {/* ------------------------------------- the decision rail */}
-          <Box sx={{ position: 'sticky', top: 8 }}>
-            {selectedCode ? (
-              <Box
-                sx={{
-                  border: '1px solid',
-                  borderColor: 'divider',
-                  borderRadius: 2,
-                  bgcolor: 'background.paper',
-                  overflow: 'hidden',
-                  height: 560,
-                  display: 'flex',
-                  flexDirection: 'column',
-                }}
-              >
-                {/* The board switch only makes sense for an open sequence. */}
-                {selectedCode.state !== 'skipped' && selectedCode.state !== 'complete' && (
-                  <Box display="flex" gap={0.5} px={1.5} pt={1} role="group" aria-label="Decision">
-                    {(['skip', 'finish'] as const).map((tab) => (
-                      <Button
-                        key={tab}
-                        size="small"
-                        variant={boardTab === tab ? 'contained' : 'outlined'}
-                        onClick={() => setBoardTab(tab)}
-                        sx={{ fontSize: 10.5, minHeight: 26 }}
-                      >
-                        {tab === 'skip' ? 'Skip it' : 'Finish it'}
-                      </Button>
-                    ))}
-                  </Box>
-                )}
-                <Box flex={1} minHeight={0}>
-                  {selectedCode.state === 'skipped' && (
-                    <ReasonBoard planId={plan.id} code={selectedCode} kind="unskip" onDone={boardDone} onBack={() => setSelectedId('')} />
-                  )}
-                  {selectedCode.state === 'complete' && (
-                    <ReasonBoard planId={plan.id} code={selectedCode} kind="reopen" onDone={boardDone} onBack={() => setSelectedId('')} />
-                  )}
-                  {selectedCode.state !== 'skipped' && selectedCode.state !== 'complete' && (
-                    boardTab === 'skip' ? (
-                      <SkipBoard
-                        planId={plan.id}
-                        code={selectedCode}
-                        codes={rollup?.codes ?? []}
-                        creditDefault={creditDefault}
-                        onDone={boardDone}
-                        onBack={() => setSelectedId('')}
-                      />
-                    ) : (
-                      <CloseBoard planId={plan.id} code={selectedCode} onDone={boardDone} onBack={() => setSelectedId('')} />
-                    )
-                  )}
-                </Box>
-              </Box>
-            ) : (
-              <Box
-                sx={{
-                  border: '1px dashed',
-                  borderColor: 'divider',
-                  borderRadius: 2,
-                  p: 2,
-                  textAlign: 'center',
-                  color: 'text.secondary',
-                }}
-              >
-                <Typography fontSize={12} fontWeight={700} color="text.primary">
-                  Select a sequence
-                </Typography>
-                <Typography variant="caption">
-                  Its decision board loads here — skip with the three dispositions and the credit/write-off
-                  choice, finish with the outcome printed before the press, or restore/reopen. Nothing is
-                  written until you confirm.
-                </Typography>
-              </Box>
-            )}
+                      </td>
+                      <td className="num">{fmt(row.planned_hours)}</td>
+                      <td className="num">{fmt(row.actual_hours)}</td>
+                      <td className="num" style={{ color: over ? 'var(--ops-amber)' : undefined, fontWeight: over ? 700 : 400 }}>
+                        {left === null ? '—' : `${left >= 0 ? '' : '−'}${Math.abs(left).toFixed(3)}`}
+                      </td>
+                      <td>
+                        <SequenceBudgetGauge plannedHours={planned} loggedHours={logged} skipped={Boolean(skipped)} />
+                      </td>
+                      <td className="num" style={{ fontWeight: variance !== null ? 700 : 400, color: variance === null ? undefined : variance >= 0 ? 'var(--ops-emerald)' : 'var(--ops-crimson)' }}>
+                        {variance === null || variance === undefined ? '—' : signed(variance)}
+                      </td>
+                      <td>
+                        <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }} noWrap>
+                          {STATE_LABELS[rowState as keyof typeof STATE_LABELS] ?? '—'}
+                        </Typography>
+                      </td>
+                      <td className="num">{row.line_count === undefined ? '—' : row.line_count}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </Box>
+          <Box sx={{ px: 1.75, py: 1.25, borderTop: '1px solid var(--ops-border)', bgcolor: 'var(--ops-surface-2)' }}>
+            <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>
+              Hours sum per sequence across confirmed reports. Outcome = planned − actual (÷ 24 for days) once finished. Select a row to open its decision board.
+            </Typography>
           </Box>
         </Box>
 
-        <Box mt={2}>
-          <Typography variant="h6">Timeline study</Typography>
-          <StudyPanel runLabel="Study saved timeline" run={(useAi) => studyTimeline(plan.id, useAi)} />
+        {/* Right: Sticky Decision Board Rail */}
+        <Box sx={{ position: { xl: 'sticky' }, top: { xl: 84 } }}>
+          {selectedCode ? (
+            <Box
+              className="ops2-panel"
+              sx={{
+                maxHeight: { xl: 'calc(100vh - 104px)' },
+                display: 'flex',
+                flexDirection: 'column',
+              }}
+            >
+              {selectedCode.state !== 'skipped' && selectedCode.state !== 'complete' && (
+                <Box display="flex" gap={0.75} px={1.75} pt={1.25} role="group" aria-label="Decision">
+                  {(['skip', 'finish'] as const).map((tab) => (
+                    <Button
+                      key={tab}
+                      size="small"
+                      variant={boardTab === tab ? 'contained' : 'outlined'}
+                      onClick={() => setBoardTab(tab)}
+                    >
+                      {tab === 'skip' ? 'Skip it' : 'Finish it'}
+                    </Button>
+                  ))}
+                </Box>
+              )}
+              <Box flex={1} minHeight={0} overflow="auto">
+                {selectedCode.state === 'skipped' && (
+                  <ReasonBoard planId={plan.id} code={selectedCode} kind="unskip" onDone={boardDone} onBack={() => setSelectedId('')} />
+                )}
+                {selectedCode.state === 'complete' && (
+                  <ReasonBoard planId={plan.id} code={selectedCode} kind="reopen" onDone={boardDone} onBack={() => setSelectedId('')} />
+                )}
+                {selectedCode.state !== 'skipped' && selectedCode.state !== 'complete' && (
+                  boardTab === 'skip' ? (
+                    <SkipBoard
+                      planId={plan.id}
+                      code={selectedCode}
+                      codes={rollup?.codes ?? []}
+                      creditDefault={creditDefault}
+                      onDone={boardDone}
+                      onBack={() => setSelectedId('')}
+                    />
+                  ) : (
+                    <CloseBoard planId={plan.id} code={selectedCode} onDone={boardDone} onBack={() => setSelectedId('')} />
+                  )
+                )}
+              </Box>
+            </Box>
+          ) : (
+            <Box
+              sx={{
+                border: '1px dashed var(--ops-border-strong)',
+                borderRadius: '8px',
+                p: 2.5,
+                textAlign: 'center',
+                bgcolor: 'var(--ops-surface-1)',
+              }}
+            >
+              <Typography sx={{ fontSize: 13.5, fontWeight: 700, mb: 0.5 }}>
+                Select a sequence
+              </Typography>
+              <Typography sx={{ fontSize: 12.5, color: 'var(--ops-text-secondary)' }}>
+                Its decision board loads here — skip with the three dispositions and credit/write-off choice, finish with
+                exact arithmetic printed before confirmation, or restore/reopen. Nothing is written until confirmed.
+              </Typography>
+            </Box>
+          )}
         </Box>
+      </Box>
 
-        {rollup && Number(rollup.totals.slow_progress_hours ?? 0) > 0 && (
-          <Typography variant="caption" color="text.secondary" display="block" mt={1}>
-            {fmt(rollup.totals.slow_progress_hours)} h slow progress (SP) — the reason for a lag, already inside it,
-            never a second subtraction.
-          </Typography>
-        )}
-      </OpsWorkArea>
+      <Box className="ops2-panel" sx={{ p: 2 }}>
+        <Typography className="ops2-section-title" sx={{ mb: 1 }}>Timeline study</Typography>
+        <StudyPanel runLabel="Study saved timeline" run={(useAi) => studyTimeline(plan.id, useAi)} />
+      </Box>
+
+      {rollup && Number(rollup.totals.slow_progress_hours ?? 0) > 0 && (
+        <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>
+          {fmt(rollup.totals.slow_progress_hours)} h slow progress (SP) — reason for lag, already inside it, never a second subtraction.
+        </Typography>
+      )}
       {editor && <TimelineEditor plan={plan} onClose={() => setEditor(false)} onSaved={async () => { setReload((n) => n + 1) }} />}
-    </OpsConsoleFrame>
+    </OpsShellV2>
   )
 }
 

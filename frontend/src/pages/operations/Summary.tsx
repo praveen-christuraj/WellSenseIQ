@@ -49,16 +49,12 @@ import { Caution, RestoreCautions } from '../../components/ui/Caution'
 import { DataTable } from '../../components/DataTable'
 import { OpsAiReviewPanel } from '../../components/operations/OpsAiReviewPanel'
 import {
-  AmountFigure,
-  BudgetBar,
-  Eyebrow,
-  Figure,
-  Hairline,
-  OpsConsoleFrame,
-  OpsPageHeader,
-  OpsWorkArea,
-  Workbench,
-} from '../../components/operations/console'
+  OpsAllocationBadge,
+  OpsShellV2,
+  OpsStatusBadge,
+  SequenceBudgetGauge,
+} from '../../components/operations/v2'
+import { AmountFigure, Figure, Hairline } from '../../components/operations/console'
 import { SectionCard } from '../../components/ui/SectionCard'
 import { useAuth } from '../../context/AuthContext'
 import {
@@ -86,7 +82,7 @@ import {
   exportWellSummaryPdf,
   exportWellSummaryXlsx,
 } from '../../lib/operationsPdf'
-import { formatWatDateTime, watTodayIso } from '../../lib/time'
+import { formatWatDateTime, WAT_SHORT, watTodayIso } from '../../lib/time'
 import { DISPOSITION_LABELS, STATE_LABELS } from '../../components/operations/report/sequenceBudget'
 
 type SummaryTab = 'activities' | 'daily' | 'breakdown' | 'phases' | 'surveys'
@@ -129,7 +125,6 @@ const statusTone = (status: string): Tone => {
 }
 
 const CAUTION_PAGE = 'operations-summary'
-const mono = { fontFamily: 'var(--wcp-font-mono)', fontVariantNumeric: 'tabular-nums' } as const
 
 export default function OperationsSummary() {
   const { can } = useAuth()
@@ -626,36 +621,27 @@ export default function OperationsSummary() {
           gridTemplateColumns: 'minmax(0,1fr) auto',
           gap: 1,
           alignItems: 'center',
-          py: 0.75,
-          borderBottom: '1px solid',
-          borderColor: 'divider',
+          py: 0.85,
+          borderBottom: '1px solid var(--ops-border)',
           '&:last-of-type': { borderBottom: 'none' },
         }}
       >
         <Box minWidth={0}>
-          <Typography fontSize={11} fontWeight={600} noWrap title={line.narrative}>
+          <Typography fontSize={12.5} fontWeight={600} noWrap title={line.narrative}>
             {line.narrative || 'Untitled line'}
           </Typography>
-          <Typography variant="caption" color="text.secondary" sx={{ ...mono }}>
+          <Typography className="ops2-mono" sx={{ fontSize: 11.5, color: 'var(--ops-text-secondary)' }}>
             {label || 'Report'}
             {hours !== null ? ` · ${hours.toFixed(3)} h` : ''}
             {line.day_number !== null && line.day_number !== undefined ? ` · day ${line.day_number}` : ''}
           </Typography>
         </Box>
         <Stack direction="row" spacing={0.75} alignItems="center">
-          <AmountFigure value={hours} unit="h" size={11} />
+          <AmountFigure value={hours} unit="h" size={12.5} />
           {line.allocation && (
-            <Typography variant="caption" sx={{ ...mono, color: 'text.secondary', fontSize: 9 }}>
-              {line.allocation}
-            </Typography>
+            <OpsAllocationBadge allocation={line.allocation} compact />
           )}
-          <Chip
-            size="small"
-            label={line.confirmed ? 'confirmed' : 'draft'}
-            color={line.confirmed ? 'success' : 'warning'}
-            variant={line.confirmed ? 'filled' : 'outlined'}
-            sx={{ height: 18, fontSize: 9, fontWeight: 700, letterSpacing: '.04em' }}
-          />
+          <OpsStatusBadge status={line.confirmed ? 'approved' : 'draft'} />
         </Stack>
       </Box>
     )
@@ -672,642 +658,653 @@ export default function OperationsSummary() {
   const selVerdictHours = selLeft
 
   return (
-    <OpsConsoleFrame>
-      <OpsPageHeader
-        eyebrow={<>Well Operations{wellCode ? ` · ${wellCode}` : ''}</>}
-        title="Sequence ledger · where every hour went"
-        facts={facts}
-        actions={
-          <>
-            {view === 'sequence' ? (
-              <Button
-                size="small"
-                variant="outlined"
-                disabled={!ledger || exporting === 'csv'}
-                onClick={() => void exportLedgerCsv()}
-                startIcon={exporting === 'csv' ? <CircularProgress size={14} /> : <DownloadOutlined />}
-              >
-                Export CSV
-              </Button>
-            ) : (
-              mayExport && (
-                <>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    startIcon={exporting === 'csv' ? <CircularProgress size={14} /> : <TableChartOutlined />}
-                    disabled={!summary || !!exporting || (!summary.activities.length && !summary.daily_rollup.length)}
-                    onClick={() => void handleDayExport('csv')}
-                  >
-                    Export CSV
-                  </Button>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    startIcon={exporting === 'xlsx' ? <CircularProgress size={14} /> : <TableViewOutlined />}
-                    disabled={!summary || !!exporting || (!summary.activities.length && !summary.daily_rollup.length)}
-                    onClick={() => void handleDayExport('xlsx')}
-                  >
-                    Export Excel (.xlsx)
-                  </Button>
-                  <Button
-                    size="small"
-                    variant="contained"
-                    startIcon={exporting === 'pdf' ? <CircularProgress size={14} color="inherit" /> : <PictureAsPdfOutlined />}
-                    disabled={!summary || !!exporting || (!summary.activities.length && !summary.daily_rollup.length)}
-                    onClick={() => void handleDayExport('pdf')}
-                  >
-                    Export PDF
-                  </Button>
-                </>
-              )
-            )}
-            <ToggleButtonGroup
+    <OpsShellV2
+      eyebrow={`Well Operations${wellCode ? ` · ${wellCode}` : ''} · ${WAT_SHORT}`}
+      title="Sequence ledger · where every hour went"
+      facts={facts}
+      actions={
+        <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center" useFlexGap>
+          {view === 'sequence' ? (
+            <Button
               size="small"
-              exclusive
-              value={view}
-              onChange={(_, next: LedgerView | null) => {
-                if (next) setView(next)
-              }}
-              aria-label="Ledger views"
+              variant="outlined"
+              disabled={!ledger || exporting === 'csv'}
+              onClick={() => void exportLedgerCsv()}
+              startIcon={exporting === 'csv' ? <CircularProgress size={14} /> : <DownloadOutlined />}
             >
-              <ToggleButton value="sequence" sx={{ textTransform: 'none', fontSize: 11.5, px: 1.5 }}>
-                By sequence
-              </ToggleButton>
-              <ToggleButton value="day" sx={{ textTransform: 'none', fontSize: 11.5, px: 1.5 }}>
-                By day
-              </ToggleButton>
-            </ToggleButtonGroup>
-          </>
-        }
-      />
-
-      <OpsWorkArea>
-        <RestoreCautions page={CAUTION_PAGE} />
-
-        {/* One filter bar, honest about which view it feeds. */}
-        <Box display="flex" flexWrap="wrap" gap={1} alignItems="center" sx={{ mb: 1.5 }}>
-          <TextField
-            select
-            size="small"
-            label="Rig"
-            value={rig}
-            sx={{ minWidth: 150 }}
-            onChange={(e) => {
-              const nextRig = e.target.value
-              setRig(nextRig)
-              const nextWells = (ref?.wells ?? []).filter((w) => !nextRig || w.rig_id === nextRig)
-              if (!nextWells.some((w) => w.id === well)) setWell(nextWells[0]?.id ?? '')
-            }}
-          >
-            <MenuItem value="">All rigs</MenuItem>
-            {ref?.rigs.map((r) => (
-              <MenuItem key={r.id} value={r.id}>
-                {r.display_name}
-              </MenuItem>
-            ))}
-          </TextField>
-
-          <TextField select size="small" label="Well" value={well} disabled={!wells.length} onChange={(e) => setWell(e.target.value)} sx={{ minWidth: 170 }}>
-            {wells.map((w) => (
-              <MenuItem key={w.id} value={w.id}>
-                {w.display_name}
-              </MenuItem>
-            ))}
-          </TextField>
-
-          <TextField select size="small" label="Scope" value={scope} onChange={(e) => setScope(e.target.value)} sx={{ minWidth: 165 }}>
-            <MenuItem value="">Drilling & Completion</MenuItem>
-            <MenuItem value="drilling">Drilling</MenuItem>
-            <MenuItem value="completion">Completion</MenuItem>
-          </TextField>
-
-          <TextField
-            size="small"
-            type="date"
-            label="From date"
-            InputLabelProps={{ shrink: true }}
-            value={from}
-            onChange={(e) => setFrom(e.target.value)}
-            disabled={view === 'sequence'}
-            sx={{ width: 150 }}
-            title={view === 'sequence' ? 'The ledger reads the programme, not a date window' : undefined}
-          />
-          <TextField
-            size="small"
-            type="date"
-            label="To date"
-            InputLabelProps={{ shrink: true }}
-            value={to}
-            onChange={(e) => setTo(e.target.value)}
-            disabled={view === 'sequence'}
-            sx={{ width: 150 }}
-            title={view === 'sequence' ? 'The ledger reads the programme, not a date window' : undefined}
-          />
-          <FormControlLabel
-            control={<Switch size="small" checked={includeDrafts} onChange={(_, v) => setIncludeDrafts(v)} disabled={view === 'sequence'} />}
-            label={<Typography fontSize={12}>Include draft reports</Typography>}
-            sx={{ ml: 0.5 }}
-            title={view === 'sequence' ? 'Drafts are listed per sequence and never enter the confirmed total' : undefined}
-          />
-          {view === 'day' && (
-            <Button component={RouterLink} to="/operations/reports" variant="text" size="small" startIcon={<DescriptionOutlined />} sx={{ ml: 'auto' }}>
-              Daily reports
+              Export CSV
             </Button>
-          )}
-        </Box>
-
-        <ErrorMessage message={error} />
-
-        {!well && !dayLoading && !ledgerLoading && (
-          <Caution cautionKey="no-well-selected" page={CAUTION_PAGE} severity="info" signature={[wells.length]}>
-            No wells are registered yet, or no well is selected. Choose a well above to read its sequence ledger.
-          </Caution>
-        )}
-
-        {/* -------------------------------------------------- by sequence */}
-        {view === 'sequence' && (
-          <>
-            {ledgerLoading && (
-              <Box display="flex" alignItems="center" gap={1.5} py={4} justifyContent="center" role="status">
-                <CircularProgress size={22} />
-                <Typography color="text.secondary" fontSize={13}>
-                  Reading the programme ledger…
-                </Typography>
-              </Box>
-            )}
-            {ledgerError && <ErrorMessage message={ledgerError} />}
-            {!ledgerLoading && !ledgerError && well && !baselinePlanId && (
-              <Caution cautionKey="no-baseline" page={CAUTION_PAGE} severity="info" signature={[well, scope]}>
-                No active programme for this well and scope yet — the ledger needs a baseline to code against. Activate one in
-                Plans &amp; timeline, or switch to “By day” for the flat register.
-              </Caution>
-            )}
-
-            {ledger && selected && (
+          ) : (
+            mayExport && (
               <>
-                {/* Filter chips + the counts they select. */}
-                <Box display="flex" flexWrap="wrap" gap={1} alignItems="center" justifyContent="space-between" sx={{ mb: 1.25 }}>
-                  <Box display="flex" gap={1} alignItems="center" flexWrap="wrap">
-                    <TextField
-                      size="small"
-                      placeholder="Search sequences…"
-                      aria-label="Search sequences"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      sx={{ width: { xs: '100%', sm: 220 } }}
-                      InputProps={{
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={exporting === 'csv' ? <CircularProgress size={14} /> : <TableChartOutlined />}
+                  disabled={!summary || !!exporting || (!summary.activities.length && !summary.daily_rollup.length)}
+                  onClick={() => void handleDayExport('csv')}
+                >
+                  Export CSV
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={exporting === 'xlsx' ? <CircularProgress size={14} /> : <TableViewOutlined />}
+                  disabled={!summary || !!exporting || (!summary.activities.length && !summary.daily_rollup.length)}
+                  onClick={() => void handleDayExport('xlsx')}
+                >
+                  Export Excel (.xlsx)
+                </Button>
+                <Button
+                  size="small"
+                  variant="contained"
+                  startIcon={exporting === 'pdf' ? <CircularProgress size={14} color="inherit" /> : <PictureAsPdfOutlined />}
+                  disabled={!summary || !!exporting || (!summary.activities.length && !summary.daily_rollup.length)}
+                  onClick={() => void handleDayExport('pdf')}
+                >
+                  Export PDF
+                </Button>
+              </>
+            )
+          )}
+          <ToggleButtonGroup
+            size="small"
+            exclusive
+            value={view}
+            onChange={(_, next: LedgerView | null) => {
+              if (next) setView(next)
+            }}
+            aria-label="Ledger views"
+          >
+            <ToggleButton value="sequence" sx={{ textTransform: 'none', fontSize: 12, px: 1.5 }}>
+              By sequence
+            </ToggleButton>
+            <ToggleButton value="day" sx={{ textTransform: 'none', fontSize: 12, px: 1.5 }}>
+              By day
+            </ToggleButton>
+          </ToggleButtonGroup>
+        </Stack>
+      }
+    >
+      <RestoreCautions page={CAUTION_PAGE} />
+
+      {/* Scope & Date Filter Bar */}
+      <Box
+        display="flex"
+        flexWrap="wrap"
+        gap={1}
+        alignItems="center"
+        sx={{
+          p: 1.25,
+          borderRadius: '8px',
+          bgcolor: 'var(--ops-surface-1)',
+          border: '1px solid var(--ops-border)',
+        }}
+      >
+        <TextField
+          select
+          size="small"
+          label="Rig"
+          value={rig}
+          sx={{ minWidth: 155 }}
+          onChange={(e) => {
+            const nextRig = e.target.value
+            setRig(nextRig)
+            const nextWells = (ref?.wells ?? []).filter((w) => !nextRig || w.rig_id === nextRig)
+            if (!nextWells.some((w) => w.id === well)) setWell(nextWells[0]?.id ?? '')
+          }}
+        >
+          <MenuItem value="">All rigs</MenuItem>
+          {ref?.rigs.map((r) => (
+            <MenuItem key={r.id} value={r.id}>
+              {r.display_name}
+            </MenuItem>
+          ))}
+        </TextField>
+
+        <TextField select size="small" label="Well" value={well} disabled={!wells.length} onChange={(e) => setWell(e.target.value)} sx={{ minWidth: 175 }}>
+          {wells.map((w) => (
+            <MenuItem key={w.id} value={w.id}>
+              {w.display_name}
+            </MenuItem>
+          ))}
+        </TextField>
+
+        <TextField select size="small" label="Scope" value={scope} onChange={(e) => setScope(e.target.value)} sx={{ minWidth: 175 }}>
+          <MenuItem value="">Drilling &amp; Completion</MenuItem>
+          <MenuItem value="drilling">Drilling</MenuItem>
+          <MenuItem value="completion">Completion</MenuItem>
+        </TextField>
+
+        <TextField
+          size="small"
+          type="date"
+          label="From (WAT)"
+          slotProps={{ inputLabel: { shrink: true } }}
+          value={from}
+          onChange={(e) => setFrom(e.target.value)}
+          disabled={view === 'sequence'}
+          sx={{ width: 158 }}
+          title={view === 'sequence' ? 'The ledger reads the programme, not a date window' : undefined}
+        />
+        <TextField
+          size="small"
+          type="date"
+          label="To (WAT)"
+          slotProps={{ inputLabel: { shrink: true } }}
+          value={to}
+          onChange={(e) => setTo(e.target.value)}
+          disabled={view === 'sequence'}
+          sx={{ width: 158 }}
+          title={view === 'sequence' ? 'The ledger reads the programme, not a date window' : undefined}
+        />
+        <FormControlLabel
+          control={<Switch size="small" checked={includeDrafts} onChange={(_, v) => setIncludeDrafts(v)} disabled={view === 'sequence'} />}
+          label={<Typography fontSize={12.5}>Include draft reports</Typography>}
+          sx={{ ml: 0.5 }}
+          title={view === 'sequence' ? 'Drafts are listed per sequence and never enter the confirmed total' : undefined}
+        />
+        {view === 'day' && (
+          <Button component={RouterLink} to="/operations/reports" variant="outlined" size="small" startIcon={<DescriptionOutlined />} sx={{ ml: 'auto' }}>
+            Daily reports
+          </Button>
+        )}
+      </Box>
+
+      <ErrorMessage message={error} />
+
+      {!well && !dayLoading && !ledgerLoading && (
+        <Caution cautionKey="no-well-selected" page={CAUTION_PAGE} severity="info" signature={[wells.length]}>
+          No wells are registered yet, or no well is selected. Choose a well above to read its sequence ledger.
+        </Caution>
+      )}
+
+      {/* -------------------------------------------------- by sequence */}
+      {view === 'sequence' && (
+        <>
+          {ledgerLoading && (
+            <Box display="flex" alignItems="center" gap={1.5} py={4} justifyContent="center" role="status">
+              <CircularProgress size={22} />
+              <Typography color="var(--ops-text-secondary)" fontSize={13}>
+                Reading programme ledger…
+              </Typography>
+            </Box>
+          )}
+          {ledgerError && <ErrorMessage message={ledgerError} />}
+          {!ledgerLoading && !ledgerError && well && !baselinePlanId && (
+            <Caution cautionKey="no-baseline" page={CAUTION_PAGE} severity="info" signature={[well, scope]}>
+              No active programme for this well and scope yet — the ledger needs a baseline to code against. Activate one in
+              Plans &amp; timeline, or switch to “By day” for the flat register.
+            </Caution>
+          )}
+
+          {ledger && selected && (
+            <>
+              <Box display="flex" flexWrap="wrap" gap={1} alignItems="center" justifyContent="space-between">
+                <Box display="flex" gap={1} alignItems="center" flexWrap="wrap">
+                  <TextField
+                    size="small"
+                    placeholder="Search sequences…"
+                    aria-label="Search sequences"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    sx={{ width: { xs: '100%', sm: 230 } }}
+                    slotProps={{
+                      input: {
                         startAdornment: (
                           <InputAdornment position="start">
-                            <SearchRounded sx={{ color: 'text.secondary', fontSize: 19 }} />
+                            <SearchRounded sx={{ color: 'var(--ops-text-secondary)', fontSize: 19 }} />
                           </InputAdornment>
                         ),
-                      }}
-                    />
-                    <TextField select size="small" label="State" value={stateFilter} onChange={(e) => setStateFilter(e.target.value as '' | OpsSequenceState)} sx={{ minWidth: 175 }}>
-                      <MenuItem value="">Any state</MenuItem>
-                      {(Object.keys(STATE_LABELS) as OpsSequenceState[]).map((state) => (
-                        <MenuItem key={state} value={state}>
-                          {STATE_LABELS[state]}
-                        </MenuItem>
-                      ))}
-                    </TextField>
-                    <Chip size="small" variant={onlyBalance ? 'filled' : 'outlined'} color={onlyBalance ? 'primary' : 'default'} label="Has a balance left" onClick={() => setOnlyBalance((v) => !v)} />
-                    <Chip size="small" variant={onlyOverPlan ? 'filled' : 'outlined'} color={onlyOverPlan ? 'primary' : 'default'} label="Over plan" onClick={() => setOnlyOverPlan((v) => !v)} />
-                    <Chip size="small" variant={onlyFinished ? 'filled' : 'outlined'} color={onlyFinished ? 'primary' : 'default'} label="Finished" onClick={() => setOnlyFinished((v) => !v)} />
-                    <Chip size="small" variant={onlySkipped ? 'filled' : 'outlined'} color={onlySkipped ? 'primary' : 'default'} label="Skipped" onClick={() => setOnlySkipped((v) => !v)} />
-                    {sequenceFiltersActive && (
-                      <Button size="small" color="inherit" onClick={clearSequenceFilters} sx={{ minWidth: 0 }}>
-                        Clear
-                      </Button>
-                    )}
-                  </Box>
-                  <Typography variant="caption" sx={{ ...mono, color: 'text.secondary', whiteSpace: 'nowrap' }}>
-                    {filteredStats.lines} lines · {filteredStats.reports} reports · {filteredStats.logged.toFixed(3)} h logged · {filteredStats.planned.toFixed(3)} h planned
-                  </Typography>
+                      },
+                    }}
+                  />
+                  <TextField select size="small" label="State" value={stateFilter} onChange={(e) => setStateFilter(e.target.value as '' | OpsSequenceState)} sx={{ minWidth: 185 }}>
+                    <MenuItem value="">Any state</MenuItem>
+                    {(Object.keys(STATE_LABELS) as OpsSequenceState[]).map((state) => (
+                      <MenuItem key={state} value={state}>
+                        {STATE_LABELS[state]}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                  <Chip size="small" variant={onlyBalance ? 'filled' : 'outlined'} color={onlyBalance ? 'primary' : 'default'} label="Has balance left" onClick={() => setOnlyBalance((v) => !v)} />
+                  <Chip size="small" variant={onlyOverPlan ? 'filled' : 'outlined'} color={onlyOverPlan ? 'primary' : 'default'} label="Over plan" onClick={() => setOnlyOverPlan((v) => !v)} />
+                  <Chip size="small" variant={onlyFinished ? 'filled' : 'outlined'} color={onlyFinished ? 'primary' : 'default'} label="Finished" onClick={() => setOnlyFinished((v) => !v)} />
+                  <Chip size="small" variant={onlySkipped ? 'filled' : 'outlined'} color={onlySkipped ? 'primary' : 'default'} label="Skipped" onClick={() => setOnlySkipped((v) => !v)} />
+                  {sequenceFiltersActive && (
+                    <Button size="small" color="inherit" onClick={clearSequenceFilters} sx={{ minWidth: 0 }}>
+                      Clear
+                    </Button>
+                  )}
                 </Box>
-
-                <Box display="grid" gap={1.5} gridTemplateColumns={{ xs: '1fr', xl: 'minmax(0,1fr) 384px' }} alignItems="start">
-                  {/* ------------------------------------------------ the table */}
-                  <Workbench
-                    eyebrow="The programme, spent"
-                    title="One row per sequence — budget, burn, outcome"
-                    columns={[
-                      { header: 'Seq', width: 46 },
-                      { header: 'Activity · State' },
-                      { header: 'Planned', align: 'right', width: 92 },
-                      { header: 'Logged', align: 'right', width: 92 },
-                      { header: 'Left', align: 'right', width: 96 },
-                      { header: 'Budget spent', width: 150 },
-                      { header: 'Lines', align: 'right', width: 56 },
-                      { header: 'Outcome', align: 'right', width: 108 },
-                    ]}
-                    footer={
-                      <>
-                        <span>The outcome is printed once per finished sequence. An open sequence shows what it still owes.</span>
-                        <span className="tnum" style={{ textAlign: 'right' }}>
-                          Totals: outcome {s3(totals?.realised_variance)} h · {s3(totals?.realised_variance_days)} d · overrun{' '}
-                          {f3(totals?.planned_overrun_hours)} h · unplanned {f3(totals?.unplanned_hours)} h · released{' '}
-                          {f3(totals?.planned_released)} h
-                        </span>
-                      </>
-                    }
-                  >
-                    <tbody>
-                      {filteredCodes.length === 0 ? (
-                        <tr>
-                          <td colSpan={8}>
-                            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', py: 1.5 }}>
-                              Nothing matches these filters. Clear them to see every sequence on the programme.
-                            </Typography>
-                          </td>
-                        </tr>
-                      ) : (
-                        filteredCodes.map((code) => {
-                          const planned = num(code.planned_hours)
-                          const logged = num(code.budget?.logged_hours ?? code.actual_hours)
-                          const left = num(code.left_hours)
-                          const outcome = num(code.outcome_hours)
-                          const outcomeDays = num(code.outcome_days)
-                          const isSelected = code.item_id === selectedItemId
-                          const skipped = code.state === 'skipped'
-                          const complete = code.state === 'complete'
-                          return (
-                            <tr
-                              key={code.item_id}
-                              className={isSelected ? 'ops-row-selected' : undefined}
-                              data-selected={isSelected || undefined}
-                              tabIndex={0}
-                              role="row"
-                              aria-selected={isSelected}
-                              aria-label={`Sequence ${code.sequence_no}: ${code.description}. ${STATE_LABELS[code.state] ?? code.state}.`}
-                              style={{ cursor: 'pointer' }}
-                              onClick={() => setSelectedItemId(code.item_id)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault()
-                                  setSelectedItemId(code.item_id)
-                                }
-                              }}
-                            >
-                              <td className="ops-num" style={{ ...mono, fontWeight: 700 }}>
-                                {String(code.sequence_no).padStart(2, '0')}
-                              </td>
-                              <td>
-                                <Typography fontSize={11} fontWeight={600} noWrap title={code.description} sx={{ maxWidth: 340 }}>
-                                  {code.description}
-                                </Typography>
-                                <Typography variant="caption" color="text.secondary">
-                                  {STATE_LABELS[code.state] ?? code.state}
-                                  {code.auto_confirmed ? ' · auto-confirmed' : ''}
-                                </Typography>
-                              </td>
-                              <td className="ops-num" style={mono}>
-                                {f3(planned)}
-                              </td>
-                              <td className="ops-num" style={mono}>
-                                {f3(logged)}
-                              </td>
-                              <td className="ops-num" style={{ ...mono, fontWeight: left !== null && left < 0 ? 700 : 400 }}>
-                                {skipped ? (
-                                  <Typography variant="caption" color="text.secondary" sx={{ fontStyle: 'italic' }}>
-                                    released
-                                  </Typography>
-                                ) : left === null ? (
-                                  '—'
-                                ) : left >= 0 ? (
-                                  left.toFixed(3)
-                                ) : (
-                                  <Figure value={left} size={9.6} />
-                                )}
-                              </td>
-                              <td>
-                                <BudgetBar planned={planned} logged={logged} released={skipped} height={6} />
-                              </td>
-                              <td className="ops-num" style={mono}>
-                                {code.lines.length}
-                              </td>
-                              <td className="ops-num">
-                                {skipped ? (
-                                  <Typography variant="caption" color="text.secondary" sx={{ fontStyle: 'italic' }}>
-                                    released
-                                  </Typography>
-                                ) : complete ? (
-                                  <Stack alignItems="flex-end" spacing={0}>
-                                    <Figure value={outcome} unit="h" size={9.6} />
-                                    <Figure value={outcomeDays} unit="d" size={8.2} tone="muted" />
-                                  </Stack>
-                                ) : (
-                                  <Typography variant="caption" color="text.disabled">
-                                    —
-                                  </Typography>
-                                )}
-                              </td>
-                            </tr>
-                          )
-                        })
-                      )}
-                    </tbody>
-                  </Workbench>
-
-                  {/* ---------------------------------------------- the inspector */}
-                  <Paper variant="outlined" className="ops-panel" sx={{ overflow: 'hidden', position: 'sticky', top: 8 }}>
-                    <Box className="ops-panel-head">
-                      <Box minWidth={0}>
-                        <Eyebrow>
-                          Sequence {selected.sequence_no} · the {selectedLines.filter((l) => l.confirmed).length}{' '}
-                          {selectedLines.filter((l) => l.confirmed).length === 1 ? 'line' : 'lines'} that spend it
-                        </Eyebrow>
-                        <Typography component="h2" fontSize={15} fontWeight={800} lineHeight={1.3} sx={{ mt: 0.25 }}>
-                          {selected.description}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          planned {f3(selPlanned)} h
-                          {selected.target_depth_m ? ` · target ${selected.target_depth_m} m` : ''}
-                          {selected.skip_disposition ? ` · ${DISPOSITION_LABELS[selected.skip_disposition as keyof typeof DISPOSITION_LABELS] ?? selected.skip_disposition}` : ''}
-                        </Typography>
-                      </Box>
-                    </Box>
-
-                    <Box px={1.5} py={1.25}>
-                      {/* The four figures, stated before any reading of them. */}
-                      <Box display="grid" gridTemplateColumns="repeat(4,minmax(0,1fr))" gap={1}>
-                        {[
-                          { label: 'Planned', value: f3(selPlanned), unit: 'h' },
-                          { label: 'Logged', value: f3(selLogged), unit: 'h' },
-                          { label: 'Left', value: selSkipped ? 'released' : f3(selLeft), unit: selSkipped ? '' : 'h' },
-                          { label: 'Over plan', value: selOver && selOver > 0 ? f3(selOver) : '0.000', unit: 'h', alert: Boolean(selOver && selOver > 0) },
-                        ].map((tile) => (
-                          <Box
-                            key={tile.label}
-                            sx={{
-                              border: '1px solid',
-                              borderColor: tile.alert ? 'error.main' : 'divider',
-                              borderRadius: 1.5,
-                              px: 1,
-                              py: 0.75,
-                            }}
-                          >
-                            <Typography variant="caption" color="text.secondary" sx={{ fontSize: 8.4, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', display: 'block' }}>
-                              {tile.label}
-                            </Typography>
-                            <Typography className="ops-num" sx={{ ...mono, fontSize: 13.5, fontWeight: 700, color: tile.alert ? 'error.main' : 'text.primary' }}>
-                              {tile.value}
-                              {tile.unit && (
-                                <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.25 }}>
-                                  {tile.unit}
-                                </Typography>
-                              )}
-                            </Typography>
-                          </Box>
-                        ))}
-                      </Box>
-                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
-                        {selSkipped
-                          ? 'Skipped — the planned hours were released to the curve.'
-                          : selOver && selOver > 0
-                            ? `${selOver.toFixed(3)} h over plan · a burn past the plan, not a lead`
-                            : `${selPct !== null ? selPct.toFixed(0) : 0}% spent · ${selLeft !== null && selLeft >= 0 ? selLeft.toFixed(3) : '0.000'} h still owed, not a lead`}
-                      </Typography>
-
-                      <Hairline sx={{ my: 1.25 }} />
-
-                      {/* The lines that spend it. */}
-                      <Box display="flex" justifyContent="space-between" alignItems="baseline" gap={1}>
-                        <Eyebrow>Logged lines</Eyebrow>
-                        <Typography variant="caption" sx={{ fontSize: 8.4, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary' }}>
-                          Allocation · Hours
-                        </Typography>
-                      </Box>
-                      <Box sx={{ mt: 0.5, maxHeight: 220, overflow: 'auto' }}>
-                        {selectedLines.length === 0 ? (
-                          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', py: 1 }}>
-                            No lines are coded to this sequence yet — its balance is the whole plan.
-                          </Typography>
-                        ) : (
-                          selectedLines.map(renderLine)
-                        )}
-                      </Box>
-                      {draftLineCount > 0 && (
-                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-                          Drafts are shown on their own line and never enter the confirmed total.
-                        </Typography>
-                      )}
-
-                      <Hairline sx={{ my: 1.25 }} />
-
-                      {/* Where the lag would come from — stated, never inferred. */}
-                      <Eyebrow>If this sequence runs over, where would the lag come from?</Eyebrow>
-                      <Box sx={{ mt: 0.5 }}>
-                        {[
-                          { label: 'planned overrun', value: provenance?.overrun },
-                          { label: 'slow progress (SP)', value: provenance?.sp },
-                          { label: 'NPT', value: provenance?.npt },
-                          { label: 'UPA', value: provenance?.upa },
-                        ].map((row) => (
-                          <Box key={row.label} display="flex" justifyContent="space-between" alignItems="baseline" sx={{ py: 0.25 }}>
-                            <Typography variant="caption" fontSize={10.5}>
-                              <Box component="span" sx={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', mr: 0.75, bgcolor: row.label === 'planned overrun' ? 'error.main' : row.label === 'slow progress (SP)' ? 'warning.main' : row.label === 'NPT' ? 'text.secondary' : 'primary.main' }} />
-                              {row.label}
-                            </Typography>
-                            <AmountFigure value={num(row.value)} unit="h" size={9.6} muted={!num(row.value)} />
-                          </Box>
-                        ))}
-                      </Box>
-                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-                        Nothing here is inferred. NPT and UPA appear only when a line is allocated so.
-                      </Typography>
-
-                      {/* The three interpretations, in plain words. */}
-                      <Box className="ops-tinted" sx={{ mt: 1.25 }}>
-                        <Box className="ops-tinted-title">Reading this row</Box>
-                        <Stack spacing={0.5}>
-                          <Typography variant="caption" component="div">
-                            {selSkipped
-                              ? 'Released to the curve. The planned hours are gone from the scope and every later activity has moved earlier.'
-                              : selLeft !== null && selLeft >= 0
-                                ? `${selLeft.toFixed(3)} h left. Hours still owed on this sequence, not hours saved.`
-                                : `${(selOver ?? 0).toFixed(3)} h over plan. Hours owed beyond the plan, never called a lead.`}
-                          </Typography>
-                          {selPct !== null && !selSkipped && (
-                            <Typography variant="caption" component="div">
-                              {selPct.toFixed(0)}% spent. A burn. It is not a verdict and is never called a lead.
-                            </Typography>
-                          )}
-                          <Typography variant="caption" component="div">
-                            {selComplete
-                              ? `Finished at ${f3(selLogged)} h. Outcome ${s3(selected.outcome_hours)} h = ${s3(selOutcomeDays)} d, printed once, here.`
-                              : selSkipped
-                                ? selected.skip_credit
-                                  ? 'Credit chosen at skip — the outcome rises by the released hours, recorded as a decision in the audit log.'
-                                  : 'The outcome is unchanged by the skip; the released hours move the curve, not the verdict.'
-                                : `Finishing at ${f3(selLogged)} h would print ${s3(selVerdictHours)} h = ${s3((selVerdictHours ?? 0) / 24)} d of lead.`}
-                          </Typography>
-                          {draftLineCount > 0 && (
-                            <Typography variant="caption" component="div">
-                              The {draftLineHours.toFixed(3)} h of draft {draftLineCount === 1 ? 'line is' : 'lines are'} shown but
-                              excluded until the report is submitted.
-                            </Typography>
-                          )}
-                        </Stack>
-                      </Box>
-                    </Box>
-
-                    <Box px={1.5} py={1.25} sx={{ borderTop: '1px solid', borderColor: 'divider' }}>
-                      <Box display="flex" gap={1} flexWrap="wrap">
-                        {selComplete ? (
-                          <Button size="small" variant="contained" component={RouterLink} to={`${planLink}?code=${encodeURIComponent(selected.item_id)}`}>
-                            Reopen sequence
-                          </Button>
-                        ) : selSkipped ? (
-                          <Button size="small" variant="contained" component={RouterLink} to={`${planLink}?code=${encodeURIComponent(selected.item_id)}`}>
-                            Restore sequence
-                          </Button>
-                        ) : (
-                          <>
-                            <Button size="small" variant="contained" component={RouterLink} to={`${planLink}?code=${encodeURIComponent(selected.item_id)}`}>
-                              Mark finished
-                            </Button>
-                            <Button size="small" variant="outlined" component={RouterLink} to={`${planLink}?code=${encodeURIComponent(selected.item_id)}`}>
-                              Skip
-                            </Button>
-                          </>
-                        )}
-                        <Button size="small" variant="text" component={RouterLink} to={`${planLink}?code=${encodeURIComponent(selected.item_id)}`}>
-                          Reopen a line's code
-                        </Button>
-                      </Box>
-                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
-                        {selComplete
-                          ? 'Reopening withdraws the verdict and keeps the hours.'
-                          : 'Finishing asks for the confirmed actual hours, then prints the outcome in hours and days.'}
-                      </Typography>
-                    </Box>
-                  </Paper>
-                </Box>
-              </>
-            )}
-          </>
-        )}
-
-        {/* -------------------------------------------------------- by day */}
-        {view === 'day' && (
-          <>
-            {dayLoading && (
-              <Box display="flex" alignItems="center" gap={1.5} py={4} justifyContent="center" role="status">
-                <CircularProgress size={22} />
-                <Typography color="text.secondary" fontSize={13}>
-                  Compiling multi-day well operation summary…
+                <Typography className="ops2-mono" sx={{ fontSize: 12, color: 'var(--ops-text-secondary)', whiteSpace: 'nowrap' }}>
+                  {filteredStats.lines} lines · {filteredStats.reports} reports · {filteredStats.logged.toFixed(3)} h logged · {filteredStats.planned.toFixed(3)} h planned
                 </Typography>
               </Box>
-            )}
 
-            {summary && k && !dayLoading && (
-              <>
-                <SectionCard
-                  title="The register, by day"
-                  subtitle={`All timestamps shown in ${summary.timezone_label}. Export PDF or Excel (.xlsx) above for the full multi-tab report package, or use any table’s export menu. Every column is available through the pinned group and the Columns control.`}
-                >
-                  <Tabs
-                    value={tab}
-                    onChange={(_, v: SummaryTab) => setTab(v)}
-                    variant="scrollable"
-                    scrollButtons="auto"
-                    sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}
+              <Box display="grid" gap={2} gridTemplateColumns={{ xs: '1fr', xl: 'minmax(0,1fr) 410px' }} alignItems="start">
+                {/* Left: Sequence Ledger Table */}
+                <Box className="ops2-panel">
+                  <Box className="ops2-panel-head">
+                    <Box>
+                      <Typography className="ops2-eyebrow">The programme, spent</Typography>
+                      <Typography className="ops2-section-title">One row per sequence — budget, burn &amp; outcome</Typography>
+                    </Box>
+                  </Box>
+                  <Box sx={{ overflowX: 'auto' }}>
+                    <table className="ops2-table">
+                      <thead>
+                        <tr>
+                          <th style={{ width: 52 }}>Seq</th>
+                          <th style={{ minWidth: 210 }}>Activity · State</th>
+                          <th className="num">Planned (h)</th>
+                          <th className="num">Logged (h)</th>
+                          <th className="num">Left (h)</th>
+                          <th style={{ width: 155 }}>Budget spent</th>
+                          <th className="num">Lines</th>
+                          <th className="num">Outcome</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredCodes.length === 0 ? (
+                          <tr>
+                            <td colSpan={8} style={{ color: 'var(--ops-text-muted)' }}>
+                              Nothing matches these filters. Clear them to see every sequence on the programme.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredCodes.map((code) => {
+                            const planned = num(code.planned_hours)
+                            const logged = num(code.budget?.logged_hours ?? code.actual_hours)
+                            const left = num(code.left_hours)
+                            const outcome = num(code.outcome_hours)
+                            const outcomeDays = num(code.outcome_days)
+                            const isSelected = code.item_id === selectedItemId
+                            const skipped = code.state === 'skipped'
+                            const complete = code.state === 'complete'
+                            return (
+                              <tr
+                                key={code.item_id}
+                                className={isSelected ? 'is-selected' : undefined}
+                                data-selected={isSelected || undefined}
+                                tabIndex={0}
+                                role="row"
+                                aria-selected={isSelected}
+                                aria-label={`Sequence ${code.sequence_no}: ${code.description}. ${STATE_LABELS[code.state] ?? code.state}.`}
+                                style={{ cursor: 'pointer' }}
+                                onClick={() => setSelectedItemId(code.item_id)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault()
+                                    setSelectedItemId(code.item_id)
+                                  }
+                                }}
+                              >
+                                <td className="ops2-mono" style={{ fontWeight: 700 }}>
+                                  {String(code.sequence_no).padStart(2, '0')}
+                                </td>
+                                <td>
+                                  <Typography fontSize={12.5} fontWeight={700} noWrap title={code.description} sx={{ maxWidth: 340 }}>
+                                    {code.description}
+                                  </Typography>
+                                  <Typography sx={{ fontSize: 11.5, color: 'var(--ops-text-secondary)' }}>
+                                    {STATE_LABELS[code.state] ?? code.state}
+                                    {code.auto_confirmed ? ' · auto-confirmed' : ''}
+                                  </Typography>
+                                </td>
+                                <td className="num">{f3(planned)}</td>
+                                <td className="num">{f3(logged)}</td>
+                                <td className="num" style={{ fontWeight: left !== null && left < 0 ? 700 : 400 }}>
+                                  {skipped ? (
+                                    <Typography sx={{ fontSize: 11.5, fontStyle: 'italic', color: 'var(--ops-text-muted)' }}>
+                                      released
+                                    </Typography>
+                                  ) : left === null ? (
+                                    '—'
+                                  ) : left >= 0 ? (
+                                    left.toFixed(3)
+                                  ) : (
+                                    <Figure value={left} size={12.5} />
+                                  )}
+                                </td>
+                                <td>
+                                  <SequenceBudgetGauge plannedHours={planned} loggedHours={logged} skipped={skipped} />
+                                </td>
+                                <td className="num">{code.lines.length}</td>
+                                <td className="num">
+                                  {skipped ? (
+                                    <Typography sx={{ fontSize: 11.5, fontStyle: 'italic', color: 'var(--ops-text-muted)' }}>
+                                      released
+                                    </Typography>
+                                  ) : complete ? (
+                                    <Stack alignItems="flex-end" spacing={0}>
+                                      <Figure value={outcome} unit="h" size={12.5} />
+                                      <Figure value={outcomeDays} unit="d" size={11.5} tone="muted" />
+                                    </Stack>
+                                  ) : (
+                                    <Typography sx={{ fontSize: 12, color: 'var(--ops-text-muted)' }}>—</Typography>
+                                  )}
+                                </td>
+                              </tr>
+                            )
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </Box>
+                  <Box
+                    display="flex"
+                    justifyContent="space-between"
+                    flexWrap="wrap"
+                    gap={1}
+                    sx={{ px: 1.75, py: 1.25, borderTop: '1px solid var(--ops-border)', bgcolor: 'var(--ops-surface-2)' }}
                   >
-                    <Tab value="activities" label={`Operations Log (${summary.activities.length})`} />
-                    <Tab value="daily" label={`Daily Rollup (${summary.daily_rollup.length})`} />
-                    <Tab value="breakdown" label={`PT / UPA / NPT Breakdown (${summary.pt_npt_breakdown.length})`} />
-                    <Tab value="phases" label={`Phase & Section Summary (${summary.phase_breakdown.length})`} />
-                    <Tab value="surveys" label={`Directional Surveys (${summary.surveys.length})`} />
-                  </Tabs>
-
-                  {tab === 'activities' && (
-                    <DataTable
-                      rows={summary.activities}
-                      columns={activityCols}
-                      rowKey="id"
-                      exportName={`${summary.well_code}-operations-log`}
-                      searchPlaceholder="Search operation description, phase, vendor, code, reason…"
-                      canExport={mayExport}
-                      onExport={auditSummaryExport}
-                      columnsControl
-                    />
-                  )}
-                  {tab === 'daily' && (
-                    <DataTable
-                      rows={summary.daily_rollup}
-                      columns={dailyCols}
-                      rowKey="report_id"
-                      exportName={`${summary.well_code}-daily-rollup`}
-                      searchPlaceholder="Search date, report #, hole section, mud, 24-hr summary…"
-                      canExport={mayExport}
-                      onExport={auditSummaryExport}
-                      columnsControl
-                    />
-                  )}
-                  {tab === 'breakdown' && (
-                    <DataTable
-                      rows={summary.pt_npt_breakdown}
-                      columns={breakdownCols}
-                      rowKey="id"
-                      exportName={`${summary.well_code}-pt-npt-breakdown`}
-                      searchPlaceholder="Search hole section, phase, activity, operations, cause, agency…"
-                      canExport={mayExport}
-                      onExport={auditSummaryExport}
-                      columnsControl
-                    />
-                  )}
-                  {tab === 'phases' && (
-                    <DataTable
-                      rows={summary.phase_breakdown}
-                      columns={phaseCols}
-                      rowKey="id"
-                      exportName={`${summary.well_code}-phase-summary`}
-                      searchPlaceholder="Search phase or hole section…"
-                      canExport={mayExport}
-                      onExport={auditSummaryExport}
-                      columnsControl
-                    />
-                  )}
-                  {tab === 'surveys' && (
-                    <DataTable
-                      rows={summary.surveys}
-                      columns={surveyCols}
-                      rowKey={(r) => `${r.report_id}-${r.md_m}-${r.tvd_m}-${r.inc_deg}`}
-                      exportName={`${summary.well_code}-directional-surveys`}
-                      searchPlaceholder="Search survey depth, date, report # or tool…"
-                      canExport={mayExport}
-                      onExport={auditSummaryExport}
-                      columnsControl
-                    />
-                  )}
-                </SectionCard>
-
-                {k.total_reports === 0 && (
-                  <Alert severity="info" sx={{ mt: 1.5 }}>
-                    No daily operation reports match the selected filter for <strong>{summary.well_code}</strong>.
-                    {!includeDrafts
-                      ? ' Enable “Include draft reports” or submit a report in Daily reports.'
-                      : ' Upload and extract a DDR/DCR or create a daily report first.'}
-                  </Alert>
-                )}
-
-                <Box mt={1.5}>
-                  <OpsAiReviewPanel
-                    wellId={well}
-                    rigId={rig || undefined}
-                    scope={scope || undefined}
-                    dateFrom={from || undefined}
-                    dateTo={to || undefined}
-                  />
+                    <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>
+                      Outcome prints once per finished sequence. Open sequences show balance remaining.
+                    </Typography>
+                    <Typography className="ops2-mono" sx={{ fontSize: 12, fontWeight: 700 }}>
+                      Totals: outcome {s3(totals?.realised_variance)} h ({s3(totals?.realised_variance_days)} d) · overrun{' '}
+                      {f3(totals?.planned_overrun_hours)} h · unplanned {f3(totals?.unplanned_hours)} h · released{' '}
+                      {f3(totals?.planned_released)} h
+                    </Typography>
+                  </Box>
                 </Box>
-              </>
-            )}
 
-          </>
-        )}
-      </OpsWorkArea>
-    </OpsConsoleFrame>
+                {/* Right: Inspector */}
+                <Paper variant="outlined" className="ops2-panel" sx={{ position: { xl: 'sticky' }, top: { xl: 84 } }}>
+                  <Box className="ops2-panel-head">
+                    <Box minWidth={0}>
+                      <Typography className="ops2-eyebrow">
+                        Sequence {selected.sequence_no} · {selectedLines.filter((l) => l.confirmed).length}{' '}
+                        {selectedLines.filter((l) => l.confirmed).length === 1 ? 'confirmed line' : 'confirmed lines'}
+                      </Typography>
+                      <Typography component="h2" fontSize={15} fontWeight={800} lineHeight={1.3} sx={{ mt: 0.25 }}>
+                        {selected.description}
+                      </Typography>
+                      <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>
+                        planned {f3(selPlanned)} h
+                        {selected.target_depth_m ? ` · target ${selected.target_depth_m} m` : ''}
+                        {selected.skip_disposition ? ` · ${DISPOSITION_LABELS[selected.skip_disposition as keyof typeof DISPOSITION_LABELS] ?? selected.skip_disposition}` : ''}
+                      </Typography>
+                    </Box>
+                  </Box>
+
+                  <Box px={1.75} py={1.5}>
+                    <Box display="grid" gridTemplateColumns="repeat(4,minmax(0,1fr))" gap={1}>
+                      {[
+                        { label: 'Planned', value: f3(selPlanned), unit: 'h' },
+                        { label: 'Logged', value: f3(selLogged), unit: 'h' },
+                        { label: 'Left', value: selSkipped ? 'released' : f3(selLeft), unit: selSkipped ? '' : 'h' },
+                        { label: 'Over plan', value: selOver && selOver > 0 ? f3(selOver) : '0.000', unit: 'h', alert: Boolean(selOver && selOver > 0) },
+                      ].map((tile) => (
+                        <Box
+                          key={tile.label}
+                          sx={{
+                            border: '1px solid',
+                            borderColor: tile.alert ? 'var(--ops-crimson)' : 'var(--ops-border)',
+                            borderRadius: '6px',
+                            px: 1,
+                            py: 0.75,
+                            bgcolor: 'var(--ops-surface-2)',
+                          }}
+                        >
+                          <Typography className="ops2-eyebrow" sx={{ display: 'block', mb: 0.25 }}>
+                            {tile.label}
+                          </Typography>
+                          <Typography className="ops2-mono" sx={{ fontSize: 14, fontWeight: 800, color: tile.alert ? 'var(--ops-crimson)' : 'var(--ops-text)' }}>
+                            {tile.value}
+                            {tile.unit && (
+                              <Typography component="span" sx={{ fontSize: 11.5, color: 'var(--ops-text-muted)', ml: 0.25 }}>
+                                {tile.unit}
+                              </Typography>
+                            )}
+                          </Typography>
+                        </Box>
+                      ))}
+                    </Box>
+                    <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)', display: 'block', mt: 0.85 }}>
+                      {selSkipped
+                        ? 'Skipped — planned hours were released to the curve.'
+                        : selOver && selOver > 0
+                          ? `${selOver.toFixed(3)} h over plan · burn past plan, not a lead`
+                          : `${selPct !== null ? selPct.toFixed(0) : 0}% spent · ${selLeft !== null && selLeft >= 0 ? selLeft.toFixed(3) : '0.000'} h still owed`}
+                    </Typography>
+
+                    <Hairline sx={{ my: 1.25 }} />
+
+                    <Box display="flex" justifyContent="space-between" alignItems="baseline" gap={1}>
+                      <Typography className="ops2-eyebrow">Logged lines</Typography>
+                      <Typography className="ops2-eyebrow">Allocation · Hours</Typography>
+                    </Box>
+                    <Box sx={{ mt: 0.5, maxHeight: 230, overflow: 'auto' }}>
+                      {selectedLines.length === 0 ? (
+                        <Typography sx={{ fontSize: 12.5, color: 'var(--ops-text-muted)', display: 'block', py: 1 }}>
+                          No lines coded to this sequence yet — balance is the whole plan.
+                        </Typography>
+                      ) : (
+                        selectedLines.map(renderLine)
+                      )}
+                    </Box>
+                    {draftLineCount > 0 && (
+                      <Typography sx={{ fontSize: 11.5, color: 'var(--ops-text-muted)', display: 'block', mt: 0.5 }}>
+                        Drafts appear on their own line and never enter confirmed totals.
+                      </Typography>
+                    )}
+
+                    <Hairline sx={{ my: 1.25 }} />
+
+                    <Typography className="ops2-eyebrow">If this sequence runs over, lag source</Typography>
+                    <Box sx={{ mt: 0.65 }}>
+                      {[
+                        { label: 'planned overrun', value: provenance?.overrun, color: 'var(--ops-crimson)' },
+                        { label: 'slow progress (SP)', value: provenance?.sp, color: 'var(--ops-amber)' },
+                        { label: 'NPT', value: provenance?.npt, color: 'var(--ops-text-muted)' },
+                        { label: 'UPA', value: provenance?.upa, color: 'var(--ops-cyan)' },
+                      ].map((row) => (
+                        <Box key={row.label} display="flex" justifyContent="space-between" alignItems="baseline" sx={{ py: 0.35 }}>
+                          <Typography fontSize={12.5}>
+                            <Box component="span" sx={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', mr: 0.85, bgcolor: row.color }} />
+                            {row.label}
+                          </Typography>
+                          <AmountFigure value={num(row.value)} unit="h" size={12.5} muted={!num(row.value)} />
+                        </Box>
+                      ))}
+                    </Box>
+
+                    <Box
+                      sx={{
+                        mt: 1.25,
+                        p: 1.25,
+                        borderRadius: '6px',
+                        bgcolor: 'var(--ops-surface-2)',
+                        border: '1px solid var(--ops-border)',
+                      }}
+                    >
+                      <Typography className="ops2-eyebrow" sx={{ mb: 0.5 }}>Reading this row</Typography>
+                      <Stack spacing={0.5}>
+                        <Typography fontSize={12}>
+                          {selSkipped
+                            ? 'Released to the curve. Planned hours left scope and later activities moved earlier.'
+                            : selLeft !== null && selLeft >= 0
+                              ? `${selLeft.toFixed(3)} h left — hours still owed on this sequence.`
+                              : `${(selOver ?? 0).toFixed(3)} h over plan — hours owed beyond baseline.`}
+                        </Typography>
+                        {selPct !== null && !selSkipped && (
+                          <Typography fontSize={12}>
+                            {selPct.toFixed(0)}% spent — a burn metric, not a lead verdict.
+                          </Typography>
+                        )}
+                        <Typography fontSize={12}>
+                          {selComplete
+                            ? `Finished at ${f3(selLogged)} h. Outcome ${s3(selected.outcome_hours)} h = ${s3(selOutcomeDays)} d.`
+                            : selSkipped
+                              ? selected.skip_credit
+                                ? 'Credited at skip — outcome rises by released hours per decision log.'
+                                : 'Outcome unchanged; released hours shift the curve.'
+                              : `Finishing at ${f3(selLogged)} h would print ${s3(selVerdictHours)} h = ${s3((selVerdictHours ?? 0) / 24)} d.`}
+                        </Typography>
+                        {draftLineCount > 0 && (
+                          <Typography fontSize={12}>
+                            {draftLineHours.toFixed(3)} h of draft {draftLineCount === 1 ? 'line is' : 'lines are'} excluded until submission.
+                          </Typography>
+                        )}
+                      </Stack>
+                    </Box>
+                  </Box>
+
+                  <Box px={1.75} py={1.25} sx={{ borderTop: '1px solid var(--ops-border)', bgcolor: 'var(--ops-surface-2)' }}>
+                    <Box display="flex" gap={1} flexWrap="wrap">
+                      {selComplete ? (
+                        <Button size="small" variant="contained" component={RouterLink} to={`${planLink}?code=${encodeURIComponent(selected.item_id)}`}>
+                          Reopen sequence
+                        </Button>
+                      ) : selSkipped ? (
+                        <Button size="small" variant="contained" component={RouterLink} to={`${planLink}?code=${encodeURIComponent(selected.item_id)}`}>
+                          Restore sequence
+                        </Button>
+                      ) : (
+                        <>
+                          <Button size="small" variant="contained" component={RouterLink} to={`${planLink}?code=${encodeURIComponent(selected.item_id)}`}>
+                            Mark finished
+                          </Button>
+                          <Button size="small" variant="outlined" component={RouterLink} to={`${planLink}?code=${encodeURIComponent(selected.item_id)}`}>
+                            Skip
+                          </Button>
+                        </>
+                      )}
+                      <Button size="small" variant="text" component={RouterLink} to={`${planLink}?code=${encodeURIComponent(selected.item_id)}`}>
+                        Reopen a line’s code
+                      </Button>
+                    </Box>
+                  </Box>
+                </Paper>
+              </Box>
+            </>
+          )}
+        </>
+      )}
+
+      {/* -------------------------------------------------------- by day */}
+      {view === 'day' && (
+        <>
+          {dayLoading && (
+            <Box display="flex" alignItems="center" gap={1.5} py={4} justifyContent="center" role="status">
+              <CircularProgress size={22} />
+              <Typography color="var(--ops-text-secondary)" fontSize={13}>
+                Compiling multi-day well operation summary…
+              </Typography>
+            </Box>
+          )}
+
+          {summary && k && !dayLoading && (
+            <>
+              <SectionCard
+                title="The register, by day"
+                subtitle={`All timestamps shown in ${summary.timezone_label}. Export PDF or Excel (.xlsx) above for the full multi-tab package, or use any table’s export menu.`}
+              >
+                <Tabs
+                  value={tab}
+                  onChange={(_, v: SummaryTab) => setTab(v)}
+                  variant="scrollable"
+                  scrollButtons="auto"
+                  sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}
+                >
+                  <Tab value="activities" label={`Operations Log (${summary.activities.length})`} />
+                  <Tab value="daily" label={`Daily Rollup (${summary.daily_rollup.length})`} />
+                  <Tab value="breakdown" label={`PT / UPA / NPT Breakdown (${summary.pt_npt_breakdown.length})`} />
+                  <Tab value="phases" label={`Phase & Section Summary (${summary.phase_breakdown.length})`} />
+                  <Tab value="surveys" label={`Directional Surveys (${summary.surveys.length})`} />
+                </Tabs>
+
+                {tab === 'activities' && (
+                  <DataTable
+                    rows={summary.activities}
+                    columns={activityCols}
+                    rowHeight={54}
+                    rowKey="id"
+                    exportName={`${summary.well_code}-operations-log`}
+                    searchPlaceholder="Search operation description, phase, vendor, code, reason…"
+                    canExport={mayExport}
+                    onExport={auditSummaryExport}
+                    columnsControl
+                  />
+                )}
+                {tab === 'daily' && (
+                  <DataTable
+                    rows={summary.daily_rollup}
+                    columns={dailyCols}
+                    rowHeight={54}
+                    rowKey="report_id"
+                    exportName={`${summary.well_code}-daily-rollup`}
+                    searchPlaceholder="Search date, report #, hole section, mud, 24-hr summary…"
+                    canExport={mayExport}
+                    onExport={auditSummaryExport}
+                    columnsControl
+                  />
+                )}
+                {tab === 'breakdown' && (
+                  <DataTable
+                    rows={summary.pt_npt_breakdown}
+                    columns={breakdownCols}
+                    rowHeight={54}
+                    rowKey="id"
+                    exportName={`${summary.well_code}-pt-npt-breakdown`}
+                    searchPlaceholder="Search hole section, phase, activity, operations, cause, agency…"
+                    canExport={mayExport}
+                    onExport={auditSummaryExport}
+                    columnsControl
+                  />
+                )}
+                {tab === 'phases' && (
+                  <DataTable
+                    rows={summary.phase_breakdown}
+                    columns={phaseCols}
+                    rowHeight={54}
+                    rowKey="id"
+                    exportName={`${summary.well_code}-phase-summary`}
+                    searchPlaceholder="Search phase or hole section…"
+                    canExport={mayExport}
+                    onExport={auditSummaryExport}
+                    columnsControl
+                  />
+                )}
+                {tab === 'surveys' && (
+                  <DataTable
+                    rows={summary.surveys}
+                    columns={surveyCols}
+                    rowHeight={54}
+                    rowKey={(r) => `${r.report_id}-${r.md_m}-${r.tvd_m}-${r.inc_deg}`}
+                    exportName={`${summary.well_code}-directional-surveys`}
+                    searchPlaceholder="Search survey depth, date, report # or tool…"
+                    canExport={mayExport}
+                    onExport={auditSummaryExport}
+                    columnsControl
+                  />
+                )}
+              </SectionCard>
+
+              {k.total_reports === 0 && (
+                <Alert severity="info" sx={{ mt: 1.5 }}>
+                  No daily operation reports match the selected filter for <strong>{summary.well_code}</strong>.
+                  {!includeDrafts
+                    ? ' Enable “Include draft reports” or submit a report in Daily reports.'
+                    : ' Upload and extract a DDR/DCR or create a daily report first.'}
+                </Alert>
+              )}
+
+              <Box mt={1.5}>
+                <OpsAiReviewPanel
+                  wellId={well}
+                  rigId={rig || undefined}
+                  scope={scope || undefined}
+                  dateFrom={from || undefined}
+                  dateTo={to || undefined}
+                />
+              </Box>
+            </>
+          )}
+        </>
+      )}
+    </OpsShellV2>
   )
 }

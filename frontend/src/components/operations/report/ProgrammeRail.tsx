@@ -20,8 +20,16 @@ import { hours, signed, days, outcomeSentence, STATE_LABELS } from './sequenceBu
 export function ProgrammeRail({ codes }: { codes: OpsReportTimelineCodes | null }) {
   if (!codes || !codes.plan_version_id) {
     return (
-      <Box sx={{ px: 2, py: 1.25, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.default' }}>
-        <Typography variant="caption" color="text.secondary">
+      <Box
+        sx={{
+          px: 2,
+          py: 1.25,
+          borderRadius: '8px',
+          border: '1px solid var(--ops-border)',
+          bgcolor: 'var(--ops-surface-1)',
+        }}
+      >
+        <Typography sx={{ fontSize: 12.5, color: 'var(--ops-text-secondary)' }}>
           No baseline programme is active for this well and scope, so nothing can be coded and no outcome exists.
           Every hour on this report reads as unplanned activity — a lag — until a timeline is activated.
         </Typography>
@@ -33,32 +41,45 @@ export function ProgrammeRail({ codes }: { codes: OpsReportTimelineCodes | null 
   const position = codes.schedule_position_days
   const closed = totals?.closed_code_count ?? 0
   const open = totals?.open_code_count ?? 0
+  const lag = outcome.label.startsWith('Lag')
+  const lead = outcome.label.startsWith('Lead')
 
   return (
     <Box
       sx={{
         px: 2,
-        py: 1.1,
-        borderBottom: '1px solid',
-        borderColor: 'divider',
-        bgcolor: 'background.default',
+        py: 1.15,
+        borderRadius: '8px',
+        border: '1px solid var(--ops-border)',
+        bgcolor: 'var(--ops-surface-1)',
         display: 'flex',
         gap: 1,
         alignItems: 'center',
         flexWrap: 'wrap',
       }}
     >
-      <Chip size="small" variant="outlined" label={`Programme ${codes.plan_label} · ${codes.plan_status}`} />
+      <Chip
+        size="small"
+        variant="outlined"
+        label={`Programme ${codes.plan_label} · ${codes.plan_status}`}
+        sx={{ borderColor: 'var(--ops-border-strong)', color: 'var(--ops-text)' }}
+      />
       <Chip
         size="small"
         variant="outlined"
         label={`${closed} finished · ${open} open · ${totals?.skipped_count ?? 0} skipped`}
+        sx={{ borderColor: 'var(--ops-border)', color: 'var(--ops-text-secondary)' }}
       />
       <Chip
         size="small"
-        color={outcome.label.startsWith('Lag') ? 'warning' : outcome.label.startsWith('Lead') ? 'success' : 'default'}
         label={`Sequence outcome: ${outcome.label}`}
         title={`${outcome.detail} — the verdict belongs to the finished codes, once each.`}
+        sx={{
+          bgcolor: lag ? 'var(--ops-amber-soft)' : lead ? 'var(--ops-emerald-soft)' : 'var(--ops-surface-3)',
+          color: lag ? 'var(--ops-amber)' : lead ? 'var(--ops-emerald)' : 'var(--ops-text-secondary)',
+          border: '1px solid',
+          borderColor: lag ? 'var(--ops-amber)' : lead ? 'var(--ops-emerald)' : 'var(--ops-border)',
+        }}
       />
       <Chip
         size="small"
@@ -69,33 +90,33 @@ export function ProgrammeRail({ codes }: { codes: OpsReportTimelineCodes | null 
             : `Schedule position: ${signed(position)} d`
         }
         title="A different question from the outcome: where the well is against the curve today."
+        sx={{ borderColor: 'var(--ops-border)', color: 'var(--ops-text)' }}
       />
       {totals?.slow_progress_hours && Number(totals.slow_progress_hours) !== 0 && (
         <Chip
           size="small"
-          variant="outlined"
-          color="warning"
-          label={`${hours(totals.slow_progress_hours)} h slow progress (SP)`}
+          label={`${hours(totals.slow_progress_hours)} h SP`}
           title="Already inside the lag: SP names the reason, it is never added twice."
+          sx={{ bgcolor: 'var(--ops-amber-soft)', color: 'var(--ops-amber)', border: '1px solid var(--ops-amber)' }}
         />
       )}
       {totals?.planned_released && Number(totals.planned_released) !== 0 && (
         <Chip
           size="small"
           variant="outlined"
-          label={`${hours(totals.planned_released)} h released by skipped activities`}
+          label={`${hours(totals.planned_released)} h released`}
+          sx={{ borderColor: 'var(--ops-border)', color: 'var(--ops-text-secondary)' }}
         />
       )}
       {totals?.unplanned_hours && Number(totals.unplanned_hours) !== 0 && (
         <Chip
           size="small"
-          variant="outlined"
-          color="warning"
-          label={`${hours(totals.unplanned_hours)} h unplanned — reads as lag`}
+          label={`${hours(totals.unplanned_hours)} h unplanned (lag)`}
+          sx={{ bgcolor: 'var(--ops-violet-soft)', color: 'var(--ops-violet)', border: '1px solid var(--ops-violet)' }}
         />
       )}
       {!closed && !open && (
-        <Typography variant="caption" color="text.secondary">
+        <Typography sx={{ fontSize: 12, color: 'var(--ops-text-muted)' }}>
           Nothing has started on this programme yet.
         </Typography>
       )}

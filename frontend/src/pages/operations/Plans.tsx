@@ -9,7 +9,7 @@ import {
   Typography,
 } from '@mui/material'
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom'
-import { ErrorMessage, FormDialog, PageHeading, Tag, type Tone } from '../../components/Common'
+import { ErrorMessage, FormDialog, Tag } from '../../components/Common'
 import { RestoreCautions } from '../../components/ui/Caution'
 import { DataTable } from '../../components/DataTable'
 import {
@@ -18,6 +18,7 @@ import {
   useOperationsRegister,
   type Folder,
 } from '../../components/operations/ScopeDirectory'
+import { OpsShellV2, OpsStatusBadge } from '../../components/operations/v2'
 import { useAuth } from '../../context/AuthContext'
 import { api } from '../../lib/api'
 import {
@@ -34,12 +35,6 @@ import {
   toWatDateTimeInput,
   WAT_LABEL,
 } from '../../lib/time'
-
-const planStatusTone = (status: string): Tone => {
-  if (status === 'active') return 'success'
-  if (status === 'draft') return 'warning'
-  return 'neutral'
-}
 
 const CAUTION_PAGE = 'operations-plans'
 
@@ -165,44 +160,43 @@ export default function OperationsPlans() {
   }
 
   return (
-    <Box>
-      <RestoreCautions page={CAUTION_PAGE}/>
-
-      <PageHeading
-        eyebrow="Well Operations"
-        title={deleted ? 'Deleted plan versions' : 'Plans & timeline'}
-        subtitle={`Browse by rig and well, then open a version to view, edit or reopen its programme. Start timestamps use ${WAT_LABEL}; operations planned days are independent of costing.`}
-        action={
-          <>
-            <Button component={RouterLink} to="/operations/guide">
-              Ask &amp; guide
+    <OpsShellV2
+      eyebrow={`Well Operations · ${WAT_LABEL}`}
+      title={deleted ? 'Deleted plan versions' : 'Plans & timeline'}
+      facts="Browse by rig and well, then open a version to view, edit or reopen its programme · start timestamps use WAT · independent of costing"
+      actions={
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+          <Button component={RouterLink} size="small" to="/operations/guide">
+            Ask &amp; guide
+          </Button>
+          <Button variant="outlined" size="small" disabled={busy} onClick={() => register.change({ rig: '' }, !deleted)}>
+            {deleted ? 'Active versions' : 'Deleted versions'}
+          </Button>
+          {!deleted && can('ops-plan:create') && (
+            <Button
+              variant="contained"
+              size="small"
+              startIcon={<AddOutlined />}
+              disabled={!reference || busy || register.loading}
+              onClick={() => {
+                setFolder(register.destination() ?? { well_id: '', scope: 'drilling' })
+                setLabel('')
+                setStart('')
+                setNotes('')
+                setFormError('')
+                setCreate(true)
+              }}
+            >
+              New plan version
             </Button>
-            <Button variant="outlined" disabled={busy} onClick={() => register.change({ rig: '' }, !deleted)}>
-              {deleted ? 'Active versions' : 'Deleted versions'}
-            </Button>
-            {!deleted && can('ops-plan:create') && (
-              <Button
-                variant="contained"
-                startIcon={<AddOutlined />}
-                disabled={!reference || busy || register.loading}
-                onClick={() => {
-                  setFolder(register.destination() ?? { well_id: '', scope: 'drilling' })
-                  setLabel('')
-                  setStart('')
-                  setNotes('')
-                  setFormError('')
-                  setCreate(true)
-                }}
-              >
-                New plan version
-              </Button>
-            )}
-          </>
-        }
-      />
+          )}
+        </Stack>
+      }
+    >
+      <RestoreCautions page={CAUTION_PAGE} />
       {register.error && <ErrorMessage message={register.error} />}
       {notice && (
-        <Alert severity="success" onClose={() => setNotice('')} sx={{ mb: 2 }}>
+        <Alert severity="success" onClose={() => setNotice('')}>
           {notice}
         </Alert>
       )}
@@ -214,6 +208,7 @@ export default function OperationsPlans() {
           <DataTable
             key={JSON.stringify(location)}
             rows={rows}
+            rowHeight={56}
             fillHeight
             exportName="operations-plan-versions"
             canExport={can('ops-plan:export')}
@@ -222,35 +217,38 @@ export default function OperationsPlans() {
             columns={[
               { field: 'label', headerName: 'Programme', minWidth: 220, flex: 2 },
               { field: 'scope', headerName: 'Scope', minWidth: 105 },
-              { field: 'version_no', headerName: 'Version', minWidth: 92 },
+              { field: 'version_no', headerName: 'Version', minWidth: 88 },
               {
                 field: 'status',
                 headerName: 'Status',
                 minWidth: 165,
                 cellRenderer: ({ data: p }: { data: OpsPlan }) => (
-                  <Stack direction="row" gap={0.5} alignItems="center">
-                    <Tag tone={planStatusTone(p.status)}>{p.status}</Tag>
+                  <Stack direction="row" gap={0.5} alignItems="center" height="100%">
+                    <OpsStatusBadge status={p.status} />
                     {p.status === 'draft' && p.reopened_at && <Tag tone="info">Reopened</Tag>}
                   </Stack>
                 ),
               },
-              { field: 'planned_days', headerName: 'Planned days', minWidth: 120 },
+              { field: 'planned_days', headerName: 'Planned days', minWidth: 118 },
               {
                 field: 'planned_start_at',
                 headerName: 'Start (WAT)',
-                minWidth: 155,
+                minWidth: 165,
                 valueFormatter: (p) => (p.value ? formatWatShort(String(p.value)) : '—'),
               },
               {
                 headerName: 'Actions',
-                width: 506,
+                width: 470,
+                minWidth: 420,
                 sortable: false,
                 cellRenderer: ({ data: p }: { data: OpsPlan }) => (
-                  <>
-                    <Button size="small" disabled={busy} onClick={() => void open(p.id, false)}>
-                      View timeline
+                  <Box display="flex" alignItems="center" gap={0.5} height="100%">
+                    <Button size="small" variant="outlined" disabled={busy} onClick={() => void open(p.id, false)}>
+                      Timeline
                     </Button>
-                    <Button size="small" disabled={busy} onClick={() => void open(p.id, false, true)}>Planned survey</Button>
+                    <Button size="small" disabled={busy} onClick={() => void open(p.id, false, true)}>
+                      Planned survey
+                    </Button>
                     {!deleted && p.status === 'draft' && can('ops-plan:update') && (
                       <>
                         <Button size="small" disabled={busy} onClick={() => void open(p.id, true)}>
@@ -301,6 +299,7 @@ export default function OperationsPlans() {
                     {!deleted && p.status === 'draft' && can('ops-plan:activate') && (
                       <Button
                         size="small"
+                        variant="contained"
                         disabled={busy || !Number(p.planned_days)}
                         onClick={() => {
                           setFormError('')
@@ -310,7 +309,7 @@ export default function OperationsPlans() {
                         Activate
                       </Button>
                     )}
-                  </>
+                  </Box>
                 ),
               },
             ]}
@@ -459,7 +458,7 @@ export default function OperationsPlans() {
           {formError && <Alert severity="error">{formError}</Alert>}
         </FormDialog>
       )}
-    </Box>
+    </OpsShellV2>
   )
 }
 

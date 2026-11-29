@@ -9,13 +9,9 @@
  */
 import { useState } from 'react'
 import { Link as RouterLink, useNavigate } from 'react-router-dom'
-import { Alert, Box, Button, CircularProgress, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material'
+import { Alert, Box, Button, CircularProgress, Stack, Typography } from '@mui/material'
 import { DescriptionOutlined, GetAppRounded, UploadFileRounded } from '@mui/icons-material'
-import {
-  OpsConsoleFrame,
-  OpsPageHeader,
-  OpsWorkArea,
-} from '../../components/operations/console'
+import { OpsShellV2 } from '../../components/operations/v2'
 import { api, body } from '../../lib/api'
 import { downloadTemplate, parseImportFile, type ImportRow } from '../../lib/export'
 
@@ -113,99 +109,153 @@ export default function ReportImportPage() {
   }
 
   return (
-    <OpsConsoleFrame>
-      <OpsPageHeader
-        eyebrow="Well Operations · Daily reports"
-        title="Import daily report headers"
-        facts="Creates draft headers only · to extract activity blocks, use Extract PDF / Excel"
-        actions={
-          <Button component={RouterLink} to="/operations/reports" variant="outlined" size="small">
-            Back to the register
-          </Button>
-        }
-      />
-      <OpsWorkArea>
-        <Box className="ops-panel" sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper', p: 2, maxWidth: 1080 }}>
-          <Box display="flex" gap={1} flexWrap="wrap">
-            <Button
-              component="label"
-              variant="outlined"
-              startIcon={parsing ? <CircularProgress size={15} /> : <UploadFileRounded sx={{ fontSize: 18 }} />}
-              disabled={busy || parsing}
-            >
-              Choose file (.xlsx or .csv)
-              <input hidden type="file" accept=".xlsx,.csv" onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = '' }} />
-            </Button>
-            <Button color="inherit" startIcon={<GetAppRounded sx={{ fontSize: 18 }} />} onClick={() => downloadTemplate(TEMPLATE, displayHeaders)} disabled={busy}>
-              Download template
-            </Button>
+    <OpsShellV2
+      eyebrow="Well Operations · Daily Reports"
+      title="Import daily report headers"
+      facts="Creates draft headers only · use Extract PDF / Excel inside a report to ingest time blocks"
+      actions={
+        <Button component={RouterLink} to="/operations/reports" variant="outlined" size="small">
+          Back to register
+        </Button>
+      }
+    >
+      <Box
+        display="grid"
+        gap={2}
+        gridTemplateColumns={{ xs: 'minmax(0,1fr)', lg: '380px minmax(0,1fr)' }}
+        alignItems="start"
+      >
+        {/* Left: Upload & Schema Spec */}
+        <Box className="ops2-panel">
+          <Box className="ops2-panel-head">
+            <Box>
+              <Typography className="ops2-eyebrow">Step 1 · Upload Spreadsheet</Typography>
+              <Typography className="ops2-section-title">Select .xlsx or .csv source</Typography>
+            </Box>
           </Box>
+          <Box sx={{ p: 2 }}>
+            <Stack spacing={1.75}>
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                <Button
+                  component="label"
+                  variant="contained"
+                  startIcon={parsing ? <CircularProgress size={15} color="inherit" /> : <UploadFileRounded sx={{ fontSize: 18 }} />}
+                  disabled={busy || parsing}
+                >
+                  Choose file (.xlsx or .csv)
+                  <input hidden type="file" accept=".xlsx,.csv" onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = '' }} />
+                </Button>
+                <Button
+                  variant="outlined"
+                  startIcon={<GetAppRounded sx={{ fontSize: 18 }} />}
+                  onClick={() => downloadTemplate(TEMPLATE, displayHeaders)}
+                  disabled={busy}
+                >
+                  Download template
+                </Button>
+              </Stack>
 
-          {fileName && (
-            <Box display="flex" alignItems="center" gap={1} mt={1.5}>
-              <DescriptionOutlined sx={{ fontSize: 17, color: 'text.secondary' }} />
-              <Typography fontSize={12.5} fontWeight={700}>{fileName}</Typography>
-              <Typography fontSize={12} color="text.secondary">· {rows.length} rows detected</Typography>
-            </Box>
-          )}
-
-          {rows.length > 0 && (
-            <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, maxHeight: 340, overflow: 'auto', mt: 1.5 }}>
-              <Table size="small" stickyHeader>
-                <TableHead>
-                  <TableRow>
-                    {displayHeaders.map((h) => (
-                      <TableCell key={h} sx={{ fontWeight: 800, fontSize: 11, bgcolor: 'background.paper' }}>
-                        {h}
-                        {OPTIONAL_HEADERS.includes(h) ? ' (optional)' : ''}
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {rows.slice(0, 50).map((row, i) => (
-                    <TableRow key={i}>
-                      {displayHeaders.map((h) => (
-                        <TableCell key={h} sx={{ fontSize: 12, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {row[h] || '—'}
-                        </TableCell>
-                      ))}
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-              {rows.length > 50 && (
-                <Typography fontSize={11} color="text.secondary" sx={{ p: 1.2 }}>
-                  Preview shows the first 50 of {rows.length} rows.
-                </Typography>
+              {fileName && (
+                <Box
+                  display="flex"
+                  alignItems="center"
+                  gap={1}
+                  sx={{ p: 1.25, borderRadius: '6px', bgcolor: 'var(--ops-surface-2)', border: '1px solid var(--ops-border)' }}
+                >
+                  <DescriptionOutlined sx={{ fontSize: 18, color: 'var(--ops-cyan)' }} />
+                  <Box minWidth={0}>
+                    <Typography fontSize={13} fontWeight={700} noWrap>{fileName}</Typography>
+                    <Typography className="ops2-mono" fontSize={12} color="var(--ops-text-secondary)">
+                      {rows.length} row{rows.length === 1 ? '' : 's'} detected
+                    </Typography>
+                  </Box>
+                </Box>
               )}
-            </Box>
-          )}
 
-          {errors.map((message, i) => (
-            <Alert key={i} severity="error" sx={{ fontSize: 12.5, mt: 1.5 }}>
-              {message}
-            </Alert>
-          ))}
+              <Box sx={{ pt: 1, borderTop: '1px solid var(--ops-border)' }}>
+                <Typography className="ops2-eyebrow" sx={{ mb: 0.75 }}>Required columns</Typography>
+                <Typography className="ops2-mono" sx={{ fontSize: 12, color: 'var(--ops-text)' }}>
+                  {HEADERS.join(' · ')}
+                </Typography>
+                <Typography className="ops2-eyebrow" sx={{ mt: 1.25, mb: 0.75 }}>Optional columns</Typography>
+                <Typography className="ops2-mono" sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>
+                  {OPTIONAL_HEADERS.join(' · ')}
+                </Typography>
+              </Box>
 
-          <Box display="flex" gap={1} alignItems="center" justifyContent="flex-end" mt={2} pt={1.5} sx={{ borderTop: '1px solid', borderColor: 'divider' }}>
-            <Typography variant="caption" color="text.secondary" sx={{ mr: 'auto' }}>
-              Rows are validated server-side; a bad row is reported, never silently dropped.
-            </Typography>
-            <Button component={RouterLink} to="/operations/reports" variant="text" color="inherit">
-              Cancel
-            </Button>
-            <Button
-              variant="contained"
-              onClick={() => void run()}
-              disabled={busy || !rows.length}
-              startIcon={busy ? <CircularProgress size={15} color="inherit" /> : undefined}
-            >
-              {busy ? 'Importing…' : `Import ${rows.length || ''} ${rows.length === 1 ? 'row' : 'rows'}`.trim()}
-            </Button>
+              {errors.map((message, i) => (
+                <Alert key={i} severity="error" sx={{ fontSize: 12.5 }}>
+                  {message}
+                </Alert>
+              ))}
+
+              <Stack direction="row" spacing={1} justifyContent="flex-end" pt={1} sx={{ borderTop: '1px solid var(--ops-border)' }}>
+                <Button component={RouterLink} to="/operations/reports" variant="text" color="inherit">
+                  Cancel
+                </Button>
+                <Button
+                  variant="contained"
+                  onClick={() => void run()}
+                  disabled={busy || !rows.length}
+                  startIcon={busy ? <CircularProgress size={15} color="inherit" /> : undefined}
+                >
+                  {busy ? 'Importing…' : `Import ${rows.length || ''} ${rows.length === 1 ? 'row' : 'rows'}`.trim()}
+                </Button>
+              </Stack>
+            </Stack>
           </Box>
         </Box>
-      </OpsWorkArea>
-    </OpsConsoleFrame>
+
+        {/* Right: Staged Preview Table */}
+        <Box className="ops2-panel">
+          <Box className="ops2-panel-head">
+            <Box>
+              <Typography className="ops2-eyebrow">Step 2 · Staging Preview</Typography>
+              <Typography className="ops2-section-title">Validated header rows before commit</Typography>
+            </Box>
+            {rows.length > 0 && (
+              <Typography className="ops2-mono" sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>
+                Showing {Math.min(50, rows.length)} of {rows.length}
+              </Typography>
+            )}
+          </Box>
+          <Box sx={{ overflow: 'auto', maxHeight: 540 }}>
+            {rows.length > 0 ? (
+              <table className="ops2-table">
+                <thead>
+                  <tr>
+                    {displayHeaders.map((h) => (
+                      <th key={h}>
+                        {h}{OPTIONAL_HEADERS.includes(h) ? ' (opt)' : ''}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.slice(0, 50).map((row, i) => (
+                    <tr key={i}>
+                      {displayHeaders.map((h) => (
+                        <td key={h} style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {row[h] || '—'}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <Box py={6} px={3} textAlign="center">
+                <Typography sx={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ops-text-secondary)' }}>
+                  No file staged yet.
+                </Typography>
+                <Typography sx={{ fontSize: 12.5, color: 'var(--ops-text-muted)', mt: 0.5 }}>
+                  Upload a spreadsheet on the left to inspect parsed columns and confirm before creating draft headers.
+                </Typography>
+              </Box>
+            )}
+          </Box>
+        </Box>
+      </Box>
+    </OpsShellV2>
   )
 }

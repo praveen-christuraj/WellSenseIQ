@@ -24,10 +24,10 @@ import {
   type OpsReportSequenceSummary,
 } from '../../lib/operations'
 import { ReportSequenceSummary } from '../../components/operations/report/ReportSequenceSummary'
-import { WAT_LABEL, watTodayIso } from '../../lib/time'
+import { formatTourWindow, formatWatAudit, formatWatDisplayDate, WAT_LABEL, watTodayIso } from '../../lib/time'
 
 import OperationsReportDetail from './ReportDetail'
-import { OpsConsoleFrame, OpsPageHeader, OpsWorkArea } from '../../components/operations/console'
+import { OpsShellV2, OpsStatusBadge } from '../../components/operations/v2'
 
 export default function OperationsReports() {
   const { can } = useAuth()
@@ -99,59 +99,62 @@ export default function OperationsReports() {
     }
   }
   return (
-    <OpsConsoleFrame>
-      <OpsPageHeader
-        eyebrow="Well Operations"
-        title={deleted ? 'Deleted daily reports' : 'Daily reports'}
-        facts={`Review extracted MDs, TVDs and activity hours (${WAT_LABEL}) · submit · reopen with audit remarks`}
-        actions={
-          <Box display="flex" gap={1} flexWrap="wrap">
-            <Button
-              component={RouterLink}
-              variant="outlined"
-              to={
-                rows[0]?.well_id
-                  ? `/operations/summary?well=${encodeURIComponent(rows[0].well_id)}${location.scope ? `&scope=${encodeURIComponent(location.scope)}` : ''}`
-                  : '/operations/summary'
-              }
-            >
-              Sequence ledger
+    <OpsShellV2
+      eyebrow={`Well Operations · ${WAT_LABEL}`}
+      title={deleted ? 'Deleted daily reports' : 'Daily reports register'}
+      facts={`Review extracted MDs, TVDs and WAT activity tours · submit · reopen with audit remarks`}
+      actions={
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+          <Button
+            component={RouterLink}
+            variant="outlined"
+            size="small"
+            to={
+              rows[0]?.well_id
+                ? `/operations/summary?well=${encodeURIComponent(rows[0].well_id)}${location.scope ? `&scope=${encodeURIComponent(location.scope)}` : ''}`
+                : '/operations/summary'
+            }
+          >
+            Sequence ledger
+          </Button>
+          <Button component={RouterLink} size="small" to="/operations/guide">
+            Ask &amp; guide
+          </Button>
+          {!deleted && can('ops-report:create') && (
+            <Button variant="contained" size="small" startIcon={<AddRounded />} disabled={!ref || register.loading} onClick={open}>
+              New report
             </Button>
-            <Button component={RouterLink} to="/operations/guide">
-              Ask &amp; guide
-            </Button>
-            {!deleted && can('ops-report:create') && (
-              <Button variant="contained" startIcon={<AddRounded />} disabled={!ref || register.loading} onClick={open}>
-                New report
-              </Button>
-            )}
-            {!deleted && can('ops-report:create') && can('ops-doc:read') && can('ops-doc:extract') && (
-              <Button
-                variant="outlined"
-                disabled={!ref || register.loading}
-                startIcon={<FileOpenOutlined />}
-                onClick={() => setDialog('extract')}
-              >
-                Extract PDF / Excel
-              </Button>
-            )}
-            {!deleted && can('ops-report:import') && !location.well && (
-              <Button component={RouterLink} to="/operations/reports/import">Import report headers</Button>
-            )}
+          )}
+          {!deleted && can('ops-report:create') && can('ops-doc:read') && can('ops-doc:extract') && (
             <Button
               variant="outlined"
-              startIcon={<RestoreRounded />}
-              onClick={() => {
-                controls.clear()
-                register.change({ rig: '' }, !deleted)
-              }}
+              size="small"
+              disabled={!ref || register.loading}
+              startIcon={<FileOpenOutlined />}
+              onClick={() => setDialog('extract')}
             >
-              {deleted ? 'Active reports' : 'Deleted entries'}
+              Extract PDF / Excel
             </Button>
-          </Box>
-        }
-      />
-      <OpsWorkArea>
+          )}
+          {!deleted && can('ops-report:import') && !location.well && (
+            <Button size="small" variant="outlined" component={RouterLink} to="/operations/reports/import">
+              Import headers
+            </Button>
+          )}
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={<RestoreRounded />}
+            onClick={() => {
+              controls.clear()
+              register.change({ rig: '' }, !deleted)
+            }}
+          >
+            {deleted ? 'Active reports' : 'Deleted entries'}
+          </Button>
+        </Stack>
+      }
+    >
       {register.error && <ErrorMessage message={register.error} />}
       <ScopeDirectory {...register} resource="reports" />
       {location.well &&
@@ -164,13 +167,13 @@ export default function OperationsReports() {
               value={view}
               onChange={(_, next: 'days' | 'programme') => setView(next)}
               aria-label="Report register views"
-              sx={{ mb: 1.5 }}
+              sx={{ borderBottom: '1px solid var(--ops-border)' }}
             >
-              <Tab value="days" label="By day" />
+              <Tab value="days" label="By day (WAT tour)" />
               <Tab value="programme" label="By programme activity" />
             </Tabs>
             {view === 'programme' ? (
-              <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
+              <Box className="ops2-panel">
                 {summaryError ? (
                   <Alert severity="warning" sx={{ m: 1.5 }}>
                     The programme view could not be read: {summaryError}
@@ -178,10 +181,9 @@ export default function OperationsReports() {
                 ) : (
                   <ReportSequenceSummary summary={summary} />
                 )}
-                <Box px={1.5} py={1.25} sx={{ borderTop: '1px solid', borderColor: 'divider' }}>
-                  <Typography variant="caption" color="text.secondary">
-                    This view is read-only and draft reports are excluded. Switch to “By day” for the flat register,
-                    whose search, filters, pagination and exports are unchanged.
+                <Box px={2} py={1.25} sx={{ borderTop: '1px solid var(--ops-border)', bgcolor: 'var(--ops-surface-2)' }}>
+                  <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>
+                    Read-only view excluding drafts. Switch to “By day (WAT tour)” for search, filtering, and exports.
                   </Typography>
                 </Box>
               </Box>
@@ -189,6 +191,7 @@ export default function OperationsReports() {
             <DataTable
               key={JSON.stringify([location, deleted])}
               rows={rows}
+              rowHeight={56}
               selectable
               exportSelected
               selectionResetKey={controls.resetKey}
@@ -201,43 +204,72 @@ export default function OperationsReports() {
               columnsControl
               onImport={!deleted && can('ops-report:import') ? () => go('/operations/reports/import') : undefined}
               columns={[
-                { field: 'report_date', headerName: 'Report date' },
-                { field: 'rig_code_snapshot', headerName: 'Rig' },
-                { field: 'well_code_snapshot', headerName: 'Well' },
-                { field: 'scope', headerName: 'Scope' },
-                { field: 'report_type', headerName: 'Type' },
-                { field: 'report_no_text', headerName: 'Report no.' },
-                { field: 'depth_start_m', headerName: 'Start MD (m)' },
-                { field: 'depth_end_m', headerName: 'End MD (m)' },
-                { field: 'tvd_m', headerName: 'TVD (m)' },
-                { field: 'bit_depth_m', headerName: 'Bit (m)' },
-                { field: 'progress_m', headerName: 'Progress (m)' },
-                { field: 'mud_weight_ppg', headerName: 'MW (ppg)' },
+                {
+                  field: 'report_date',
+                  headerName: 'Report Date (WAT)',
+                  minWidth: 165,
+                  cellRenderer: ({ data: r }: { data: OpsReport }) => (
+                    <Box display="flex" flexDirection="column" justifyContent="center">
+                      <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700 }}>
+                        {formatWatDisplayDate(r.report_date) || r.report_date}
+                      </Typography>
+                      <Typography className="ops2-mono" sx={{ fontSize: 11.5, color: 'var(--ops-text-muted)' }}>
+                        {r.report_type} {r.report_no_text}
+                      </Typography>
+                    </Box>
+                  ),
+                },
+                {
+                  field: 'period_start_at',
+                  headerName: 'Tour Window (WAT)',
+                  minWidth: 210,
+                  valueGetter: ({ data: r }) => formatTourWindow(r?.period_start_at, r?.period_end_at, r?.report_date),
+                  cellRenderer: ({ data: r }: { data: OpsReport }) => (
+                    <Typography className="ops2-mono" sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }} noWrap>
+                      {formatTourWindow(r.period_start_at, r.period_end_at, r.report_date)}
+                    </Typography>
+                  ),
+                },
+                { field: 'rig_code_snapshot', headerName: 'Rig', minWidth: 96 },
+                { field: 'well_code_snapshot', headerName: 'Well', minWidth: 130 },
+                { field: 'scope', headerName: 'Scope', minWidth: 100 },
+                { field: 'depth_start_m', headerName: 'Start MD (m)', minWidth: 110 },
+                { field: 'depth_end_m', headerName: 'End MD (m)', minWidth: 110 },
+                { field: 'tvd_m', headerName: 'TVD (m)', minWidth: 100 },
+                { field: 'bit_depth_m', headerName: 'Bit (m)', minWidth: 95 },
+                { field: 'progress_m', headerName: 'Progress (m)', minWidth: 110 },
+                { field: 'mud_weight_ppg', headerName: 'MW (ppg)', minWidth: 96 },
                 {
                   field: 'total_block_minutes',
-                  headerName: 'Logged hours',
+                  headerName: 'Logged (h)',
+                  minWidth: 105,
                   valueFormatter: (p) => (Number(p.value) / 60).toFixed(3),
                 },
                 {
                   field: 'status',
                   headerName: 'Status',
-                  minWidth: 155,
+                  minWidth: 165,
                   cellRenderer: ({ data: r }: { data: OpsReport }) => (
                     <Stack direction="row" gap={0.5} alignItems="center" height="100%">
-                      <Chip size="small" label={r.status} />
+                      <OpsStatusBadge status={r.status} />
                       {r.status === 'draft' && r.reopened_at && <Chip size="small" color="info" label="reopened" />}
                     </Stack>
                   ),
                 },
-                { field: 'operation_summary', headerName: 'Summary', tooltipField: 'operation_summary' },
-                { field: 'remarks', headerName: 'Remarks' },
+                {
+                  field: 'updated_at',
+                  headerName: 'Updated (WAT)',
+                  minWidth: 165,
+                  valueFormatter: (p) => formatWatAudit(p.value).primary,
+                },
+                { field: 'operation_summary', headerName: 'Summary', minWidth: 200, tooltipField: 'operation_summary' },
                 {
                   headerName: 'Actions',
-                  width: 265,
-                  minWidth: 235,
+                  width: 290,
+                  minWidth: 270,
                   sortable: false,
                   cellRenderer: ({ data: r }: { data: OpsReport }) => (
-                    <Box display="flex" alignItems="center" gap={0.25} height="100%">
+                    <Box display="flex" alignItems="center" gap={0.5} height="100%">
                       <Button
                         size="small"
                         startIcon={can('ops-report:update') && editableReport(r) ? <EditOutlined /> : undefined}
@@ -251,7 +283,7 @@ export default function OperationsReports() {
                         title="Peek (read-only)"
                         onClick={() => setPeekId(r.id)}
                       >
-                        <VisibilityOutlined fontSize="inherit" />
+                        <VisibilityOutlined fontSize="small" />
                       </IconButton>
                       {!deleted &&
                         (r.status === 'submitted' || r.status === 'approved') &&
@@ -317,7 +349,7 @@ export default function OperationsReports() {
             ))}
           </TextField>
           <TextField
-            label="Report date"
+            label="Report date (WAT)"
             type="date"
             value={day}
             onChange={(e) => setDay(e.target.value)}
@@ -337,7 +369,6 @@ export default function OperationsReports() {
           onClose={() => setPeekId(null)}
         />
       )}
-      </OpsWorkArea>
-    </OpsConsoleFrame>
+    </OpsShellV2>
   )
 }

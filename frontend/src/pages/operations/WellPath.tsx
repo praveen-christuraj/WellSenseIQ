@@ -13,7 +13,8 @@ import { ChartPanel } from '../../components/ui/ChartPanel'
 import { SectionCard } from '../../components/ui/SectionCard'
 import { StatCard } from '../../components/ui/StatCard'
 import { Caution, RestoreCautions } from '../../components/ui/Caution'
-import { ErrorMessage, PageHeading } from '../../components/Common'
+import { ErrorMessage } from '../../components/Common'
+import { OpsShellV2 } from '../../components/operations/v2'
 import { useAuth } from '../../context/AuthContext'
 import {
   opsScopeReference,
@@ -233,31 +234,30 @@ export default function OperationsWellPath() {
   const tvdAtHole = path && holeDepth !== null ? interpolateAt(path.curve, holeDepth) : null
 
   return (
-    <Box>
-      <PageHeading
-        eyebrow="Well Operations"
-        title="Well path & diagram"
-        subtitle="One well, three questions: where the hole was drilled (surveyed trajectory), what has been installed (casing schematic) and where the tool or string was reported (report snapshot). Nothing is drawn that the record does not support; every gap is named."
-        action={
-          <>
-            {can('ops-analytics:read') && (
-              <Button
-                variant="outlined"
-                component={Link}
-                to={`/operations/analytics${well ? `?well=${encodeURIComponent(well)}&scope=${scope}` : ''}`}
-              >
-                Time vs depth
-              </Button>
-            )}
-            {can('ops-dashboard:read') && (
-              <Button variant="outlined" component={Link} to="/operations">
-                Operations dashboard
-              </Button>
-            )}
-          </>
-        }
-      />
-
+    <OpsShellV2
+      eyebrow="Well Operations · Subsurface Geometry"
+      title="Well path & diagram"
+      facts="Surveyed trajectory · casing schematic (MD) · vertical section (TVD) · report snapshot — every gap explicitly annotated"
+      actions={
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+          {can('ops-analytics:read') && (
+            <Button
+              variant="outlined"
+              size="small"
+              component={Link}
+              to={`/operations/analytics${well ? `?well=${encodeURIComponent(well)}&scope=${scope}` : ''}`}
+            >
+              Time vs depth
+            </Button>
+          )}
+          {can('ops-dashboard:read') && (
+            <Button variant="outlined" size="small" component={Link} to="/operations">
+              Command centre
+            </Button>
+          )}
+        </Stack>
+      }
+    >
       <RestoreCautions page={CAUTION_PAGE}/>
 
       <SectionCard title="Well and scope" subtitle="One well and one scope at a time: a trajectory belongs to a single hole.">
@@ -795,7 +795,7 @@ export default function OperationsWellPath() {
           mark={explain}
         />
       )}
-    </Box>
+    </OpsShellV2>
   )
 }
 
@@ -804,7 +804,7 @@ function SnapshotRow({ label, value, note }: { label: string; value: string; not
     <Box display="flex" justifyContent="space-between" gap={1.5} sx={{ borderBottom: 1, borderColor: 'divider', pb: 0.6 }}>
       <Box sx={{ minWidth: 0 }}>
         <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>{label}</Typography>
-        {note ? <Typography sx={{ fontSize: 10.5, color: 'text.secondary' }}>{note}</Typography> : null}
+        {note ? <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>{note}</Typography> : null}
       </Box>
       <Typography sx={{ fontSize: 13, fontWeight: 700, textAlign: 'right', whiteSpace: 'nowrap' }}>{value}</Typography>
     </Box>
