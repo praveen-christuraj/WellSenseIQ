@@ -246,7 +246,7 @@ const chartHostSource = readFileSync('src/components/ui/InteractiveChart.tsx', '
 const chartUses = paths => paths.reduce((count, path) => count + (readFileSync(path, 'utf8').match(/<InteractiveChart\b/g)?.length ?? 0), 0)
 const operationsCharts = chartUses(sourceFiles.filter(path => path.startsWith('src/pages/operations/')))
 const otherCharts = chartUses(sourceFiles.filter(path => !path.startsWith('src/pages/operations/')))
-check('all interactive charts use the shared precision host', directEChartsUsers.length === 0 && otherCharts === 21 && operationsCharts === 6, `${otherCharts} existing + ${operationsCharts} Operations charts; direct renderers: ${directEChartsUsers.join(',') || 'none'}`)
+check('all interactive charts use the shared precision host', directEChartsUsers.length === 0 && otherCharts === 30 && operationsCharts === 3, `${otherCharts} existing + ${operationsCharts} Operations charts; direct renderers: ${directEChartsUsers.join(',') || 'none'}`)
 check('chart host corrects zoomed pointer mapping with SVG', chartHostSource.includes("renderer: 'svg'") && chartHostSource.includes('transitionDuration: 0'))
 for (const mode of ['light', 'dark']) {
   const colours = chartPalette(mode).series

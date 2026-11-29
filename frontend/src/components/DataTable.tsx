@@ -9,9 +9,16 @@ import { exportColumns, exportCsv, exportPdf, exportXlsx } from '../lib/export'
 import { watTodayIso } from '../lib/time'
 ModuleRegistry.registerModules([AllCommunityModule])
 
-type FieldDef = { field: string; label: string; kind: 'text' | 'date' | 'boolean' }
-type Rule = { id: number; field: string; op: string; value: string }
-const TEXT_OPS = ['contains', 'equals', 'starts with', 'ends with', 'is empty', 'is not empty']
+type FieldKind = 'text' | 'date' | 'number' | 'boolean'
+type FieldDef = { field: string; label: string; kind: FieldKind }
+type Rule = { id: number; field: string; op: string; value: string; valueTo: string }
+type RuleLogic = 'all' | 'any'
+const OPS_BY_KIND: Record<FieldKind, string[]> = {
+  text: ['contains', 'equals', 'starts with', 'ends with', 'is empty', 'is not empty'],
+  date: ['on', 'before', 'after', 'between', 'is empty', 'is not empty'],
+  number: ['equals', 'greater than', 'greater than or equal', 'less than', 'less than or equal', 'between', 'is empty', 'is not empty'],
+  boolean: ['equals', 'is empty', 'is not empty'],
+}
 
 /**
  * Row-action columns follow one convention across every register: the header is
@@ -34,12 +41,21 @@ const FILL_BOTTOM_GAP = 20
 /** A full-page grid never collapses below this, even on a short viewport. */
 const FILL_MIN_HEIGHT = 288
 
-function fieldDefs<T extends object>(columns: ColDef<T>[]): FieldDef[] {
+function fieldDefs<T extends object>(columns: ColDef<T>[], rows: T[]): FieldDef[] {
   return columns
     .filter(c => c.field && c.headerName && c.headerName.toUpperCase() !== 'ACTIONS')
     .map(c => {
       const field = c.field as string
-      const kind = /(_at|_date|date$|_on$)/.test(field) ? 'date' : field === 'is_active' ? 'boolean' : 'text'
+      const samples = rows.slice(0, 30).map(row => (row as Record<string, unknown>)[field]).filter(value => value !== null && value !== undefined && value !== '')
+      const numericName = /(^|_)(amount|cost|rate|quantity|qty|depth|days|hours|percent|variance|total|budget|count|price|value|balance|meterage|duration)(_|$)/i.test(field)
+      const numericStrings = samples.length > 0 && samples.every(value => typeof value === 'number' || (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))))
+      const kind: FieldKind = /(_at|_date|date$|_on$)/i.test(field) || c.filter === 'agDateColumnFilter'
+        ? 'date'
+        : samples.some(value => typeof value === 'boolean') || field === 'is_active'
+          ? 'boolean'
+          : (c.filter === 'agNumberColumnFilter' || (numericName && numericStrings))
+            ? 'number'
+            : 'text'
       return { field, label: c.headerName as string, kind }
     })
 }
@@ -86,6 +102,7 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
   const [search, setSearch] = useState('')
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [rules, setRules] = useState<Rule[]>([])
+  const [ruleLogic, setRuleLogic] = useState<RuleLogic>('all')
   const [dateField, setDateField] = useState('')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
@@ -139,10 +156,14 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
     }
   }, [fillHeight, fillReserve, filtersOpen])
 
-  const fields = useMemo(() => fieldDefs(columns), [columns])
+  const fields = useMemo(() => fieldDefs(columns, rows), [columns, rows])
   const dateFields = useMemo(() => fields.filter(f => f.kind === 'date'), [fields])
   const exportCols = useMemo(() => exportColumns(columns), [columns])
-  const activeFilters = rules.filter(r => r.value || r.op === 'is empty' || r.op === 'is not empty').length + (dateField && (dateFrom || dateTo) ? 1 : 0)
+  const activeRules = useMemo(() => rules.filter(rule =>
+    rule.op === 'is empty' || rule.op === 'is not empty' || (rule.value.trim() && (rule.op !== 'between' || rule.valueTo.trim())),
+  ), [rules])
+  const activeFilters = activeRules.length + (dateField && (dateFrom || dateTo) ? 1 : 0)
+  const invalidDateRange = Boolean(dateField && dateFrom && dateTo && dateFrom > dateTo)
 
   const rawValue = (row: T, field: string) => (row as Record<string, unknown>)[field]
 
@@ -162,27 +183,64 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
   const deferredSearch = useDeferredValue(search)
   const searchNeedle = deferredSearch.trim().toLowerCase()
 
-  const matchesRules = useCallback((row: T) => {
-    for (const rule of rules) {
-      const raw = rawValue(row, rule.field)
-      const value = String(raw ?? '').toLowerCase()
-      const target = rule.value.trim().toLowerCase()
-      if (rule.op === 'is empty' && value !== '') return false
-      if (rule.op === 'is not empty' && value === '') return false
-      if (rule.op === 'contains' && !value.includes(target)) return false
-      if (rule.op === 'equals' && value !== target) return false
-      if (rule.op === 'starts with' && !value.startsWith(target)) return false
-      if (rule.op === 'ends with' && !value.endsWith(target)) return false
+  const matchesRule = (row: T, rule: Rule) => {
+    const raw = rawValue(row, rule.field)
+    const text = String(raw ?? '').trim()
+    if (rule.op === 'is empty') return text === ''
+    if (rule.op === 'is not empty') return text !== ''
+    if (!rule.value.trim()) return true
+    if (!text) return false
+
+    const field = fields.find(item => item.field === rule.field)
+    if (field?.kind === 'number') {
+      const value = Number(raw)
+      const target = Number(rule.value)
+      if (!Number.isFinite(value) || !Number.isFinite(target)) return false
+      if (rule.op === 'greater than') return value > target
+      if (rule.op === 'greater than or equal') return value >= target
+      if (rule.op === 'less than') return value < target
+      if (rule.op === 'less than or equal') return value <= target
+      if (rule.op === 'between') {
+        const upper = Number(rule.valueTo)
+        return Number.isFinite(upper) && value >= target && value <= upper
+      }
+      return value === target
     }
+
+    if (field?.kind === 'date') {
+      const timestamp = raw instanceof Date ? raw.getTime() : typeof raw === 'number' ? raw : Date.parse(String(raw))
+      if (!Number.isFinite(timestamp)) return false
+      const day = new Date(timestamp).toISOString().slice(0, 10)
+      if (rule.op === 'on') return day === rule.value
+      if (rule.op === 'before') return day < rule.value
+      if (rule.op === 'after') return day > rule.value
+      if (rule.op === 'between') return Boolean(rule.valueTo) && day >= rule.value && day <= rule.valueTo
+    }
+
+    const value = text.toLocaleLowerCase()
+    const target = rule.value.trim().toLocaleLowerCase()
+    if (rule.op === 'contains') return value.includes(target)
+    if (rule.op === 'equals') return value === target
+    if (rule.op === 'starts with') return value.startsWith(target)
+    if (rule.op === 'ends with') return value.endsWith(target)
+    return true
+  }
+
+  const matchesRules = useCallback((row: T) => {
+    const rulesMatch = activeRules.length === 0 || (ruleLogic === 'all'
+      ? activeRules.every(rule => matchesRule(row, rule))
+      : activeRules.some(rule => matchesRule(row, rule)))
+    if (!rulesMatch) return false
     if (dateField && (dateFrom || dateTo)) {
       const value = rawValue(row, dateField)
       if (!value) return false
       const day = new Date(value as string).getTime()
+      if (!Number.isFinite(day)) return false
       if (dateFrom && day < new Date(`${dateFrom}T00:00:00`).getTime()) return false
       if (dateTo && day > new Date(`${dateTo}T23:59:59.999`).getTime()) return false
     }
     return true
-  }, [rules, dateField, dateFrom, dateTo])
+  }, [activeRules, ruleLogic, fields, dateField, dateFrom, dateTo])
 
   const visible = useMemo(() => {
     const matched: T[] = []
@@ -192,6 +250,12 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
     }
     return matched
   }, [rows, rowText, searchNeedle, matchesRules])
+
+  // Filtering starts the result set at page one so users never land on an empty
+  // later page after narrowing the list.
+  useEffect(() => {
+    gridApi.current?.paginationGoToFirstPage()
+  }, [searchNeedle, rules, ruleLogic, dateField, dateFrom, dateTo])
 
   // Grid skin comes from the shared design tokens, so it always matches the MUI theme.
   const gridTheme = useMemo(() => themeQuartz.withParams(gridThemeParams(mode)), [mode])
@@ -251,17 +315,24 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
   // A filter needs a real column. Tables whose cells are all computed expose no
   // field, so the button is disabled below rather than adding a rule whose column
   // select would have nothing to offer.
-  const addRule = () => setRules(rs => [
-    ...rs,
-    { id: Date.now(), field: fields[0]?.field ?? '', op: 'contains', value: '' },
-  ])
-  const clearFilters = () => { setRules([]); setDateField(''); setDateFrom(''); setDateTo('') }
+  const addRule = () => {
+    const field = fields[0]
+    setRules(rs => [...rs, {
+      id: Date.now(),
+      field: field?.field ?? '',
+      op: field?.kind === 'number' ? 'equals' : field?.kind === 'date' ? 'on' : 'contains',
+      value: '',
+      valueTo: '',
+    }])
+  }
+  const clearFilters = () => { setRules([]); setRuleLogic('all'); setDateField(''); setDateFrom(''); setDateTo('') }
 
   const searchActive = Boolean(search.trim())
   const filterChips: { key: string; label: string; onDelete: () => void }[] = [
-    ...rules.filter(rule => rule.value || rule.op === 'is empty' || rule.op === 'is not empty').map(rule => ({
+    ...(ruleLogic === 'any' && activeRules.length > 1 ? [{ key: 'rule-logic', label: 'Match any condition', onDelete: () => setRuleLogic('all') }] : []),
+    ...activeRules.map(rule => ({
       key: `rule-${rule.id}`,
-      label: `${fields.find(f => f.field === rule.field)?.label ?? rule.field} ${rule.op}${rule.value ? ` “${rule.value}”` : ''}`,
+      label: `${fields.find(field => field.field === rule.field)?.label ?? rule.field} ${rule.op}${rule.value ? ` ${rule.op === 'between' ? `${rule.value} → ${rule.valueTo}` : `“${rule.value}”`}` : ''}`,
       onDelete: () => setRules(list => list.filter(item => item.id !== rule.id)),
     })),
     ...(dateField && (dateFrom || dateTo) ? [{
@@ -335,9 +406,28 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
             </Box>
           </Box>
           {rules.length === 0 && <Typography fontSize={12} color="text.secondary" mb={1.5}>No conditions. Quick search above covers all columns; add conditions for precise filtering.</Typography>}
-          {rules.map(rule => (
-            <Box key={rule.id} display="flex" gap={1} alignItems="center" flexWrap="wrap" mb={1}>
-              <TextField select size="small" label="Column" value={rule.field} onChange={e => updateRule(rule.id, { field: e.target.value })} sx={{ minWidth: 150 }}>
+          {activeRules.length > 1 && <Box display="flex" alignItems="center" gap={1} mb={1.5}>
+            <TextField select size="small" label="Match" value={ruleLogic} onChange={event => setRuleLogic(event.target.value as RuleLogic)} sx={{ minWidth: 210 }}>
+              <MenuItem value="all">All conditions must match</MenuItem>
+              <MenuItem value="any">Any condition may match</MenuItem>
+            </TextField>
+            <Typography fontSize={11.5} color="text.secondary">Choose how these conditions work together. The date range still applies.</Typography>
+          </Box>}
+          {rules.map(rule => {
+            const kind = fields.find(field => field.field === rule.field)?.kind ?? 'text'
+            const operators = OPS_BY_KIND[kind]
+            const invalidRange = rule.op === 'between' && Boolean(rule.value && rule.valueTo) &&
+              (kind === 'number' ? Number(rule.value) > Number(rule.valueTo) : kind === 'date' && rule.value > rule.valueTo)
+            return <Box key={rule.id} display="flex" gap={1} alignItems="center" flexWrap="wrap" mb={1}>
+              <TextField select size="small" label="Column" value={rule.field} onChange={event => {
+                const nextField = fields.find(field => field.field === event.target.value)
+                const nextKind = nextField?.kind ?? 'text'
+                updateRule(rule.id, {
+                  field: event.target.value,
+                  op: nextKind === 'number' ? 'equals' : nextKind === 'date' ? 'on' : 'contains',
+                  value: '', valueTo: '',
+                })
+              }} sx={{ minWidth: 150 }}>
                 {/* A stored rule can outlive the column it named (a tab change, a
                     narrower table). Offer the current columns plus that stale value,
                     so the select is never empty and the rule stays removable. */}
@@ -346,19 +436,42 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
                 )}
                 {fields.map(f => <MenuItem key={f.field} value={f.field}>{f.label}</MenuItem>)}
               </TextField>
-              <TextField select size="small" label="Operator" value={rule.op} onChange={e => updateRule(rule.id, { op: e.target.value })} sx={{ minWidth: 130 }}>
-                {TEXT_OPS.map(op => <MenuItem key={op} value={op}>{op}</MenuItem>)}
+              <TextField select size="small" label="Operator" value={rule.op} onChange={event => updateRule(rule.id, { op: event.target.value, value: '', valueTo: '' })} sx={{ minWidth: 150 }}>
+                {operators.map(op => <MenuItem key={op} value={op}>{op}</MenuItem>)}
               </TextField>
-              {rule.op !== 'is empty' && rule.op !== 'is not empty' && (
-                fields.find(f => f.field === rule.field)?.kind === 'boolean'
-                  ? <TextField select size="small" label="Value" value={rule.value} onChange={e => updateRule(rule.id, { value: e.target.value })} sx={{ minWidth: 130 }}>
-                      <MenuItem value="true">true</MenuItem><MenuItem value="false">false</MenuItem>
-                    </TextField>
-                  : <TextField size="small" label="Value" value={rule.value} onChange={e => updateRule(rule.id, { value: e.target.value })} sx={{ minWidth: 170 }}/>
+              {rule.op !== 'is empty' && rule.op !== 'is not empty' && (kind === 'boolean'
+                ? <TextField select size="small" label="Value" value={rule.value} onChange={event => updateRule(rule.id, { value: event.target.value })} sx={{ minWidth: 130 }}>
+                    <MenuItem value="true">Yes</MenuItem><MenuItem value="false">No</MenuItem>
+                  </TextField>
+                : <>
+                    <TextField
+                      size="small"
+                      type={kind === 'number' ? 'number' : kind === 'date' ? 'date' : 'text'}
+                      label={rule.op === 'between' ? 'From' : 'Value'}
+                      value={rule.value}
+                      onChange={event => updateRule(rule.id, { value: event.target.value })}
+                      inputProps={kind === 'number' ? { step: 'any' } : undefined}
+                      InputLabelProps={kind === 'date' ? { shrink: true } : undefined}
+                      error={invalidRange}
+                      sx={{ minWidth: 150 }}
+                    />
+                    {rule.op === 'between' && <TextField
+                      size="small"
+                      type={kind === 'number' ? 'number' : kind === 'date' ? 'date' : 'text'}
+                      label="To"
+                      value={rule.valueTo}
+                      onChange={event => updateRule(rule.id, { valueTo: event.target.value })}
+                      inputProps={kind === 'number' ? { step: 'any' } : undefined}
+                      InputLabelProps={kind === 'date' ? { shrink: true } : undefined}
+                      error={invalidRange}
+                      helperText={invalidRange ? 'End must be on or after the start.' : undefined}
+                      sx={{ minWidth: 150 }}
+                    />}
+                  </>
               )}
-              <IconButton size="small" aria-label="Remove condition" onClick={() => setRules(rs => rs.filter(r => r.id !== rule.id))}><CloseRounded sx={{ fontSize: 17 }}/></IconButton>
+              <IconButton size="small" aria-label="Remove condition" onClick={() => setRules(rs => rs.filter(item => item.id !== rule.id))}><CloseRounded sx={{ fontSize: 17 }}/></IconButton>
             </Box>
-          ))}
+          })}
           <Divider sx={{ my: 2 }}/>
           <Typography fontWeight={800} fontSize={12} textTransform="uppercase" letterSpacing={0.8} mb={1.5}>Date &amp; date range</Typography>
           <Box display="flex" gap={1} alignItems="center" flexWrap="wrap">
@@ -366,9 +479,9 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
               <MenuItem value="">None</MenuItem>
               {dateFields.map(f => <MenuItem key={f.field} value={f.field}>{f.label}</MenuItem>)}
             </TextField>
-            <TextField size="small" type="date" label="From" value={dateFrom} onChange={e => setDateFrom(e.target.value)} disabled={!dateField} InputLabelProps={{ shrink: true }}/>
+            <TextField size="small" type="date" label="From" value={dateFrom} onChange={e => setDateFrom(e.target.value)} disabled={!dateField} error={invalidDateRange} InputLabelProps={{ shrink: true }}/>
             <Typography color="text.secondary" fontSize={12}>to</Typography>
-            <TextField size="small" type="date" label="To" value={dateTo} onChange={e => setDateTo(e.target.value)} disabled={!dateField} InputLabelProps={{ shrink: true }}/>
+            <TextField size="small" type="date" label="To" value={dateTo} onChange={e => setDateTo(e.target.value)} disabled={!dateField} error={invalidDateRange} helperText={invalidDateRange ? 'End must be on or after the start.' : undefined} InputLabelProps={{ shrink: true }}/>
           </Box>
         </Box>
       </Box>
@@ -396,7 +509,9 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
           const value = typeof rowKey === 'function' ? (rowKey as (row: T) => string)(p.data as T) : data[rowKey]
           return String(value ?? '')
         }}
-        overlayNoRowsTemplate='<div class="grid-empty"><strong>No records match the current view</strong><span>Adjust the search or filters, or reset them to see every record you can access.</span></div>'
+        overlayNoRowsTemplate={rows.length === 0
+          ? '<div class="grid-empty"><strong>No records to show yet</strong><span>Records will appear here when they are available to your workspace.</span></div>'
+          : '<div class="grid-empty"><strong>No records match this view</strong><span>Remove a search term or filter to broaden your results.</span></div>'}
         suppressCellFocus
       />
     </Box>

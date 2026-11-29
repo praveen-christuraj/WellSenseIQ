@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import { Box, Button, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material'
-import type { EChartsReactProps } from 'echarts-for-react'
+import type { EChartsOption } from 'echarts'
 
-type Option = NonNullable<EChartsReactProps['option']>
+type Option = EChartsOption
 type Entry = Record<string, unknown>
 type Bounds = { min?: string; max?: string; step?: string }
 type Settings = Record<string, Bounds>
