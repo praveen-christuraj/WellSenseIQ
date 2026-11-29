@@ -3,6 +3,7 @@
 import hashlib
 import tempfile
 from datetime import UTC, date, datetime
+from io import BytesIO
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -268,7 +269,9 @@ def download_document(db: Session, organization_id: str, doc_id: str):
 PAGE_IMAGE_LIMIT_BYTES = 25 * 1024 * 1024
 
 
-def page_image(db: Session, organization_id: str, doc_id: str, page_no: int) -> tuple[bytes, str]:
+def page_image(
+    db: Session, organization_id: str, doc_id: str, page_no: int
+) -> tuple[bytes, str, int | None]:
     """Render one page of a filed document to a PNG (B4, figure 16).
 
     The source pane of the extraction review shows the page the lines were read
@@ -290,8 +293,12 @@ def page_image(db: Session, organization_id: str, doc_id: str, page_no: int) -> 
     # An image document is its own page — no rasterizer needed.
     if content_type.startswith("image/"):
         if page_no != 1:
-            raise HTTPException(404, "An image document has exactly one page.")
-        return bytes(content), content_type
+            raise HTTPException(
+                404,
+                "An image document has exactly one page.",
+                headers={"X-Document-Page-Count": "1"},
+            )
+        return bytes(content), content_type, 1
 
     is_pdf = "pdf" in content_type or name.endswith(".pdf")
     if not is_pdf:
@@ -301,6 +308,25 @@ def page_image(db: Session, organization_id: str, doc_id: str, page_no: int) -> 
             "The lines below were read from the page; the pane shows the stored evidence instead.",
         )
 
+    # pypdf is a required extraction dependency, so page count remains available
+    # even where the optional rasterizer is not installed. This lets the source
+    # pane keep its pager honest without making rendering itself mandatory.
+    page_count = None
+    try:
+        from pypdf import PdfReader
+
+        page_count = len(PdfReader(BytesIO(bytes(content))).pages)
+    except Exception:
+        # Rendering below still supplies a reliable count when PyMuPDF is present.
+        pass
+
+    if page_count is not None and page_no > page_count:
+        raise HTTPException(
+            404,
+            f"This document has {page_count} page(s).",
+            headers={"X-Document-Page-Count": str(page_count)},
+        )
+
     try:
         import fitz  # PyMuPDF — the optional rasterizer; never a hard dependency.
     except Exception as exc:  # pragma: no cover - depends on the host image
@@ -308,29 +334,34 @@ def page_image(db: Session, organization_id: str, doc_id: str, page_no: int) -> 
             501,
             "Page images are not available on this server (no imaging library). "
             "The lines below were read from the page; the pane shows the stored evidence instead.",
+            headers={"X-Document-Page-Count": str(page_count)} if page_count else None,
         ) from exc
 
-    # Content-addressed file cache: same bytes + same page → same file.
+    # Content-addressed file cache: the complete document bytes and page number
+    # determine the cache key; prefix-only hashing can alias different PDFs.
     try:
         cache_dir = Path(tempfile.gettempdir()) / "wcp-page-cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        key = hashlib.sha256(
-            hashlib.sha256(bytes(content[:65536])).digest()
-            + str(len(content)).encode()
-            + f":{page_no}".encode()
-        ).hexdigest()
+        content_hash = doc.checksum_sha256 or hashlib.sha256(content).hexdigest()
+        key = hashlib.sha256(f"{content_hash}:{page_no}".encode()).hexdigest()
         cached = cache_dir / f"{key}.png"
         if cached.exists():
             png = cached.read_bytes()
             if len(png) <= PAGE_IMAGE_LIMIT_BYTES:
-                return png, "image/png"
+                return png, "image/png", page_count
     except OSError:
         cached = None
 
     try:
         with fitz.open(stream=bytes(content), filetype="pdf") as pdf:
+            if page_count is None:
+                page_count = pdf.page_count
             if page_no > pdf.page_count:
-                raise HTTPException(404, f"This document has {pdf.page_count} page(s).")
+                raise HTTPException(
+                    404,
+                    f"This document has {pdf.page_count} page(s).",
+                    headers={"X-Document-Page-Count": str(pdf.page_count)},
+                )
             page = pdf.load_page(page_no - 1)
             # 150 dpi: legible for time logs, comfortably under the 25 MB cap.
             pixmap = page.get_pixmap(matrix=fitz.Matrix(150 / 72, 150 / 72), alpha=False)
@@ -348,4 +379,4 @@ def page_image(db: Session, organization_id: str, doc_id: str, page_no: int) -> 
             cached.write_bytes(png)
     except OSError:
         pass
-    return png, "image/png"
+    return png, "image/png", page_count

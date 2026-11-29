@@ -476,9 +476,9 @@ export default function OperationsAnalytics() {
         </ChartPanel>
         <Box display="grid" gap={2} gridTemplateColumns={{ xs: 'minmax(0,1fr)', lg: 'repeat(2,minmax(0,1fr))' }}>
           <ChartPanel
-            title="Lead (+) / lag (−) in days"
+            title="Schedule position · ahead (+) / behind (−)"
             figureKey="lead-lag"
-            caption="Saved baseline days at the confirmed activity, or interpolated at the same measured depth, minus actual elapsed days. A positive bar is a lead ahead of plan; a negative bar is a lag behind it. Ambiguous depths have no depth-based comparison."
+            caption="Saved baseline days at the confirmed activity, or interpolated at the same measured depth, minus actual elapsed days. This is where the well is against the programme today — not the hour variance of a finished sequence. Ambiguous depths have no depth-based comparison."
             empty={!lag.length}
             emptyMessage="No uniquely comparable depth and elapsed-day pair."
           >

@@ -89,6 +89,99 @@ def _strip_footer_lines(text: str) -> str:
     return " ".join(kept).strip()
 
 
+def _source_row_boxes(page) -> dict[tuple[str, str], str]:
+    """Find conservative, full-row boxes for printed time-log rows on a PDF page.
+
+    pypdf's layout text is what the parser reads; its visitor callback supplies the
+    source coordinates. We save a horizontal row band only when the page contains
+    one unambiguous start/end clock pair at that text baseline. If the PDF uses a
+    rotated page, a multi-line text run, or ambiguous coordinates, keep the page
+    citation but do not draw a guessed box.
+
+    The box is normalized to 0–100 percent of the visible crop box in the same
+    top-left coordinate system as the rendered image in the review pane.
+    """
+    try:
+        if int(getattr(page, "rotation", 0) or 0) % 360:
+            return {}
+        crop = page.cropbox
+        crop_left = float(crop.left)
+        crop_bottom = float(crop.bottom)
+        crop_right = float(crop.right)
+        crop_top = float(crop.top)
+        width = crop_right - crop_left
+        height = crop_top - crop_bottom
+        if width <= 0 or height <= 0:
+            return {}
+
+        chunks: list[tuple[str, float, float, float]] = []
+
+        def visit(text, cm, tm, _font, font_size):
+            lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+            # A single visitor callback can cover several positioned rows. Its
+            # one text matrix cannot locate each of them, so leave those unboxed.
+            if len(lines) != 1 or not cm or not tm or len(cm) < 6 or len(tm) < 6:
+                return
+            try:
+                size = abs(float(font_size))
+                # pypdf's affine convention composes the text matrix with the
+                # current transformation matrix as mult(tm, cm).
+                x = float(tm[4]) * float(cm[0]) + float(tm[5]) * float(cm[2]) + float(cm[4])
+                y = float(tm[4]) * float(cm[1]) + float(tm[5]) * float(cm[3]) + float(cm[5])
+                a = float(tm[0]) * float(cm[0]) + float(tm[1]) * float(cm[2])
+                b = float(tm[0]) * float(cm[1]) + float(tm[1]) * float(cm[3])
+                c = float(tm[2]) * float(cm[0]) + float(tm[3]) * float(cm[2])
+                d = float(tm[2]) * float(cm[1]) + float(tm[3]) * float(cm[3])
+            except (TypeError, ValueError, IndexError):
+                return
+            # The line band is vertical/horizontal only. Rotated or mirrored text
+            # is still parsed, but its source region is left to the human reader.
+            if size <= 0 or abs(b) > 1e-4 or abs(c) > 1e-4 or a <= 0 or d <= 0:
+                return
+            chunks.append((lines[0], x, y, size))
+
+        page.extract_text(visitor_text=visit)
+        chunks.sort(key=lambda row: (-row[2], row[1]))
+        groups: list[list[tuple[str, float, float, float]]] = []
+        for chunk in chunks:
+            if groups:
+                group = groups[-1]
+                baseline = sum(row[2] for row in group) / len(group)
+                tolerance = max(2.0, max(chunk[3], *(row[3] for row in group)) * 0.25)
+                if abs(chunk[2] - baseline) <= tolerance:
+                    group.append(chunk)
+                    continue
+            groups.append([chunk])
+
+        boxes: dict[tuple[str, str], str] = {}
+        ambiguous: set[tuple[str, str]] = set()
+        for group in groups:
+            row_text = " ".join(row[0] for row in sorted(group, key=lambda row: row[1]))
+            match = TIME_ROW.match(row_text)
+            if not match:
+                continue
+            key = (match[1], match[2])
+            baseline = sum(row[2] for row in group) / len(group)
+            font_size = max(row[3] for row in group)
+            # A full-width band identifies the extracted row without pretending
+            # pypdf measured glyph widths precisely. Top/bottom follow the text's
+            # baseline and height, then are clipped to the visible page.
+            lower = max(crop_bottom, baseline - font_size * 0.30)
+            upper = min(crop_top, baseline + font_size * 0.90)
+            y0 = max(0.0, min(100.0, (crop_top - upper) * 100 / height))
+            y1 = max(0.0, min(100.0, (crop_top - lower) * 100 / height))
+            if y1 <= y0:
+                continue
+            if key in boxes:
+                ambiguous.add(key)
+            else:
+                boxes[key] = f"0.00,{y0:.2f},100.00,{y1:.2f}"
+        return {key: value for key, value in boxes.items() if key not in ambiguous}
+    except Exception:
+        # Box extraction is an enhancement, not part of whether a PDF is readable.
+        return {}
+
+
 def _parse_inch_size(raw: str) -> Decimal | None:
     if not raw:
         return None
@@ -271,11 +364,14 @@ def parse_pdf(content, fallback_day=None):
     if len(reader.pages) > 80:
         raise ValueError("Split the PDF into individual daily reports (80 pages maximum).")
     pages = []
-    for page in reader.pages:
+    source_boxes_by_page: dict[int, dict[tuple[str, str], str]] = {}
+    for page_no, page in enumerate(reader.pages, 1):
         text = page.extract_text(extraction_mode="layout", layout_mode_space_vertically=False)
         if len(text) > 500_000:
             raise ValueError("Page exceeds the safe text limit.")
         pages.append(text)
+        if any(TIME_ROW.match(line) for line in text.splitlines()):
+            source_boxes_by_page[page_no] = _source_row_boxes(page)
     header = pages[0] if pages else ""
     full_text = "\n".join(pages)
 
@@ -567,8 +663,14 @@ def parse_pdf(content, fallback_day=None):
                                 "phase_raw": "",
                                 "code": "",
                                 "mark": "",
+                                "depth_from_m": None,
+                                "depth_to_m": None,
+                                "tvd_from_m": None,
+                                "tvd_to_m": None,
+                                "bit_depth_m": None,
+                                "mud_weight_ppg": None,
                                 "source_page": page_no,
-                                "source": f"PDF page {page_no}",
+                                "source": source_boxes_by_page.get(page_no, {}).get((a, b), f"PDF page {page_no}"),
                             }
                         )
                 continue
@@ -639,7 +741,7 @@ def parse_pdf(content, fallback_day=None):
                     "mud_weight_ppg": None,
                     "narrative": clean(narr)[:5000],
                     "source_page": page_no,
-                    "source": f"PDF page {page_no}",
+                    "source": source_boxes_by_page.get(page_no, {}).get((a, b), f"PDF page {page_no}"),
                 }
                 result["blocks"].append(block)
                 if abs((end - start).total_seconds() / 3600 - float(hours)) > 0.035:

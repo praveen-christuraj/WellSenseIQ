@@ -12,6 +12,7 @@ from fastapi import (
     File,
     Form,
     HTTPException,
+    Path,
     Query,
     Request,
     UploadFile,
@@ -300,7 +301,13 @@ def download_document(document_id: str, request: Request, db: Db, user: Current)
 
 
 @router.get("/documents/{document_id}/page/{page_no}", dependencies=[Depends(require("ops-doc:read"))])
-def document_page(document_id: str, page_no: int, request: Request, db: Db, user: Current):
+def document_page(
+    document_id: str,
+    page_no: Annotated[int, Path(ge=1)],
+    request: Request,
+    db: Db,
+    user: Current,
+):
     """One rendered page of a filed document (B4), audited like a download.
 
     501 when this server cannot rasterize: the extraction review then falls back to
@@ -308,7 +315,7 @@ def document_page(document_id: str, page_no: int, request: Request, db: Db, user
     """
     from fastapi.responses import Response
 
-    content, media_type = docs_svc.page_image(db, user.organization_id, document_id, page_no)
+    content, media_type, page_count = docs_svc.page_image(db, user.organization_id, document_id, page_no)
     audit_record(
         db,
         organization_id=user.organization_id,
@@ -321,7 +328,10 @@ def document_page(document_id: str, page_no: int, request: Request, db: Db, user
         request=request,
     )
     db.commit()
-    return Response(content=content, media_type=media_type, headers={"Cache-Control": "private, max-age=300"})
+    headers = {"Cache-Control": "private, max-age=300"}
+    if page_count is not None:
+        headers["X-Document-Page-Count"] = str(page_count)
+    return Response(content=content, media_type=media_type, headers=headers)
 
 
 @router.post("/documents/upload", response_model=OpsDocumentOut, dependencies=[Depends(require("ops-doc:upload"))])
@@ -739,6 +749,25 @@ def bulk_edit(data: OpsBulkEdit, request: Request, db: Db, user: Current):
         )
     db.commit()
     return {"affected_count": len(rows)}
+
+
+@router.get(
+    "/reports/sequence-summary",
+    response_model=OpsReportSequenceSummaryOut,
+    dependencies=[Depends(require("ops-report:read"))],
+)
+def reports_sequence_summary(
+    db: Db,
+    user: Current,
+    well_id: Annotated[str, Query(min_length=1, max_length=36)],
+    scope: Literal["", "drilling", "completion"] = "",
+):
+    """The month grouped by programme activity, for the reports register.
+
+    Read-only and additive: the flat register keeps its columns and stays the export
+    surface; this answers "how is the programme going" without opening each report.
+    """
+    return seq_codes_svc.sequence_summary(db, user.organization_id, well_id=well_id, scope=scope or "drilling")
 
 
 @router.get("/reports/{report_id}", response_model=OpsReportOut, dependencies=[Depends(require("ops-report:read"))])
@@ -1548,25 +1577,6 @@ def purge_single_code_link(link_id: str, request: Request, db: Db, user: Current
 # ---------------------------------------------------------------------------
 # Multi-day Well Operation Summary & Offline AI Review
 # ---------------------------------------------------------------------------
-@router.get(
-    "/reports/sequence-summary",
-    response_model=OpsReportSequenceSummaryOut,
-    dependencies=[Depends(require("ops-report:read"))],
-)
-def reports_sequence_summary(
-    db: Db,
-    user: Current,
-    well_id: Annotated[str, Query(min_length=1, max_length=36)],
-    scope: Literal["", "drilling", "completion"] = "",
-):
-    """The month grouped by programme activity, for the reports register.
-
-    Read-only and additive: the flat register keeps its columns and stays the export
-    surface; this answers "how is the programme going" without opening each report.
-    """
-    return seq_codes_svc.sequence_summary(db, user.organization_id, well_id=well_id, scope=scope or "drilling")
-
-
 @router.get(
     "/summary",
     response_model=OpsWellSummaryOut,

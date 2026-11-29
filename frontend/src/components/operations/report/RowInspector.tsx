@@ -48,6 +48,15 @@ export type InspectorMode = 'line' | 'hours' | 'skip' | 'close'
 
 type Patch = Partial<OpsBlock>
 
+function sourceLabel(block: OpsBlock): string {
+  const raw = block.source_bbox?.trim() ?? ''
+  if (!raw) return block.source_page ? `page ${block.source_page}` : 'manual entry'
+  if (/^-?\d+(?:\.\d+)?[,;\s]+-?\d+(?:\.\d+)?[,;\s]+-?\d+(?:\.\d+)?[,;\s]+-?\d+(?:\.\d+)?$/.test(raw)) {
+    return `PDF page ${block.source_page || '—'} · source row highlighted`
+  }
+  return raw
+}
+
 function Pair({ children }: { children: React.ReactNode }) {
   return (
     <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: '1fr 1fr' }} gap={1}>
@@ -609,7 +618,7 @@ export function RowInspector({
                   .join(' · ') || 'none recorded'}
               </Typography>
               <Typography variant="caption" color="text.secondary" display="block">
-                Source: {block.source_bbox || 'manual entry'} · Evidence:{' '}
+                Source: {sourceLabel(block)} · Evidence:{' '}
                 {block.classification_evidence || block.classification_source} · Confidence{' '}
                 {Number(block.confidence || 0).toFixed(3)}
               </Typography>

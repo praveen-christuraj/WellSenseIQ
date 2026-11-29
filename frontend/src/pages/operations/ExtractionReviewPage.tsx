@@ -84,6 +84,15 @@ const confOf = (b: OpsBlock): number => {
 
 const hoursOf = (b: OpsBlock) => (b.duration_minutes || 0) / 60
 
+const sourceCitation = (block: OpsBlock): string => {
+  const raw = block.source_bbox?.trim() ?? ''
+  if (!raw) return `page ${block.source_page || '—'}`
+  const isNormalizedBox = /^-?\d+(?:\.\d+)?[,;\s]+-?\d+(?:\.\d+)?[,;\s]+-?\d+(?:\.\d+)?[,;\s]+-?\d+(?:\.\d+)?$/.test(raw)
+  return isNormalizedBox
+    ? `PDF page ${block.source_page || '—'} · highlighted source row ${raw}`
+    : raw
+}
+
 function missingFor(b: OpsBlock): string[] {
   const missing: string[] = []
   if (!b.activity_id) missing.push('Activity (required)')
@@ -157,6 +166,20 @@ export default function ExtractionReviewPage() {
     ? (blocks.reduce((acc, b) => acc + confOf(b), 0) / blocks.length) * 100
     : 0
   const selected = blocks.find((b) => b.id === selectedId) ?? null
+  const selectedSourcePage = Math.max(
+    1,
+    selected?.source_page || blocks.find(isSuggested)?.source_page || maxSourcePage || 1,
+  )
+  const sourceBoxes = useMemo(
+    () => blocks.map((block) => ({
+      key: block.id,
+      label: `Line ${block.sequence_no}${block.narrative ? ` · ${block.narrative.slice(0, 80)}` : ''}`,
+      flagged: isSuggested(block),
+      raw: block.source_bbox,
+      page: Math.max(1, block.source_page || 1),
+    })),
+    [blocks],
+  )
 
   const persist = async (nextBlocks: OpsBlock[], confirmReview: boolean): Promise<boolean> => {
     if (!report) return false
@@ -267,7 +290,7 @@ export default function ExtractionReviewPage() {
         title={report ? `Review extraction · ${report.report_type}${report.report_no_text ? `-${report.report_no_text}` : ''} · ${report.report_date}` : 'Review extraction'}
         facts={
           report
-            ? `${blocks.length} suggested line${blocks.length === 1 ? '' : 's'} · ${pageCount} source page${pageCount === 1 ? '' : 's'} · ${meanConfidence.toFixed(0)}% mean confidence · submit stays blocked until every line is accepted or edited`
+            ? `${blocks.length} extracted lines · ${suggested.length} need review · ${pageCount} source page${pageCount === 1 ? '' : 's'} known from the lines · ${meanConfidence.toFixed(0)}% mean confidence · submit stays blocked until every line is accepted or edited`
             : 'Reading the draft…'
         }
         actions={
@@ -324,8 +347,9 @@ export default function ExtractionReviewPage() {
                   <SourcePane
                     documentId={sourceId}
                     pageCount={pageCount}
-                    defaultPage={Math.max(1, blocks.find(isSuggested)?.source_page ?? maxSourcePage)}
-                    caption="The stored page is the source of every figure on the right. Verify against it — never re-type it."
+                    defaultPage={selectedSourcePage}
+                    boxes={sourceBoxes}
+                    caption="The stored page is the source of every figure on the right. Selecting a line opens its source page; verify against it — never re-type it."
                   />
                 ) : (
                   <Alert severity="info" sx={{ m: 1.5 }}>
@@ -472,7 +496,7 @@ export default function ExtractionReviewPage() {
                     <Eyebrow>Evidence for the selected line</Eyebrow>
                     <Box display="grid" gap={0.5} sx={{ mt: 0.5 }}>
                       {[
-                        ['read from', selected.source_bbox ? `${selected.source_bbox}` : `page ${selected.source_page || '—'}`],
+                        ['read from', sourceCitation(selected)],
                         ['matched by', selected.classification_evidence || 'no rule fired — a human choice is required'],
                         ['what is missing', missingFor(selected).join(' · ') || 'nothing missing — only the reader’s confidence'],
                         ['what is kept', 'printed tokens, source page and box, confidence, your decision'],
