@@ -72,7 +72,8 @@ export default function BusinessDashboard() {
   const { mode } = useColorMode()
   const theme = useTheme()
   const palette = useMemo(() => chartPalette(mode), [mode])
-  const [filters, setFilters] = useState<DashboardFilters>(currentYearFilters())
+  const [filters, setFilters] = useState<DashboardFilters>(() => currentYearFilters())
+  const [filterDraft, setFilterDraft] = useState<DashboardFilters>(() => currentYearFilters())
   const [data, setData] = useState<BusinessDashboardData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -113,7 +114,7 @@ export default function BusinessDashboard() {
   }, [autoRefresh, load])
 
   const setFilter = <K extends keyof DashboardFilters>(key: K, value: DashboardFilters[K]) => {
-    setFilters(previous => {
+    setFilterDraft(previous => {
       const next = { ...previous, [key]: value }
       // Keep dependent pickers honest: a new rig clears a well from another rig.
       if (key === 'rig' && previous.well) {
@@ -129,13 +130,33 @@ export default function BusinessDashboard() {
   }
 
   const currency = data?.currency || filters.currency
+  const filterDraftDirty = (Object.keys(filterDraft) as (keyof DashboardFilters)[])
+    .some(key => filterDraft[key] !== filters[key])
+  const invalidDateRange = Boolean(filterDraft.from && filterDraft.to && filterDraft.from > filterDraft.to)
+  const pendingFilterSummary = [
+    filterDraft.from || filterDraft.to ? `${filterDraft.from || 'Start'} → ${filterDraft.to || 'Today'}` : 'All cost dates',
+    filterDraft.rig ? data?.filters.rigs.find(rig => rig.id === filterDraft.rig)?.code ?? 'Selected rig' : 'All rigs',
+    filterDraft.well ? data?.filters.wells.find(well => well.id === filterDraft.well)?.code ?? 'Selected well' : 'All wells',
+    filterDraft.afe ? data?.filters.afes.find(afe => afe.id === filterDraft.afe)?.code ?? 'Selected AFE' : 'All AFEs',
+    filterDraft.currency || currency || 'Workspace currency',
+    filterDraft.includeDraft ? 'Draft sheets included' : 'Submitted sheets only',
+  ].join(' · ')
+  const applyFilters = () => {
+    if (invalidDateRange) return
+    setFilters(filterDraft)
+  }
+  const resetDashboardFilters = () => {
+    setFilters(EMPTY_FILTERS)
+    setFilterDraft(EMPTY_FILTERS)
+  }
+
   const caps = data?.capabilities ?? { plan: false, budget: false, actuals: false }
   const canExport = can('rig-well:export') || can('afe:export') || can('daily-cost:export')
 
-  const wellOptions = useMemo(() => (data?.filters.wells ?? []).filter(well => !filters.rig || well.rig_id === filters.rig), [data, filters.rig])
+  const wellOptions = useMemo(() => (data?.filters.wells ?? []).filter(well => !filterDraft.rig || well.rig_id === filterDraft.rig), [data, filterDraft.rig])
   const afeOptions = useMemo(() => (data?.filters.afes ?? []).filter(afe =>
-    (!filters.rig || afe.rig_id === filters.rig) && (!filters.well || afe.well_id === filters.well)
-  ), [data, filters.rig, filters.well])
+    (!filterDraft.rig || afe.rig_id === filterDraft.rig) && (!filterDraft.well || afe.well_id === filterDraft.well)
+  ), [data, filterDraft.rig, filterDraft.well])
 
   // ---- chart data ------------------------------------------------------------
   const chartWells = useMemo(() => [...(data?.wells ?? [])]
@@ -652,6 +673,7 @@ export default function BusinessDashboard() {
       value: money(data!.kpis.afe_amount, currency),
       hint: `${count(data!.kpis.afes)} AFE${data!.kpis.afes === 1 ? '' : 's'}${data!.kpis.conversion_pending_afes ? ` · ${data!.kpis.conversion_pending_afes} pending conversion` : ''}`,
       icon: <DescriptionOutlined fontSize="small"/>,
+      tone: 'info' as const,
       title: 'Saved AFE estimate totals in the selected currency. Estimates with an incomplete conversion are excluded from this figure.',
     },
     caps.budget && {
@@ -668,6 +690,7 @@ export default function BusinessDashboard() {
       value: money(data!.kpis.actual_amount, currency),
       hint: `${count(data!.kpis.wells_with_actuals)} wells tracked · ${compactMoney(data!.kpis.other_expenses_amount, currency)} other`,
       icon: <AccountBalanceWalletOutlined fontSize="small"/>,
+      tone: 'info' as const,
       title: 'Recorded daily cost in the selected currency, including other expenses.',
     },
     caps.budget && caps.actuals && {
@@ -692,7 +715,7 @@ export default function BusinessDashboard() {
           sx={{ height: 4, borderRadius: 2, bgcolor: 'divider', '& .MuiLinearProgress-bar': { transition: 'none', bgcolor: Number(data!.kpis.afe_balance ?? 0) < 0 ? 'error.main' : 'primary.main' } }}/>
       </Box>,
     },
-  ].filter(Boolean) as { key: string; label: string; value: string; hint: string; icon: ReactNode; tone?: 'error' | 'positive'; title?: string; badge?: ReactNode }[]
+  ].filter(Boolean) as { key: string; label: string; value: string; hint: string; icon: ReactNode; tone?: 'error' | 'positive' | 'info'; title?: string; badge?: ReactNode }[]
 
   const operationCards = !data ? [] : [
     {
@@ -708,6 +731,7 @@ export default function BusinessDashboard() {
       value: decimal(data!.kpis.planned_days, 2),
       hint: 'From the well configuration; an approved plan adjustment replaces it.',
       icon: <ScheduleOutlined fontSize="small"/>,
+      tone: 'info' as const,
       title: 'Planned days from Well Configuration (drilling + configured completion), with any approved plan adjustment applied.',
     },
     caps.actuals && {
@@ -734,13 +758,14 @@ export default function BusinessDashboard() {
       value: percent(data!.kpis.depth_progress_percent),
       hint: `${decimal(data!.kpis.actual_depth, 0)} of ${decimal(data!.kpis.planned_depth, 0)} m`,
       icon: <TerrainOutlined fontSize="small"/>,
+      tone: 'info' as const,
       title: 'Actual depth from the daily cost register (standardized in meters, ft ÷ 3.281) against planned well depth in meters across all wells.',
       badge: <Box sx={{ mt: .25 }}>
         <LinearProgress variant="determinate" value={Math.min(100, Math.max(0, Number(data!.kpis.depth_progress_percent ?? 0)))} aria-label={`Depth progress ${percent(data!.kpis.depth_progress_percent)}`}
           sx={{ height: 4, borderRadius: 2, bgcolor: 'divider', '& .MuiLinearProgress-bar': { transition: 'none', bgcolor: 'primary.main' } }}/>
       </Box>,
     },
-  ].filter(Boolean) as { key: string; label: string; value: string; hint: string; icon: ReactNode; tone?: 'default' | 'warning' | 'error'; title?: string; badge?: ReactNode }[]
+  ].filter(Boolean) as { key: string; label: string; value: string; hint: string; icon: ReactNode; tone?: 'default' | 'warning' | 'error' | 'info'; title?: string; badge?: ReactNode }[]
 
   /**
    * The page's exportable figures, in the order they appear on screen. The key is
@@ -934,48 +959,62 @@ export default function BusinessDashboard() {
             size="small"
             variant={presetActive(preset.key) ? 'contained' : 'text'}
             color={presetActive(preset.key) ? 'primary' : 'inherit'}
-            onClick={() => { const range = presetRange(preset.key); setFilters(previous => ({ ...previous, from: range.from, to: range.to })) }}
+            onClick={() => {
+              const range = presetRange(preset.key)
+              setFilterDraft(previous => ({ ...previous, from: range.from, to: range.to }))
+              setFilters(previous => ({ ...previous, from: range.from, to: range.to }))
+            }}
             sx={{ minWidth: 0, px: 1.1, py: .35, fontSize: 11.5, fontWeight: 650, borderRadius: 1.5 }}
           >{preset.label}</Button>)}
           <Box sx={{ width: '1px', height: 18, bgcolor: 'divider', mx: .5 }}/>
           <Button size="small" color="inherit" onClick={() => setFiltersOpen(open => !open)} aria-expanded={filtersOpen} sx={{ fontSize: 11.5 }}>{filtersOpen ? 'Hide scope' : 'More scope'}</Button>
-          <Button size="small" color="inherit" onClick={() => setFilters(EMPTY_FILTERS)} sx={{ fontSize: 11.5 }}>Reset</Button>
+          <Button size="small" color="inherit" onClick={resetDashboardFilters} sx={{ fontSize: 11.5 }}>Reset</Button>
         </Box>
       </Box>
       <Box sx={{ p: 1.75, display: 'grid', gap: 1.4, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0,1fr))', md: 'repeat(4, minmax(0,1fr))' } }}>
-        <TextField size="small" type="date" label="From" value={filters.from} onChange={event => setFilter('from', event.target.value)} InputLabelProps={{ shrink: true }}/>
-        <TextField size="small" type="date" label="To" value={filters.to} onChange={event => setFilter('to', event.target.value)} InputLabelProps={{ shrink: true }}/>
-        <TextField select size="small" label="Currency" value={filters.currency || currency} onChange={event => setFilter('currency', event.target.value)} helperText="Amounts are never mixed across currencies">
+        <TextField size="small" type="date" label="From" value={filterDraft.from} onChange={event => setFilter('from', event.target.value)} InputLabelProps={{ shrink: true }} error={invalidDateRange} helperText={invalidDateRange ? 'Start date must be before end date.' : undefined}/>
+        <TextField size="small" type="date" label="To" value={filterDraft.to} onChange={event => setFilter('to', event.target.value)} InputLabelProps={{ shrink: true }} error={invalidDateRange}/>
+        <TextField select size="small" label="Currency" value={filterDraft.currency || currency} onChange={event => setFilter('currency', event.target.value)} helperText="Amounts are never mixed across currencies">
           {(data?.filters.currencies ?? (currency ? [currency] : [])).map(code => <MenuItem key={code} value={code}>{code}</MenuItem>)}
         </TextField>
         <FormControlLabel
-          control={<Switch size="small" checked={filters.includeDraft} onChange={event => setFilter('includeDraft', event.target.checked)}/>}
+          control={<Switch size="small" checked={filterDraft.includeDraft} onChange={event => setFilter('includeDraft', event.target.checked)}/>}
           label={<Typography fontSize={11.5}>Include draft sheets</Typography>}
           sx={{ mt: .4 }}
         />
         {filtersOpen && <>
-          <TextField select size="small" label="Rig" value={filters.rig} onChange={event => setFilter('rig', event.target.value)}>
+          <TextField select size="small" label="Rig" value={filterDraft.rig} onChange={event => setFilter('rig', event.target.value)}>
             <MenuItem value="">All rigs</MenuItem>
             {(data?.filters.rigs ?? []).map(rig => <MenuItem key={rig.id} value={rig.id}>{rig.code} — {rig.name}</MenuItem>)}
           </TextField>
-          <TextField select size="small" label="Well" value={filters.well} onChange={event => setFilter('well', event.target.value)}>
+          <TextField select size="small" label="Well" value={filterDraft.well} onChange={event => setFilter('well', event.target.value)}>
             <MenuItem value="">All wells</MenuItem>
             {wellOptions.map(well => <MenuItem key={well.id} value={well.id}>{well.code} — {well.name}</MenuItem>)}
           </TextField>
-          <TextField select size="small" label="AFE" value={filters.afe} onChange={event => setFilter('afe', event.target.value)} disabled={!caps.budget}>
+          <TextField select size="small" label="AFE" value={filterDraft.afe} onChange={event => setFilter('afe', event.target.value)} disabled={!caps.budget}>
             <MenuItem value="">All AFEs</MenuItem>
             {afeOptions.map(afe => <MenuItem key={afe.id} value={afe.id}>{afe.code} — {afe.name}</MenuItem>)}
           </TextField>
-          <TextField select size="small" label="AFE type" value={filters.afeType} onChange={event => setFilter('afeType', event.target.value)} disabled={!caps.budget}>
+          <TextField select size="small" label="AFE type" value={filterDraft.afeType} onChange={event => setFilter('afeType', event.target.value)} disabled={!caps.budget}>
             <MenuItem value="">Both types</MenuItem>
             {(data?.filters.afe_types ?? []).map(type => <MenuItem key={type} value={type}>{type}</MenuItem>)}
           </TextField>
-          <TextField select size="small" label="Well status" value={filters.status} onChange={event => setFilter('status', event.target.value)}>
+          <TextField select size="small" label="Well status" value={filterDraft.status} onChange={event => setFilter('status', event.target.value)}>
             <MenuItem value="">Any status</MenuItem>
             {WELL_STATUSES.map(status => <MenuItem key={status} value={status}>{trackingLabel(status)}</MenuItem>)}
           </TextField>
         </>}
       </Box>
+      {filterDraftDirty && <Box sx={{ mx: 1.75, mb: 1.25, px: 1.25, py: .9, borderRadius: 1.5, bgcolor: invalidDateRange ? 'warning.light' : 'info.light', color: invalidDateRange ? 'warning.dark' : 'info.dark', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
+        <Box minWidth={0}>
+          <Typography fontSize={11.5} fontWeight={700}>{invalidDateRange ? 'Check the date range before applying these filters.' : 'Filter changes are ready. Apply them to refresh the dashboard.'}</Typography>
+          <Typography fontSize={10.5} sx={{ mt: .25, overflowWrap: 'anywhere' }}>Pending scope: {pendingFilterSummary}</Typography>
+        </Box>
+        <Box display="flex" gap={.75}>
+          <Button size="small" color="inherit" onClick={() => setFilterDraft(filters)}>Discard</Button>
+          <Button size="small" variant="contained" onClick={applyFilters} disabled={invalidDateRange || loading} sx={{ whiteSpace: 'nowrap' }}>Apply filters</Button>
+        </Box>
+      </Box>}
       <Box sx={{ px: 1.75, py: 1, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', borderTop: '1px solid', borderColor: 'divider' }}>
         <Tag tone="success">Live</Tag>
         <Typography color="text.secondary" fontSize={11.2} className="tnum" aria-live="polite">
@@ -1027,7 +1066,7 @@ export default function BusinessDashboard() {
         title="No wells match the current scope"
         message="Clear the filters, or create the rig, well and well configuration the dashboard summarises. Access to a module also decides which figures this page can show."
         action={<>
-          <Button variant="outlined" onClick={() => setFilters(EMPTY_FILTERS)}>Reset filters</Button>
+          <Button variant="outlined" onClick={resetDashboardFilters}>Reset filters</Button>
           {can('rig-well:read') && <Button component={RouterLink} to="/rig-well/wells" variant="contained" endIcon={<ArrowForwardRounded/>}>Open well register</Button>}
         </>}
       />

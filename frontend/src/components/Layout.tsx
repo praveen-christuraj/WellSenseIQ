@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link as RouterLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
-  Alert, Avatar, Box, Drawer, IconButton, ListItemIcon, ListItemText, Menu, MenuItem,
+  Alert, Avatar, Box, Button, Drawer, IconButton, ListItemIcon, ListItemText, Menu, MenuItem,
   Snackbar, TextField, Tooltip, Typography, useMediaQuery, useTheme,
 } from '@mui/material'
 import {
@@ -13,9 +13,10 @@ import {
   InsightsOutlined, SettingsOutlined, StorageOutlined, PlaylistAddCheckRounded, WaterDropOutlined,
   AssessmentOutlined, LocalGasStationOutlined, ScienceOutlined, Inventory2Outlined, ScheduleRounded,
   FactCheckOutlined, SecurityRounded, NotificationsOutlined, TuneRounded, BackupOutlined, HomeOutlined,
-  ReceiptLongOutlined, PostAddOutlined, ContentCopyOutlined, SupportAgentOutlined, TimelineOutlined,
+  ReceiptLongOutlined, PostAddOutlined, ContentCopyOutlined, SupportAgentOutlined, TimelineOutlined, SearchRounded,
 } from '@mui/icons-material'
 import Brand, { BrandIcon } from './Brand'
+import CommandSearch from './CommandSearch'
 import { FormDialog, ErrorMessage } from './Common'
 import { api, body } from '../lib/api'
 import { APP_NAME, pageTitle } from '../lib/appInfo'
@@ -159,6 +160,7 @@ export default function Layout() {
   const [savingPassword, setSavingPassword] = useState(false)
   const [scrolled, setScrolled] = useState(false)
   const [apiNotice, setApiNotice] = useState<{ message: string; status: number } | null>(null)
+  const [commandSearchOpen, setCommandSearchOpen] = useState(false)
 
   const changePassword = async () => {
     setSavingPassword(true)
@@ -183,6 +185,10 @@ export default function Layout() {
     () => modules.map(module => ({ ...module, items: module.items.filter(visible) })).filter(module => module.items.length > 0),
     [user], // eslint-disable-line react-hooks/exhaustive-deps
   )
+  const searchableDestinations = useMemo(() => [
+    ...(showBusinessDashboard ? [{ label: 'Costing Dashboard', path: '/business-dashboard', group: 'Workspace' }] : []),
+    ...modulesForUser.flatMap(module => module.items.map(item => ({ label: item.label, path: item.path, group: module.label }))),
+  ], [modulesForUser, showBusinessDashboard])
   const currentModule = modulesForUser.find(module => module.items.some(item => location.pathname === item.path || location.pathname.startsWith(`${item.path}/`)))
   const currentItem = modulesForUser.flatMap(module => module.items)
     .filter(item => location.pathname === item.path || location.pathname.startsWith(`${item.path}/`))
@@ -213,6 +219,16 @@ export default function Layout() {
     onScroll()
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setCommandSearchOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onShortcut)
+    return () => window.removeEventListener('keydown', onShortcut)
   }, [])
   useEffect(() => {
     document.title = pageTitle(detailLabel ?? (businessDashboardActive ? 'Costing Dashboard' : currentItem?.label ?? (location.pathname === '/' ? 'Home' : undefined)))
@@ -341,6 +357,27 @@ export default function Layout() {
             <Typography sx={{ display: { xs: 'block', sm: 'none' }, fontSize: 12.5, fontWeight: 700, mt: .3 }} noWrap>{pageLabel}</Typography>
           </Box>
           <Box display="flex" alignItems="center" gap={{ xs: .5, sm: 1 }} ml="auto" sx={{ flex: '0 0 auto' }}>
+            <Tooltip title="Search pages (Ctrl+K)">
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<SearchRounded sx={{ fontSize: 17 }}/>}
+                onClick={() => setCommandSearchOpen(true)}
+                aria-label="Search pages"
+                sx={{
+                  minWidth: { xs: 34, sm: 190 },
+                  px: { xs: .7, sm: 1.25 },
+                  justifyContent: { xs: 'center', sm: 'flex-start' },
+                  borderColor: 'divider',
+                  color: 'text.secondary',
+                  bgcolor: 'background.paper',
+                  '& .MuiButton-startIcon': { mr: { xs: 0, sm: 1 } },
+                }}
+              >
+                <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' }, flex: 1, textAlign: 'left', fontWeight: 500 }}>Search pages…</Box>
+                <Box component="kbd" sx={{ display: { xs: 'none', md: 'inline-flex' }, ml: 1, px: .5, py: .1, border: '1px solid', borderColor: 'divider', borderRadius: .75, fontSize: 9.5, fontFamily: 'inherit' }}>Ctrl K</Box>
+              </Button>
+            </Tooltip>
             <NotificationBell/>
             <Tooltip title={mode === 'light' ? 'Switch to dark theme' : 'Switch to light theme'}>
               <IconButton onClick={toggle} size="small" aria-label="Toggle color theme" sx={{ color: 'text.secondary' }}>{mode === 'light' ? <DarkModeOutlined sx={{ fontSize: 20 }}/> : <LightModeOutlined sx={{ fontSize: 20 }}/>}</IconButton>
@@ -368,6 +405,12 @@ export default function Layout() {
         </Box>
       </Box>
 
+      <CommandSearch
+        open={commandSearchOpen}
+        destinations={searchableDestinations}
+        onClose={() => setCommandSearchOpen(false)}
+        onSelect={path => { setCommandSearchOpen(false); go(path) }}
+      />
       <Menu anchorEl={moduleAnchor?.el} open={!!moduleAnchor} onClose={() => setModuleAnchor(null)}>
         {moduleAnchor?.module.items.map(item => <MenuItem key={item.path} selected={location.pathname === item.path} onClick={() => go(item.path)}>
           <item.icon sx={{ fontSize: 18, mr: 1.2, color: 'text.secondary' }}/>{item.label}
