@@ -62,7 +62,7 @@ const PRIMARY_NAV: NavItem[] = [
   },
   {
     id: 'summary',
-    label: 'Sequence Ledger',
+    label: 'Operation summary',
     to: '/operations/summary',
     match: (p) => p.startsWith('/operations/summary'),
     perm: 'ops-report:read',

@@ -3,6 +3,7 @@ import { exportCsv } from './export'
 import { detailSheet, writeWorkbook } from './matrixWorkbook'
 import { allocationName, auditSummaryExport, type OpsReport, type OpsWellSummary } from './operations'
 import { formatWatDateTime, formatWatShort, WAT_LABEL, watTodayIso } from './time'
+import type { ReportDocument } from './reportPdf'
 
 const fmtNum = (v: string | number | null | undefined, suffix = ''): string => {
   if (v === null || v === undefined || v === '') return '—'
@@ -151,11 +152,10 @@ function summaryBaseName(summary: OpsWellSummary): string {
   return `${safeWell}-operation-summary-${safeScope}`
 }
 
-/** Export the complete multi-day Well Operation Summary as a structured PDF report. */
-export async function exportWellSummaryPdf(summary: OpsWellSummary) {
-  const rowCount = summary.activities.length || summary.daily_rollup.length
-  await auditSummaryExport('pdf', rowCount)
-  const { exportReportPdf } = await import('./reportPdf')
+/** Build the single reading-order document used by both standalone and bundle PDFs. */
+export function buildOperationSummaryDocument(
+  summary: OpsWellSummary, { includeNarratives = true }: { includeNarratives?: boolean } = {},
+): ReportDocument {
   const k = summary.kpis
   const overviewRows: [string, string][] = [
     ['Well', `${summary.well_code} — ${summary.well_name}`],
@@ -163,7 +163,9 @@ export async function exportWellSummaryPdf(summary: OpsWellSummary) {
     ['Operator / UWI / Datum', `${summary.customer || '—'} · UWI: ${summary.uwi || '—'} · Datum: ${summary.datum || '—'}`],
     ['Scope & Window', `${summary.scope_label} · ${summary.first_report_date || '—'} to ${summary.last_report_date || '—'} (Spud: ${summary.spud_date || '—'})`],
     ['Report Count', `${k.total_reports} total (${k.approved_reports} approved, ${k.submitted_reports} submitted, ${k.draft_reports} draft; ${k.drilling_reports} drilling, ${k.completion_reports} completion)`],
-    ['Logged Time vs Baseline', `${fmtNum(k.total_logged_hours, ' h')} (${fmtNum(k.total_logged_days, ' d')}) · Baseline: ${fmtNum(k.planned_days, ' d')} · Variance: ${fmtNum(k.schedule_variance_days, ' d')}`],
+    ['Logged Time vs Baseline', `${fmtNum(k.total_logged_hours, ' h')} (${fmtNum(k.total_logged_days, ' d')}) · Baseline: ${fmtNum(k.planned_days, ' d')}`],
+    ['Schedule position', `${fmtNum(k.schedule_position_days, ' d')} (positive = lead) · ${k.schedule_position_basis || 'No elapsed basis'} · ${k.schedule_position_source || 'No checkpoint'}`],
+    ['Sequence outcome', `${fmtNum(k.sequence_variance_days, ' d')} · Planned minus confirmed hours on finished codes ÷ 24`],
     ['Time Allocation', `PT ${fmtNum(k.pt_hours, ' h')} (${k.productive_pct}%) · UPA ${fmtNum(k.upa_hours, ' h')} (${k.upa_pct}%) · NPT ${fmtNum(k.npt_hours, ' h')} (${k.npt_pct}%) · SP ${fmtNum(k.sp_hours, ' h')} (${k.sp_pct}%)`],
     ['Measured Depth (MD)', `Start ${fmtNum(k.start_md_m, ' m')} · Current ${fmtNum(k.current_md_m, ' m')} · Max ${fmtNum(k.max_md_m, ' m')} · Auth TD ${fmtNum(k.authorized_md_m, ' m')}`],
     ['True Vertical Depth (TVD) & Bit', `Current TVD ${fmtNum(k.current_tvd_m, ' m')} · Max TVD ${fmtNum(k.max_tvd_m, ' m')} · Latest Bit ${fmtNum(k.latest_bit_depth_m, ' m')}`],
@@ -177,7 +179,7 @@ export async function exportWellSummaryPdf(summary: OpsWellSummary) {
     ['Latest BHA / Status / POB', `${summary.latest_bha || '—'} · ${summary.latest_status || '—'} · POB: ${k.latest_pob ?? '—'}`],
   ]
 
-  await exportReportPdf({
+  return {
     fileName: summaryBaseName(summary),
     title: `Well Operation Summary · ${summary.well_code} (${summary.well_name})`,
     scope: `${summary.rig_code || 'Rig —'} · ${summary.scope_label} · ${summary.timezone_label}`,
@@ -189,8 +191,19 @@ export async function exportWellSummaryPdf(summary: OpsWellSummary) {
         title: '1. Well Identification & Cumulative KPIs',
         tables: [{ head: ['Metric', 'Value'], body: overviewRows, wide: [1] }],
       },
+      ...(includeNarratives ? [{
+        title: '2. The Daily Record, in Words',
+        notes: summary.daily_rollup.flatMap((day) => [
+          `${day.report_date} · Day ${day.day_number ?? '—'} · ${day.report_type} ${day.report_no || '—'} · ${day.status === 'draft' || day.status === 'in_review' ? 'PROVISIONAL · ' : ''}${day.status} · ${day.scope} · ${formatWatShort(day.period_start_at) || '—'} → ${formatWatShort(day.period_end_at) || '—'}`,
+          `MD ${fmtNum(day.depth_start_m, ' m')} → ${fmtNum(day.depth_end_m, ' m')} · TVD ${fmtNum(day.tvd_m, ' m')} · Footage ${fmtNum(day.progress_m, ' m')} · Logged ${fmtNum(day.logged_hours, ' h')} · PT ${fmtNum(day.pt_hours, ' h')} · UPA ${fmtNum(day.upa_hours, ' h')} · NPT ${fmtNum(day.npt_hours, ' h')}`,
+          `Current status: ${day.current_status || 'Not recorded'}`,
+          `Operation summary: ${day.operation_summary || 'Not recorded'}`,
+          `24-hour forecast: ${day.forward_plan || 'Not recorded'}`,
+          `HSE summary: ${day.hse_summary || 'Not recorded'}`,
+        ]),
+      }] : []),
       {
-        title: '2. Daily Report Rollup',
+        title: '3. Daily Report Rollup',
         tables: [
           {
             head: [
@@ -230,51 +243,7 @@ export async function exportWellSummaryPdf(summary: OpsWellSummary) {
         ],
       },
       {
-        title: '3. PT / UPA / NPT / SP Breakdown by Agency & Code',
-        tables: [
-          {
-            head: ['Class', 'Alloc', 'Agency / Vendor', 'Code', 'Cause', 'Events', 'Hours', 'Days', '% Total', '% NPT', 'Sample Reason'],
-            body: summary.pt_npt_breakdown.map((r) => [
-              r.classification,
-              allocationName(r.allocation),
-              r.responsible_party,
-              r.code,
-              r.cause || '—',
-              r.events,
-              fmtNum(r.hours),
-              fmtNum(r.days),
-              `${r.pct_of_total}%`,
-              r.allocation === 'NPT' ? `${r.pct_of_npt}%` : '—',
-              r.sample_reason || '—',
-            ]),
-            wide: [2, 10],
-          },
-        ],
-      },
-      {
-        title: '4. Phase & Hole Section Summary',
-        tables: [
-          {
-            head: ['Phase', 'Hole Section', 'Blocks', 'Hours', 'Days', 'PT (h)', 'UPA (h)', 'NPT (h)', 'Prod %', 'Max MD (m)', 'Max TVD (m)', 'Footage (m)'],
-            body: summary.phase_breakdown.map((p) => [
-              p.phase,
-              p.hole_section,
-              p.events,
-              fmtNum(p.total_hours),
-              fmtNum(p.total_days),
-              fmtNum(p.pt_hours),
-              fmtNum(p.upa_hours),
-              fmtNum(p.npt_hours),
-              `${p.productive_pct}%`,
-              fmtNum(p.max_md_m),
-              fmtNum(p.max_tvd_m),
-              fmtNum(p.footage_m),
-            ]),
-          },
-        ],
-      },
-      {
-        title: `5. Chronological Activity Log (${summary.timezone_label})`,
+        title: `4. Chronological Activity Log (${summary.timezone_label})`,
         tables: [
           {
             head: ['#', 'From (WAT)', 'To (WAT)', 'Hrs', 'Cum d', 'Hole Section', 'Phase', 'Sub-Phase', 'Activity', 'Allocation', 'Cause', 'Operations', 'Agency', 'MD (m)', 'TVD (m)', 'Operation'],
@@ -300,10 +269,53 @@ export async function exportWellSummaryPdf(summary: OpsWellSummary) {
           },
         ],
       },
-      ...(summary.surveys.length
-        ? [
+      {
+        title: '5. PT / UPA / NPT / SP Breakdown by Agency & Code',
+        tables: [
+          {
+            head: ['Class', 'Alloc', 'Agency / Vendor', 'Code', 'Cause', 'Events', 'Hours', 'Days', '% Total', '% NPT', 'Sample Reason'],
+            body: summary.pt_npt_breakdown.map((r) => [
+              r.classification,
+              allocationName(r.allocation),
+              r.responsible_party,
+              r.code,
+              r.cause || '—',
+              r.events,
+              fmtNum(r.hours),
+              fmtNum(r.days),
+              `${r.pct_of_total}%`,
+              r.allocation === 'NPT' ? `${r.pct_of_npt}%` : '—',
+              r.sample_reason || '—',
+            ]),
+            wide: [2, 10],
+          },
+        ],
+      },
+      {
+        title: '6. Phase & Hole Section Summary',
+        tables: [
+          {
+            head: ['Phase', 'Hole Section', 'Blocks', 'Hours', 'Days', 'PT (h)', 'UPA (h)', 'NPT (h)', 'Prod %', 'Max MD (m)', 'Max TVD (m)', 'Footage (m)'],
+            body: summary.phase_breakdown.map((p) => [
+              p.phase,
+              p.hole_section,
+              p.events,
+              fmtNum(p.total_hours),
+              fmtNum(p.total_days),
+              fmtNum(p.pt_hours),
+              fmtNum(p.upa_hours),
+              fmtNum(p.npt_hours),
+              `${p.productive_pct}%`,
+              fmtNum(p.max_md_m),
+              fmtNum(p.max_tvd_m),
+              fmtNum(p.footage_m),
+            ]),
+          },
+        ],
+      },
+      ...[
             {
-              title: '6. Directional Survey History',
+              title: '7. Directional Survey History',
               tables: [
                 {
                   head: ['Date', 'Report #', 'MD (m)', 'TVD (m)', 'Inc (°)', 'Azi (°)', 'N/S (m)', 'E/W (m)', 'V.Sec (m)', 'DLS (°/30m)', 'Tool'],
@@ -323,10 +335,16 @@ export async function exportWellSummaryPdf(summary: OpsWellSummary) {
                 },
               ],
             },
-          ]
-        : []),
+          ],
     ],
-  })
+  }
+}
+
+/** Export the complete multi-day Well Operation Summary as a structured PDF report. */
+export async function exportWellSummaryPdf(summary: OpsWellSummary) {
+  await auditSummaryExport('pdf', summary.activities.length || summary.daily_rollup.length)
+  const { exportReportPdf } = await import('./reportPdf')
+  await exportReportPdf(buildOperationSummaryDocument(summary))
 }
 
 /** Export the complete multi-day Well Operation Summary as a 6-sheet .xlsx workbook. */
@@ -354,7 +372,9 @@ export async function exportWellSummaryXlsx(summary: OpsWellSummary) {
     { metric: 'Total Logged Hours', value: String(k.total_logged_hours) },
     { metric: 'Total Logged Days', value: String(k.total_logged_days) },
     { metric: 'Active Baseline Planned Days', value: k.planned_days != null ? String(k.planned_days) : '' },
-    { metric: 'Schedule Variance Days', value: k.schedule_variance_days != null ? String(k.schedule_variance_days) : '' },
+    { metric: 'Schedule position (days, + lead)', value: k.schedule_position_days != null ? String(k.schedule_position_days) : '' },
+    { metric: 'Schedule position basis', value: `${k.schedule_position_basis} · ${k.schedule_position_source}` },
+    { metric: 'Sequence outcome (days)', value: k.sequence_variance_days != null ? String(k.sequence_variance_days) : '' },
     { metric: 'Productive Hours (PT)', value: String(k.pt_hours) },
     { metric: 'Unplanned Activity Hours (UPA)', value: String(k.upa_hours) },
     { metric: 'Non-Productive Hours (NPT)', value: String(k.npt_hours) },

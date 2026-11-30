@@ -161,8 +161,9 @@ def schedule_label(days: Any) -> str:
     return f"{abs(value):,.3f} d {'lead' if value > 0 else 'lag'}"
 
 
-def schedule_sentence(days: Any) -> str:
-    return f"schedule position {schedule_label(days)} versus the active timeline."
+def schedule_sentence(days: Any, basis: str = "", source: str = "") -> str:
+    detail = " · ".join(part for part in (basis, source) if part)
+    return f"schedule position {schedule_label(days)} versus the active timeline" + (f" ({detail})." if detail else ".")
 
 
 def _is_completion_only(summary_doc: dict[str, Any], scope_filter: str | None = None) -> bool:
@@ -544,7 +545,7 @@ def answer_ops_database(
             f"Logged time totals {_fmt_num(k['total_logged_hours'], ' h')} ({_fmt_num(k['cum_logged_days'], ' days')}): "
             f"Planned {_fmt_num(k['planned_hours'], ' h')}, UPA {_fmt_num(k['upa_hours'], ' h')}, "
             f"NPT {_fmt_num(k['npt_hours'], ' h')} ({k['npt_pct']}%), Productive {k['productive_pct']}%"
-            + (f", {schedule_sentence(k['lag_days'])}" if k.get("lag_days") is not None else ".")
+            + (f", {schedule_sentence(k['lag_days'], k.get('schedule_position_basis', ''), k.get('schedule_position_source', ''))}" if k.get("lag_days") is not None else ".")
             + (" " + " · ".join(extra_bits) + "." if extra_bits else "")
         )
         return AssistantAnswer(
@@ -1729,7 +1730,9 @@ def run_ai_review(
         highlights.append(f"Weighted rotating ROP across verified drilling intervals: {_fmt_num(k['avg_rop'], ' m/h')}.")
     if k.get("lag_days") is not None:
         state = "behind" if k["lag_days"] < 0 else ("ahead of" if k["lag_days"] > 0 else "on")
-        highlights.append(f"Schedule position vs active timeline: {abs(k['lag_days']):.3f} day(s) {state} baseline.")
+        highlights.append(f"Schedule position vs active timeline: {abs(k['lag_days']):.3f} day(s) {state} baseline" +
+                          (f" ({k.get('schedule_position_basis', '')} · {k.get('schedule_position_source', '')})."
+                           if k.get('schedule_position_basis') else "."))
 
     # Rule 1: High NPT concentration.
     if k["npt_pct"] >= 15.0:

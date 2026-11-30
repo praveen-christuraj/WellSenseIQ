@@ -9,6 +9,11 @@ from io import BytesIO
 from pypdf import PdfReader
 
 from app.core.precision import rounded
+from app.domain.operations.durations import (
+    CLOCK_NORMALISED_23_59,
+    closes_printed_day,
+    normalise_end_clock,
+)
 from app.domain.operations.normalise import parse_date_flexible
 from app.services.operations.workbooks import measured_depth, number
 
@@ -374,6 +379,10 @@ def parse_pdf(content, fallback_day=None):
             source_boxes_by_page[page_no] = _source_row_boxes(page)
     header = pages[0] if pages else ""
     full_text = "\n".join(pages)
+    # Pages whose printed 23:59 close was read as the day boundary (one note each).
+    normalised_pages: set[int] = set()
+    # Printed log rows whose 23:59 left no duration, carried to the day-level pass.
+    printed_closes: list[dict] = []
 
     def find(pattern, src=header):
         m = re.search(pattern, src, re.IGNORECASE | re.MULTILINE)
@@ -717,6 +726,10 @@ def parse_pdf(content, fallback_day=None):
                     result["warnings"].append(
                         f"Page {page_no}: {a}–{b} has no positive printed duration; excluded from this day."
                     )
+                    # A blank-duration 23:59 → 00:00 row *is* the printed last minute
+                    # of the day; the day-level pass decides whether to keep it.
+                    if a == b == "23:59":
+                        printed_closes.append({"start": at(a), "end": at(b), "page": page_no})
                     continue
                 hours, phase, code, mark, d1, d2, narr = detail.groups()
                 start, end = at(a), at(b)
@@ -744,6 +757,9 @@ def parse_pdf(content, fallback_day=None):
                     "source": source_boxes_by_page.get(page_no, {}).get((a, b), f"PDF page {page_no}"),
                 }
                 result["blocks"].append(block)
+                end = end + timedelta(minutes=1) if (
+                    end.hour == 23 and end.minute == 59
+                ) else end
                 if abs((end - start).total_seconds() / 3600 - float(hours)) > 0.035:
                     result["warnings"].append(f"Page {page_no}: verify printed duration {hours} h against {a}–{b}.")
             elif (
@@ -754,6 +770,60 @@ def parse_pdf(content, fallback_day=None):
                 and len(block["narrative"]) < 5000
             ):
                 block["narrative"] = (block["narrative"] + " " + clean(line)).strip()[:5000]
+
+    # The printed day closes at 23:59. When the log is the whole day bar that one
+    # printed minute, the close is read as the next-day 00:00 so the DDR stores
+    # exactly 24 h — and the last block carries the minute, never a fabricated row.
+    period_day = day.date() if isinstance(day, datetime) else day
+    period_close = datetime.combine(period_day + timedelta(days=1), time.min) if period_day else None
+    logged = sum(int((b["end"] - b["start"]).total_seconds()) // 60 for b in result["blocks"])
+    if closes_printed_day(logged):
+        closes = [
+            b for b in result["blocks"]
+            if b["end"].hour == 23 and b["end"].minute == 59 and b["end"].second == 0
+        ]
+        if not closes and printed_closes:
+            # The day's last printed row had no duration at all: with the day one
+            # printed minute short, that row *is* the closing minute.
+            source = printed_closes[-1]
+            close = {
+                "start": source["start"],
+                "end": source["end"] + timedelta(minutes=1),
+                "phase_raw": "",
+                "code": "",
+                "mark": "",
+                "depth_from_m": None,
+                "depth_to_m": None,
+                "tvd_from_m": None,
+                "tvd_to_m": None,
+                "bit_depth_m": None,
+                "mud_weight_ppg": None,
+                "narrative": (
+                    "Closing minute of the operating day: the report prints 23:59 as "
+                    "the end of the day and the next row as the next day's 00:00."
+                ),
+                "source_page": source["page"],
+                "source": f"PDF page {source['page']}",
+            }
+            result["blocks"].append(close)
+            result["warnings"].append(
+                f"Page {source['page']}: the day closes at 23:59; a one-minute block "
+                "carries the last minute so the day totals exactly 24 h."
+            )
+        else:
+            latest = max(closes, key=lambda b: b["start"], default=None)
+            if latest is not None:
+                latest["end"], fired = normalise_end_clock(
+                    latest["start"], latest["end"], period_end=period_close
+                )
+                if fired:
+                    normalised_pages.add(latest["source_page"])
+    # One line per affected page, not per block: the reader needs to know the rule
+    # fired, and every block that ended the day followed it.
+    for page_no in sorted(normalised_pages):
+        result["warnings"].append(
+            f"Page {page_no}: end clock 23:59 read as 24:00 (next-day 00:00) so the day closes at exactly 24 h."
+        )
 
     if not result["blocks"] and not result["operation_summary"]:
         raise ValueError(

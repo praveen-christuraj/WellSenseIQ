@@ -16,7 +16,6 @@ from app.models.rig_well import Block, Rig, Well
 from app.models.vendor_master import Vendor
 from app.models.operations import (
     OpsActivityBlock,
-    OpsDailyMetric,
     OpsDailyReport,
     OpsPlanVersion,
     OpsSurvey,
@@ -82,15 +81,14 @@ def well_operation_summary(
         v.id: v.vendor_name
         for v in db.scalars(select(Vendor).where(Vendor.organization_id == organization_id)).all()
     }
-    metrics_by_key = {
-        (m.scope, m.report_date): m
-        for m in db.scalars(
-            select(OpsDailyMetric).where(
-                OpsDailyMetric.organization_id == organization_id,
-                OpsDailyMetric.well_id == well_id,
-            )
-        ).all()
-    }
+    # The time/depth reader and the Summary must show the exact same verified
+    # schedule position. Drafts remain visible here, but cannot change this figure.
+    from app.services.operations import analytics, reports as reports_svc
+
+    lag_by_report = {}
+    for report_scope in {r.scope for r in reports}:
+        series = analytics.time_depth(db, organization_id, well_id, report_scope)["lag_series"]
+        lag_by_report.update({row["report_id"]: row for row in series})
 
     blocks_by_report: dict[str, list[OpsActivityBlock]] = defaultdict(list)
     if report_ids:
@@ -210,7 +208,7 @@ def well_operation_summary(
     rop_footage = Decimal(0)
     rop_rot_hours = Decimal(0)
     total_rot_hours = Decimal(0)
-    latest_lag: float | None = None
+    latest_position: dict | None = None
 
     for r in reports:
         r_blocks = blocks_by_report.get(r.id, [])
@@ -259,10 +257,10 @@ def well_operation_summary(
                 rop_footage += r_foot
                 rop_rot_hours += r_rot
 
-        metric = metrics_by_key.get((r.scope, r.report_date))
-        day_lag = _num(metric.lag_days) if metric and metric.lag_days is not None else None
-        if day_lag is not None:
-            latest_lag = day_lag
+        day_position = lag_by_report.get(r.id)
+        day_lag = day_position["lag_days"] if day_position else None
+        if day_position is not None:
+            latest_position = {**day_position, "scope": r.scope}
 
         # Attribute time to each saved section/phase pair, not the last imported
         # phase on the day. Daily measurements belong to a group only when the
@@ -466,6 +464,8 @@ def well_operation_summary(
                 "id": r.id,
                 "report_id": r.id,
                 "report_date": str(r.report_date),
+                "period_start_at": r.period_start_at.isoformat() if r.period_start_at else None,
+                "period_end_at": r.period_end_at.isoformat() if r.period_end_at else None,
                 "report_no": r.report_no_text,
                 "day_number": r.day_number,
                 "dfs_days": _num(r.dfs_days),
@@ -626,6 +626,18 @@ def well_operation_summary(
     auth_md_val = _num(auth_mds[-1]) if auth_mds else None
     nonprod_min = max(0, cum_minutes - total_prod_min)
 
+    latest_lag = latest_position["lag_days"] if latest_position else None
+    # Sequence outcome is the realised variance of finished codes, not elapsed
+    # schedule position. Read the same confirmed ledger as the sequence view.
+    verified_scopes = {r.scope for r in reports if r.status in analytics.VERIFIED}
+    outcomes = [
+        ledger.totals.realised_variance_days
+        for baseline in active_plans if baseline.scope in verified_scopes
+        for ledger in [reports_svc._ledger(db, baseline)]
+        if ledger.totals.realised_variance_days is not None
+    ]
+    outcome = _num(sum(outcomes)) if outcomes else None
+
     kpis = {
         "total_reports": len(reports),
         "drilling_reports": sum(1 for r in reports if r.scope == "drilling"),
@@ -676,8 +688,12 @@ def well_operation_summary(
         # named for what they measure so they are never read as the same figure.
         "lag_days": latest_lag,
         "schedule_position_days": latest_lag,
-        "schedule_variance_days": latest_lag,
-        "lag_basis": "schedule position · planned cumulative days at the confirmed checkpoint − elapsed days",
+        "schedule_position_basis": latest_position.get("elapsed_basis", "") if latest_position else "",
+        "schedule_position_source":
+            (f"{latest_position['scope']} · " if not scope else "") + latest_position.get("source", "")
+            if latest_position else "",
+        "sequence_variance_days": outcome,
+        "lag_basis": "schedule position · effective planned cumulative days at checkpoint − elapsed days",
         "survey_count": len(survey_rows),
         "max_inc_deg": _num(max(incs)) if incs else None,
         "max_dls_deg_per_30m": _num(max(dlss)) if dlss else None,

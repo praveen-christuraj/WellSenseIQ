@@ -2,7 +2,8 @@
 
 import re
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -12,8 +13,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.precision import rounded
+from app.domain.operations.durations import CLOCK_NORMALISED_23_59
 from app.domain.operations.durations import duration_minutes as calc_duration
-from app.domain.operations.durations import resolve_period, utc
+from app.domain.operations.durations import closes_printed_day, normalise_end_clock, resolve_period, utc
 from app.domain.operations.metrics import compute_rop, penetration, period_balance
 from app.domain.operations.requirements import describe_missing
 from app.domain.operations.study import daily_brief
@@ -45,6 +47,11 @@ from app.services.operations.report_labels import report_labels
 from app.services.operations.plans import active_plan
 
 
+#: The workspace operating zone the daily reports are printed in. The saved
+#: ``*_at`` instants are UTC; a printed clock is read in this zone.
+WORKSPACE_ZONE = "Africa/Lagos"
+
+
 def _actor(user: User) -> str:
     return user.email or user.full_name or str(user.id)
 
@@ -60,12 +67,89 @@ def _ref(db, org, model, ident):
     return row
 
 
-def _resolve_period(report_date: date, organization_id: str, db: Session):
+def _ops_settings(db: Session, organization_id: str):
     from app.models.operations import OpsSettings
 
-    settings = db.scalar(select(OpsSettings).where(OpsSettings.organization_id == organization_id))
+    return db.scalar(select(OpsSettings).where(OpsSettings.organization_id == organization_id))
+
+
+def _resolve_period(report_date: date, organization_id: str, db: Session):
+    settings = _ops_settings(db, organization_id)
     boundary = settings.day_boundary_hour if settings else 0
     return resolve_period(report_date, boundary, settings.operating_timezone if settings else "Africa/Lagos")
+
+
+def _workspace_zone(db: Session, organization_id: str) -> ZoneInfo:
+    """The workspace operating zone the daily reports are printed in."""
+    settings = _ops_settings(db, organization_id)
+    return ZoneInfo(settings.operating_timezone if settings else WORKSPACE_ZONE)
+
+
+def _normalise_printed_closes(
+    blocks: list[dict],
+    period_start: datetime | None,
+    period_end: datetime | None,
+    *,
+    zone: ZoneInfo | None = None,
+) -> list[str]:
+    """Read a draft's printed 23:59 close as the day boundary, in place.
+
+    The same rule the extraction adapters apply, so a hand-entered or legacy draft
+    cannot store 1,439 minutes either: the day must be the printed one minute short
+    (``durations.closes_printed_day``), and only then does the block that ends the
+    day move to the next-day 00:00. Nothing else is touched — a genuine
+    ``19:30 → 23:59`` block, a ``23:59 → 06:00`` spill and a short day are left
+    exactly as typed.
+
+    Returns one sentence per block that changed, so the save response can name the
+    correction. The block keeps an evidence stamp so a reader can tell a
+    normalised clock from a typed one.
+    """
+    if not blocks or period_start is None:
+        return []
+    start_instant = utc(period_start)
+    one_day = timedelta(days=1)
+    logged = sum(
+        int((utc(block["ended_at"]) - utc(block["started_at"])).total_seconds()) // 60
+        for block in blocks
+        # Only the report's own operating day counts: a stored spill block belongs
+        # to the next day (it started on the boundary) and must not make a day look
+        # whole.
+        if block.get("started_at") is not None
+        and block.get("ended_at") is not None
+        and utc(block["started_at"]) < start_instant + one_day
+    )
+    if not closes_printed_day(logged):
+        return []
+    zone = zone or ZoneInfo(WORKSPACE_ZONE)
+    local_end = utc(period_end).astimezone(zone) if period_end is not None else None
+
+    def ends_at_printed_close(value: datetime) -> bool:
+        clock = utc(value).astimezone(zone)
+        return (clock.hour, clock.minute, clock.second) == (23, 59, 0)
+
+    closing = [block for block in blocks if ends_at_printed_close(block["ended_at"])]
+    if not closing:
+        return []
+    block = max(closing, key=lambda item: utc(item["started_at"]))
+    before = utc(block["ended_at"]).astimezone(zone)
+    after, fired = normalise_end_clock(
+        utc(block["started_at"]).astimezone(zone), before, period_end=local_end
+    )
+    if not fired:
+        return []
+    # Move the stored instant by the same one printed minute.
+    block["ended_at"] = utc(block["ended_at"]) + (after - before)
+    evidence = str(block.get("classification_evidence") or "").strip()
+    note = f"End clock {CLOCK_NORMALISED_23_59}"
+    # The column is bounded; keep the machine's own sentence at its head.
+    block["classification_evidence"] = (f"{note} · {evidence}" if evidence else note)[:500]
+    # Sequence numbers are assigned later in the save, so name the row by its order.
+    position = sorted(blocks, key=lambda item: utc(item["started_at"])).index(block) + 1
+    return [
+        f"Block {position}: 23:59 close read as 24:00 (next-day 00:00), "
+        "so the day closes at exactly 24 h."
+    ]
 
 
 def _validate_blocks(blocks: list[dict], period_start: datetime | None, period_end: datetime | None):
@@ -794,6 +878,13 @@ def _compute_metrics(db: Session, report: OpsDailyReport, blocks: list[OpsActivi
     metric.npt_block_count = sum(1 for b in blocks if b.classification == "NPT")
     metric.avg_confidence = rounded(Decimal(str(avg_conf)))
     metric.review_state = report.status
+    # Drafts do not vote in the confirmed schedule position. A reopened or
+    # rejected report loses its previous position on its next state transition.
+    if report.status not in ("submitted", "approved"):
+        metric.lag_days = None
+        metric.lag_basis = ""
+        metric.cum_days_from_spud = None
+        metric.plan_cum_days_at_depth = None
     metric.computed_at = datetime.now(UTC)
 
 
@@ -918,7 +1009,21 @@ def create_report(db: Session, organization_id: str, data, user: User, request=N
     return report
 
 
-def get_report(db: Session, organization_id: str, report_id: str, include_deleted: bool = False, *, lock=False):
+def get_report(
+    db: Session,
+    organization_id: str,
+    report_id: str,
+    include_deleted: bool = False,
+    *,
+    lock=False,
+    clock_notes: list[str] | None = None,
+):
+    """One report with its blocks, surveys and source evidence attached.
+
+    ``clock_notes`` is only passed by the save path: it carries the one-line
+    statements of any printed 23:59 close the save read as the day boundary, so
+    the response names the correction instead of hiding it.
+    """
     q = select(OpsDailyReport).where(
         OpsDailyReport.id == report_id, OpsDailyReport.organization_id == organization_id
     )
@@ -979,6 +1084,7 @@ def get_report(db: Session, organization_id: str, report_id: str, include_delete
         )
     ]
     report._sources = [{"id": j.id, "file_name": j.file_name} for j in jobs]
+    report._clock_notes = list(clock_notes or [])
     return report
 
 
@@ -1141,9 +1247,17 @@ def save_report(
         raise HTTPException(422, "Invalid report period")
 
     # Replace blocks
+    clock_notes: list[str] = []
     if data.blocks is not None:
         # Validate
         block_dicts = [b.model_dump() if hasattr(b, "model_dump") else b for b in data.blocks]
+        # A hand-entered or legacy draft cannot store a printed 23:59 close either:
+        # the day closes at 24:00, so the draft's own next save normalises it before
+        # the positivity, inside-period and overlap checks ever see it. The change is
+        # named back to the engineer (``_clock_notes``), never silent.
+        clock_notes = _normalise_printed_closes(
+            block_dicts, report.period_start_at, report.period_end_at, zone=_workspace_zone(db, organization_id)
+        )
         _validate_blocks(block_dicts, report.period_start_at, report.period_end_at)
         for i, bd in enumerate(block_dicts, 1):
             bd["sequence_no"] = i
@@ -1291,7 +1405,13 @@ def save_report(
                 "review_state",
                 "timeline_code",
                 "timeline_plan_item_id",
+                # The stamp that says a 23:59 close was read as the day boundary
+                # travels with the block, so a reader can tell it from a typed clock.
+                "classification_evidence",
             ):
+                if field == "classification_evidence" and not str(bd.get(field) or "").strip():
+                    # An empty payload never erases the machine's own evidence.
+                    continue
                 setattr(block, field, bd[field])
             # The lead/lag arithmetic is not computed here; the baseline recompute
             # after the write owns it. An engineer's correction survives because
@@ -1350,6 +1470,9 @@ def save_report(
     _compute_metrics(db, report, blocks_now)
     _suggest_comparison(db, report)
 
+    summary = "Confirmed source review" if data.confirm_review else "Updated daily report"
+    if clock_notes:
+        summary += f"; {CLOCK_NORMALISED_23_59} on {len(clock_notes)} block(s)"
     audit_record(
         db,
         organization_id=organization_id,
@@ -1358,12 +1481,14 @@ def save_report(
         entity_type="ops_report",
         entity_id=report.id,
         entity_label=f"{report.well_code_snapshot} {report.report_date}",
-        summary="Confirmed source review" if data.confirm_review else "Updated daily report",
+        summary=summary,
         request=request,
     )
     db.commit()
     db.refresh(report)
-    return get_report(db, organization_id, report.id)
+    # The save response says which clocks it read as the day boundary, so the
+    # engineer sees the correction on the report they just saved.
+    return get_report(db, organization_id, report.id, clock_notes=clock_notes)
 
 
 def review_timeline(db: Session, organization_id: str, report_id: str, data, user: User, request=None):
@@ -1570,6 +1695,38 @@ def _metric_state(db, report):
     )
     if metric:
         metric.review_state = report.status
+        if report.status not in ("submitted", "approved"):
+            metric.lag_days = None
+            metric.lag_basis = ""
+            metric.cum_days_from_spud = None
+            metric.plan_cum_days_at_depth = None
+
+
+def _refresh_schedule_metric(db: Session, report: OpsDailyReport) -> None:
+    """Record the verified schedule reading; never make this the summary's source.
+
+    The shared time/depth reader is computed *after* submission and the close policy,
+    so a draft cannot vote and a just-closed code is already reflected. Reopening
+    and rejecting clear the record in ``_metric_state``.
+    """
+    if report.status not in ("submitted", "approved"):
+        return
+    from app.services.operations import analytics
+
+    db.flush()
+    rows = analytics.time_depth(db, report.organization_id, report.well_id, report.scope)["lag_series"]
+    row = next((item for item in rows if item["report_id"] == report.id), None)
+    metric = db.scalar(select(OpsDailyMetric).where(
+        OpsDailyMetric.organization_id == report.organization_id,
+        OpsDailyMetric.well_id == report.well_id,
+        OpsDailyMetric.scope == report.scope,
+        OpsDailyMetric.report_date == report.report_date,
+    ))
+    if metric:
+        metric.lag_days = _as_decimal(row["lag_days"]) if row else None
+        metric.lag_basis = (row["basis"] + (" · " + row["elapsed_basis"] if row.get("elapsed_basis") else ""))[:255] if row else ""
+        metric.cum_days_from_spud = _as_decimal(row.get("elapsed_days")) if row else None
+        metric.plan_cum_days_at_depth = _as_decimal(row.get("planned_days")) if row else None
 
 
 @dataclass(frozen=True)
@@ -1809,6 +1966,7 @@ def submit_report(db: Session, organization_id: str, report_id: str, user: User,
     # outcome. A draft never reaches here; a report whose codes are merely over plan
     # *because of other drafts* is not closed, because the rule reads confirmed hours.
     auto_confirmed = auto_confirm_overruns(db, report, user, request)
+    _refresh_schedule_metric(db, report)
     audit_record(
         db,
         organization_id=organization_id,
@@ -1904,6 +2062,7 @@ def approve_report(db: Session, organization_id: str, report_id: str, user: User
     _metric_state(db, report)
     report.approved_at = datetime.now(UTC)
     report.approved_by = _actor(user)
+    _refresh_schedule_metric(db, report)
     audit_record(
         db,
         organization_id=organization_id,

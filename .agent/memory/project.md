@@ -1,5 +1,13 @@
 # Durable project memory
 
+## Operation summary / PDF bundle / schedule position / printed daily close (2026-11-30, API 0.27.0, schema `e2a7d0c91b63`)
+
+- **Decision D1–D5:** Summary is default at `/operations/summary?view=summary` (the old By day and By sequence views remain); KPI shows Schedule position beside Sequence outcome; bundle order Operations 1–4 then Costing 5–11; legacy drafts normalise only on their next save; nav everywhere says Operation summary. The plan is `docs/reviews/operation-summary-bundle-and-lead-lag-plan.md`.
+- **R4 is day-level, not per-block.** Real DDRs print a final `23:00→23:59` block plus a sometimes-empty `23:59→23:59` row. Only an *entire day* summing to 1,439 minutes licenses moving the final 23:59 close to next-day 00:00. OpenWells, both workbook readers, and draft save apply this conservative rule with a warning/evidence/audit; verified reports are not rewritten. 18 of 21 sample PDFs close at 1,440; three genuinely short/partial samples remain unchanged.
+- **R3:** `domain/operations/schedule.py` delegates the sign to `metrics.lag_days` and effective curve to `sequence.effective_cum_days`. Analytics, ledger, summary, assistant and command-centre consume one schedule-position reading; `lag_days` remains an API alias, not the source. Metrics record the verified reading on submission/approval, clear it on reopen/reject. New migration widens `lag_basis` to 255, down from `c9e4d1a82f10`. Sequence outcome is separate and never added to the schedule position.
+- **R1/R2:** `buildOperationSummaryDocument()` is reused by standalone and bundle PDFs. A body-portal print sheet, per-day full narratives, 29+ field activity detail rail, four operations bundle modules, shared `operationsCharts.ts`, and existing audit routes were added. No new permission or API route.
+- **Verification boundary:** targeted syntax/fixture checks, frontend `tsc` and production build, route inventory regenerated (668 routes, zero violations; 19 pre-existing routes absent from the stale inventory). No pytest or `gh` checks by user request. HTTP/ORM integration and PDF visual rendering were not exercised.
+
 ## Submit "GET not offered" revisited: detection, banner and troubleshooting note (2026-11-30, API 0.26.0, schema unchanged)
 
 - **Symptom persisted** after the 2026-11-30 hardening (405 branch logs `Method not allowed: … ua=… fwd=… referer=…` at WARNING; `submitReport()`/`approveReport()` send `body({})`). Same console signature: browser sends POST, API names a GET in its refusal sentence; the browser showed **500** where this code returns **405** — so an intermediary rewrites both the method and the status, or the deployed page/backend predates the fix.

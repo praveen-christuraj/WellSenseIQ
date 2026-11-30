@@ -797,7 +797,10 @@ def save_report(report_id: str, data: OpsReportSaveIn, request: Request, db: Db,
         request,
         may_review=owner(user) or "ops-report:review" in granted(user),
     )
-    return _to_report_out(r, db)
+    out = _to_report_out(r, db)
+    # A draft's printed 23:59 close is read as the day boundary on save; name it.
+    out["clock_notes"] = list(getattr(r, "_clock_notes", []))
+    return out
 
 
 @router.get(
@@ -1097,7 +1100,8 @@ def plan_sequence_export(plan_id: str, db: Db, user: Current):
         "policy": rollup["policy"],
         "findings": rollup["findings"],
         "notes": [
-            "Lead is positive and lag is negative: variance = planned − actual hours, ÷ 24 for days.",
+            "Sequence outcome (days): planned minus confirmed hours for finished codes, divided by 24; positive is lead, negative is lag.",
+            "Schedule position (days): effective planned cumulative days at the verified checkpoint minus elapsed days; positive is ahead, negative is behind.",
             "Only a closed activity carries a variance. An open one carries progress and remaining hours.",
             "Skipped activities are reported as saved planned hours and removed from the effective curve.",
             "Unplanned Activity has no planned hours, so it can only ever read as lag.",

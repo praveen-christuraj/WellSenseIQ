@@ -4,8 +4,10 @@ import { Box, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/
 import { RestartAlt, Tune } from '@mui/icons-material'
 import { ErrorMessage } from '../../components/Common'
 import { OpsAiReviewPanel } from '../../components/operations/OpsAiReviewPanel'
+import { WellBundlePdfDialog } from '../../components/reports/WellBundlePdfDialog'
 import { OpsShellV2 } from '../../components/operations/v2'
 import { ChartPanel } from '../../components/ui/ChartPanel'
+import { buildTimeDepthOption } from '../../lib/operationsCharts'
 import { InteractiveChart, type ChartClickEvent } from '../../components/ui/InteractiveChart'
 import { DataTable } from '../../components/DataTable'
 import { WAT_LABEL } from '../../lib/time'
@@ -49,6 +51,7 @@ export default function OperationsAnalytics() {
   const [data, setData] = useState<OpsTimeDepth | null>(null)
   const [error, setError] = useState('')
   const [axisOpen, setAxisOpen] = useState(false)
+  const [bundleOpen, setBundleOpen] = useState(false)
   const [axisOverrides, setAxisOverrides] = useState<TimeDepthAxisOverrides>(EMPTY_AXES)
 
   useEffect(() => {
@@ -117,8 +120,6 @@ export default function OperationsAnalytics() {
 
   // A completion has no depth axis; programme activities are plotted by ordinal number (1..n).
   const ordinal = isCompletion || data?.mode === 'activity'
-  const plannedY = (p: { depth_m: number | null; activity_no?: number | null; cum_days: number }) =>
-    ordinal ? (p.activity_no ?? null) : p.depth_m
 
   const axes = useMemo(() => {
     const xValues = [
@@ -152,21 +153,6 @@ export default function OperationsAnalytics() {
     legend: { top: 2, type: 'scroll', textStyle: { color: colors.axis } },
   }
 
-  const timeAxis = {
-    type: 'value',
-    name: 'Elapsed days',
-    nameLocation: 'middle',
-    nameGap: 32,
-    min: axes.xMin,
-    max: axes.xMax,
-    interval: axes.xStep,
-    axisLabel: {
-      hideOverlap: true,
-      margin: 10,
-      formatter: (v: number) => (Number.isInteger(v) ? String(v) : Number(v.toFixed(2)).toString()),
-    },
-  }
-
   const ropTimeAxis = {
     type: 'value',
     name: 'Elapsed days',
@@ -175,66 +161,7 @@ export default function OperationsAnalytics() {
     axisLabel: { hideOverlap: true },
   }
 
-  const progressYAxis = ordinal
-    ? {
-        type: 'value',
-        name: 'Activity no.',
-        inverse: true,
-        min: axes.yMin,
-        max: axes.yMax,
-        interval: axes.yStep,
-        minInterval: 1,
-        axisLabel: {
-          hideOverlap: true,
-          margin: 12,
-          formatter: (v: number) => (Number.isInteger(v) ? String(v) : ''),
-        },
-      }
-    : {
-        type: 'value',
-        name: 'MD (m)',
-        inverse: true,
-        min: axes.yMin,
-        max: axes.yMax,
-        interval: axes.yStep,
-        axisLabel: {
-          hideOverlap: true,
-          margin: 12,
-          formatter: (v: number) => v.toLocaleString('en-US', { maximumFractionDigits: 1 }),
-        },
-      }
-
-  const depthOption = {
-    ...base,
-    xAxis: timeAxis,
-    yAxis: progressYAxis,
-    series: [
-      {
-        name: 'Active plan',
-        type: 'line',
-        connectNulls: false,
-        color: colors.planned,
-        data: plan.map((p) => [p.cum_days, plannedY(p)]),
-      },
-      {
-        name: 'Actual',
-        type: 'line',
-        color: colors.actual,
-        data: actual.map((p) => ({ value: [p.cum_days, plannedY(p)], chartRowId: p.report_id })),
-      },
-      ...(!ordinal
-        ? [
-            {
-              name: 'ROP projection',
-              type: 'line',
-              color: colors.adjusted,
-              lineStyle: { type: 'dashed' },
-              data: projection.map((p) => [p.cum_days, p.depth_m]),
-            },
-          ]
-        : []),
-    ],
-  }
+  const depthOption = data ? buildTimeDepthOption(data, { ordinal, axes, colors }) : null
 
   const updateAxis = (field: keyof TimeDepthAxisOverrides, value: string) =>
     setAxisOverrides((prev) => ({ ...prev, [field]: value }))
@@ -251,8 +178,10 @@ export default function OperationsAnalytics() {
       eyebrow={`Well Operations · Engineering Studio · ${WAT_LABEL}`}
       title="Operations analytics"
       facts="Compare submitted/approved measurements with active programme · click any point to inspect its report"
-      actions={
-        can('ops-report:read') && well ? (
+      actions={well ? <Stack direction="row" spacing={1}>
+        {can('ops-report:export') || can('ops-analytics:export') ?
+          <Button variant="outlined" size="small" onClick={() => setBundleOpen(true)}>Bundle PDF</Button> : null}
+        {can('ops-report:read') ? (
           <Button
             component={RouterLink}
             to={`/operations/summary?well=${encodeURIComponent(well)}&scope=${encodeURIComponent(scope)}`}
@@ -261,9 +190,10 @@ export default function OperationsAnalytics() {
           >
             Operation summary
           </Button>
-        ) : undefined
-      }
+        ) : null}
+      </Stack> : undefined}
     >
+      <WellBundlePdfDialog open={bundleOpen} onClose={() => setBundleOpen(false)} initialWellId={well} initialScope={scope === 'completion' ? 'completion' : 'drilling'} />
       {error && <ErrorMessage message={error} />}
       <Box
         display="flex"
@@ -484,7 +414,7 @@ export default function OperationsAnalytics() {
               : 'Activate a timeline or submit a report with measured depth.'
           }
         >
-          <InteractiveChart option={depthOption} onEvents={events} style={{ height: '100%' }} />
+          <InteractiveChart option={depthOption ?? {}} onEvents={events} style={{ height: '100%' }} />
         </ChartPanel>
         <Box display="grid" gap={2} gridTemplateColumns={{ xs: 'minmax(0,1fr)', lg: 'repeat(2,minmax(0,1fr))' }}>
           <ChartPanel

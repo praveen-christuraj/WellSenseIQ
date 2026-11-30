@@ -2,15 +2,9 @@
  * Consolidated Well & Scope PDF Bundle builder.
  *
  * Generates a single, continuous executive PDF dossier for one well under a
- * chosen scope (`drilling`, `completion`, or `both`) combining all seven core
- * reports:
- *   1. AFE Estimate
- *   2. Daily Cost Report (Summary, Budget Reconciliation & Daily Log)
- *   3. Drill-In Report (Operations Dashboard Well Drill-Through + Visuals)
- *   4. Well Cost Analysis Visualized (+ Visuals)
- *   5. LIH Cost Register
- *   6. NDT Inspection Register
- *   7. Mud Cost Analysis (Per-section KPI cards matching MudCostKpis + Reconciliation & Losses)
+ * chosen scope (`drilling`, `completion`, or `both`). Four Well Operations
+ * modules (summary, activity, sequence and analytics) precede seven costing
+ * modules; each can be selected independently in the bundle dialog.
  *
  * Every visual is rendered offscreen via `renderChartOptionSnapshot` in paper-white
  * print styling with non-overlapping data labels, and laid out through the shared
@@ -40,11 +34,18 @@ import {
   buildReportPdf, type ReportDocument, type ReportFigure, type ReportKpi, type ReportSection, type ReportTable,
 } from './reportPdf'
 import { formatDepthMeters } from './units'
+import { buildOperationSummaryDocument } from './operationsPdf'
+import { buildTimeDepthOption, buildWellTrajectoryOption } from './operationsCharts'
+import type { OpsWellSummary, OpsTimeDepth, OpsWellPath, OpsLedger, OpsPlan } from './operations'
 import { watNowFormatted, watTodayIso } from './time'
 
 export type BundleScope = 'drilling' | 'completion' | 'both'
 
 export type BundleModuleKey =
+  | 'ops_summary'
+  | 'ops_activity'
+  | 'ops_sequence'
+  | 'ops_analytics'
   | 'afe'
   | 'daily_cost'
   | 'drill_in'
@@ -54,13 +55,17 @@ export type BundleModuleKey =
   | 'mud'
 
 export const BUNDLE_MODULES: { key: BundleModuleKey; label: string; description: string }[] = [
-  { key: 'afe', label: '1. AFE Estimate', description: 'Approved/saved AFE budgets, section totals and cost schedules.' },
-  { key: 'daily_cost', label: '2. Daily Cost Report', description: 'Budget reconciliation, unbudgeted tangibles and daily cost log.' },
-  { key: 'drill_in', label: '3. Drill-In Report', description: 'Well drill-through KPIs, operational vs tangibles chart, time mix and sections.' },
-  { key: 'well_analysis', label: '4. Well Cost Analysis Visualized', description: 'Daily burn vs AFE chart, cost-group mix chart and variance breakdown.' },
-  { key: 'lih', label: '5. LIH Cost Register', description: 'Lost-in-hole equipment items, dimensions, serials and total costs.' },
-  { key: 'ndt', label: '6. NDT Inspection Register', description: 'Scope-filtered inspection received, consumed and backloaded quantities.' },
-  { key: 'mud', label: '7. Mud Cost Analysis', description: 'Per-section mud position KPIs, reconciliation, Cost/BBL and losses.' },
+  { key: 'ops_summary', label: '1. Operation Summary', description: 'Daily narratives in full, cumulative KPIs and well identity.' },
+  { key: 'ops_activity', label: '2. Activity Register', description: 'Chronological lines with time, depth, codes, allocation and narratives.' },
+  { key: 'ops_sequence', label: '3. Sequence Ledger', description: 'Confirmed planned vs actual per code, outcome and unplanned time.' },
+  { key: 'ops_analytics', label: '4. Operations Analytics & Well Path', description: 'Time-depth curve, surveyed trajectory, dogleg and schedule position.' },
+  { key: 'afe', label: '5. AFE Estimate', description: 'Approved/saved AFE budgets, section totals and cost schedules.' },
+  { key: 'daily_cost', label: '6. Daily Cost Report', description: 'Budget reconciliation, unbudgeted tangibles and daily cost log.' },
+  { key: 'drill_in', label: '7. Drill-In Report', description: 'Well drill-through KPIs, operational vs tangibles chart, time mix and sections.' },
+  { key: 'well_analysis', label: '8. Well Cost Analysis Visualized', description: 'Daily burn vs AFE chart, cost-group mix chart and variance breakdown.' },
+  { key: 'lih', label: '9. LIH Cost Register', description: 'Lost-in-hole equipment items, dimensions, serials and total costs.' },
+  { key: 'ndt', label: '10. NDT Inspection Register', description: 'Scope-filtered inspection received, consumed and backloaded quantities.' },
+  { key: 'mud', label: '11. Mud Cost Analysis', description: 'Per-section mud position KPIs, reconciliation, Cost/BBL and losses.' },
 ]
 
 export type WellBundleRequest = {
@@ -90,6 +95,10 @@ export type WellBundleData = {
   mudReconciliation: MudCostReconciliation | null
   mudLosses: MudCostLossReport | null
   mudSettings: MudCostSectionSetting[]
+  opsSummary: OpsWellSummary | null
+  opsTimeDepth: { scope: string; data: OpsTimeDepth }[]
+  opsWellPath: { scope: string; data: OpsWellPath }[]
+  opsLedger: { scope: string; data: OpsLedger }[]
 }
 
 const SCOPE_LABELS: Record<BundleScope, string> = {
@@ -211,6 +220,41 @@ export async function fetchWellBundleData(request: WellBundleRequest): Promise<W
       : Promise.resolve([] as MudCostSectionSetting[]),
   ])
 
+  // The operations modules read only existing tenant-scoped routes. Each selected
+  // scope is fetched separately for charts and ledgers; the summary can combine both.
+  const opScopes = scope === 'both' ? ['drilling', 'completion'] : [scope]
+  const summaryParams = new URLSearchParams({ well_id: well.id, include_drafts: String(includeDraft) })
+  if (scope !== 'both') summaryParams.set('scope', scope)
+  if (dateFrom) summaryParams.set('from', dateFrom)
+  if (dateTo) summaryParams.set('to', dateTo)
+  const opsSummary = modules.has('ops_summary') || modules.has('ops_activity')
+    ? await api<OpsWellSummary>(`/operations/summary?${summaryParams}`, { silent: true }).catch(() => null)
+    : null
+  const opsTimeDepth: WellBundleData['opsTimeDepth'] = []
+  const opsWellPath: WellBundleData['opsWellPath'] = []
+  const opsLedger: WellBundleData['opsLedger'] = []
+  await Promise.all(opScopes.map(async opScope => {
+    if (modules.has('ops_analytics')) {
+      const [time, path] = await Promise.all([
+        api<OpsTimeDepth>(`/operations/analytics/time-depth?well_id=${encodeURIComponent(well.id)}&scope=${opScope}`, { silent: true }).catch(() => null),
+        api<OpsWellPath>(`/operations/well-path?well_id=${encodeURIComponent(well.id)}&scope=${opScope}`, { silent: true }).catch(() => null),
+      ])
+      if (time) opsTimeDepth.push({ scope: opScope, data: time })
+      if (path) opsWellPath.push({ scope: opScope, data: path })
+    }
+    if (modules.has('ops_sequence')) {
+      const plans = await api<OpsPlan[]>(`/operations/plans?well_id=${encodeURIComponent(well.id)}&scope=${opScope}`, { silent: true }).catch(() => [] as OpsPlan[])
+      const plan = plans.find(p => p.status === 'active' && !p.is_deleted)
+      if (plan) {
+        const ledger = await api<OpsLedger>(`/operations/ledger?plan_id=${encodeURIComponent(plan.id)}`, { silent: true }).catch(() => null)
+        if (ledger) opsLedger.push({ scope: opScope, data: ledger })
+      }
+    }
+  }))
+  opsTimeDepth.sort((a, b) => a.scope.localeCompare(b.scope))
+  opsWellPath.sort((a, b) => a.scope.localeCompare(b.scope))
+  opsLedger.sort((a, b) => a.scope.localeCompare(b.scope))
+
   // Fetch detailed estimates for every active AFE belonging to this well & scope.
   const matchingAfes = afes.filter(
     afe => afe.well_id === well.id && !afe.is_deleted && matchesScope(afe.configuration_scope, scope),
@@ -255,6 +299,10 @@ export async function fetchWellBundleData(request: WellBundleRequest): Promise<W
     mudReconciliation,
     mudLosses,
     mudSettings,
+    opsSummary,
+    opsTimeDepth,
+    opsWellPath,
+    opsLedger,
   }
 }
 
@@ -515,16 +563,26 @@ export async function buildWellBundleDocument(
   const utilPct = pctText(totalActual, effectiveAfe > 0 ? effectiveAfe : null)
 
   const contentsRows: (string | number)[][] = []
-  if (modules.has('afe')) contentsRows.push(['1', 'AFE Estimate', `${data.estimates.length} matching AFE(s)`, data.estimates.length ? 'Included' : 'No AFE records'])
-  if (modules.has('daily_cost')) contentsRows.push(['2', 'Daily Cost Report', `${data.days.length} daily sheet(s)`, data.days.length || data.summary ? 'Included' : 'No daily sheets'])
-  if (modules.has('drill_in')) contentsRows.push(['3', 'Drill-In Report', `${data.drill?.daily.length ?? 0} plotted day(s)`, data.drill ? 'Included (with visuals)' : 'Unavailable'])
-  if (modules.has('well_analysis')) contentsRows.push(['4', 'Well Cost Analysis Visualized', `${data.summary?.daily.length ?? 0} daily point(s)`, data.summary ? 'Included (with visuals)' : 'Unavailable'])
-  if (modules.has('lih')) contentsRows.push(['5', 'LIH Cost Register', `${data.lih?.line_count ?? 0} line item(s)`, data.lih?.line_count ? 'Included' : 'No LIH items'])
-  if (modules.has('ndt')) contentsRows.push(['6', 'NDT Inspection Register', `${data.ndt.length} inspection row(s)`, data.ndt.length ? 'Included' : 'No NDT rows'])
-  if (modules.has('mud')) contentsRows.push(['7', 'Mud Cost Analysis', `${data.mudReconciliation?.sections.length ?? data.mudBalance?.rows.length ?? 0} section(s)`, (data.mudBalance?.rows.length || data.mudReconciliation?.sections.length) ? 'Included (with KPIs)' : 'No mud records'])
+  const nextItem = (label: string, coverage: string, status: string) => {
+    contentsRows.push([String(contentsRows.length + 1), label, coverage, status])
+  }
+  const selectedCount = BUNDLE_MODULES.filter(module => modules.has(module.key)).length
+  let reportNumber = 0
+  const nextBadge = () => `REPORT ${++reportNumber} OF ${selectedCount}`
+  if (modules.has('ops_summary')) nextItem('Operation Summary', `${data.opsSummary?.daily_rollup.length ?? 0} daily narrative(s)`, data.opsSummary ? 'Included' : 'No operations summary')
+  if (modules.has('ops_activity')) nextItem('Activity Register', `${data.opsSummary?.activities.length ?? 0} line(s)`, data.opsSummary?.activities.length ? 'Included' : 'No activity lines')
+  if (modules.has('ops_sequence')) nextItem('Sequence Ledger', `${data.opsLedger.reduce((n, item) => n + item.data.codes.length, 0)} code(s)`, data.opsLedger.length ? 'Included' : 'No active programme')
+  if (modules.has('ops_analytics')) nextItem('Operations Analytics & Well Path', `${data.opsTimeDepth.reduce((n, item) => n + item.data.actual.length, 0)} day(s) · ${data.opsWellPath.reduce((n, item) => n + item.data.curve.length, 0)} survey point(s)`, data.opsTimeDepth.length || data.opsWellPath.length ? 'Included' : 'No operations analytics')
+  if (modules.has('afe')) nextItem('AFE Estimate', `${data.estimates.length} matching AFE(s)`, data.estimates.length ? 'Included' : 'No AFE records')
+  if (modules.has('daily_cost')) nextItem('Daily Cost Report', `${data.days.length} daily sheet(s)`, data.days.length || data.summary ? 'Included' : 'No daily sheets')
+  if (modules.has('drill_in')) nextItem('Drill-In Report', `${data.drill?.daily.length ?? 0} plotted day(s)`, data.drill ? 'Included (with visuals)' : 'Unavailable')
+  if (modules.has('well_analysis')) nextItem('Well Cost Analysis Visualized', `${data.summary?.daily.length ?? 0} daily point(s)`, data.summary ? 'Included (with visuals)' : 'Unavailable')
+  if (modules.has('lih')) nextItem('LIH Cost Register', `${data.lih?.line_count ?? 0} line item(s)`, data.lih?.line_count ? 'Included' : 'No LIH items')
+  if (modules.has('ndt')) nextItem('NDT Inspection Register', `${data.ndt.length} inspection row(s)`, data.ndt.length ? 'Included' : 'No NDT rows')
+  if (modules.has('mud')) nextItem('Mud Cost Analysis', `${data.mudReconciliation?.sections.length ?? data.mudBalance?.rows.length ?? 0} section(s)`, (data.mudBalance?.rows.length || data.mudReconciliation?.sections.length) ? 'Included (with KPIs)' : 'No mud records')
 
   sections.push({
-    badge: 'CONSOLIDATED WELL COST DOSSIER',
+    badge: 'CONSOLIDATED WELL DOSSIER',
     title: `Executive Summary — ${data.well.well_code} · ${data.well.well_name}`,
     subtitle: `${rigLabel ? `Rig ${rigLabel} · ` : ''}Scope: ${scopeLabel} · Period: ${periodLabel} · ${data.includeDraft ? 'Draft & submitted daily sheets' : 'Submitted daily sheets only'}`,
     kpis: [
@@ -551,6 +609,100 @@ export async function buildWellBundleDocument(
       body: contentsRows,
     }],
   })
+
+  // ---- 1–4. Well Operations: one well/scope, confirmed figures kept separate ----
+  if (modules.has('ops_summary')) {
+    const report = data.opsSummary
+    const doc = report ? buildOperationSummaryDocument(report) : null
+    sections.push({
+      badge: nextBadge(), title: 'Operation Summary', pageBreakBefore: true,
+      subtitle: 'Well identity, cumulative KPIs and each daily narrative in full.',
+      ...(doc ? { tables: doc.sections[0].tables, notes: [
+        ...((doc.sections[1].notes ?? [])),
+        ...(doc.sections[2].tables ? ['The full daily rollup and aggregates follow in the tables below.'] : []),
+      ] } : { notes: ['No operations summary records were available for this well, scope and window.'] }),
+    })
+
+  }
+  if (modules.has('ops_activity')) {
+    const doc = data.opsSummary ? buildOperationSummaryDocument(data.opsSummary) : null
+    sections.push({
+      badge: nextBadge(), title: 'Chronological Activity Register', pageBreakBefore: true,
+      subtitle: 'Every recorded line, in order, with hours, depths, codes, allocation and narrative.',
+      tables: doc?.sections[3].tables,
+      notes: !data.opsSummary?.activities.length ? ['No activity lines in the selected scope/window.'] : undefined,
+    })
+    if (doc) sections.push(...[doc.sections[2], ...doc.sections.slice(4)].map(section => ({
+      ...section, title: section.title.replace(/^\d+\. /, ''),
+    })))
+  }
+  if (modules.has('ops_sequence')) {
+    sections.push({
+      badge: nextBadge(), title: 'Sequence Ledger & Outcome', pageBreakBefore: true,
+      notes: data.opsLedger.length ? [
+        'Schedule position (planned cumulative days minus elapsed days) is not the sequence outcome (planned minus confirmed hours of finished codes ÷ 24). Draft hours remain provisional.',
+      ] : ['No active programme ledger is available for this well and scope.'],
+      tables: data.opsLedger.flatMap(({ scope: unit, data: ledger }) => [{
+        title: `${unit} · ${ledger.plan_label || 'Baseline'} · Schedule position ${ledger.schedule_position_days ?? 'unknown'} d (${ledger.schedule_position_basis || 'no comparable basis'}) · Sequence outcome ${ledger.totals?.realised_variance_days ?? 'unknown'} d`,
+        head: ['#', 'Activity', 'State', 'Planned h', 'Confirmed h', 'Left h', 'Outcome d', 'Skip / close source', 'Lines'],
+        wide: [1],
+        body: ledger.codes.map(code => [code.sequence_no, code.description, code.state,
+          code.planned_hours ?? '—', code.actual_hours ?? '—', code.left_hours ?? '—',
+          code.state === 'complete' ? code.outcome_days ?? '—' : 'Open',
+          code.skip_disposition || code.close_source || '—', code.lines.length]),
+      }, {
+        title: `${unit} · Unplanned time & total outcome`,
+        head: ['Bucket', 'Hours', 'Outcome (days)', 'Basis'],
+        body: [
+          ['Unplanned activity', ledger.unplanned?.actual_hours ?? '—', ledger.unplanned?.variance_days ?? '—', 'No sequence code'],
+          ['Confirmed total', ledger.totals?.actual_total ?? '—', ledger.totals?.realised_variance_days ?? '—', ledger.totals?.outcome_basis ?? 'Finished codes'],
+        ],
+      }]),
+    })
+  }
+  if (modules.has('ops_analytics')) {
+    const figs = (await Promise.all([
+      ...data.opsTimeDepth.map(async ({ scope: unit, data: time }) => safeRenderFigure(buildTimeDepthOption(time), {
+        title: `${unit} · Time–depth / programme curve`,
+        caption: 'Planned and actual cumulative days against measured depth (or activity no. for completion).', fullWidth: true,
+      })),
+      ...data.opsWellPath.map(async ({ scope: unit, data: path }) => safeRenderFigure(buildWellTrajectoryOption(path), {
+        title: `${unit} · Surveyed well trajectory`, caption: path.comparison_basis || path.assumption || 'Surveyed TVD and vertical section.', fullWidth: true,
+      })),
+    ]))
+    const rendered = figs.filter((f): f is ReportFigure => f !== null)
+    const missing = figs.flatMap((f, index) => f ? [] : [`${index < data.opsTimeDepth.length ? 'Time–depth' : 'Surveyed trajectory'} figure for ${index < data.opsTimeDepth.length ? data.opsTimeDepth[index].scope : data.opsWellPath[index - data.opsTimeDepth.length]?.scope} could not be rendered; the data tables remain below.`])
+    sections.push({
+      badge: nextBadge(), title: 'Operations Analytics & Well Path', pageBreakBefore: true,
+      figures: rendered,
+      notes: data.opsTimeDepth.length || data.opsWellPath.length ? [
+        'Lead is positive; lag is negative. A position is shown only when the programme and elapsed basis can be compared.',
+        ...missing,
+        ...data.opsWellPath.flatMap(({ scope: unit, data: path }) => [`${unit} well path: ${path.assumption || 'surveyed stations'}; ${path.notes.join(' · ')}`]),
+      ] : ['No operations analytics or well-path records were available.'],
+      tables: [
+        ...data.opsTimeDepth.map(({ scope: unit, data: time }) => ({
+          title: `${unit} · Schedule position by verified day`,
+          head: ['Date', 'Baseline', 'MD (m)', 'Position (d, + lead)', 'Checkpoint basis'],
+          body: time.lag_series.map(row => [row.report_date, row.baseline, row.depth_m ?? '—', row.lag_days, row.basis]),
+        })),
+        ...data.opsWellPath.map(({ scope: unit, data: path }) => ({
+          title: `${unit} · Survey stations & dogleg (°/30m)`,
+          head: ['MD (m)', 'TVD (m)', 'Inclination (°)', 'Azimuth (°)', 'DLS (°/30m)'],
+          body: path.curve.map(point => [point.md_m, point.tvd_m, point.inc_deg, point.azi_deg, point.dls_deg_per_30m ?? '—']),
+        })),
+        ...data.opsWellPath.map(({ scope: unit, data: path }) => ({
+          title: `${unit} · Casing seats, open hole & survey discrepancy`,
+          head: ['Record', 'MD (m)', 'Detail'],
+          body: [
+            ...path.casing_seats.map(seat => ['Casing seat', seat.depth_m, `${seat.size_label} · ${seat.source}`]),
+            ...(path.open_hole ? [['Open hole', path.open_hole.to_depth_m, `${path.open_hole.from_depth_m}–${path.open_hole.to_depth_m} m · ${path.open_hole.label}`]] : []),
+            ...path.survey_discrepancies.map(item => ['Printed vs computed TVD', item.md_m, `${item.printed_tvd_m} vs ${item.computed_tvd_m} m; Δ ${item.difference_m} m`]),
+          ],
+        })),
+      ],
+    })
+  }
 
   // ---- 1. AFE Estimate -----------------------------------------------------
   if (modules.has('afe')) {
@@ -655,7 +807,7 @@ export async function buildWellBundleDocument(
       }
     }
     sections.push({
-      badge: 'REPORT 1 OF 7',
+      badge: nextBadge(),
       title: 'AFE Estimate',
       subtitle: `Authorised and saved AFE budgets for ${data.well.well_code} (${scopeLabel}).`,
       pageBreakBefore: true,
@@ -748,7 +900,7 @@ export async function buildWellBundleDocument(
       })
     }
     sections.push({
-      badge: 'REPORT 2 OF 7',
+      badge: nextBadge(),
       title: 'Daily Cost Report',
       subtitle: `Budget reconciliation, unbudgeted tangibles and daily sheet register for ${data.well.well_code} (${scopeLabel}).`,
       pageBreakBefore: true,
@@ -809,7 +961,7 @@ export async function buildWellBundleDocument(
       })
     }
     sections.push({
-      badge: 'REPORT 3 OF 7',
+      badge: nextBadge(),
       title: 'Drill-In Report (Operations Drill-Through)',
       subtitle: `Operational spend versus lump-sum tangibles, time allocation and AFE/section drill-through (${scopeLabel}).`,
       pageBreakBefore: true,
@@ -863,7 +1015,7 @@ export async function buildWellBundleDocument(
       }
     }
     sections.push({
-      badge: 'REPORT 4 OF 7',
+      badge: nextBadge(),
       title: 'Well Cost Analysis Visualized',
       subtitle: `Cumulative burn against AFE, operational vs tangible spend separation and line-item budget variance (${scopeLabel}).`,
       pageBreakBefore: true,
@@ -897,7 +1049,7 @@ export async function buildWellBundleDocument(
       { label: 'Total LIH Cost', value: data.lih?.line_count ? dailyMoney(data.lih.total, data.lih.currency || currency) : dailyMoney(0, currency) },
     ]
     sections.push({
-      badge: 'REPORT 5 OF 7',
+      badge: nextBadge(),
       title: 'LIH Cost Register',
       subtitle: `Lost-in-hole equipment charges recorded for ${data.well.well_code} (${periodLabel}).`,
       pageBreakBefore: true,
@@ -920,7 +1072,7 @@ export async function buildWellBundleDocument(
     const totGood = data.ndt.reduce((s, r) => s + num(r.quantity_backloaded_good), 0)
     const totBad = data.ndt.reduce((s, r) => s + num(r.quantity_backloaded_bad), 0)
     sections.push({
-      badge: 'REPORT 6 OF 7',
+      badge: nextBadge(),
       title: 'NDT Inspection Register',
       subtitle: `Non-destructive testing inspection register for ${data.well.well_code} — strictly filtered to ${scopeLabel}.`,
       pageBreakBefore: true,
@@ -1069,7 +1221,7 @@ export async function buildWellBundleDocument(
     }
 
     sections.push({
-      badge: 'REPORT 7 OF 7',
+      badge: nextBadge(),
       title: 'Mud Cost Analysis',
       subtitle: `Section mud position KPIs, material balance, Cost/BBL reconciliation and losses for ${data.well.well_code} (${scopeLabel}).`,
       pageBreakBefore: true,
@@ -1083,8 +1235,8 @@ export async function buildWellBundleDocument(
   }
 
   return {
-    title: `${data.well.well_code} · ${data.well.well_name} — Consolidated Well Cost Report (${scopeLabel})`,
-    subtitle: `Single-volume well dossier covering AFE Estimate, Daily Cost, Drill-In, Cost Analysis, LIH, NDT & Mud Cost Analysis.`,
+    title: `${data.well.well_code} · ${data.well.well_name} — Consolidated Well Report (${scopeLabel})`,
+    subtitle: `Single-volume well dossier covering Operations Summary, Activity, Sequence, Analytics and all seven cost modules.`,
     scope: `${rigLabel ? `Rig ${rigLabel} · ` : ''}${data.well.well_code} · ${scopeLabel} · ${periodLabel} · ${data.includeDraft ? 'Drafts included' : 'Submitted only'}`,
     readAt: watNowFormatted(),
     notices: [
@@ -1105,10 +1257,24 @@ export async function exportWellBundlePdf(request: WellBundleRequest): Promise<v
     orientation: request.orientation,
     onProgress: request.onProgress,
   })
+  // One existing audit per subsystem, not one per module; both stay silent.
+  const selected = new Set(request.modules ?? BUNDLE_MODULES.map(m => m.key))
+  const operational = BUNDLE_MODULES.slice(0, 4).some(m => selected.has(m.key))
+  const costing = BUNDLE_MODULES.slice(4).some(m => selected.has(m.key))
   request.onProgress?.('Writing consolidated PDF file…')
   const pdf = await buildReportPdf(docSpec)
   pdf.save(`${docSpec.fileName}-${watTodayIso()}.pdf`)
-  await api('/daily-cost/export-audit', {
+  if (operational) {
+    await api('/operations/summary/export-audit', {
+      method: 'POST', silent: true, body: body({ format: 'pdf',
+        record_count: (selected.has('ops_activity') ? data.opsSummary?.activities.length ?? 0 : 0)
+          + (selected.has('ops_summary') ? data.opsSummary?.daily_rollup.length ?? 0 : 0)
+          + (selected.has('ops_sequence') ? data.opsLedger.reduce((n, x) => n + x.data.codes.length, 0) : 0)
+          + (selected.has('ops_analytics') ? data.opsTimeDepth.reduce((n, x) => n + x.data.actual.length, 0) : 0),
+      }),
+    })
+  }
+  if (costing) await api('/daily-cost/export-audit', {
     method: 'POST',
     silent: true,
     body: body({

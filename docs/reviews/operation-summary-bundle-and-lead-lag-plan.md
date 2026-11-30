@@ -5,7 +5,7 @@
 
 **Read with:** [`docs/operations/daily-workflow.md`](../operations/daily-workflow.md) · [`docs/operations/report-study.md`](../operations/report-study.md) (§ Q9, Q10) · [`docs/reviews/well-operations-console-plan.md`](well-operations-console-plan.md) (§ H4, the 29-column finding) · [`docs/reviews/sequence-code-lead-lag-implementation-plan.md`](sequence-code-lead-lag-implementation-plan.md) · [`.agent/memory/project.md`](../../.agent/memory/project.md) (standing conventions)
 
-> **Status.** This is a plan. Nothing has been implemented: no product code, schema, migration, page or test was changed to produce it, and **no pytest and no `gh` check was run**, per your instruction. Every file:line below was read in this checkout, not remembered.
+> **Implementation status (2026-11-30).** R1–R4 have been implemented on `arena/a1465885-wellsenseiq` with the day-level 23:59 reading noted in §5.1. This document remains the acceptance contract; line references in the original study predate the implementation. Python syntax, real PDF/workbook probes, generated route inventory, TypeScript and the frontend production build were checked. **No pytest or `gh` checks were run**, per instruction. The live HTTP/database workflow and rendered PDF layout still require integration review.
 
 ---
 
@@ -202,12 +202,21 @@ def normalise_end_clock(
 
 It fires **only** when all of these hold — so it can never eat a genuine clock:
 
-1. the *end* clock is exactly **23:59** (hour 23, minute 59, second 0);
-2. the *start* is strictly earlier and on the same calendar day;
-3. the resulting duration is **1,439 minutes** (a minute short of the day), not some shorter span;
-4. the normalised end lands on the report’s own `period_end` when a period is known (default `00:00` next day), so a `day_boundary_hour` other than 0 still closes at its own boundary.
+1. the **day** is the printed one minute short — the whole log sums to **1,439 minutes** (`closes_printed_day`).
+   A day short by any other amount is a genuinely short day and is reported as unaccounted time, never padded;
+2. the *end* clock is exactly **23:59** (hour 23, minute 59, second 0);
+3. the *start* is strictly earlier and on the same calendar day;
+4. the normalised end lands on the report’s own `period_end` when a period is known (default `00:00` next day),
+   so a `day_boundary_hour` other than 0 still closes at its own boundary.
 
-The legitimate next-day spill documented at `openwells.py:715` (`23:59 → 06:00`) has 23:59 as its **start**, so it is untouched. `23:59 → 23:59` becomes a one-minute block instead of being silently dropped.
+The day-level test is the important one. The close is not necessarily the whole-day block: the supplied
+`DDR- 55` prints `23:00 → 23:59`, and the printed last-minute form is often a **blank-duration**
+`23:59 → 23:59` row (dropped by the old parser). In both shapes the minute is carried by the block that
+ends the day — the existing last row is lengthened, or the printed closing minute becomes a one-minute
+block with a plain “closing minute of the operating day” narrative. No row is fabricated beyond that
+printed minute, and a complete day is never lengthened.
+
+The legitimate next-day spill documented at `openwells.py:715` (`23:59 → 06:00`) has 23:59 as its **start**, so it is untouched — and a report that carries that spill is already whole, so nothing is added to it.
 
 ### 5.2 Where it is applied
 
@@ -215,7 +224,7 @@ The legitimate next-day spill documented at `openwells.py:715` (`23:59 → 06:00
 | --- | --- |
 | `openwells.py` — `at()` at `:391-393`, used by `mode == "log"` (`:723-727`) and `"simple_log"` (`:655-656`) | after the existing `end < start` roll, apply `normalise_end_clock(start, end, period_end=…)`; append **one** warning per source page when it fired: *“Page N: end clock 23:59 read as 24:00 (next-day 00:00) so the day closes at exactly 24 h.”* |
 | `workbooks.py` — `tabular_day()` `:500-610` (`moment` `:539`, roll at `:575-577`) | same call, same one-line warning; the existing `min(z, end)` clamp stays |
-| `reports.py::save_report()` / `_validate_blocks()` `:71-82` | normalise each incoming block's `ended_at` when the report’s period is known, **before** the positivity/inside-period/overlap checks, so a hand-entered or legacy draft cannot store 23:59 either. Durations are already recomputed at save (`:1174-1175`), so the stored minutes follow automatically |
+| `reports.py::save_report()` / `_validate_blocks()` `:71-82` | normalise the incoming blocks when the report’s period is known, **before** the positivity/inside-period/overlap checks, so a hand-entered or legacy draft cannot store 23:59 either. Same day-level test as intake; the block that ends the day moves by one minute, so durations recomputed at save (`:1174-1175`) show 1,440 |
 | `durations.resolve_period()` | **unchanged** — it already returns 1,440 minutes; the defect was never here |
 
 ### 5.3 Existing data, stated honestly
@@ -226,7 +235,7 @@ Submitted and approved reports are **not** rewritten: their stored 1,439-minute 
 
 ### 5.4 Fixtures that must be restated, not silently changed
 
-`backend/tests/test_operations_workflow.py:145` (`total_block_minutes == 1439`) and `:236` (`total_logged_hours == 23.983`) document the old behaviour. They become **1,440** and **24.0**, with the block count still 3, and the test comment changes to say *why* (the 23:59 close is read as the day boundary). `report-study.md:57-65` and `:283-284` are amended: Q9’s 1-minute tolerance stays as a defence-in-depth guard for other sources, but the common case no longer needs it.
+`backend/tests/test_operations_workflow.py:145` (`total_block_minutes == 1439`) and `:236` (`total_logged_hours == 23.983`) document the old behaviour. They become **1,440** and **24.0**, with the block count still 3, and the test comment changes to say *why* (the 23:59 close is read as the day boundary). `report-study.md:57-65` and `:283-284`, and `daily-workflow.md:22,75`, state the day-level reading.
 
 ---
 
@@ -239,7 +248,7 @@ Submitted and approved reports are **not** rewritten: their stored 1,439-minute 
 | **P2 — the Operation summary page** (R1) | Summary view, day cards, activity rail, URL sync, nav labels, `buildOperationSummaryDocument`, XLSX/CSV additions, print sheet | Deep links from all eight call sites land on a populated Summary; every one of the 29 fields is reachable; the PDF prints §2 in full; no horizontal page scroll at 1,440 × 900 |
 | **P3 — the bundle** (R2) | four modules, `operationsCharts.ts`, computed badges/contents, dialog groups + entry points, audits | One file for one well/scope carries all four operations sections plus the costing sections when selected; deselecting a module removes its section, contents row and badge; a well with no programme still produces a file (gaps printed as named absences) |
 
-Release chores, done once in P3 and listed in the PR body: additive Alembic revision with `down_revision = "c9e4d1a82f10"`; `API_VERSION` (`main.py:29`) and `REQUIRED_API_VERSION` (`api.ts:12`) bumped **together** to `0.27.0`; `docs/SECURITY_ROUTE_INVENTORY.json` regenerated (`cd backend && python -m app.core.route_inventory > ../docs/SECURITY_ROUTE_INVENTORY.json`) to prove it is unchanged — no route and no capability is added; `docs/exports.md` and `docs/operations/daily-workflow.md` updated; `.agent/memory/project.md` gains the decisions below.
+Release chores, done once in P3 and listed in the PR body: additive Alembic revision with `down_revision = "c9e4d1a82f10"`; `API_VERSION` (`main.py:29`) and `REQUIRED_API_VERSION` (`api.ts:12`) bumped **together** to `0.27.0`; `docs/SECURITY_ROUTE_INVENTORY.json` regenerated (`cd backend && python -m app.core.route_inventory > ../docs/SECURITY_ROUTE_INVENTORY.json`) to capture the mounted routes — this feature adds no route or capability (the inventory was stale relative to the branch baseline); `docs/exports.md` and `docs/operations/daily-workflow.md` updated; `.agent/memory/project.md` gains the decisions below.
 
 ### Rules we are not allowed to break along the way
 

@@ -121,3 +121,26 @@ The NPT/UPA report is not a matrix: it keeps the standard table export
 - A very wide matrix (many wells × many sections) produces a wide sheet by
   design — it is the same structure the page shows. Freeze panes on the item
   column are set so the labels stay visible while scrolling.
+
+---
+
+## Well Operations: summary and consolidated bundle (API 0.27.0)
+
+**Operation summary** (`/operations/summary`, default `?view=summary`) reads each
+day in full—current status, operation summary, forecast and HSE—and offers the
+activity rail, aggregates and a seven-section PDF (`buildOperationSummaryDocument`).
+The By day and By sequence views remain available. The Summary view's print sheet
+is body-portalled so Ctrl+P shows the same daily reading order. Exports use the
+existing `/operations/summary/export-audit` route.
+
+**Bundle PDF** combines four selectable Well Operations modules (summary, activity
+register, sequence ledger, analytics & well path) ahead of seven costing modules.
+The selected well and scope are applied to every operations read; for both scopes
+the time/depth, path and ledger are labelled separately. Figures are rendered
+offscreen from API-derived ECharts options with data labels, and all source tables
+remain in the document. Schedule position is **effective planned days − elapsed
+days** (positive lead), while sequence outcome is planned − confirmed hours of
+finished codes, divided by 24; the PDF prints them separately with their bases.
+The bundle uses the *existing* operations summary and daily-cost export-audit
+routes once per selected subsystem, not new permissions or endpoints. A missing
+optional register prints a named gap rather than silently inventing its values.

@@ -313,8 +313,8 @@ export default function CommandCentre() {
             value={k.lag_days === null ? '—' : `${k.lag_days >= 0 ? '+' : ''}${k.lag_days}`}
             unit={k.lag_days === null ? '' : 'd'}
             accent={k.lag_days === null ? 'neutral' : k.lag_days < 0 ? 'crimson' : 'emerald'}
-            badge={k.lag_days === null ? 'No checkpoint' : k.lag_days < 0 ? 'Behind curve' : 'Ahead'}
-            detail="Depth / checkpoint position vs baseline"
+            badge={k.lag_days === null ? 'No checkpoint' : k.lag_days < 0 ? 'Behind curve' : k.lag_days > 0 ? 'Ahead' : 'On baseline'}
+            detail={[k.schedule_position_basis, k.schedule_position_source].filter(Boolean).join(" · ") || "No comparable programme checkpoint"}
           />
           <OpsKpiTile
             label="Productive share"
