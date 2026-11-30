@@ -65,17 +65,25 @@ export async function api<T>(path: string, options: ApiOptions = {}, retry = tru
 
 // Error raised for failed JSON requests. `details` carries every message the server
 // returned (for example one line per invalid estimate row), so pages can list them.
+// `code` tags a machine-recognisable failure class when one applies.
 export class ApiError extends Error {
   status: number
   details: string[]
   action?: string
-  constructor(message: string, status: number, details: string[], action?: string) {
+  code?: string
+  constructor(message: string, status: number, details: string[], action?: string, code?: string) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.details = details
     this.action = action
+    this.code = code
   }
+}
+
+/** True when the failure signature says the request was rewritten on the way to the API (POST became GET). */
+export function isRewrittenRequestError(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'request-rewritten'
 }
 
 // Server details that carry no usable information. Showing one of these verbatim
@@ -85,6 +93,24 @@ const USELESS_DETAILS = new Set([
   'not found', 'notfound', 'method not allowed', 'internal server error', 'bad request',
   'unauthorized', 'forbidden', 'error', 'http error', 'validation error',
 ])
+
+// A web filter, antivirus web shield, proxy or browser extension on the path
+// between the app and the API can rewrite a non-idempotent POST into a GET (and,
+// with some filters, the upstream 405 into a 500 shown to the browser). The API
+// answers that with a sentence naming the method it actually received; that
+// sentence is the only reliable signal, because the intermediary may also change
+// the status. Never silently retry such a request — it changes server state.
+const REWRITTEN_REQUEST_DETAIL = /^a [a-z]+ request reached [^;]+; this action only accepts|rewrote the request/i
+
+const REWRITTEN_REQUEST_GUIDANCE =
+  'The browser sent the request correctly, but something on the path to the server — a web filter, antivirus web protection, proxy or browser extension — rewrote it before the server saw it, so the server refused it. ' +
+  'Try again in a private window with extensions disabled, or from another browser or network (for example a phone hotspot). ' +
+  'If it still fails, ask the administrator to allow this application on the network, or report the exact time and the API version.'
+
+function isRewrittenRequestDetail(detail: unknown, status: number): boolean {
+  if (typeof detail !== 'string' || !REWRITTEN_REQUEST_DETAIL.test(detail.trim())) return false
+  return status === 405 || (status >= 500 && status <= 599)
+}
 
 function isUselessDetail(detail: unknown): boolean {
   return typeof detail !== 'string' || !detail.trim() || USELESS_DETAILS.has(detail.trim().toLowerCase())
@@ -237,6 +263,11 @@ function readableValidation(item: unknown): string {
 }
 
 function apiError(detail: unknown, status: number, action?: string): ApiError {
+  if (isRewrittenRequestDetail(detail, status)) {
+    const serverSentence = typeof detail === 'string' ? detail.trim() : ''
+    const message = action ? `${action} could not be completed. ${REWRITTEN_REQUEST_GUIDANCE}` : REWRITTEN_REQUEST_GUIDANCE
+    return new ApiError(message, status, [message, ...(serverSentence ? [serverSentence] : [])], action, 'request-rewritten')
+  }
   if (typeof detail === 'string') {
     const message = detail.trim()
     if (message && !USELESS_DETAILS.has(message.toLowerCase())) return new ApiError(message, status, [message], action)

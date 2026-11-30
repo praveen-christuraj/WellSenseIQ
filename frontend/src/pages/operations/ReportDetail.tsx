@@ -30,7 +30,7 @@ import { StudyPanel } from '../../components/operations/StudyPanel'
 import { TimelineHoursReview } from '../../components/operations/TimelineHoursReview'
 import { SectionCard } from '../../components/ui/SectionCard'
 import { useAuth } from '../../context/AuthContext'
-import { downloadFile } from '../../lib/api'
+import { downloadFile, isRewrittenRequestError } from '../../lib/api'
 import { downloadTemplate } from '../../lib/export'
 import {
   aiPrefillReport,
@@ -221,6 +221,9 @@ export default function OperationsReportDetail({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  // Set when the API reports that the request was rewritten on the way to it
+  // (the browser sent POST, the server received GET) — see the inline banner.
+  const [rewrittenRequest, setRewrittenRequest] = useState(false)
   const [remove, setRemove] = useState<Block | null>(null)
   const [source, setSource] = useState(false)
   const [reject, setReject] = useState(false)
@@ -286,6 +289,7 @@ export default function OperationsReportDetail({
   useEffect(() => {
     let current = true
     setError('')
+    setRewrittenRequest(false)
     setBrief('')
     setBriefError('')
     setNarratives(null)
@@ -413,6 +417,7 @@ export default function OperationsReportDetail({
     setBusy(true)
     setError('')
     setNotice('')
+    setRewrittenRequest(false)
     try {
       const r =
         action === 'submit'
@@ -435,6 +440,9 @@ export default function OperationsReportDetail({
       )
     } catch (e) {
       setError((e as Error).message)
+      // The clearest signal that the network path rewrote the request: keep the
+      // remedies on screen instead of only the top-right pop-up.
+      if (isRewrittenRequestError(e)) setRewrittenRequest(true)
       // The refusal and this checklist are the same arithmetic: re-read it so the
       // reason stays on screen with every other outstanding item.
       if (action === 'submit') void refreshReadiness()
@@ -717,6 +725,24 @@ export default function OperationsReportDetail({
     <>
           <RestoreCautions page={CAUTION_PAGE}/>
           {error && <ErrorMessage message={error} />}
+          {rewrittenRequest && (
+            <Alert severity="warning" onClose={() => setRewrittenRequest(false)} role="alert" sx={{ alignItems: 'flex-start' }}>
+              <Typography fontWeight={700} fontSize={13} mb={0.5}>This action was blocked on the way to the server</Typography>
+              <Typography fontSize={13} mb={0.5}>
+                The browser sent the request correctly (POST), but something on the network path — a web filter,
+                antivirus web protection, proxy or browser extension — rewrote it into a GET, so the server refused it.
+                This is not a problem with the report or with your permissions.
+              </Typography>
+              <Typography component="div" fontSize={13}>
+                <ol style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                  <li>Try a private/incognito window with extensions off, or another browser.</li>
+                  <li>Try another network (for example a phone hotspot) — if that works, the network filter is the cause.</li>
+                  <li>Check the browser console entry for this request: status 405 (instead of 200/4xx) with a “proxy, security filter or browser extension” message confirms the rewrite.</li>
+                  <li>Ask the administrator to allow this application on the network, or to check the API log for a “Method not allowed” line showing the rewritten method.</li>
+                </ol>
+              </Typography>
+            </Alert>
+          )}
           {notice && (
             <Alert severity="success" onClose={() => setNotice('')}>
               {notice}
