@@ -232,10 +232,28 @@ async def http_error(request: Request, error: StarletteHTTPException) -> JSONRes
             f"the API build (API {API_VERSION}); reload after the API is updated, or report this to the administrator."
         )
     elif error.status_code == 405 and str(detail).strip().lower() == "method not allowed":
+        # Starlette attaches the methods the route does serve. A browser never
+        # sends a wrong method on its own — every page calls these routes with
+        # the method they declare — so a 405 reaching the API is almost always a
+        # proxy, web filter or extension that rewrote the request on the way in.
+        # Logged with the client hints so an operator can see which hop did it.
+        allowed = next((value for key, value in (error.headers or {}).items() if key.lower() == "allow"), "")
+        allowed_text = " or ".join(part.strip() for part in allowed.split(",") if part.strip()) or "another method"
+        log.warning(
+            "Method not allowed: %s %s (allows %s, API %s) ua=%s fwd=%s referer=%s",
+            request.method,
+            request.url.path,
+            allowed or "-",
+            API_VERSION,
+            request.headers.get("user-agent", "-"),
+            request.headers.get("x-forwarded-for", "-"),
+            request.headers.get("referer", "-"),
+        )
         detail = (
-            f"This action ({request.method}) is not offered at {request.url.path}. The record may not "
-            f"support it, or the page is newer than the API build (API {API_VERSION}). Reload the page and "
-            "try again; report it if the message repeats."
+            f"A {request.method} request reached {request.url.path}; this action only accepts {allowed_text}. "
+            f"The page always sends it as {allowed_text}, so a {request.method} here means a proxy, security "
+            f"filter or browser extension rewrote the request. Try another browser or network; if it repeats, "
+            f"report it with the time and API version {API_VERSION}."
         )
     elif error.status_code == 401 and str(detail).strip().lower() == "unauthorized":
         detail = "Authentication is required for this action. Sign in again to continue."

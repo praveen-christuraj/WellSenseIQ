@@ -54,6 +54,8 @@ type Props = {
   /** Show every supplied item and add only rows whose optional quantity was entered. */
   quantityEntryOnly?: boolean
   initialSelectedIds?: string[]
+  /** Quantities to show when the dialog opens (a re-opened usage step after a cancelled later step). */
+  initialQuantities?: Record<string, string>
 }
 
 const QUANTITY_PATTERN = /^\d+(?:\.\d{1,3})?$/
@@ -112,6 +114,7 @@ export function AdvancedSelectorDialog({
   selectionOnly = false,
   quantityEntryOnly = false,
   initialSelectedIds = [],
+  initialQuantities,
 }: Props) {
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [quantities, setQuantities] = useState<Record<string, string>>({})
@@ -126,7 +129,8 @@ export function AdvancedSelectorDialog({
   useEffect(() => {
     if (!open) return
     setSelected(Object.fromEntries(initialSelectedIds.map(id => [id, true])))
-    setQuantities({})
+    // A dialog re-opened after a later step was cancelled keeps what was typed.
+    setQuantities(initialQuantities ?? {})
     setSearch('')
     setShowSelectedOnly(false)
     setSubmitted(false)

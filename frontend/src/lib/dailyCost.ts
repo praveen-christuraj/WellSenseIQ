@@ -189,6 +189,26 @@ export type DailyCostServiceInput = DailyCostLineBase & {
 export type DailyCostConsumableInput = DailyCostLineBase & {
   category: ConsumableCategory; item_kind: ConsumableKind; item_id: string
 }
+/**
+ * One Activity / sub activity / scope choice applied to several consumable
+ * lines at once: the bulk edit of the ticked lines, or the placement step after
+ * usage quantities are entered from a costing set. `'keep'` leaves each line's
+ * own value untouched (bulk edit only); `null` clears the phase or records no
+ * depth. The responsible party and vendor follow the Activity's classification
+ * and are derived by the page, exactly as the line editor does.
+ */
+export type ConsumableScopeAssignment = {
+  activity_id: string
+  sub_activity_id: string
+  /** `'keep'` keeps each line's section; otherwise one baseline section for all (consumables always carry a section). */
+  section: 'keep' | string
+  /** `'keep'` keeps each line's phase; `null` applies the whole section. */
+  phase: 'keep' | string | null
+  /** `'keep'` keeps each line's depth; `null` records no depth. */
+  depth: 'keep' | { value: string; unit: DepthUnit } | null
+  /** Bulk edit only: `'keep'` keeps each line's own quantity (usage is item-specific). */
+  quantity?: 'keep' | string
+}
 export type DailyCostTangibleInput = DailyCostLineBase & { tangible_id: string }
 export type DailyCostOtherExpenseInput = DailyCostLineBase & {
   expense_type: OtherExpenseType; expense_description: string
