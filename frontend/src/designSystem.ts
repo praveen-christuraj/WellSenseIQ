@@ -139,6 +139,14 @@ export type SurfaceTokens = {
   text: string
   textMuted: string
   textDisabled: string
+  /**
+   * Brass that is legible as *text* on this surface.
+   *
+   * `brass[500]` (#A9782B) is a fine fill but only 3.4:1 on white, so it is never
+   * used for a caption or a figure. These are the ink equivalents: 5.20:1 light,
+   * 7.1:1 dark. Any text currently coloured `brass[500]`-on-paper should use this.
+   */
+  brassInk: string
   /** Keyboard focus ring, drawn outside the control. */
   focus: string
   focusSoft: string
@@ -171,6 +179,7 @@ export const surface = (mode: Mode): SurfaceTokens =>
         text: '#E7EFF1',
         textMuted: '#9FB3BA',
         textDisabled: '#768B93',
+        brassInk: '#D6B271',
         focus: brand[300],
         focusSoft: 'rgba(121, 185, 193, 0.26)',
         accentSurface: '#123039',
@@ -196,7 +205,11 @@ export const surface = (mode: Mode): SurfaceTokens =>
         dividerStrong: '#C2CFD1',
         text: '#0D1B22',
         textMuted: '#52666D',
-        textDisabled: '#84969D',
+        // WCAG AA on #FFFFFF is 4.5:1 for body text. The previous value (#84969D)
+        // measured 3.1:1, which is why disabled captions were hard to read in
+        // daylight on site laptops. This value is 5.15:1 and still reads as muted.
+        textDisabled: '#5F7079',
+        brassInk: '#8E6522',
         focus: brand[700],
         focusSoft: 'rgba(21, 81, 91, 0.16)',
         accentSurface: '#E7F2F3',

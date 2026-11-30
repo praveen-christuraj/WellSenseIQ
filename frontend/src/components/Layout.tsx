@@ -14,6 +14,7 @@ import {
   AssessmentOutlined, LocalGasStationOutlined, ScienceOutlined, Inventory2Outlined, ScheduleRounded,
   FactCheckOutlined, SecurityRounded, NotificationsOutlined, TuneRounded, BackupOutlined, HomeOutlined,
   ReceiptLongOutlined, PostAddOutlined, ContentCopyOutlined, SupportAgentOutlined, TimelineOutlined, SearchRounded,
+  SpaceDashboardOutlined, HubOutlined,
 } from '@mui/icons-material'
 import Brand, { BrandIcon } from './Brand'
 import CommandSearch from './CommandSearch'
@@ -24,6 +25,7 @@ import { useAuth } from '../context/AuthContext'
 import { useColorMode } from '../context/ThemeContext'
 import NotificationBell from './NotificationBell'
 import { layout as shell } from '../designSystem'
+import { dashboardLinks } from '../lib/moduleAccess'
 
 type NavItem = { label: string; path: string; icon: typeof DashboardOutlined; permission?: string; anyOf?: string[]; requires?: string[] }
 type NavModule = { label: string; icon: typeof DashboardOutlined; items: NavItem[] }
@@ -179,23 +181,33 @@ export default function Layout() {
   }
 
   const visible = (item: NavItem) => (!item.permission || can(item.permission)) && (!item.anyOf || item.anyOf.some(can)) && (!item.requires || item.requires.every(can))
-  const showBusinessDashboard = can('rig-well:read') || can('afe:read') || can('daily-cost:read')
-  const businessDashboardActive = location.pathname.startsWith('/business-dashboard')
+  // Which dashboards this account may open. The rule lives in `lib/moduleAccess`
+  // so the rail, the landing redirect and the route guards cannot disagree; the
+  // Costing link keeps the exact capability it had before, so no existing reader
+  // loses it on upgrade.
+  const dashboards = dashboardLinks(can)
+  const dashboardEntries = [
+    { key: 'costing', label: 'Costing Dashboard', path: '/business-dashboard', icon: HomeOutlined, show: dashboards.costing },
+    { key: 'operations', label: 'Operations Dashboard', path: '/operations-dashboard', icon: SpaceDashboardOutlined, show: dashboards.operations },
+    { key: 'combined', label: 'Portfolio Overview', path: '/combined-dashboard', icon: HubOutlined, show: dashboards.combined },
+  ]
+  const activeDashboard = dashboardEntries.find(entry => location.pathname.startsWith(entry.path))?.key ?? ''
   const modulesForUser = useMemo(
     () => modules.map(module => ({ ...module, items: module.items.filter(visible) })).filter(module => module.items.length > 0),
     [user], // eslint-disable-line react-hooks/exhaustive-deps
   )
   const searchableDestinations = useMemo(() => [
-    ...(showBusinessDashboard ? [{ label: 'Costing Dashboard', path: '/business-dashboard', group: 'Workspace' }] : []),
+    ...dashboardEntries.filter(entry => entry.show).map(entry => ({ label: entry.label, path: entry.path, group: 'Workspace' })),
     ...modulesForUser.flatMap(module => module.items.map(item => ({ label: item.label, path: item.path, group: module.label }))),
-  ], [modulesForUser, showBusinessDashboard])
+  ], [modulesForUser, dashboards.costing, dashboards.operations, dashboards.combined])
   const currentModule = modulesForUser.find(module => module.items.some(item => location.pathname === item.path || location.pathname.startsWith(`${item.path}/`)))
   const currentItem = modulesForUser.flatMap(module => module.items)
     .filter(item => location.pathname === item.path || location.pathname.startsWith(`${item.path}/`))
     .sort((a, b) => b.path.length - a.path.length)[0]
   const detailLabel = DETAIL_LABELS.find(entry => location.pathname.startsWith(entry.prefix))?.label
-  const pageLabel = detailLabel ?? currentItem?.label ?? (businessDashboardActive ? 'Costing Dashboard' : location.pathname === '/' ? 'Home' : 'Workspace')
-  const sectionLabel = currentModule?.label ?? (businessDashboardActive ? 'Home' : location.pathname === '/' ? 'Workspace' : 'Workspace')
+  const dashboardLabel = dashboardEntries.find(entry => entry.key === activeDashboard)?.label ?? ''
+  const pageLabel = detailLabel ?? currentItem?.label ?? (dashboardLabel || (location.pathname === '/' ? 'Home' : 'Workspace'))
+  const sectionLabel = currentModule?.label ?? (dashboardLabel ? 'Home' : location.pathname === '/' ? 'Workspace' : 'Workspace')
 
   useEffect(() => { localStorage.setItem('wcp-nav-expanded', String(navExpanded)) }, [navExpanded])
   useEffect(() => {
@@ -231,8 +243,8 @@ export default function Layout() {
     return () => window.removeEventListener('keydown', onShortcut)
   }, [])
   useEffect(() => {
-    document.title = pageTitle(detailLabel ?? (businessDashboardActive ? 'Costing Dashboard' : currentItem?.label ?? (location.pathname === '/' ? 'Home' : undefined)))
-  }, [detailLabel, businessDashboardActive, currentItem?.label, location.pathname])
+    document.title = pageTitle(detailLabel ?? (dashboardLabel || currentItem?.label || (location.pathname === '/' ? 'Home' : undefined)))
+  }, [detailLabel, dashboardLabel, currentItem?.label, location.pathname])
 
   const toggleModule = (label: string) => setOpenModules(values => values.includes(label) ? values.filter(value => value !== label) : [...values, label])
   const go = (path: string) => { navigate(path); setMobileOpen(false); setModuleAnchor(null) }
@@ -267,12 +279,16 @@ export default function Layout() {
       <Box className="rail-scroll" sx={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', py: .5 }}>
         <Box className="rail-nav">
           {showText && <Typography component="div" className="rail-section-label">Workspace</Typography>}
-          {showBusinessDashboard && <Tooltip title={!showText ? 'Costing Dashboard' : ''} placement="right">
-            <RouterLink to="/business-dashboard" onClick={() => setMobileOpen(false)} className={`rail-item${businessDashboardActive ? ' rail-item--active' : ''}`} aria-current={businessDashboardActive ? 'page' : undefined} style={{ justifyContent: showText ? 'flex-start' : 'center', textDecoration: 'none' }}>
-              <span className="rail-item__icon"><HomeOutlined sx={{ fontSize: 19 }}/></span>
-              {showText && <span className="rail-item__label">Costing Dashboard</span>}
-            </RouterLink>
-          </Tooltip>}
+          {dashboardEntries.filter(entry => entry.show).map(entry => {
+            const Icon = entry.icon
+            const active = activeDashboard === entry.key
+            return <Tooltip key={entry.key} title={!showText ? entry.label : ''} placement="right">
+              <RouterLink to={entry.path} onClick={() => setMobileOpen(false)} className={`rail-item${active ? ' rail-item--active' : ''}`} aria-current={active ? 'page' : undefined} style={{ justifyContent: showText ? 'flex-start' : 'center', textDecoration: 'none' }}>
+                <span className="rail-item__icon"><Icon sx={{ fontSize: 19 }}/></span>
+                {showText && <span className="rail-item__label">{entry.label}</span>}
+              </RouterLink>
+            </Tooltip>
+          })}
 
           {showText && <Typography component="div" className="rail-section-label">Modules</Typography>}
           {modulesForUser.map(module => {
@@ -346,7 +362,7 @@ export default function Layout() {
                 <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>WellSenseIQ</Box>
               </RouterLink>
               <span className="sep" aria-hidden="true">/</span>
-              {businessDashboardActive || !currentModule
+              {dashboardLabel || !currentModule
                 ? <span className="current" aria-current="page">{pageLabel}</span>
                 : <>
                   <span>{sectionLabel}</span>
