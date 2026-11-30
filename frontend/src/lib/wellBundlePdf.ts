@@ -38,6 +38,7 @@ import { buildOperationSummaryDocument } from './operationsPdf'
 import { buildTimeDepthOption, buildWellTrajectoryOption } from './operationsCharts'
 import type { OpsWellSummary, OpsTimeDepth, OpsWellPath, OpsLedger, OpsPlan } from './operations'
 import { watNowFormatted, watTodayIso } from './time'
+import { bundleModuleAllowed, BUNDLE_MODULE_PERMISSION } from './moduleAccess'
 
 export type BundleScope = 'drilling' | 'completion' | 'both'
 
@@ -77,6 +78,29 @@ export type WellBundleRequest = {
   orientation?: 'landscape' | 'portrait'
   modules?: BundleModuleKey[]
   onProgress?: (message: string) => void
+  /**
+   * The caller's capability test (`useAuth().can`). When supplied, any module
+   * whose own read capability is missing is removed **before** its data is
+   * fetched, and named in the document notices. The dialog already hides those
+   * modules; this is the second check, because a dialog is not a boundary.
+   */
+  can?: (permission: string) => boolean
+}
+
+/** Split the requested modules into those this caller may print and those it may not. */
+export function splitPermittedModules(
+  modules: BundleModuleKey[],
+  can?: (permission: string) => boolean,
+): { permitted: BundleModuleKey[]; blocked: BundleModuleKey[] } {
+  if (!can) return { permitted: modules, blocked: [] }
+  const permitted: BundleModuleKey[] = []
+  const blocked: BundleModuleKey[] = []
+  for (const key of modules) {
+    const permission = BUNDLE_MODULE_PERMISSION[key]
+    if (!permission || can(permission)) permitted.push(key)
+    else blocked.push(key)
+  }
+  return { permitted, blocked }
 }
 
 export type WellBundleData = {
@@ -140,10 +164,13 @@ function matchesScope(itemScope: string | null | undefined, selected: BundleScop
 
 /** Fetch all seven underlying report payloads in parallel for the chosen well and scope. */
 export async function fetchWellBundleData(request: WellBundleRequest): Promise<WellBundleData> {
-  const { well, scope, includeDraft, onProgress } = request
+  const { well, scope, includeDraft, onProgress, can } = request
   const dateFrom = request.dateFrom?.trim() || ''
   const dateTo = request.dateTo?.trim() || localToday()
-  const modules = new Set(request.modules ?? BUNDLE_MODULES.map(m => m.key))
+  // A module the caller may not read is never requested. Its section is omitted
+  // and the document says why, instead of printing an empty table.
+  const { permitted } = splitPermittedModules(request.modules ?? BUNDLE_MODULES.map(m => m.key), can)
+  const modules = new Set(permitted)
 
   onProgress?.('Loading well, AFE, daily cost, drill-in, LIH, NDT and mud records…')
 
@@ -498,9 +525,37 @@ async function safeRenderFigure(
 
 export async function buildWellBundleDocument(
   data: WellBundleData,
-  opts: { modules?: BundleModuleKey[]; orientation?: 'landscape' | 'portrait'; onProgress?: (msg: string) => void } = {},
+  opts: {
+    modules?: BundleModuleKey[]
+    orientation?: 'landscape' | 'portrait'
+    onProgress?: (msg: string) => void
+    /** The caller's capability test; used only to make the omission notice precise. */
+    can?: (permission: string) => boolean
+  } = {},
 ): Promise<ReportDocument> {
   const modules = new Set(opts.modules ?? BUNDLE_MODULES.map(m => m.key))
+  const omitted = BUNDLE_MODULES.filter(mod => !modules.has(mod.key))
+  /**
+   * Two different reasons a module is missing, and a printed record must not
+   * conflate them: "you did not tick it" is a choice, "this account may not read
+   * it" is a permission boundary. Without a capability test the notice falls back
+   * to naming both possibilities.
+   */
+  const omittedNotice = (family: string, entries: typeof omitted) => {
+    if (!entries.length) return ''
+    const blocked = opts.can
+      ? entries.filter(mod => !bundleModuleAllowed(opts.can!, mod.key))
+      : []
+    const unselected = entries.filter(mod => !blocked.includes(mod))
+    const parts: string[] = []
+    if (blocked.length) parts.push(`not permitted for this account: ${blocked.map(m => m.label).join('; ')}`)
+    if (unselected.length) parts.push(`not selected when the bundle was built: ${unselected.map(m => m.label).join('; ')}`)
+    return `${family} not printed — ${parts.join('. ')}.`
+  }
+  const omissionNotices = [
+    omittedNotice('Well Operations modules', omitted.filter(mod => mod.key.startsWith('ops_'))),
+    omittedNotice('Costing modules', omitted.filter(mod => !mod.key.startsWith('ops_'))),
+  ].filter(Boolean)
   const currency = data.summary?.totals.currency
     ?? data.drill?.well.currency
     ?? data.estimates[0]?.afe.standard_currency
@@ -1241,7 +1296,8 @@ export async function buildWellBundleDocument(
     readAt: watNowFormatted(),
     notices: [
       `Scope strictly filtered to ${scopeLabel}. Operational daily spend is separated from lump-sum tangibles in all charts.`,
-      'Actual / AFE % is computed as (Actual ÷ Effective AFE) × 100 across all sections.',
+      'Actual / AFE % is computed as (Actual / Effective AFE) * 100 across all sections.',
+      ...omissionNotices,
     ],
     sections,
     fileName: `${data.well.well_code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${data.scope}-well-report-bundle`,
@@ -1256,6 +1312,7 @@ export async function exportWellBundlePdf(request: WellBundleRequest): Promise<v
     modules: request.modules,
     orientation: request.orientation,
     onProgress: request.onProgress,
+    can: request.can,
   })
   // One existing audit per subsystem, not one per module; both stay silent.
   const selected = new Set(request.modules ?? BUNDLE_MODULES.map(m => m.key))

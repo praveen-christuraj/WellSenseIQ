@@ -5,7 +5,9 @@ import {
 } from '@mui/material'
 import { CloseRounded, PictureAsPdfOutlined } from '@mui/icons-material'
 import { radius, space } from '../../designSystem'
+import { useAuth } from '../../context/AuthContext'
 import { api } from '../../lib/api'
+import { BUNDLE_FAMILY_LABEL, BUNDLE_MODULE_PERMISSION, bundleModuleAllowed, type BundleFamily } from '../../lib/moduleAccess'
 import { localToday, type DailyCostReference, type DailyCostWellOption } from '../../lib/dailyCost'
 import {
   BUNDLE_MODULES, exportWellBundlePdf, type BundleModuleKey, type BundleScope,
@@ -14,10 +16,16 @@ import {
 /**
  * Consolidated Well & Scope PDF Bundle Dialog.
  *
- * Allows exporting one continuous PDF covering all seven reports for a selected
- * well and scope (Drilling, Completion, or Drilling & Completion):
- * AFE Estimate, Daily Cost Report, Drill-In Report, Well Cost Analysis Visualized,
- * LIH Cost Register, NDT Inspection Register, and Mud Cost Analysis.
+ * Allows exporting one continuous PDF for a selected well and scope (Drilling,
+ * Completion, or Drilling & Completion): four Well Operations modules followed by
+ * seven Costing modules.
+ *
+ * **A module is listed only when its own capability is held.** A Costing Engineer
+ * never sees the operations modules, and an Operations Engineer never sees the
+ * costing ones; a Team Head sees both. The capability is re-checked in
+ * `fetchWellBundleData`, because a dialog is not a security boundary — the API
+ * would refuse either way, but a silently empty section is worse than a module
+ * that was never offered.
  */
 export function WellBundlePdfDialog({
   open,
@@ -40,6 +48,7 @@ export function WellBundlePdfDialog({
   initialScope?: BundleScope
   initialModules?: BundleModuleKey[]
 }) {
+  const { can } = useAuth()
   const titleId = useId()
   const [fetchedWells, setFetchedWells] = useState<DailyCostWellOption[]>([])
   const [loadingWells, setLoadingWells] = useState(false)
@@ -50,7 +59,15 @@ export function WellBundlePdfDialog({
   const [dateTo, setDateTo] = useState(initialDateTo || localToday())
   const [includeDraft, setIncludeDraft] = useState(initialIncludeDraft)
   const [orientation, setOrientation] = useState<'landscape' | 'portrait'>('landscape')
-  const [selectedModules, setSelectedModules] = useState<BundleModuleKey[]>(initialModules ?? BUNDLE_MODULES.map(m => m.key))
+  // The modules this account may print, in definition order.
+  const permittedModules = useMemo(
+    () => BUNDLE_MODULES.filter(mod => bundleModuleAllowed(can, mod.key)),
+    [can],
+  )
+  const permittedKeys = useMemo(() => permittedModules.map(mod => mod.key), [permittedModules])
+  const [selectedModules, setSelectedModules] = useState<BundleModuleKey[]>(
+    (initialModules ?? BUNDLE_MODULES.map(m => m.key)).filter(key => bundleModuleAllowed(can, key)),
+  )
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState('')
   const [error, setError] = useState('')
@@ -62,7 +79,7 @@ export function WellBundlePdfDialog({
     if (!open) return
     setError('')
     setProgress('')
-    setSelectedModules(initialModules ?? BUNDLE_MODULES.map(m => m.key))
+    setSelectedModules((initialModules ?? BUNDLE_MODULES.map(m => m.key)).filter(key => bundleModuleAllowed(can, key)))
     setScope(initialScope)
     setOrientation('landscape')
     setIncludeDraft(initialIncludeDraft)
@@ -81,7 +98,7 @@ export function WellBundlePdfDialog({
         .catch(caught => setError(caught instanceof Error ? caught.message : 'Could not load wells'))
         .finally(() => setLoadingWells(false))
     }
-  }, [open, providedWells, initialWellId, initialDateFrom, initialDateTo, initialIncludeDraft, initialScope, initialModules])
+  }, [open, providedWells, initialWellId, initialDateFrom, initialDateTo, initialIncludeDraft, initialScope, initialModules, can])
 
   // Auto-align scope options when a well only has Drilling or only Completion configured.
   const scopeOptions = useMemo(() => {
@@ -108,10 +125,14 @@ export function WellBundlePdfDialog({
 
   const invalidRange = mode === 'range' && (!dateFrom || !dateTo || dateFrom > dateTo)
   const toggleModule = (key: BundleModuleKey) => {
+    if (!bundleModuleAllowed(can, key)) return
     setSelectedModules(current => (
       current.includes(key) ? current.filter(item => item !== key) : [...current, key]
     ))
   }
+  const familyOf = (key: string): BundleFamily => (key.startsWith('ops_') ? 'operations' : 'costing')
+  const canPrintCosting = permittedModules.some(mod => familyOf(mod.key) === 'costing')
+  const canPrintOperations = permittedModules.some(mod => familyOf(mod.key) === 'operations')
 
   const run = async () => {
     if (!selectedWell || invalidRange || !selectedModules.length) return
@@ -126,6 +147,7 @@ export function WellBundlePdfDialog({
         includeDraft,
         orientation,
         modules: selectedModules,
+        can,
         onProgress: setProgress,
       })
       setProgress('')
@@ -151,7 +173,9 @@ export function WellBundlePdfDialog({
         Consolidated Well PDF Bundle
       </Box>
       <Box component="span" sx={{ display: 'block', mt: .5, fontSize: 12.5, fontWeight: 400, color: 'text.secondary', lineHeight: 1.5 }}>
-        One well, one scope, one PDF: four Well Operations modules followed by seven Costing modules. Every selected module is read from its existing report route.
+        One well, one scope, one PDF. Only the modules you are allowed to read are offered here:
+        {' '}{BUNDLE_FAMILY_LABEL.operations} {canPrintOperations ? 'available' : 'not permitted'} ·{' '}
+        {BUNDLE_FAMILY_LABEL.costing} {canPrintCosting ? 'available' : 'not permitted'}.
       </Box>
     </DialogTitle>
     <DialogContent sx={{ px: `${space[6]}px`, pb: 1.5 }}>
@@ -246,27 +270,48 @@ export function WellBundlePdfDialog({
           <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} mb={.6}>
             <Typography fontSize={12} fontWeight={800}>Reports included in bundle</Typography>
             <Box display="flex" gap={1} alignItems="center">
-              <Typography fontSize={11} color="text.secondary">{selectedModules.length} of {BUNDLE_MODULES.length}</Typography>
+              <Typography fontSize={11} color="text.secondary">
+                {selectedModules.length} of {permittedModules.length} available
+              </Typography>
               <Button
                 size="small"
-                disabled={busy}
+                disabled={busy || !permittedKeys.length}
                 onClick={() => setSelectedModules(
-                  selectedModules.length === BUNDLE_MODULES.length ? [] : BUNDLE_MODULES.map(m => m.key),
+                  selectedModules.length === permittedKeys.length ? [] : permittedKeys as BundleModuleKey[],
                 )}
               >
-                {selectedModules.length === BUNDLE_MODULES.length ? 'Clear all' : 'Select all'}
+                {selectedModules.length === permittedKeys.length ? 'Clear all' : 'Select all'}
               </Button>
             </Box>
           </Box>
-          {([['WELL OPERATIONS · 1–4', BUNDLE_MODULES.slice(0, 4)], ['COSTING · 5–11', BUNDLE_MODULES.slice(4)]] as const).map(([group, items]) => {
+          {([['operations', 'WELL OPERATIONS'], ['costing', 'COSTING']] as const).map(([family, group]) => {
+            const items = permittedModules.filter(mod => familyOf(mod.key) === family)
+            if (!items.length) {
+              return <Box key={group} sx={{ mt: 1, p: 1.1, border: '1px dashed', borderColor: 'divider', borderRadius: 1.5 }}>
+                <Typography fontSize={11} fontWeight={800} color="text.secondary">{group}</Typography>
+                <Typography fontSize={11.5} color="text.secondary" sx={{ mt: .3, lineHeight: 1.4 }}>
+                  Not included: this account does not hold the {family === 'operations' ? 'operations report' : 'costing'} read capability, so no {group.toLowerCase()} data can be printed.
+                </Typography>
+              </Box>
+            }
             const keys = items.map(mod => mod.key)
             const selected = keys.filter(key => selectedModules.includes(key)).length
+            // The section numbers actually present, not a first-to-last range: a
+            // caller without `ops-plan:read` gets sections 1, 2 and 4, and "1–4"
+            // would claim a section 3 that is deliberately absent.
+            const sections = items.map(mod => BUNDLE_MODULES.findIndex(entry => entry.key === mod.key) + 1)
+            const contiguous = sections.every((value, index) => index === 0 || value === sections[index - 1] + 1)
+            const sectionLabel = contiguous
+              ? (sections.length === 1 ? `${sections[0]}` : `${sections[0]}-${sections[sections.length - 1]}`)
+              : sections.join(', ')
             return <Box key={group} sx={{ mt: 1 }}>
               <Box display="flex" alignItems="center" justifyContent="space-between" gap={1}>
-                <Typography fontSize={11} fontWeight={800} color="primary">{group}</Typography>
+                <Typography fontSize={11} fontWeight={800} color="primary">
+                  {group} · section{sections.length === 1 ? '' : 's'} {sectionLabel}
+                </Typography>
                 <Button size="small" disabled={busy} onClick={() => setSelectedModules(current =>
                   selected === keys.length ? current.filter(key => !keys.includes(key)) :
-                    [...new Set([...current, ...keys])],
+                    [...new Set([...current, ...keys])] as BundleModuleKey[],
                 )}>{selected === keys.length ? 'Clear group' : 'Select group'}</Button>
               </Box>
               <FormGroup sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: .25 }}>
@@ -280,6 +325,10 @@ export function WellBundlePdfDialog({
               </FormGroup>
             </Box>
           })}
+          {!permittedKeys.length && <Alert severity="info" sx={{ mt: 1 }}>
+            This account can read neither the costing nor the operations registers, so there is nothing to bundle.
+            Ask an administrator for <code>{BUNDLE_MODULE_PERMISSION.daily_cost}</code> or <code>{BUNDLE_MODULE_PERMISSION.ops_summary}</code>.
+          </Alert>}
         </Box>
 
         {busy && <Box>
