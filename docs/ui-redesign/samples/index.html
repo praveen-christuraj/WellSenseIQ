@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WellSenseIQ — redesign direction · Petrol & Porcelain</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+  .dir-hero { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 20px; align-items: stretch; }
+  .dir-proposition {
+    position: relative; overflow: hidden; border-radius: var(--r-xl);
+    border: 1px solid var(--line); background:
+      radial-gradient(90% 130% at 100% 0%, color-mix(in srgb, var(--primary) 8%, transparent), transparent 55%),
+      linear-gradient(160deg, var(--surface), var(--surface-2));
+    padding: 26px 28px 24px; display: flex; flex-direction: column; box-shadow: var(--sh-1);
+  }
+  .dir-proposition::after {
+    content: ''; position: absolute; right: -70px; top: -70px; width: 260px; height: 260px;
+    border-radius: 99px; border: 1px solid var(--primary-line); opacity: .55;
+  }
+  .dir-proposition::before {
+    content: ''; position: absolute; right: -20px; top: -120px; width: 340px; height: 340px;
+    border-radius: 99px; border: 1px dashed var(--line-2); opacity: .6;
+  }
+  .dir-kicker { display: inline-flex; align-items: center; gap: 8px; font-size: 10px; font-weight: 720; letter-spacing: .17em; text-transform: uppercase; color: var(--brass); }
+  .dir-kicker .ln { width: 20px; height: 1.5px; background: var(--brass); }
+  .dir-h { font-size: 38px; line-height: 1.06; letter-spacing: -.042em; font-weight: 720; margin: 13px 0 0; max-width: 19ch; }
+  .dir-h em { font-style: normal; color: var(--primary); }
+  .dir-lede { margin-top: 12px; font-size: 13px; color: var(--ink-2); line-height: 1.6; max-width: 58ch; }
+  .dir-lede b { color: var(--ink); font-weight: 620; }
+  .dir-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 18px; }
+  .dir-foot { margin-top: auto; padding-top: 20px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .dir-foot .sign { font-size: 10.5px; color: var(--ink-3); line-height: 1.5; }
+  .dir-foot .sign b { color: var(--ink-2); font-weight: 620; display: block; font-size: 11px; }
+
+  .dir-principles { display: grid; gap: 10px; }
+  .principle {
+    border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface);
+    padding: 15px 16px 14px; box-shadow: var(--sh-1); position: relative; overflow: hidden;
+    display: grid; grid-template-columns: 38px 1fr; gap: 12px; align-items: start;
+  }
+  .principle .pn { font-size: 10px; font-weight: 750; letter-spacing: .1em; color: var(--ink-3); writing-mode: vertical-rl; text-orientation: mixed; grid-row: span 2; display: flex; align-items: center; justify-content: center; }
+  .principle .pi { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary-line); }
+  .principle .pi .ic { width: 17px; height: 17px; }
+  .principle h3 { font-size: 13.5px; font-weight: 670; letter-spacing: -.012em; grid-column: 2; }
+  .principle p { font-size: 11.5px; color: var(--ink-2); line-height: 1.55; grid-column: 2; margin-top: 1px; }
+  .principle p b { color: var(--ink); font-weight: 620; }
+
+  .pal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .pal-block { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--sh-1); overflow: hidden; }
+  .pal-head { display: flex; align-items: center; gap: 8px; padding: 10px 13px; border-bottom: 1px solid var(--line); font-size: 11px; font-weight: 670; }
+  .pal-head .dotmark { width: 8px; height: 8px; border-radius: 99px; background: var(--primary); }
+  .pal-head small { margin-left: auto; font-size: 9.5px; color: var(--ink-3); font-weight: 550; letter-spacing: .04em; }
+  .swatches { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .swatch { height: 62px; position: relative; display: flex; flex-direction: column; justify-content: flex-end; padding: 6px 7px; border-right: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+  .swatch:last-child { border-right: 0; }
+  .swatch .nm { font-size: 8.5px; font-weight: 720; letter-spacing: .05em; text-transform: uppercase; opacity: .9; }
+  .swatch .hx { font-size: 8.5px; font-family: var(--mono); opacity: .72; margin-top: 1px; }
+  .pal-roles { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 1px; background: var(--line); border-top: 1px solid var(--line); }
+  .pal-role { background: var(--surface); padding: 8px 10px; display: flex; align-items: center; gap: 8px; font-size: 10.5px; color: var(--ink-2); }
+  .pal-role .c { width: 15px; height: 15px; border-radius: 4px; border: 1px solid rgba(0,0,0,.08); flex: none; }
+  .pal-role b { color: var(--ink); font-weight: 640; }
+  .pal-role .cr { margin-left: auto; font-family: var(--mono); font-size: 9px; color: var(--ink-3); }
+  .pal-role .cr[data-pass='aa'] { color: var(--ok); font-weight: 700; }
+
+  .type-row { display: grid; grid-template-columns: 96px 1fr 150px; align-items: baseline; gap: 14px; padding: 9px 0; border-bottom: 1px dashed var(--line); }
+  .type-row:last-child { border-bottom: 0; }
+  .type-row .tk { font-size: 9.5px; font-weight: 720; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+  .type-row .spec { color: var(--ink-3); font-size: 10px; text-align: right; font-variant-numeric: tabular-nums; }
+  .t-h1 { font-size: 30px; font-weight: 720; letter-spacing: -.035em; line-height: 1.1; }
+  .t-h2 { font-size: 21px; font-weight: 690; letter-spacing: -.026em; }
+  .t-h3 { font-size: 15px; font-weight: 660; letter-spacing: -.015em; }
+  .t-body { font-size: 12.5px; color: var(--ink-2); }
+  .t-cap { font-size: 11px; color: var(--ink-3); }
+  .t-eyebrow { font-size: 9.5px; font-weight: 720; letter-spacing: .16em; text-transform: uppercase; color: var(--brass); }
+  .t-num { font-size: 22px; font-weight: 690; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+
+  .change-table { width: 100%; border-collapse: collapse; font-size: 11.75px; }
+  .change-table th { text-align: left; font-size: 9.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-3); font-weight: 700; padding: 8px 10px; border-bottom: 1px solid var(--line-2); }
+  .change-table td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--ink-2); line-height: 1.5; }
+  .change-table tr:last-child td { border-bottom: 0; }
+  .change-table td:first-child { width: 19%; color: var(--ink); font-weight: 640; white-space: nowrap; }
+  .change-table td:nth-child(2) { width: 34%; }
+  .change-table td b { color: var(--ink); font-weight: 620; }
+  .change-table .tag { display: inline-block; font-size: 9px; font-weight: 720; letter-spacing: .07em; text-transform: uppercase; padding: 2px 5px; border-radius: 4px; margin-right: 4px; }
+  .change-table .tag[data-k='keep'] { background: var(--ok-soft); color: var(--ok); }
+  .change-table .tag[data-k='move'] { background: var(--info-soft); color: var(--info); }
+  .change-table .tag[data-k='new'] { background: var(--brass-soft); color: var(--brass); }
+  .change-table .tag[data-k='retire'] { background: var(--danger-soft); color: var(--danger); }
+
+  .lenses { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; }
+  .lens { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--sh-1); padding: 14px; display: flex; flex-direction: column; gap: 4px; min-height: 148px; transition: border-color var(--t-base) var(--ease), transform var(--t-base) var(--ease-enter), box-shadow var(--t-base) var(--ease); }
+  .lens:hover { transform: translateY(-2px); box-shadow: var(--sh-2); border-color: var(--line-2); text-decoration: none; }
+  .lens .avatar { width: 30px; height: 30px; margin-bottom: 6px; }
+  .lens .role { font-size: 12.75px; font-weight: 670; color: var(--ink); letter-spacing: -.01em; }
+  .lens .who { font-size: 10.25px; color: var(--ink-3); }
+  .lens p { font-size: 11px; color: var(--ink-2); line-height: 1.5; margin-top: 4px; }
+  .lens .go { margin-top: auto; font-size: 10.75px; font-weight: 650; color: var(--primary); display: flex; align-items: center; gap: 4px; }
+
+  .sample-map { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .sample-card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--sh-1); padding: 14px 15px 13px; display: flex; flex-direction: column; gap: 5px; color: inherit; transition: border-color var(--t-base) var(--ease), transform var(--t-base) var(--ease-enter), box-shadow var(--t-base) var(--ease); }
+  .sample-card:hover { text-decoration: none; transform: translateY(-2px); box-shadow: var(--sh-2); border-color: var(--primary-line); }
+  .sample-card .num { font-family: var(--mono); font-size: 9.5px; color: var(--ink-3); letter-spacing: .04em; }
+  .sample-card .st { font-size: 13px; font-weight: 660; letter-spacing: -.012em; display: flex; align-items: center; gap: 7px; }
+  .sample-card .st .ic { width: 14px; height: 14px; color: var(--primary); }
+  .sample-card p { font-size: 11px; color: var(--ink-2); line-height: 1.5; }
+  .sample-card .tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 5px; }
+  .sample-card .tags span { font-size: 8.75px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-3); background: var(--surface-3); border-radius: 4px; padding: 2px 5px; }
+
+  .flow { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 0; border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); box-shadow: var(--sh-1); }
+  .flow-step { padding: 13px 14px 14px; border-right: 1px solid var(--line); position: relative; }
+  .flow-step:last-child { border-right: 0; }
+  .flow-step .fn { font-family: var(--mono); font-size: 9px; color: var(--ink-3); }
+  .flow-step .ft { font-size: 12px; font-weight: 660; margin-top: 3px; display: flex; align-items: center; gap: 6px; }
+  .flow-step .ft .ic { width: 14px; height: 14px; color: var(--primary); }
+  .flow-step p { font-size: 10.75px; color: var(--ink-2); line-height: 1.5; margin-top: 3px; }
+  .flow-step[data-state='future'] { background: var(--surface-2); }
+  .flow-step[data-state='future'] .ft { color: var(--ink-3); }
+  .flow-step .pill { position: absolute; top: 10px; right: 10px; font-size: 8px; font-weight: 720; letter-spacing: .06em; text-transform: uppercase; border-radius: 99px; padding: 2px 6px; background: var(--primary-soft); color: var(--primary); }
+  .flow-step[data-state='future'] .pill { background: var(--surface-3); color: var(--ink-3); }
+
+  @media (max-width: 1180px) {
+    .dir-hero { grid-template-columns: minmax(0,1fr); }
+    .pal, .lenses { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .sample-map { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .flow { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .flow-step { border-bottom: 1px solid var(--line); }
+  }
+  @media (max-width: 720px) {
+    .pal, .lenses, .sample-map, .flow { grid-template-columns: minmax(0,1fr); }
+    .swatches { grid-template-columns: repeat(3, minmax(0,1fr)); }
+    .dir-h { font-size: 30px; }
+  }
+</style>
+</head>
+<body data-module="command" data-page="Design direction" data-note-title="How to read this proposal" data-note-sub="Seven specimens, one direction">
+<div class="app" id="shell" data-rail="expanded">
+  <div class="main">
+    <main class="page">
+
+      <!-- ── hero ─────────────────────────────────────────────── -->
+      <section class="dir-hero">
+        <div class="dir-proposition">
+          <div class="dir-kicker"><span class="ln"></span>UI redesign proposal · v1</div>
+          <h1 class="dir-h">Petrol &amp; Porcelain.<br><em>A quieter cockpit</em> for heavy data.</h1>
+          <p class="dir-lede">
+            WellSenseIQ already holds a serious product inside a serious interface. This proposal keeps the
+            <b>calm, dense, data-first character</b> and reworks the parts that slow people down: where the eye
+            lands first, how a page asks for its data, how a row becomes a well, and how a warning earns its space.
+            Every screen is built to open <b>empty and fast</b> — nothing is fetched until the user gives the page a scope.
+          </p>
+          <div class="dir-tags">
+            <span class="chip" data-tone="primary"><i data-i="drill"></i>Deep-petrol rail</span>
+            <span class="chip">Porcelain work surfaces</span>
+            <span class="chip" data-tone="brass"><i data-i="target"></i>Brass for measured emphasis</span>
+            <span class="chip" data-tone="ok"><i data-i="check"></i>AA on every semantic pair</span>
+          </div>
+          <div class="dir-foot">
+            <a class="btn btn-primary" href="dashboard.html">Open the dashboard specimen <i data-i="arrowRight"></i></a>
+            <a class="btn" href="compare.html">Compare the details <i data-i="compare"></i></a>
+            <div class="sign" style="margin-left:auto"><b>What you are looking at</b>Seven specimens — six static HTML pages plus the query-contract artboard. Real layout, real tokens, sample data; nothing is wired into the app.</div>
+          </div>
+        </div>
+
+        <div class="dir-principles">
+          <div class="principle">
+            <span class="pn">01</span>
+            <span class="pi"><i data-i="search"></i></span>
+            <h3>Scan first, read second</h3>
+            <p>Every page answers three questions in one screenful: <b>Where am I, what needs me, what changed.</b> KPI strip → attention queue → one chart → a register preview. Detail lives one click away, not one scroll down.</p>
+          </div>
+          <div class="principle">
+            <span class="pn">02</span>
+            <span class="pi"><i data-i="filter"></i></span>
+            <h3>Query-first, always</h3>
+            <p>Pages open with a <b>scope bar</b> and an empty, hopeful state — never a silent dump of every row. Filters, saved views and drill-throughs carry the context; charts stay clickable where the numbers are drawn.</p>
+          </div>
+          <div class="principle">
+            <span class="pn">03</span>
+            <span class="pi"><i data-i="shield"></i></span>
+            <h3>Earned emphasis</h3>
+            <p>Colour means something or it isn't there. Brass marks the measured exception, amber the caution with a fix, red the block. Everything else is ink, hairline and <b>weight</b> — so the one warning on screen cannot be missed.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── flow ─────────────────────────────────────────────── -->
+      <div class="section-head" style="margin-top:24px">
+        <div>
+          <div class="section-title"><i data-i="arrowRight" style="width:15px;height:15px;color:var(--primary)"></i>The flow this redesign enforces</div>
+          <div class="section-sub">One contract for every data page. The first state is a question, the last is a decision — never a wall of rows.</div>
+        </div>
+      </div>
+      <div class="flow">
+        <div class="flow-step">
+          <span class="pill">step 1</span>
+          <div class="fn">scope</div>
+          <div class="ft"><i data-i="filter"></i>Give the page a question</div>
+          <p>Workspace, dates, rig, well, AFE or status — as chips in a scope bar. Fast presets first (This month, My wells, Needs attention).</p>
+        </div>
+        <div class="flow-step">
+          <span class="pill">step 2</span>
+          <div class="fn">count</div>
+          <div class="ft"><i data-i="activity"></i>See the size before the data</div>
+          <p>The page returns counts and aggregates for the scope, and estimates the row count. If the answer would be huge, it says so and offers to narrow.</p>
+        </div>
+        <div class="flow-step" data-state="future">
+          <span class="pill">step 3</span>
+          <div class="fn">page</div>
+          <div class="ft"><i data-i="table"></i>Pull only the page you read</div>
+          <p>Cursor pagination, 25/50/100 rows, server-side sort and filter. Columns load their values per visible page — no hidden full export in memory.</p>
+        </div>
+        <div class="flow-step" data-state="future">
+          <span class="pill">step 4</span>
+          <div class="fn">zoom</div>
+          <div class="ft"><i data-i="expand"></i>Drill without losing the thread</div>
+          <p>A row, bar or cell opens a slide-over with that slice's detail; a second click opens the full record. The trail stays in the breadcrumb.</p>
+        </div>
+      </div>
+
+      <!-- ── palette ──────────────────────────────────────────── -->
+      <div class="section-head" style="margin-top:26px">
+        <div>
+          <div class="section-title"><i data-i="sparkle" style="width:15px;height:15px;color:var(--primary)"></i>Colour — refined, not reinvented</div>
+          <div class="section-sub">The current petrol-and-brass family is good. The change is restraint: fewer shades in play, warmer surfaces, and a darker rail so the work area reads as lit paper under an ink frame.</div>
+        </div>
+      </div>
+      <div class="pal">
+        <div class="pal-block">
+          <div class="pal-head"><span class="dotmark"></span>Light — Porcelain <small>text on the panel surface · WCAG 2.1</small></div>
+          <div class="swatches">
+            <div class="swatch" style="background:#F2F5F4;color:#0C1820"><span class="nm">Canvas</span><span class="hx">F2F5F4</span></div>
+            <div class="swatch" style="background:#FFFFFF;color:#0C1820"><span class="nm">Surface</span><span class="hx">FFFFFF</span></div>
+            <div class="swatch" style="background:#EEF3F2;color:#0C1820"><span class="nm">Sunken</span><span class="hx">EEF3F2</span></div>
+            <div class="swatch" style="background:#0F5C64;color:#fff"><span class="nm">Petrol</span><span class="hx">0F5C64</span></div>
+            <div class="swatch" style="background:#0A171D;color:#DDE7EC"><span class="nm">Rail</span><span class="hx">0A171D</span></div>
+            <div class="swatch" style="background:#8E6522;color:#fff"><span class="nm">Brass</span><span class="hx">8E6522</span></div>
+          </div>
+          <div class="pal-roles">
+            <div class="pal-role"><span class="c" style="background:#0F5C64"></span><b>Action / link</b><span class="cr" data-pass="aa">7.68 : 1</span></div>
+            <div class="pal-role"><span class="c" style="background:#4F616B"></span><b>Secondary text</b><span class="cr" data-pass="aa">6.45 : 1</span></div>
+            <div class="pal-role"><span class="c" style="background:#1E7A4C"></span><b>On track</b><span class="cr" data-pass="aa">5.33 : 1</span></div>
+            <div class="pal-role"><span class="c" style="background:#8A5A10"></span><b>Caution</b><span class="cr" data-pass="aa">5.91 : 1</span></div>
+            <div class="pal-role"><span class="c" style="background:#A62A22"></span><b>Block / overrun</b><span class="cr" data-pass="aa">7.06 : 1</span></div>
+            <div class="pal-role"><span class="c" style="background:#1F5C86"></span><b>Information</b><span class="cr" data-pass="aa">7.16 : 1</span></div>
+          </div>
+        </div>
+        <div class="pal-block">
+          <div class="pal-head"><span class="dotmark" style="background:#3F8E95"></span>Dark — Night shift <small>text on the panel surface · WCAG 2.1</small></div>
+          <div class="swatches">
+            <div class="swatch" style="background:#071210;color:#E7EFEE;border-right-color:#1B2B2D"><span class="nm">Canvas</span><span class="hx">071210</span></div>
+            <div class="swatch" style="background:#0D1A1C;color:#E7EFEE;border-right-color:#1B2B2D"><span class="nm">Surface</span><span class="hx">0D1A1C</span></div>
+            <div class="swatch" style="background:#152629;color:#E7EFEE;border-right-color:#1B2B2D"><span class="nm">Sunken</span><span class="hx">152629</span></div>
+            <div class="swatch" style="background:#5FB4BB;color:#04201F;border-right-color:#1B2B2D"><span class="nm">Petrol</span><span class="hx">5FB4BB</span></div>
+            <div class="swatch" style="background:#060F11;color:#DDE7EC;border-right-color:#1B2B2D"><span class="nm">Rail</span><span class="hx">060F11</span></div>
+            <div class="swatch" style="background:#D3AC6A;color:#241D10;border-right-color:#1B2B2D"><span class="nm">Brass</span><span class="hx">D3AC6A</span></div>
+          </div>
+          <div class="pal-roles" style="background:var(--line)">
+            <div class="pal-role" style="background:var(--surface)"><span class="c" style="background:#5FB4BB"></span><b>Action / link</b><span class="cr" data-pass="aa">7.39 : 1</span></div>
+            <div class="pal-role" style="background:var(--surface)"><span class="c" style="background:#9EB1B2"></span><b>Secondary text</b><span class="cr" data-pass="aa">7.94 : 1</span></div>
+            <div class="pal-role" style="background:var(--surface)"><span class="c" style="background:#6FC59A"></span><b>On track</b><span class="cr" data-pass="aa">8.57 : 1</span></div>
+            <div class="pal-role" style="background:var(--surface)"><span class="c" style="background:#E0B36C"></span><b>Caution</b><span class="cr" data-pass="aa">9.17 : 1</span></div>
+            <div class="pal-role" style="background:var(--surface)"><span class="c" style="background:#EE918A"></span><b>Block / overrun</b><span class="cr" data-pass="aa">7.66 : 1</span></div>
+            <div class="pal-role" style="background:var(--surface)"><span class="c" style="background:#8DBFE3"></span><b>Information</b><span class="cr" data-pass="aa">9.05 : 1</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── type ─────────────────────────────────────────────── -->
+      <div class="grid cols-2" style="margin-top:14px">
+        <div class="card"><div class="card-head"><div><div class="card-title"><i data-i="tag" style="width:14px;height:14px;color:var(--primary)"></i>Type — one family, weight does the talking</div><div class="card-sub">Inter Variable, bundled locally. Numbers use tabular figures everywhere money and depth appear.</div></div></div>
+          <div class="card-body" style="padding-top:10px">
+            <div class="type-row"><span class="tk">Display</span><span class="t-h1">Achara South 4MH</span><span class="spec">30 / 720 / −3.5%</span></div>
+            <div class="type-row"><span class="tk">Section</span><span class="t-h2">Committed vs actual</span><span class="spec">21 / 690 / −2.6%</span></div>
+            <div class="type-row"><span class="tk">Card title</span><span class="t-h3">Spend by cost line</span><span class="spec">15 / 660 / −1.5%</span></div>
+            <div class="type-row"><span class="tk">Body</span><span class="t-body">The daily sheet posted at 06:40 — 34 lines, two flagged by entry checks.</span><span class="spec">12.5 / 400</span></div>
+            <div class="type-row"><span class="tk">Caption</span><span class="t-cap">Source: Daily cost register · 16 Nov 2026 · WAT</span><span class="spec">11 / 500</span></div>
+            <div class="type-row"><span class="tk">Eyebrow</span><span class="t-eyebrow">Cost control / portfolio</span><span class="spec">9.5 / 720 / +16%</span></div>
+            <div class="type-row"><span class="tk">Figures</span><span class="t-num">$ 4,812,930.45</span><span class="spec">tabular-nums</span></div>
+          </div>
+        </div>
+
+        <div class="card"><div class="card-head"><div><div class="card-title"><i data-i="compare" style="width:14px;height:14px;color:var(--primary)"></i>What changes, in one table</div><div class="card-sub">Placement and patterns — everything on this list is visible in the specimens.</div></div></div>
+          <div class="card-body" style="padding:4px 0 6px">
+            <table class="change-table">
+              <thead><tr><th>Element</th><th>Today</th><th>Proposed</th></tr></thead>
+              <tbody>
+                <tr><td>Landing page</td><td>The Users register (a people list) is where sign-in lands.</td><td><span class="tag" data-k="move">move</span><b>Costing dashboard</b> per role, with the register one click away. A finance lead should land on money, not on staff.</td></tr>
+                <tr><td>Page opening</td><td>Registers render their full row set immediately.</td><td><span class="tag" data-k="new">new</span><b>Scope bar → empty state → query.</b> Counts first, rows only for the page being read, with a "load more" cursor.</td></tr>
+                <tr><td>Filters</td><td>Advanced filter dialog + search.</td><td><span class="tag" data-k="move">move</span><b>Persistent filter rail</b> with presets, saved views, and condition chips that stay visible above the table.</td></tr>
+                <tr><td>Row actions</td><td>Icon buttons pinned at the right edge.</td><td><span class="tag" data-k="move">move</span><b>Click the row to preview</b> in place; full record and actions in the slide-over. Destructive verbs are always words, never bare icons.</td></tr>
+                <tr><td>Cautions</td><td>Dismissible banners at the top of pages.</td><td><span class="tag" data-k="keep">keep</span>Same dismissible memory, restyled: severity stripe, a <b>named fix</b>, and a "Show dismissed" restore. Nothing advice-only ever blocks a save.</td></tr>
+                <tr><td>Charts</td><td>Full panels below the KPI row.</td><td><span class="tag" data-k="new">new</span><b>Charts are filters:</b> click a bar, band or heat cell to scope the register underneath. Every chart carries its own export and expand.</td></tr>
+                <tr><td>Tables</td><td>AG Grid with toolbar controls.</td><td><span class="tag" data-k="keep">keep</span>AG Grid stays; the toolbar becomes a <b>status line</b> ("128 of 1,432 · 18 ms · filtered"), with column chips and a totals footer.</td></tr>
+                <tr><td>Forms</td><td>Long single dialogs.</td><td><span class="tag" data-k="new">new</span><b>Slide-over for edits</b>, stepper for new records, validation that reserves height (no layout jump), unsaved-guard kept.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── lenses ───────────────────────────────────────────── -->
+      <div class="section-head" style="margin-top:26px">
+        <div>
+          <div class="section-title"><i data-i="users" style="width:15px;height:15px;color:var(--primary)"></i>Four people who have to like it</div>
+          <div class="section-sub">The same system, four default views. Role decides what opens first, which KPIs lead, and which queue is on top.</div>
+        </div>
+      </div>
+      <div class="lenses">
+        <a class="lens" href="dashboard.html">
+          <span class="avatar">TK</span>
+          <span class="role">Cost controller</span>
+          <span class="who">Finance · daily driver</span>
+          <p>Lives in the daily cost sheet. Needs variance against AFE, entry checks that suggest the fix, and a period-close queue.</p>
+          <span class="go">Open dashboard <i data-i="arrowRight"></i></span>
+        </a>
+        <a class="lens" href="dashboard.html">
+          <span class="avatar" data-tone="brass">DO</span>
+          <span class="role">Drilling engineer</span>
+          <span class="who">Operations · site-linked</span>
+          <p>Cares about depth vs plan, NPT and the well path. Wants the daily report and the sheet in one thread, on a tablet.</p>
+          <span class="go">Open dashboard <i data-i="arrowRight"></i></span>
+        </a>
+        <a class="lens" href="approvals.html">
+          <span class="avatar" data-tone="slate">AE</span>
+          <span class="role">Workspace owner</span>
+          <span class="who">Approvals · oversight</span>
+          <p>Approves AFE and invoices in batches. Needs a triage queue with totals, reasons and one keystroke per decision.</p>
+          <span class="go">Open approvals <i data-i="arrowRight"></i></span>
+        </a>
+        <a class="lens" href="table.html">
+          <span class="avatar">MO</span>
+          <span class="role">Operations analyst</span>
+          <span class="who">Reporting · ad hoc</span>
+          <p>Builds cross-well comparisons all day. Needs saved views, column sets, drill-through and exports that keep the shape.</p>
+          <span class="go">Open register <i data-i="arrowRight"></i></span>
+        </a>
+      </div>
+
+      <!-- ── map ─────────────────────────────────────────────── -->
+      <div class="section-head" style="margin-top:26px">
+        <div>
+          <div class="section-title"><i data-i="grid" style="width:15px;height:15px;color:var(--primary)"></i>Seven specimens</div>
+          <div class="section-sub">Each page is a real, self-contained sample — click anything that looks clickable.</div>
+        </div>
+      </div>
+      <div class="sample-map">
+        <a class="sample-card" href="dashboard.html">
+          <span class="num">01 · command</span>
+          <span class="st"><i data-i="gauge"></i>Costing dashboard</span>
+          <p>Role-aware KPI strip, an attention queue ranked by money at stake, a chart that is itself a filter, a well × category heat matrix, and spend against plan — every number clickable into the register.</p>
+          <span class="tags"><span>kpi</span><span>charts</span><span>drill-through</span><span>queue</span></span>
+        </a>
+        <a class="sample-card" href="table.html">
+          <span class="num">02 · register</span>
+          <span class="st"><i data-i="table"></i>Registers &amp; tabular craft</span>
+          <p>The query-first register: scope bar, filter rail, saved views, sticky totals footer, inline peek, bulk bar, cursor paging, empty/gate/loading states, and the status line.</p>
+          <span class="tags"><span>query gate</span><span>filter rail</span><span>peek</span><span>totals</span></span>
+        </a>
+        <a class="sample-card" href="form.html">
+          <span class="num">03 · entry</span>
+          <span class="st"><i data-i="clipboard"></i>Daily sheet &amp; forms</span>
+          <p>Entering lines into a dense sheet: sticky context header, grouped rows, entry-check callouts with a suggested fix, validation that reserves space, and a save-first guard.</p>
+          <span class="tags"><span>forms</span><span>entry checks</span><span>validation</span><span>guard</span></span>
+        </a>
+        <a class="sample-card" href="overlays.html">
+          <span class="num">04 · overlays</span>
+          <span class="st"><i data-i="layers"></i>Pop-ups, palettes &amp; messages</span>
+          <p>Command palette, notifications tray &amp; toasts, slide-over record, confirmation and stepper dialogs, banners, caution language, skeleton/empty/error states.</p>
+          <span class="tags"><span>modals</span><span>toasts</span><span>cautions</span><span>states</span></span>
+        </a>
+        <a class="sample-card" href="mobile.html">
+          <span class="num">05 · field</span>
+          <span class="st"><i data-i="wifi"></i>Tablet &amp; mobile</span>
+          <p>What the same system looks like in the field: a query-first mobile sheet, a bottom-sheet drill, big-target approvals, and a read-only well card.</p>
+          <span class="tags"><span>responsive</span><span>touch</span><span>offline</span></span>
+        </a>
+        <a class="sample-card" href="assets/08-query-flow.png">
+          <span class="num">06 · contract</span>
+          <span class="st"><i data-i="bolt"></i>The query contract</span>
+          <p>Scope → count → page → drill, in one artboard: the five steps, the response envelope, and the four guarantees that keep a 1M-row tenant fast.</p>
+          <span class="tags"><span>performance</span><span>envelope</span><span>202 path</span><span>indexes</span></span>
+        </a>
+        <a class="sample-card" href="compare.html">
+          <span class="num">07 · decisions</span>
+          <span class="st"><i data-i="compare"></i>Before → after, side by side</span>
+          <p>The current petrol screens recreated at token level, beside the proposal — so the discussion is about specifics, not taste. Plus animation and accessibility notes.</p>
+          <span class="tags"><span>before/after</span><span>motion</span><span>a11y</span></span>
+        </a>
+      </div>
+
+      <div class="statusbar">
+        <span class="grp"><i data-i="drill"></i>WellSenseIQ redesign proposal</span>
+        <span class="sep"></span>
+        <span class="grp">Tokens: <b>4 ramps · 5 semantic tones · 8 chart series</b></span>
+        <span class="sep"></span>
+        <span class="grp">Specimens: <b>7</b></span>
+        <span class="right"><span class="grp"><i data-i="check"></i>Contrast measured</span><span class="sep"></span><span class="grp">Theme <b>light / dark</b> via the moon icon</span></span>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+window.wsi = window.wsi || {};
+window.wsi.notes = [
+  '<b>This is a proposal, not a build.</b> Every file under <span class="mono">samples/</span> is static; nothing imports into the app.',
+  'The three principles on the right are the filter for every later decision: scan, query, emphasis.',
+  'Palette pairs were measured against WCAG 2.1 AA — the ratios printed are real, not decorative. The darkest pair (caution on soft) is 5.36:1; body-text pairs are 6.4:1 or better. Tertiary text was darkened to <b>#5F7079</b> and brass to <b>#8E6522</b> — the old values failed AA at 9.75 px.',
+  'The flow strip is the standing data contract: <b>scope → count → page → drill</b>. It is the backbone of samples 02 and 03.',
+  'Switch the theme with the moon in the top bar — every specimen is designed in both.',
+  'Use <b>Compare the details</b> when you want to argue about a specific current screen rather than read a manifesto.'
+];
+</script>
+<script src="shell.js"></script>
+</body>
+</html>

@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WellSenseIQ — Daily cost register specimen</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+  .reg-head { display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; margin-bottom: 14px; }
+  .reg-head .head-actions { margin-left: auto; }
+  .rail-stack { display: grid; gap: 12px; position: sticky; top: calc(var(--topbar-h) + 12px); }
+  .rail-toggle { display: none; }
+  .results-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--sh-1); }
+  .results-toolbar .r-count { font-size: 12px; color: var(--ink-2); }
+  .results-toolbar .r-count b { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .results-toolbar .ms { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--ink-3); padding-left: 8px; border-left: 1px solid var(--line); }
+  .results-toolbar .ms .ic { width: 11px; height: 11px; }
+  .filtered-chips { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .results-panel .table-wrap { border-top-left-radius: 0; border-top-right-radius: 0; border-top: 0; }
+  .results-panel { display: grid; gap: 0; }
+  .sel-all-row { display: flex; align-items: center; gap: 8px; }
+  .peek-actions { display: flex; flex-direction: column; gap: 5px; align-items: stretch; }
+  .peek-actions .btn { white-space: nowrap; }
+  .pager { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-top: 1px solid var(--line); background: var(--surface); font-size: 11px; color: var(--ink-2); flex-wrap: wrap; }
+  .pager .spacer { flex: 1; }
+  .pager .pg { display: flex; align-items: center; gap: 3px; }
+  .pager .pg button { min-width: 26px; height: 26px; border-radius: var(--r-sm); border: 1px solid transparent; background: transparent; font-size: 11px; font-weight: 600; color: var(--ink-2); }
+  .pager .pg button:hover { background: var(--surface-2); border-color: var(--line); }
+  .pager .pg button[aria-current='page'] { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+  .page-size { display: inline-flex; align-items: center; gap: 5px; }
+  .page-size .select { height: 26px; padding: 0 7px; font-size: 11px; gap: 5px; }
+  .sticky-l { box-shadow: 6px 0 8px -8px rgba(12,24,32,.18); }
+  thead .sticky-r { box-shadow: -6px 0 8px -8px rgba(12,24,32,.18); }
+  td.sticky-r { box-shadow: -6px 0 8px -8px rgba(12,24,32,.18); }
+  .rate-cell { display: inline-flex; align-items: center; gap: 4px; justify-content: flex-end; }
+  .note-strip { display: flex; align-items: center; gap: 8px; padding: 8px 11px; border: 1px solid var(--line); border-left: 3px solid var(--brass); border-radius: var(--r-md); background: var(--surface); font-size: 11px; color: var(--ink-2); }
+  .note-strip .ic { width: 13px; height: 13px; color: var(--brass); flex: none; }
+  .demo-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; margin-top: 14px; }
+  .demo-card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--sh-1); overflow: hidden; }
+  .demo-card .dc-head { padding: 10px 13px; border-bottom: 1px solid var(--line); font-size: 11.5px; font-weight: 660; display: flex; align-items: center; gap: 6px; }
+  .demo-card .dc-head .ic { width: 13px; height: 13px; color: var(--primary); }
+  .demo-card .dc-body { padding: 13px; }
+  .sk-row { display: flex; gap: 10px; align-items: center; margin-bottom: 9px; }
+  .sk-row:last-child { margin-bottom: 0; }
+  .empty-mini { text-align: center; padding: 8px 4px; }
+  .empty-mini .glyph { width: 34px; height: 34px; border-radius: 9px; background: var(--surface-3); color: var(--ink-3); display: grid; place-items: center; margin: 0 auto 8px; }
+  .empty-mini h4 { font-size: 12px; font-weight: 650; }
+  .empty-mini p { font-size: 10.5px; color: var(--ink-3); margin-top: 3px; line-height: 1.5; }
+  @media (max-width: 1280px) {
+    .workbench { grid-template-columns: minmax(0,1fr); }
+    .rail-stack { position: static; }
+    .rail-toggle { display: inline-flex; }
+    .filter-panel[data-collapsed='true'] { display: none; }
+    .demo-grid { grid-template-columns: minmax(0,1fr); }
+  }
+</style>
+</head>
+<body data-module="daily" data-page="Daily cost register" data-note-title="Register — the query-first table" data-note-sub="Where 90% of the working day happens">
+<div class="app" id="shell" data-rail="expanded">
+  <div class="main">
+    <main class="page" data-wide="true">
+
+      <div class="reg-head">
+        <div>
+          <div class="eyebrow" data-tone="primary">Daily cost / register</div>
+          <h1 class="page-title">Daily cost register <span class="lite">— 1,432 lines in scope</span></h1>
+          <p class="page-sub">Every posted line for the current scope. <b>This page renders nothing until it has a query</b> — the rail on the left is where you give it one.</p>
+        </div>
+        <div class="head-actions">
+          <div class="seg" role="group" aria-label="View density">
+            <button type="button" aria-pressed="true" onclick="window.wsi.density('comfortable', this)">Comfortable</button>
+            <button type="button" aria-pressed="false" onclick="window.wsi.density('compact', this)">Compact</button>
+          </div>
+          <button class="btn btn-icon" type="button" title="Filter rail" onclick="window.wsi.toggleRail()"><i data-i="sliders"></i></button>
+          <button class="btn" type="button" onclick="window.wsi.toast('info','Export','The export follows the current filter and column set — 1,432 lines, XLSX + PDF.')"><i data-i="download"></i>Export</button>
+          <button class="btn btn-primary" type="button" onclick="window.wsi.toast('info','New line','The daily sheet opens with the scope prefilled.')"><i data-i="plus"></i>New daily sheet</button>
+        </div>
+      </div>
+
+      <div class="query-bar" style="margin-bottom:12px">
+        <span class="q-label"><i data-i="filter"></i>Query</span>
+        <div class="filtered-chips" id="activeChips">
+          <span class="chip" data-tone="primary">Q4 2026 <button class="x" aria-label="Remove"><i data-i="x"></i></button></span>
+          <span class="chip">All rigs <button class="x" aria-label="Remove"><i data-i="x"></i></button></span>
+          <span class="chip" data-tone="warn">Status: needs review <button class="x" aria-label="Remove"><i data-i="x"></i></button></span>
+          <button class="chip chip-btn" type="button" onclick="window.wsi.toggleRail(true)"><i data-i="plus"></i>Add condition</button>
+        </div>
+        <div class="query-meta">
+          <button class="chip" type="button" onclick="window.wsi.toast('ok','View saved','“Q4 review — flagged lines” is pinned to your rail.')"><i data-i="save"></i>Save view</button>
+          <span class="query-divider"></span>
+          <span><span class="num">1,432</span> matched</span>
+        </div>
+      </div>
+
+      <div class="workbench" id="workbench">
+        <!-- ── filter rail ─────────────────────────────────────── -->
+        <aside class="rail-stack" aria-label="Filters and saved views">
+          <div class="filter-panel" id="filterPanel">
+            <div class="filter-panel-head">
+              <i data-i="filter" style="width:14px;height:14px;color:var(--primary)"></i>
+              <span class="t">Query builder</span>
+              <span class="chip" style="margin-left:auto;height:19px;font-size:9.5px" id="matchChip">1,432 matched</span>
+            </div>
+
+            <div class="filter-section">
+              <div class="label"><i data-i="star" style="width:12px;height:12px;color:var(--brass)"></i>Saved views</div>
+              <button class="view-item" aria-current="true"><i data-i="pin"></i>Q4 review — flagged lines<span class="pin"><i data-i="pin"></i></span></button>
+              <button class="view-item"><i data-i="star"></i>My wells, this month</button>
+              <button class="view-item"><i data-i="clock"></i>Period close — unposted</button>
+              <button class="view-item"><i data-i="flag"></i>Over-AFE lines</button>
+              <button class="view-item" style="color:var(--ink-3)"><i data-i="plus"></i>Save current query…</button>
+            </div>
+
+            <div class="filter-section">
+              <div class="label">Date range</div>
+              <div class="preset-row" style="margin-bottom:8px">
+                <button class="preset" type="button">Today</button>
+                <button class="preset" type="button">7 days</button>
+                <button class="preset" type="button">MTD</button>
+                <button class="preset" aria-pressed="true" type="button">Q4</button>
+                <button class="preset" type="button">YTD</button>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                <div class="input"><input type="text" value="01 Oct 2026" aria-label="From date"></div>
+                <div class="input"><input type="text" value="31 Dec 2026" aria-label="To date"></div>
+              </div>
+            </div>
+
+            <div class="filter-section">
+              <div class="label">Rig &amp; well</div>
+              <button class="select" type="button" style="width:100%;margin-bottom:6px">All rigs <i data-i="chevronD" class="chev"></i></button>
+              <button class="select" type="button" style="width:100%;margin-bottom:6px">All wells <i data-i="chevronD" class="chev"></i></button>
+              <button class="select" type="button" style="width:100%">All cost categories <i data-i="chevronD" class="chev"></i></button>
+            </div>
+
+            <div class="filter-section">
+              <div class="label">Conditions</div>
+              <div class="cond"><span class="op">Status</span><b>needs review</b><span class="x"><button class="rowbtn" title="Remove"><i data-i="x"></i></button></span></div>
+              <div class="cond"><span class="op">Amount</span><b>above</b> 10,000 <span class="x"><button class="rowbtn" title="Remove"><i data-i="x"></i></button></span></div>
+              <button class="link-btn" style="margin-top:6px" onclick="window.wsi.toast('info','Condition','Add a field, an operator and a value — or switch to any-of logic.')"><i data-i="plus"></i>Add condition</button>
+            </div>
+
+            <div class="filter-foot">
+              <button class="btn btn-primary" type="button" onclick="window.wsi.applyQuery()"><i data-i="search"></i>Run query</button>
+              <button class="btn btn-icon" type="button" title="Reset" onclick="window.wsi.toast('info','Reset','Filters restored to the saved view.')"><i data-i="refresh"></i></button>
+            </div>
+          </div>
+
+          <div class="note-strip">
+            <i data-i="bolt"></i>Queries run server-side. The table never pulls more than the page you can see.
+          </div>
+        </aside>
+
+        <!-- ── results ─────────────────────────────────────────── -->
+        <div class="results-col results-panel">
+          <div class="results-toolbar">
+            <span class="r-count"><b>25</b> of <b>1,432</b> lines</span>
+            <span class="ms"><i data-i="bolt"></i>42 ms</span>
+            <span class="ms"><i data-i="table"></i>server-paginated</span>
+            <span class="ms"><i data-i="filter"></i>4 filters</span>
+            <div style="flex:1"></div>
+            <button class="btn btn-sm btn-icon" type="button" title="Columns"><i data-i="columns"></i></button>
+            <button class="btn btn-sm btn-icon" type="button" title="Pin a view"><i data-i="pin"></i></button>
+            <button class="btn btn-sm btn-icon" type="button" title="Expand table"><i data-i="expand"></i></button>
+          </div>
+
+          <div class="bulkbar" id="bulkbar" style="display:none">
+            <span><b id="bulkCount">0</b> selected</span>
+            <span style="opacity:.6">·</span>
+            <span id="bulkSum" class="num">$0.00</span>
+            <div class="spacer"></div>
+            <button class="btn btn-sm btn-soft" type="button" onclick="window.wsi.toast('ok','Approved','3 lines approved. The decision is audit-logged against you.')"><i data-i="check"></i>Approve</button>
+            <button class="btn btn-sm" type="button" onclick="window.wsi.toast('info','Assign','Choose an owner and a due date for these lines.')"><i data-i="user"></i>Assign owner</button>
+            <button class="btn btn-sm" type="button" onclick="window.wsi.toast('info','Export','Exporting only the selected rows, in the current column set.')"><i data-i="download"></i>Export</button>
+            <button class="btn btn-sm btn-ghost" type="button" onclick="window.wsi.clearSel()">Clear</button>
+          </div>
+
+          <div class="table-wrap">
+            <div class="table-toolbar">
+              <label class="sel-all-row" style="font-size:11.5px;color:var(--ink-2);cursor:pointer">
+                <span class="cbox" id="selAll" role="checkbox" aria-checked="false" tabindex="0"><i data-i="check"></i></span>
+                Select page
+              </label>
+              <span class="divider-v"></span>
+              <span class="ms" style="border-left:0;padding-left:0"><i data-i="clock"></i>Posted 16 Nov, 06:40</span>
+              <div style="flex:1"></div>
+              <span class="chart-note">Click a row to peek · double-click to open</span>
+            </div>
+
+            <div class="table-scroll" id="tableScroll" style="max-height:none">
+              <table class="grid-table" id="costTable" aria-label="Daily cost lines">
+                <thead>
+                  <tr>
+                    <th class="sticky-l" style="width:34px"><span class="cbox" aria-hidden="true"><i data-i="check"></i></span></th>
+                    <th style="min-width:168px"><span class="sort">Well · rig <i data-i="sort"></i></span></th>
+                    <th style="min-width:128px">Date</th>
+                    <th style="min-width:232px"><span class="sort">Cost line <i data-i="sort"></i></span></th>
+                    <th class="num" style="min-width:74px">Qty</th>
+                    <th class="num" style="min-width:96px">Rate</th>
+                    <th class="num" style="min-width:112px"><span class="sort">Amount <i data-i="sort"></i></span></th>
+                    <th class="num" style="min-width:92px">AFE line</th>
+                    <th style="min-width:120px">Entry check</th>
+                    <th class="sticky-r" style="width:70px">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="costBody"></tbody>
+                <tfoot>
+                  <tr>
+                    <td class="sticky-l"></td>
+                    <td colspan="2">Totals for <b>this page</b> (25 lines)</td>
+                    <td></td>
+                    <td class="num">—</td>
+                    <td class="num">—</td>
+                    <td class="num" id="pageTotal">$ 486,932.45</td>
+                    <td></td>
+                    <td colspan="2" style="font-weight:500;color:var(--ink-3);font-size:10.25px">Filtered set total: <b style="color:var(--ink)">$ 31,204,881.60</b></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            <div class="load-more">
+              <span>Rendered <b class="num" id="rendered">12</b> sample rows of <b class="num">25</b> on this page</span>
+              <span class="divider-v"></span>
+              <button class="btn btn-sm" type="button" onclick="window.wsi.loadMore(this)"><i data-i="plus"></i>Load 13 more</button>
+              <span class="chart-note" style="margin-left:auto">Next page takes 38 ms</span>
+            </div>
+
+            <div class="pager">
+              <div class="pg">
+                <button type="button" aria-label="First page" onclick="window.wsi.toast('info','Page 1','Already on the first page.')"><i data-i="chevronL"></i></button>
+                <button type="button" aria-current="page">1</button>
+                <button type="button">2</button>
+                <button type="button">3</button>
+                <span style="padding:0 3px;color:var(--ink-3)">…</span>
+                <button type="button">58</button>
+                <button type="button" aria-label="Next page" onclick="window.wsi.toast('info','Page 2','Fetching the next 25 rows — cursor-based, so nothing shifts underneath you.')"><i data-i="chevronR"></i></button>
+              </div>
+              <span class="page-size">Rows
+                <button class="select" type="button" onclick="window.wsi.toast('info','Page size','25 / 50 / 100 — the server sends only that many.')">25 <i data-i="chevronD" class="chev"></i></button>
+              </span>
+              <div class="spacer"></div>
+              <span>Go to page</span>
+              <div class="input" style="width:54px;height:26px;padding:0 6px"><input type="text" value="1" style="text-align:center" aria-label="Go to page"></div>
+              <span style="color:var(--ink-3)">of 58</span>
+            </div>
+          </div>
+
+          <div class="note-strip" style="border-left-color:var(--info)">
+            <i data-i="info" style="color:var(--info)"></i>The footer total uses the <b>filtered set</b>; the page total uses the rows you see. Both are labelled — a common finance trap when a total silently means “this page”.
+          </div>
+        </div>
+      </div>
+
+      <!-- ── the same page before a query ───────────────────── -->
+      <div class="section-head" style="margin-top:26px">
+        <div>
+          <div class="section-title"><i data-i="filterOff" style="width:15px;height:15px;color:var(--primary)"></i>The same page before a query — the gate</div>
+          <div class="section-sub">This is what a user sees on arrival. No spinner over an empty table pretending to load; a question and three ways to answer it.</div>
+        </div>
+      </div>
+      <div class="demo-grid">
+        <div class="demo-card">
+          <div class="dc-head"><i data-i="inbox"></i>Empty — waiting for a query</div>
+          <div class="dc-body">
+            <div class="gate" style="padding:22px 14px 20px;border:0;background:none">
+              <div class="glyph" style="width:36px;height:36px;margin-bottom:9px"><i data-i="search"></i></div>
+              <h3 style="font-size:13px">Nothing is loaded yet</h3>
+              <p style="font-size:10.75px;max-width:34ch">Choose a saved view, set a date range, or start from one of these:</p>
+              <div class="suggest" style="margin-top:11px">
+                <button class="chip" type="button"><i data-i="clock"></i>This month</button>
+                <button class="chip" type="button"><i data-i="flag"></i>Needs review</button>
+                <button class="chip" type="button"><i data-i="star"></i>My views</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="demo-card">
+          <div class="dc-head"><i data-i="activity"></i>Loading — skeleton, not a blank veil</div>
+          <div class="dc-body">
+            <div class="sk-row"><span class="skeleton" style="width:14px;height:14px;border-radius:4px"></span><span class="skeleton" style="width:92px;height:9px"></span><span class="skeleton" style="margin-left:auto;width:58px;height:9px"></span></div>
+            <div class="sk-row"><span class="skeleton" style="width:14px;height:14px;border-radius:4px"></span><span class="skeleton" style="width:120px;height:9px"></span><span class="skeleton" style="margin-left:auto;width:74px;height:9px"></span></div>
+            <div class="sk-row"><span class="skeleton" style="width:14px;height:14px;border-radius:4px"></span><span class="skeleton" style="width:104px;height:9px"></span><span class="skeleton" style="margin-left:auto;width:66px;height:9px"></span></div>
+            <div class="sk-row"><span class="skeleton" style="width:14px;height:14px;border-radius:4px"></span><span class="skeleton" style="width:128px;height:9px"></span><span class="skeleton" style="margin-left:auto;width:52px;height:9px"></span></div>
+            <div class="sk-row"><span class="skeleton" style="width:14px;height:14px;border-radius:4px"></span><span class="skeleton" style="width:88px;height:9px"></span><span class="skeleton" style="margin-left:auto;width:80px;height:9px"></span></div>
+            <p class="chart-note" style="margin-top:10px">Columns hold their width while data loads, so the page does not jump when the first rows arrive.</p>
+          </div>
+        </div>
+        <div class="demo-card">
+          <div class="dc-head"><i data-i="error"></i>Failure — name it and give a way out</div>
+          <div class="dc-body">
+            <div class="state" style="padding:14px 8px 10px">
+              <span class="glyph" data-tone="danger" style="width:34px;height:34px;margin-bottom:4px"><i data-i="error"></i></span>
+              <h4 style="font-size:12px">This query took longer than 8 seconds</h4>
+              <p style="font-size:10.75px">The period holds 128,000 lines. Narrow the date range, or run the report in the background and we will notify you.</p>
+              <div class="acts" style="margin-top:9px">
+                <button class="btn btn-sm" type="button" onclick="window.wsi.toast('info','Retry','Retrying with a 30-day window.')">Narrow &amp; retry</button>
+                <button class="btn btn-sm btn-ghost" type="button" onclick="window.wsi.toast('ok','Queued','You will be notified when the report finishes.')">Run in background</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="banner" data-tone="info" style="margin-top:16px">
+        <span class="bi"><i data-i="sparkle"></i></span>
+        <div>
+          <div class="bt">What this page fixes</div>
+          <div class="bm">The register stops being a dump. It opens on a <b>gate</b>, takes a query from a persistent rail, returns counts before rows, and keeps totals honest by naming which set they cover. Row actions moved into a <b>peek</b> (one click, in place) and the slide-over (full record) — so the table itself stays readable and the pinned ACTIONS column is no longer a wall of icons.</div>
+          <div class="ba">
+            <a class="btn btn-sm" href="form.html"><i data-i="clipboard"></i>How a line is entered</a>
+            <a class="btn btn-sm" href="overlays.html"><i data-i="layers"></i>Peek vs slide-over vs modal</a>
+            <button class="btn btn-sm btn-ghost" type="button" onclick="document.getElementById('notePanel').dataset.open='true'"><i data-i="sparkle"></i>Redesign notes</button>
+          </div>
+        </div>
+        <button class="icon-btn bx" title="Dismiss" onclick="this.closest('.banner').remove()"><i data-i="x"></i></button>
+      </div>
+
+      <div class="statusbar">
+        <span class="grp"><i data-i="bolt"></i>Query <b>1,432 → 25 rows</b></span>
+        <span class="sep"></span>
+        <span class="grp">Render <b>12 ms</b> · server <b>42 ms</b></span>
+        <span class="sep"></span>
+        <span class="grp">Filters <b>4 active</b></span>
+        <span class="right"><span class="grp">Saved view <b>Q4 review — flagged lines</b></span><span class="sep"></span><span class="grp"><i data-i="lock"></i>Read-only sample</span></span>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+window.wsi = window.wsi || {};
+
+/* ---- data ---- */
+var ROWS = [
+  { well: 'Achara South 4MH', sub: 'ACH-S-4MH · Rig 9', date: '16 Nov 2026', code: 'MUD-042 · Barite, 4.20 sg', qty: '84 sx', rate: '412.00', amt: '34,608.00', afe: 'AFE-014', flag: 'warn', note: 'Rate 1.4× the usual for Barite', total: 34608 },
+  { well: 'Ogini-34', sub: 'OG-34 · Rig 14', date: '16 Nov 2026', code: 'DRB-006 · PDC bit 8½", 6-blade', qty: '1 ea', rate: '62,000.00', amt: '62,000.00', afe: 'AFE-021', flag: 'ok', note: 'Matches PO-2026-118', total: 62000 },
+  { well: 'Saka Creek-3', sub: 'SKC-3 · Rig 15', date: '16 Nov 2026', code: 'FUL-002 · Diesel, AGO', qty: '4,200 L', rate: '1.32', amt: '5,544.00', afe: 'AFE-018', flag: 'warn', note: 'Rate entered in USD; sheet is NGN', total: 5544 },
+  { well: 'Achara South 4MH', sub: 'ACH-S-4MH · Rig 9', date: '16 Nov 2026', code: 'SRV-118 · Directional drilling', qty: '1 day', rate: '48,500.00', amt: '48,500.00', afe: 'AFE-014', flag: 'ok', note: 'Day rate locked at PO award', total: 48500 },
+  { well: 'Akuoyibo-4', sub: 'AKB-4 · Rig 12', date: '15 Nov 2026', code: 'TNG-031 · Liner hanger, 9⅝"', qty: '2 set', rate: '18,400.00', amt: '36,800.00', afe: 'AFE-009', flag: 'ok', note: 'Delivered 14 Nov · GRN 2214', total: 36800 },
+  { well: 'Enyie SW-7ST', sub: 'ENY-SW-7ST · Rig 5', date: '15 Nov 2026', code: 'MUD-051 · OBM, 1.65 sg', qty: '320 bbl', rate: '128.50', amt: '41,120.00', afe: 'AFE-026', flag: 'danger', note: 'Depth outside the 12¼" section', total: 41120 },
+  { well: 'Enyie SW-7ST', sub: 'ENY-SW-7ST · Rig 5', date: '15 Nov 2026', code: 'SRV-204 · Mud logging', qty: '2 day', rate: '6,750.00', amt: '13,500.00', afe: 'AFE-026', flag: 'ok', note: 'Covers 14–15 Nov', total: 13500 },
+  { well: 'Oguali-19', sub: 'OGL-19 · Rig 3', date: '15 Nov 2026', code: 'SRV-301 · Cementing, 9⅝"', qty: '1 job', rate: '58,200.00', amt: '58,200.00', afe: 'AFE-031', flag: 'ok', note: 'Job ticket CT-8891', total: 58200 },
+  { well: 'Saka Creek-3', sub: 'SKC-3 · Rig 15', date: '14 Nov 2026', code: 'TNG-044 · Drill pipe, 5"', qty: '60 jt', rate: '2,150.00', amt: '129,000.00', afe: 'AFE-018', flag: 'warn', note: 'Quantity 10× the usual per joint hire', total: 129000 },
+  { well: 'Akata-12', sub: 'AKT-12 · Rig 8', date: '14 Nov 2026', code: 'SRV-412 · Wireline logging', qty: '1 run', rate: '32,400.00', amt: '32,400.00', afe: 'AFE-012', flag: 'ok', note: 'Run 3 · 2,890–3,120 m', total: 32400 },
+  { well: 'Ikaki South-14', sub: 'IKK-S-14 · Rig 13', date: '14 Nov 2026', code: 'NTD-010 · NDT inspection', qty: '3 ea', rate: '4,850.00', amt: '14,550.00', afe: 'AFE-017', flag: 'ok', note: 'Certificate attached', total: 14550 },
+  { well: 'Achara-8', sub: 'ACH-8 · Rig 10', date: '13 Nov 2026', code: 'LIH-004 · Scaffolding & handling', qty: '1 lot', rate: '21,700.00', amt: '21,700.00', afe: 'AFE-006', flag: 'ok', note: 'Weekly LIH register reconciled', total: 21700 }
+];
+
+var STATUS = {
+  ok: '<span class="status" data-tone="ok">Clean</span>',
+  warn: '<span class="status" data-tone="warn">Check</span>',
+  danger: '<span class="status" data-tone="danger">Blocked</span>'
+};
+
+function rowHtml(r, i) {
+  return '<tr data-idx="' + i + '"' + (r.flag === 'danger' ? ' data-attention="true"' : '') + '>' +
+    '<td class="sticky-l"><span class="cbox" role="checkbox" aria-checked="false" tabindex="0"><i data-i="check"></i></span></td>' +
+    '<td><div class="primary-cell"><b>' + r.well + '</b><small>' + r.sub + '</small></div></td>' +
+    '<td style="color:var(--ink-2);font-size:11.5px">' + r.date + '</td>' +
+    '<td><div class="primary-cell"><b style="font-weight:580">' + r.code.split(' · ')[0] + '</b><small class="mono" style="font-size:10px">' + (r.code.split(' · ')[1] || '') + '</small></div></td>' +
+    '<td class="num">' + r.qty + '</td>' +
+    '<td class="num">' + r.rate + '</td>' +
+    '<td class="num" style="font-weight:650">' + r.amt + '</td>' +
+    '<td class="num"><span class="mono" style="font-size:10.5px;color:var(--ink-2)">' + r.afe + '</span></td>' +
+    '<td>' + (r.flag === 'ok' ? '<span class="inline-note" style="color:var(--ok)"><i data-i="check"></i>' + r.note + '</span>' :
+      '<span class="inline-note"><i data-i="warn"></i>' + r.note + '</span>') + '</td>' +
+    '<td class="sticky-r"><div class="right-actions"><button class="rowbtn" title="Peek" data-act="peek"><i data-i="eye"></i></button><button class="rowbtn" title="More" data-act="more"><i data-i="more"></i></button></div></td>' +
+    '</tr>';
+}
+
+function peekHtml(r) {
+  return '<tr class="peek-row"><td colspan="10"><div class="peek">' +
+    '<div><div class="k">Peek — ' + r.code.split(' · ')[0] + '</div><div class="v">' + r.well + ' <small>· ' + r.date + '</small></div>' +
+      '<div class="mini-list" style="margin-top:6px"><div class="mi"><span>' + r.code.split(' · ')[1] + '</span><b>' + r.qty + ' × ' + r.rate + '</b></div></div></div>' +
+    '<div><div class="k">' + (r.flag === 'ok' ? 'Entry check' : 'Entry check — suggestion') + '</div>' +
+      '<div style="font-size:11px;color:var(--ink-2);line-height:1.5">' + r.note + (r.flag === 'ok' ? '' :
+      '<br><button class="link-btn" style="margin-top:4px" onclick="window.wsi.toast(\'ok\',\'Suggestion applied\',\'The corrected value is recorded and the original kept in the audit trail.\')"><i data-i="sparkle"></i>Apply suggested value</button>') + '</div></div>' +
+    '<div><div class="k">Trace</div><div class="mini-list">' +
+      '<div class="mi"><span>AFE line</span><b>' + r.afe + ' · Drilling</b></div>' +
+      '<div class="mi"><span>Vendor / order</span><b>PO-2026-118 · Rev 1</b></div>' +
+      '<div class="mi"><span>Posted</span><b>16 Nov 06:40 · A. Eze</b></div></div></div>' +
+    '<div class="peek-actions">' +
+      '<button class="btn btn-sm btn-primary" type="button" onclick="window.wsi.toast(\'info\',\'Slide-over\',\'The full record opens on the right; the table stays exactly where it was.\')"><i data-i="external"></i>Open record</button>' +
+      '<button class="btn btn-sm" type="button" onclick="window.wsi.toast(\'info\',\'Analysis\',\'Opening the well cost analysis filtered to this line.\')"><i data-i="chart"></i>Analyse</button>' +
+      '<button class="btn btn-sm btn-ghost" type="button" onclick="window.wsi.toast(\'warn\',\'Correction\',\'Corrections are posted as a linked reversal, never by editing history.\')"><i data-i="history"></i>Post correction</button>' +
+    '</div></div></td></tr>';
+}
+
+window.wsi.renderRows = function () {
+  var body = document.getElementById('costBody');
+  body.innerHTML = ROWS.map(rowHtml).join('');
+  window.wsi.hydrate(body);
+  bind();
+};
+
+window.wsi.hydrate = function (scope) {
+  (scope || document).querySelectorAll('[data-i]').forEach(function (el) {
+    el.outerHTML = window.wsi.icon(el.getAttribute('data-i'), el.getAttribute('class') || '');
+  });
+};
+
+function bind() {
+  var body = document.getElementById('costBody');
+  if (body.dataset.bound === '1') return;
+  body.dataset.bound = '1';
+  body.addEventListener('click', function (e) {
+    var tr = e.target.closest('tr[data-idx]');
+    if (!tr) return;
+    if (e.target.closest('button')) return;
+    if (e.target.closest('.cbox')) { toggleSel(tr); return; }
+    window.wsi.peek(tr);
+  });
+}
+
+window.wsi.peek = function (tr) {
+  var open = document.querySelector('.peek-row');
+  var same = open && open.previousElementSibling === tr;
+  if (open) open.remove();
+  if (same) return;
+  tr.insertAdjacentHTML('afterend', peekHtml(ROWS[Number(tr.getAttribute('data-idx'))]));
+  window.wsi.hydrate(tr.nextElementSibling);
+};
+
+function toggleSel(tr) {
+  var box = tr.querySelector('.cbox');
+  var on = box.getAttribute('data-checked') === 'true';
+  box.setAttribute('data-checked', on ? 'false' : 'true');
+  tr.setAttribute('data-selected', on ? 'false' : 'true');
+  updateSel();
+}
+function updateSel() {
+  var selected = Array.from(document.querySelectorAll('#costBody .cbox[data-checked="true"]'));
+  var bar = document.getElementById('bulkbar');
+  bar.style.display = selected.length ? 'flex' : 'none';
+  document.getElementById('bulkCount').textContent = selected.length;
+  var sum = selected.reduce(function (n, b) { return n + ROWS[Number(b.closest('tr').getAttribute('data-idx'))].total; }, 0);
+  document.getElementById('bulkSum').textContent = '$ ' + sum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  var all = document.getElementById('selAll');
+  all.setAttribute('data-checked', selected.length === ROWS.length ? 'true' : 'false');
+}
+window.wsi.clearSel = function () {
+  document.querySelectorAll('#costBody .cbox').forEach(function (b) { b.setAttribute('data-checked', 'false'); b.closest('tr').setAttribute('data-selected', 'false'); });
+  updateSel();
+};
+
+window.wsi.loadMore = function (btn) {
+  var more = [
+    { well: 'Ogini-34', sub: 'OG-34 · Rig 14', date: '13 Nov 2026', code: 'MUD-033 · CaCl₂ brine', qty: '210 bbl', rate: '96.00', amt: '20,160.00', afe: 'AFE-021', flag: 'ok', note: 'Within section allowance', total: 20160 },
+    { well: 'Saka Creek-3', sub: 'SKC-3 · Rig 15', date: '13 Nov 2026', code: 'SRV-055 · Casing crew', qty: '2 day', rate: '14,900.00', amt: '29,800.00', afe: 'AFE-018', flag: 'ok', note: 'Rate locked · PO-2026-092', total: 29800 },
+    { well: 'Akuoyibo-4', sub: 'AKB-4 · Rig 12', date: '12 Nov 2026', code: 'FUL-009 · Trucking', qty: '18 trip', rate: '980.00', amt: '17,640.00', afe: 'AFE-009', flag: 'warn', note: 'Two trips logged twice', total: 17640 },
+    { well: 'Akata-11ST', sub: 'AKT-11ST · Rig 7', date: '12 Nov 2026', code: 'TNG-018 · Wellhead, 13⅜"', qty: '1 ea', rate: '74,500.00', amt: '74,500.00', afe: 'AFE-004', flag: 'ok', note: 'Delivered 11 Nov', total: 74500 },
+    { well: 'Utah-64', sub: 'UTA-64 · Rig 6', date: '11 Nov 2026', code: 'SRV-118 · Directional drilling', qty: '1 day', rate: '48,500.00', amt: '48,500.00', afe: 'AFE-008', flag: 'ok', note: 'Day rate locked', total: 48500 }
+  ];
+  ROWS = ROWS.concat(more);
+  document.getElementById('costBody').innerHTML = ROWS.map(rowHtml).join('');
+  window.wsi.hydrate(document.getElementById('costBody'));
+  bind(); updateSel();
+  document.getElementById('rendered').textContent = ROWS.length;
+  btn.disabled = true; btn.innerHTML = window.wsi.icon('check') + 'All sample rows shown';
+  window.wsi.toast('ok', 'Rows appended', '5 more rows arrived without re-rendering the previous pages.');
+};
+
+window.wsi.applyQuery = function () {
+  var panel = document.querySelector('.results-panel');
+  var table = panel.querySelector('.table-wrap');
+  table.style.opacity = '.35';
+  table.style.transition = 'opacity .2s';
+  window.wsi.toast('info', 'Running query', 'Q4 2026 · needs review · above $10,000');
+  setTimeout(function () {
+    table.style.opacity = '1';
+    window.wsi.toast('ok', '1,432 lines matched', 'Returned in 42 ms · 25 rows on page 1 · 4 filters applied.');
+    var chip = document.getElementById('matchChip');
+    chip.textContent = '1,432 matched';
+  }, 850);
+};
+
+window.wsi.density = function (mode, btn) {
+  document.querySelector('.page').setAttribute('data-density', mode);
+  document.querySelectorAll('.seg button').forEach(function (b) { if (b.parentElement.getAttribute('aria-label') === 'View density') b.setAttribute('aria-pressed', String(b === btn)); });
+};
+
+window.wsi.toggleRail = function (force) {
+  var panel = document.getElementById('filterPanel');
+  var hidden = panel.style.display === 'none';
+  panel.style.display = force ? 'block' : (hidden ? 'block' : 'none');
+};
+
+document.getElementById('selAll').addEventListener('click', function () {
+  var on = this.getAttribute('data-checked') !== 'true';
+  document.querySelectorAll('#costBody .cbox').forEach(function (b) {
+    b.setAttribute('data-checked', on ? 'true' : 'false');
+    b.closest('tr').setAttribute('data-selected', on ? 'true' : 'false');
+  });
+  this.setAttribute('data-checked', on ? 'true' : 'false');
+  updateSel();
+});
+
+document.addEventListener('DOMContentLoaded', function () {
+  window.wsi.renderRows();
+});
+
+window.wsi.notes = [
+  'The <b>query builder</b> is persistent and left-anchored: date presets first, then rig/well/category, then explicit condition chips. It reads top-to-bottom like a sentence.',
+  '<b>Saved views</b> are first-class objects. Users do not rebuild the same three filters every morning, and permission-scoped shared views can come later.',
+  'The status line under the page head is the contract made visible: <b>25 of 1,432 · 42 ms · server-paginated</b>. When someone asks “is this everything?”, the answer is on screen.',
+  'Clicking a row opens an <b>inline peek</b> — quantity, rate, the entry check with its suggested fix, the trace, and the three things you would do next. Full record opens a slide-over so the table never loses its place.',
+  'The <b>bulk bar</b> appears only when rows are checked and carries the selected total, so approvals are never blind.',
+  'The footer names both totals: “Totals for this page” and “Filtered set total”. Naming beats disclaiming.',
+  'The gate, skeleton and failure states are shown below the fold as part of the spec: an empty table with a spinner is not a loading state, it is an unanswered question.',
+  'Keyboard: rows are tabbable, space toggles selection, Enter opens the peek, and the palette (Ctrl K) can jump to any saved view by name.'
+];
+</script>
+<script src="shell.js"></script>
+</body>
+</html>
