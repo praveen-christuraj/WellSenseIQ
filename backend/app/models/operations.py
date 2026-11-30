@@ -895,7 +895,7 @@ class OpsPlanItem(Base):
     # is never inferred from the hours alone.
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     closed_by: Mapped[str] = mapped_column(String(255), default="", server_default="", nullable=False)
-    close_source: Mapped[str] = mapped_column(String(12), default="", server_default="", nullable=False)
+    close_source: Mapped[str] = mapped_column(String(24), default="", server_default="", nullable=False)
     close_note: Mapped[str] = mapped_column(String(500), default="", server_default="", nullable=False)
     #: The actual the engineer confirmed at close, when it differs from the log sum.
     closed_actual_hours: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
