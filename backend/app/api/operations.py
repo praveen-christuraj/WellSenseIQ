@@ -24,10 +24,12 @@ from sqlalchemy.orm import defer
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import Current, Db, granted, owner, require, require_any
+from app.core.config import get_settings as app_settings
 from app.domain.operations.default_codes import catalogue_rows, describe_code
 from app.domain.operations.requirements import MANDATORY as MANDATORY_FIELDS
 from app.domain.operations.study import timeline_study
 from app.schemas.ai import AiConnectionStatus
+from app.services import cache as cache_service
 from app.services import ollama
 from app.models.vendor_master import Vendor
 from app.schemas.operations import (
@@ -1584,7 +1586,7 @@ def purge_single_code_link(link_id: str, request: Request, db: Db, user: Current
 @router.get(
     "/summary",
     response_model=OpsWellSummaryOut,
-    dependencies=[Depends(require("ops-report:read"))],
+    dependencies=[Depends(require_any("ops-report:read", "dashboard:operations"))],
 )
 def well_summary(
     db: Db,
@@ -1644,7 +1646,11 @@ def operations_ai_review(data: OpsAiReviewRequest, request: Request, db: Db, use
 # ---------------------------------------------------------------------------
 # Dashboard / analytics
 # ---------------------------------------------------------------------------
-@router.get("/dashboard", response_model=OpsDashboardOut, dependencies=[Depends(require("ops-dashboard:read"))])
+@router.get(
+    "/dashboard",
+    response_model=OpsDashboardOut,
+    dependencies=[Depends(require_any("ops-dashboard:read", "dashboard:operations"))],
+)
 def dashboard(
     db: Db,
     user: Current,
@@ -1654,27 +1660,51 @@ def dashboard(
     date_from: Annotated[date | None, Query(alias="from")] = None,
     date_to: Annotated[date | None, Query(alias="to")] = None,
 ):
-    result = analytics_svc.dashboard(
-        db,
-        user.organization_id,
-        well_id=well_id or None,
-        rig_id=rig_id or None,
-        date_from=date_from,
-        date_to=date_to,
-        scope=scope or None,
+    """Command-centre KPIs, trends and breakdowns.
+
+    ``dashboard:operations`` is accepted as a second capability so an account that
+    was granted only the **Operations dashboard** lands on a page whose figures it
+    may read, without also widening the daily-report register. The report list is
+    still stripped for a caller without ``ops-report:read`` — the dashboard never
+    becomes a way around the register's own permission.
+
+    A pure read of aggregates: cached for a few seconds per workspace and
+    capability set, and invalidated by any operations write.
+    """
+
+    def load():
+        result = analytics_svc.dashboard(
+            db,
+            user.organization_id,
+            well_id=well_id or None,
+            rig_id=rig_id or None,
+            date_from=date_from,
+            date_to=date_to,
+            scope=scope or None,
+        )
+        result["recent_reports"] = (
+            [_to_report_out(report, db) for report in result["recent_reports"]]
+            if owner(user) or "ops-report:read" in granted(user)
+            else []
+        )
+        return result
+
+    query = "&".join(
+        f"{name}={value}" for name, value in (
+            ("well", well_id), ("rig", rig_id), ("scope", scope),
+            ("from", date_from), ("to", date_to),
+        ) if value not in (None, "")
     )
-    result["recent_reports"] = (
-        [_to_report_out(report, db) for report in result["recent_reports"]]
-        if owner(user) or "ops-report:read" in granted(user)
-        else []
+    return cache_service.cached_read(
+        scope="operations", user=user, path="/operations/dashboard", query=query,
+        ttl=app_settings().cache_dashboard_seconds, load=load,
     )
-    return result
 
 
 @router.get(
     "/analytics/time-depth",
     response_model=OpsTimeDepthOut,
-    dependencies=[Depends(require("ops-analytics:read"))],
+    dependencies=[Depends(require_any("ops-analytics:read", "dashboard:operations"))],
 )
 def time_depth(
     db: Db,
@@ -1682,7 +1712,17 @@ def time_depth(
     well_id: str = Query(..., min_length=1),
     scope: Literal["drilling", "completion"] = Query("drilling"),
 ):
-    return analytics_svc.time_depth(db, user.organization_id, well_id, scope)
+    """Plan, actual and schedule-position curves for one well and scope.
+
+    Read-only geometry of the programme, so the Operations dashboard may render it
+    with ``dashboard:operations`` alone; the analytics page keeps its own guard.
+    """
+    return cache_service.cached_read(
+        scope="operations", user=user, path="/operations/analytics/time-depth",
+        query=f"well={well_id}&scope={scope}",
+        ttl=app_settings().cache_well_path_seconds,
+        load=lambda: analytics_svc.time_depth(db, user.organization_id, well_id, scope),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1691,7 +1731,9 @@ def time_depth(
 @router.get(
     "/well-path",
     response_model=OpsWellPathOut,
-    dependencies=[Depends(require_any("ops-dashboard:read", "ops-report:read", "ops-analytics:read"))],
+    dependencies=[Depends(require_any(
+        "ops-dashboard:read", "ops-report:read", "ops-analytics:read", "dashboard:operations",
+    ))],
 )
 def well_path(
     db: Db,
@@ -1706,9 +1748,15 @@ def well_path(
     number names its source. The same service feeds the Operations Dashboard
     cards, so the drawing and the KPI cannot disagree.
     """
-    return well_path_svc.well_path(
-        db, user.organization_id, well_id, scope, vertical_section_azimuth=vs_azimuth,
-        include_planned_trajectory=owner(user) or "ops-plan:read" in granted(user),
+    shows_plan = owner(user) or "ops-plan:read" in granted(user)
+    return cache_service.cached_read(
+        scope="operations", user=user, path="/operations/well-path",
+        query=f"well={well_id}&scope={scope}&vs={vs_azimuth or ''}&plan={int(shows_plan)}",
+        ttl=app_settings().cache_well_path_seconds,
+        load=lambda: well_path_svc.well_path(
+            db, user.organization_id, well_id, scope, vertical_section_azimuth=vs_azimuth,
+            include_planned_trajectory=shows_plan,
+        ),
     )
 
 

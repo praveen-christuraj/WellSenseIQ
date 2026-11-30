@@ -14,6 +14,11 @@ FROM nginx:1.30.6-alpine3.24@sha256:0e52bd054126cdc040b1276c0af347aeb02a41b9cfe3
 RUN sed -i '/^user[[:space:]]/d; s@^pid[[:space:]].*;@pid /tmp/nginx.pid;@' /etc/nginx/nginx.conf
 COPY --chmod=0644 proxy_params_wcp.conf /etc/nginx/proxy_params_wcp.conf
 COPY --chmod=0644 nginx.conf /etc/nginx/conf.d/default.conf
+# The API upstream is a separate include so the load-balanced stack can replace
+# just the server list (see docker-compose.scale.yml). The default declares one
+# replica; naming a second here would stop nginx from starting in the default
+# stack, because upstream names are resolved at startup.
+COPY --chmod=0644 wcp-upstream.conf /etc/nginx/wcp-upstream.conf
 # Exact public hostnames are deployment configuration, not a wildcard. The
 # localhost defaults preserve container/CI health probes. These steps must run as
 # root and before USER nginx: sed -i writes a temp file next to the target.

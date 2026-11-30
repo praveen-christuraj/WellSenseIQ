@@ -105,6 +105,13 @@ CAPABILITIES = {resource: actions for resource, actions in {
     ),
     "ops-analytics": ("read", "export"),
     "ops-settings": ("read", "update"),
+    # The three landing surfaces. These grant *no data by themselves*: each
+    # dashboard renders only the modules the caller may already read, and a
+    # `dashboard:combined` holder without a costing grant sees an honest
+    # "not permitted" panel instead of a figure. Kept separate so a Costing
+    # Engineer is never sent to an operations page simply because the shared
+    # Rig & Well module happens to be readable by both teams.
+    "dashboard": ("costing", "operations", "combined"),
 }.items()}
 
 

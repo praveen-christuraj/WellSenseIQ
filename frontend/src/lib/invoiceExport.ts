@@ -4,6 +4,7 @@ import { buildIdvsSheet, type IdvsSheet, type SheetCell } from './idvsSheet'
 import { idvsSheet as sheetTokens } from '../designSystem'
 import { INVOICE_STATUS_LABEL, type Invoice, type InvoiceDashboard, type InvoiceDetail } from './invoiceProcessing'
 import { watNowFormatted } from './time'
+import { printable } from './printText'
 
 export const invoiceExportColumns: ExportColumn<Invoice>[] = [
   { header: 'IDVS Number', value: row => row.idvs_number }, { header: 'IDVS Date', value: row => row.idvs_date },
@@ -64,7 +65,10 @@ const hexToRgb = (hex: string): [number, number, number] => [1, 3, 5].map(index 
 
 /** Excel and PDF show the same cell text: amounts with two decimals, quantities without padding zeroes. */
 const pdfCell = (cell: SheetCell) => ({
-  content: cell.amount !== undefined ? formatAmount(cell.amount) : cell.quantity !== undefined ? formatPrecise(cell.quantity) : cell.text ?? '',
+  // A cell value is transliterated for the same reason every other PDF run is:
+  // one character outside WinAnsi switches the whole run to the symbol font and
+  // breaks the spacing of the words around it (see `lib/printText.ts`).
+  content: printable(cell.amount !== undefined ? formatAmount(cell.amount) : cell.quantity !== undefined ? formatPrecise(cell.quantity) : cell.text ?? ''),
   colSpan: cell.colSpan,
   rowSpan: cell.rowSpan,
   styles: { halign: cell.align ?? (cell.amount !== undefined || cell.quantity !== undefined ? 'right' as const : 'left' as const), fontStyle: cell.bold ? 'bold' as const : 'normal' as const },
@@ -84,13 +88,13 @@ async function writeIdvsPdf(fileName: string, sheet: IdvsSheet, invoice: Invoice
   // Title box with a medium outline, then the IDVS number on its own line.
   doc.setLineWidth(0.5); doc.rect(margin, margin, pageWidth, 12)
   doc.setFont(font, 'bold'); doc.setFontSize(size(referencePt.title))
-  doc.text(sheet.title, 148.5, margin + 8, { align: 'center' })
+  doc.text(printable(sheet.title), 148.5, margin + 8, { align: 'center' })
   doc.setFontSize(size(referencePt.heading))
-  doc.text(`IDVS No: ${sheet.idvsNumber}`, margin, margin + 19)
+  doc.text(printable(`IDVS No: ${sheet.idvsNumber}`), margin, margin + 19)
   doc.setFont(font, 'normal')
   let y = margin + 27
-  sheet.infoLeft.forEach((line, index) => doc.text(line, margin, y + index * 5.6))
-  sheet.infoRight.forEach((line, index) => doc.text(line, margin + pageWidth * 0.62, y + index * 5.6))
+  sheet.infoLeft.forEach((line, index) => doc.text(printable(line), margin, y + index * 5.6))
+  sheet.infoRight.forEach((line, index) => doc.text(printable(line), margin + pageWidth * 0.62, y + index * 5.6))
   y += 4 * 5.6 + 3
 
   const totalWeight = sheet.columns.reduce((sum, column) => sum + column.weight, 0)
@@ -119,7 +123,7 @@ async function writeIdvsPdf(fileName: string, sheet: IdvsSheet, invoice: Invoice
   const pageHeight = doc.internal.pageSize.getHeight()
   const footerY = Math.min(finalY + 6, pageHeight - margin / 2)
   doc.setFont(font, 'normal'); doc.setFontSize(7)
-  doc.text(`Generated ${watNowFormatted()} · ${invoice.attachment_count} supporting attachment(s) · Amounts shown to two decimals; calculations stored at save-time precision`, margin, footerY)
+  doc.text(printable(`Generated ${watNowFormatted()} · ${invoice.attachment_count} supporting attachment(s) · Amounts shown to two decimals; calculations stored at save-time precision`), margin, footerY)
   doc.save(fileName)
 }
 
@@ -203,8 +207,8 @@ export async function exportInvoiceDashboardPdf(data: InvoiceDashboard, selected
   const [{ jsPDF }, autoTableModule] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   const autoTable = autoTableModule.default
   const doc = new jsPDF({ orientation: 'landscape' })
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(17); doc.text('Invoice Processing Dashboard', 14, 17)
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text(`As of ${data.as_of} · Generated ${watNowFormatted()} · Amounts remain separated by currency`, 14, 24)
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(17); doc.text(printable('Invoice Processing Dashboard'), 14, 17)
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text(printable(`As of ${data.as_of} · Generated ${watNowFormatted()} · Amounts remain separated by currency`), 14, 24)
   autoTable(doc, { startY: 31, head: [['Active IDVS', 'Verification', 'EPICOR', 'Approved', 'Paid', 'Overdue', 'Attachments']], body: [[data.total_invoices, data.verification_count, data.epicor_count, data.approved_count, data.paid_count, data.overdue_count, data.attachment_count]], headStyles: { fillColor: [21, 81, 91] } })
   autoTable(doc, { startY: (doc as typeof doc & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7, head: [['Currency', 'IDVS', 'Invoice total', 'Verified total', 'IDVS amount', 'Net payable', 'Difference', 'Outstanding', 'Overdue']], body: data.currency_totals.map(row => [row.currency_code, row.invoice_count, row.invoice_total, row.verified_total, row.adjusted_verified_amount, row.net_payable_amount, row.difference_amount, row.outstanding_count, row.overdue_count]), headStyles: { fillColor: [21, 81, 91] } })
   const breakdownY = (doc as typeof doc & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7

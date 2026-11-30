@@ -16,6 +16,7 @@ from app.api.catalogue_options import router as catalogue_options_router
 from app.bootstrap import bootstrap_admin
 from app.core.body_limits import BodySizeLimitMiddleware
 from app.core.config import canonical_origin, get_settings, origin_from_url
+from app.core.performance import CacheInvalidationMiddleware, RequestBudgetMiddleware
 from app.core.logging import configure_logging
 from app.services import backup as backup_service
 from app.services.catalogue import CatalogueError
@@ -26,7 +27,7 @@ configure_logging()
 
 # Bumped when the API surface changes in a way a browser tab could notice; the
 # health probe and the error messages quote it so a stale deployment is obvious.
-API_VERSION = "0.27.0"
+API_VERSION = "0.28.0"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # Writes that authenticate with the refresh cookie are the only ones a cross-site
 # request could ride on; every other write needs a bearer token the browser does
@@ -132,6 +133,16 @@ app.add_middleware(
     multipart_bytes=settings.max_multipart_body_mb * 1024 * 1024,
     backup_bytes=(settings.backup_max_upload_mb + 1) * 1024 * 1024,
 )
+
+# Performance trio, layer 2: per-principal request budgets for authenticated
+# reads (the credential routes keep their existing database ledger and Nginx
+# zones) and scope invalidation after every successful write. Both are no-ops in
+# the test environment so the suite is unaffected, and both can be switched off
+# with RATE_LIMIT_DISABLED / CACHE_DISABLED. Starlette applies middleware in
+# reverse registration order, so these sit *inside* the security headers and
+# *outside* the routers — which is exactly where a 429 must be answered from.
+app.add_middleware(CacheInvalidationMiddleware)
+app.add_middleware(RequestBudgetMiddleware)
 
 
 @app.middleware("http")

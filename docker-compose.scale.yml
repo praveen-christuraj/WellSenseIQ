@@ -1,0 +1,157 @@
+# Load-balanced stack — the default Compose file plus a second API replica.
+#
+#     docker compose -f docker-compose.yml -f docker-compose.scale.yml up -d --build
+#
+# WHY THIS IS A SEPARATE FILE
+#
+# The default stack runs exactly one API process. Nothing in this override changes
+# that default: it adds a second service and swaps the web tier's vhost for one
+# that lists both replicas. A single-replica installation keeps working untouched,
+# which is the first rule of this upgrade.
+#
+# WHAT SCALES AND WHAT DOES NOT
+#
+#   * `api`        — the original service. Still waits for `migrate`.
+#   * `api-replica`— an identical process with **no migration step**. Two containers
+#                    racing `alembic upgrade head` is how a schema ends up half
+#                    applied, so the migration stays owned by the one-shot
+#                    `migrate` service in the base file and this replica waits for
+#                    it exactly as `api` does.
+#   * `web`        — unchanged image, but mounts `frontend/nginx.scale.conf` over
+#                    the baked vhost so the upstream has two servers.
+#
+# STATE THAT IS SHARED, AND STATE THAT IS NOT
+#
+# Shared, correctly:
+#   * the PostgreSQL database (all session and report state);
+#   * nothing else — there is no sticky session requirement because no request
+#     reads process-local mutable state that another request depends on.
+#
+# Per process, by design (read before raising replica counts):
+#   * **rate-limit budgets** (`BUDGETS` in `backend/app/core/performance.py`). Each
+#     replica counts its own windows, so a single account can reach roughly
+#     N x the configured budget. Nginx's `limit_req` zones — login 10 r/m,
+#     recovery 6 r/m, general 600 r/m — are shared across all replicas and remain
+#     the authoritative edge for credential stuffing. Keep N at 2–4.
+#   * **the read cache** (`backend/app/services/cache.py`). It is in-process, so a
+#     response cached by `api` is not visible to `api-replica` and an invalidation
+#     on one does not reach the other. The TTLs are short (30 s dashboards, 60 s
+#     well path, 120 s references) and a write is always followed by that scope's
+#     own next read on some replica; the worst case is one stale read inside the
+#     TTL window, never a stale write. `?refresh=1` bypasses the cache on any read.
+#     If strictly coherent caching is ever required, set
+#     `CACHE_DASHBOARD_SECONDS=0` (or run one replica); do not add a second cache.
+#
+# SQLite is not a supported backend for this file: a single SQLite file cannot be
+# written by two processes safely. `DATABASE_URL` here is PostgreSQL, as in the
+# base stack.
+#
+# SHUTDOWN
+#
+# `uvicorn` drains in-flight requests on SIGTERM. Nginx takes a replica out of
+# rotation after `max_fails` refusals, so `docker compose stop api-replica` costs
+# at most the requests that were already connected to the replica.
+services:
+  api:
+    # The base service is unchanged; this anchor exists only so the two replicas
+    # cannot drift apart in a future edit.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+  api-replica:
+    build: ./backend
+    image: wellcostiq-api:${APP_IMAGE_TAG:-local}
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATABASE_URL: postgresql+psycopg://wellcosting_app:${DB_APP_PASSWORD:?Set DB_APP_PASSWORD}@db:5432/wellcosting
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      SECURE_COOKIES: ${SECURE_COOKIES:-false}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-172.28.0.0/16}
+      BACKUP_DIRECTORY: /app/backups
+      BACKUP_MAX_UPLOAD_MB: ${BACKUP_MAX_UPLOAD_MB:-2048}
+      ENTRY_CHECKS_ENABLED: ${ENTRY_CHECKS_ENABLED:-true}
+      ENTRY_CHECK_HISTORY_SHEETS: ${ENTRY_CHECK_HISTORY_SHEETS:-30}
+      ENTRY_CHECK_PROFILE_WINDOW_DAYS: ${ENTRY_CHECK_PROFILE_WINDOW_DAYS:-730}
+      ENTRY_CHECK_PROFILE_MAX_AGE_HOURS: ${ENTRY_CHECK_PROFILE_MAX_AGE_HOURS:-24}
+      OLLAMA_ENABLED: ${OLLAMA_ENABLED:-false}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://127.0.0.1:11434}
+      OLLAMA_API_PATH: ${OLLAMA_API_PATH:-/api/chat}
+      OLLAMA_TAGS_PATH: ${OLLAMA_TAGS_PATH:-/api/tags}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b-q4_K_M}
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
+      OLLAMA_CONNECT_TIMEOUT_SECONDS: ${OLLAMA_CONNECT_TIMEOUT_SECONDS:-5}
+      OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-90}
+      OLLAMA_TEMPERATURE: ${OLLAMA_TEMPERATURE:-0.1}
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-8192}
+      OLLAMA_MAX_TOKENS: ${OLLAMA_MAX_TOKENS:-1200}
+      OLLAMA_THINK: ${OLLAMA_THINK:-false}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-15m}
+      OLLAMA_CA_CERT: ${OLLAMA_CA_CERT:-}
+      ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-15}
+      REFRESH_TOKEN_DAYS: ${REFRESH_TOKEN_DAYS:-7}
+      PASSWORD_MAX_AGE_DAYS: ${PASSWORD_MAX_AGE_DAYS:-90}
+      PASSWORD_EXPIRY_WARNING_DAYS: ${PASSWORD_EXPIRY_WARNING_DAYS:-14}
+      PASSWORD_HISTORY_LIMIT: ${PASSWORD_HISTORY_LIMIT:-5}
+      MAX_FAILED_LOGINS: ${MAX_FAILED_LOGINS:-5}
+      LOCKOUT_MINUTES: ${LOCKOUT_MINUTES:-15}
+      FORCE_PASSWORD_CHANGE_ON_CREATE: ${FORCE_PASSWORD_CHANGE_ON_CREATE:-true}
+      # The first-run administrator is seeded by `api` (or the seed command); this
+      # replica must never create a second one.
+      BOOTSTRAP_ADMIN_ON_STARTUP: "false"
+    volumes:
+      - backup_data:/app/backups
+    depends_on:
+      # Never start before the schema is at head — and never run the migration
+      # itself. Two processes upgrading one database is how a schema is corrupted.
+      migrate:
+        condition: service_completed_successfully
+    networks: [backend_net]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=512m
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1g
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    entrypoint: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+  web:
+    volumes:
+      - backup_data:/app/backups
+      # Replace ONLY the upstream include. The vhost, the built assets, the
+      # security headers and the build-time substitutions (`__NGINX_SERVER_NAMES__`,
+      # `__CSP_UPGRADE__`) all stay exactly as baked — which is why the scale
+      # variant is a ten-line upstream file and not a second nginx.conf. A second
+      # copy of the vhost would need those substitutions repeated, and a forgotten
+      # one is a silent security downgrade.
+      - ./frontend/wcp-upstream.scale.conf:/etc/nginx/wcp-upstream.conf:ro
+    depends_on:
+      api:
+        condition: service_started
+      api-replica:
+        condition: service_healthy
+
+volumes:
+  backup_data:

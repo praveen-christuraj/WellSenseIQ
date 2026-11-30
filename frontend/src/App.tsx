@@ -3,11 +3,14 @@ import { Box, CircularProgress } from '@mui/material'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { useAuth } from './context/AuthContext'
 import PasswordChangeGate from './components/PasswordChangeGate'
+import { DASHBOARD_COMBINED, DASHBOARD_OPERATIONS, landingRoute } from './lib/moduleAccess'
 
 const Layout = lazy(() => import('./components/Layout'))
 const Login = lazy(() => import('./pages/Login'))
 const Overview = lazy(() => import('./pages/Overview'))
 const BusinessDashboard = lazy(() => import('./pages/BusinessDashboard'))
+const OperationsDashboard = lazy(() => import('./pages/OperationsDashboard'))
+const CombinedDashboard = lazy(() => import('./pages/CombinedDashboard'))
 const Users = lazy(() => import('./pages/Users'))
 const Roles = lazy(() => import('./pages/Roles'))
 const Permissions = lazy(() => import('./pages/Permissions'))
@@ -86,6 +89,9 @@ const CalculatorPage = lazy(() => import('./pages/operations/CalculatorPage'))
 const OperationsWellPath = lazy(() => import('./pages/operations/WellPath'))
 const CostIntelligence = lazy(() => import('./pages/CostIntelligence'))
 
+/** The capabilities that make the combined view meaningful (it draws the costing half). */
+const COSTING_ROUTE_PERMISSIONS = ['rig-well:read', 'afe:read', 'daily-cost:read']
+
 // Every listed permission is required (AND).
 function Guard({ permission, children }: { permission: string | string[]; children: ReactNode }) {
   const { can } = useAuth()
@@ -93,20 +99,17 @@ function Guard({ permission, children }: { permission: string | string[]; childr
   return allowed ? children : <Navigate to="/" replace/>
 }
 
-// Landing after login: the cross-module Business Dashboard is the home page for
-// anybody who can read a costing module. Users without one of those permissions
-// keep the previous landing (the User Management register or its dashboard).
+// Landing after login. The order lives in `lib/moduleAccess` so that the rail,
+// the guards and this redirect cannot disagree about who lands where:
+//   * an explicit dashboard grant wins — Portfolio when both families are
+//     readable or when `dashboard:combined` is held, otherwise the dashboard the
+//     grant names;
+//   * without a grant, the previous rule is preserved exactly (a costing reader
+//     lands on the Business Dashboard, then the operations fallback chain runs),
+//     so no workspace sees a changed home page just by upgrading.
 function Landing() {
   const { can } = useAuth()
-  if (can('rig-well:read') || can('afe:read') || can('daily-cost:read')) return <Navigate to="/business-dashboard" replace/>
-  if (can('ops-dashboard:read')) return <Navigate to="/operations" replace/>
-  if (can('ops-plan:read')) return <Navigate to="/operations/plans" replace/>
-  if (can('ops-report:read')) return <Navigate to="/operations/reports" replace/>
-  if (can('ops-analytics:read')) return <Navigate to="/operations/analytics" replace/>
-  if (can('ops-master:read')) return <Navigate to="/operations/library" replace/>
-  if (can('ops-settings:read')) return <Navigate to="/operations/settings" replace/>
-  if (can('ops-doc:read')) return <Navigate to="/operations/documents" replace/>
-  return can('users:read') ? <Navigate to="/users" replace/> : <Navigate to="/dashboard" replace/>
+  return <Navigate to={landingRoute(can)} replace/>
 }
 
 // Any listed permission is enough (OR), used by the module overview.
@@ -133,6 +136,13 @@ export default function App() {
           <Route index element={<Landing/>}/>
           <Route path="dashboard" element={<GuardAny permissions={['users:read', 'roles:read', 'permissions:read']}><Overview/></GuardAny>}/>
           <Route path="business-dashboard" element={<GuardAny permissions={['rig-well:read', 'afe:read', 'daily-cost:read']}><BusinessDashboard/></GuardAny>}/>
+          {/* The three dashboards. Each one lists the *data* capabilities that
+              make it meaningful plus its own dashboard capability, so a grant of
+              `dashboard:operations` alone never opens a page that has no data to
+              draw. The combined page opens for either family and shows the half
+              the caller may read (see the page's own denied panels). */}
+          <Route path="operations-dashboard" element={<GuardAny permissions={['dashboard:operations', 'ops-dashboard:read', 'ops-report:read', 'ops-analytics:read']}><OperationsDashboard/></GuardAny>}/>
+          <Route path="combined-dashboard" element={<GuardAny permissions={[DASHBOARD_COMBINED, DASHBOARD_OPERATIONS, ...COSTING_ROUTE_PERMISSIONS]}><CombinedDashboard/></GuardAny>}/>
           <Route path="users" element={<Guard permission="users:read"><Users/></Guard>}/>
           <Route path="roles" element={<Guard permission="roles:read"><Roles/></Guard>}/>
           <Route path="permissions" element={<Guard permission="permissions:read"><Permissions/></Guard>}/>
