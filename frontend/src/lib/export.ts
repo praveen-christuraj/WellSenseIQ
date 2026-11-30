@@ -1,4 +1,5 @@
 import type { ColDef } from 'ag-grid-community'
+import { printable } from './printText'
 
 // Standard export/import toolkit for list pages: CSV + XLSX + PDF out, XLSX + CSV in.
 // The spreadsheet libraries are loaded on demand so list pages stay light.
@@ -78,15 +79,15 @@ export async function exportPdf<T>(filename: string, title: string, rows: T[], c
   const doc = new jsPDF({ orientation: columns.length > 6 ? 'landscape' : 'portrait' })
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(13)
-  doc.text(title, 14, 16)
+  doc.text(printable(title), 14, 16)
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(9)
   const { watNowFormatted } = await import('./time')
-  doc.text(`Generated ${watNowFormatted()} · ${rows.length} records`, 14, 22)
+  doc.text(printable(`Generated ${watNowFormatted()} · ${rows.length} records`), 14, 22)
   autoTable(doc, {
     startY: 27,
-    head: [columns.map(c => c.header)],
-    body: rows.map(r => columns.map(c => c.value(r))),
+    head: [columns.map(c => printable(c.header))],
+    body: rows.map(r => columns.map(c => printable(c.value(r)))),
     styles: { fontSize: 8, cellPadding: 2.5 },
     headStyles: { fillColor: [18, 58, 99], textColor: 255 },
   })

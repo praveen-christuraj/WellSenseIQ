@@ -14,7 +14,19 @@
  *    multi-report consolidated bundles read like a cohesive engineering report.
  */
 
+import { printable } from './printText'
+
 export type ReportKpi = { label: string; value: string; hint?: string }
+
+/**
+ * A paragraph in the reading order. `lead` is the short label that sits in the
+ * left margin (a date, a metric name); `body` is the prose. The pair is set as a
+ * hanging indent, which is what makes a day-by-day narrative read like a report
+ * rather than a wall of 6 pt text — and what replaced the old technique of
+ * packing the whole day into one table cell, which is where the irregular word
+ * spacing came from.
+ */
+export type ReportNote = string | { lead?: string; body: string }
 export type ReportTable = {
   title?: string
   head: string[]
@@ -48,7 +60,8 @@ export type ReportSection = {
   kpis?: ReportKpi[]
   figures?: ReportFigure[]
   tables?: ReportTable[]
-  notes?: string[]
+  /** Prose after the tables. A string is a paragraph; an object gets its lead in the margin. */
+  notes?: ReportNote[]
 }
 
 export type ReportDocument = {
@@ -98,6 +111,8 @@ type JsPdf = {
 const MARGIN = 14
 const CONTENT_TOP = 18
 const FOOTER_RESERVE = 15
+/** Hanging-indent width for a led paragraph: the lead sits in this margin. */
+const NOTE_LEAD_WIDTH = 40
 
 function measureWidth(doc: JsPdf, text: string, fontSize: number): number {
   if (typeof doc.getTextWidth === 'function') {
@@ -144,6 +159,9 @@ export async function buildReportPdf(report: ReportDocument): Promise<JsPdf> {
   }
 
   const writeHeading = (title: string, subtitle?: string, badge?: string) => {
+    title = printable(title)
+    subtitle = subtitle ? printable(subtitle) : subtitle
+    badge = badge ? printable(badge) : badge
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(11.5)
     const titleLines = doc.splitTextToSize(title, contentWidth)
@@ -181,23 +199,29 @@ export async function buildReportPdf(report: ReportDocument): Promise<JsPdf> {
   }
 
   // ---- title block (dynamically measured so lines never collide) -----------
+  // Every string is transliterated before it is measured, so the width the
+  // layout uses is the width the PDF actually draws.
+  const reportTitle = printable(report.title)
+  const reportSubtitle = report.subtitle ? printable(report.subtitle) : ''
+  const reportScope = report.scope ? printable(report.scope) : ''
+  const reportReadAt = report.readAt ? printable(report.readAt) : ''
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(16.5)
   doc.setTextColor(...INK)
-  const titleLines = doc.splitTextToSize(report.title, contentWidth)
+  const titleLines = doc.splitTextToSize(reportTitle, contentWidth)
   doc.text(titleLines, MARGIN, 15)
   y = 15 + titleLines.length * 6.2 + 0.5
 
-  if (report.subtitle) {
+  if (reportSubtitle) {
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(9)
     doc.setTextColor(...MUTED)
-    const subLines = doc.splitTextToSize(report.subtitle, contentWidth)
+    const subLines = doc.splitTextToSize(reportSubtitle, contentWidth)
     doc.text(subLines, MARGIN, y)
     y += subLines.length * 4.1 + 1.5
   }
 
-  const metaLine = [report.scope, report.readAt ? `Generated ${report.readAt}` : ''].filter(Boolean).join(' · ')
+  const metaLine = [reportScope, reportReadAt ? `Generated ${reportReadAt}` : ''].filter(Boolean).join(' | ')
   if (metaLine) {
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(8)
@@ -217,7 +241,7 @@ export async function buildReportPdf(report: ReportDocument): Promise<JsPdf> {
   if (report.notices?.length) {
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(7.6)
-    const noticeLines = report.notices.flatMap(notice => doc.splitTextToSize(notice, contentWidth - 6))
+    const noticeLines = report.notices.flatMap(notice => doc.splitTextToSize(printable(notice), contentWidth - 6))
     const blockHeight = noticeLines.length * 3.5 + 3.2
     ensure(blockHeight + 4)
     const blockTop = y
@@ -253,15 +277,15 @@ export async function buildReportPdf(report: ReportDocument): Promise<JsPdf> {
         const measured = slice.map(kpi => {
           doc.setFont('helvetica', 'bold')
           doc.setFontSize(6.5)
-          const labelLines = doc.splitTextToSize(kpi.label.toUpperCase(), innerWidth).slice(0, 2)
+          const labelLines = doc.splitTextToSize(printable(kpi.label).toUpperCase(), innerWidth).slice(0, 2)
           doc.setFont('helvetica', 'bold')
-          const valueStr = String(kpi.value ?? '—')
+          const valueStr = printable(String(kpi.value ?? '-'))
           const valuePt = fitFontSize(doc, valueStr, innerWidth, 11.2, 7.6)
           doc.setFontSize(valuePt)
           const valueLines = doc.splitTextToSize(valueStr, innerWidth).slice(0, 2)
           doc.setFont('helvetica', 'normal')
           doc.setFontSize(6.4)
-          const hintLines = kpi.hint ? doc.splitTextToSize(kpi.hint, innerWidth).slice(0, 2) : []
+          const hintLines = kpi.hint ? doc.splitTextToSize(printable(kpi.hint), innerWidth).slice(0, 2) : []
           const neededH = 3.2
             + labelLines.length * 3.0
             + 1.6
@@ -328,10 +352,10 @@ export async function buildReportPdf(report: ReportDocument): Promise<JsPdf> {
         const layout = row.map(figure => {
           doc.setFont('helvetica', 'bold')
           doc.setFontSize(8.4)
-          const figTitleLines = figure.title ? doc.splitTextToSize(figure.title, slotWidth - 4).slice(0, 2) : []
+          const figTitleLines = figure.title ? doc.splitTextToSize(printable(figure.title), slotWidth - 4).slice(0, 2) : []
           doc.setFont('helvetica', 'normal')
           doc.setFontSize(6.8)
-          const figCaptionLines = figure.caption ? doc.splitTextToSize(figure.caption, slotWidth - 4).slice(0, 3) : []
+          const figCaptionLines = figure.caption ? doc.splitTextToSize(printable(figure.caption), slotWidth - 4).slice(0, 3) : []
 
           const innerPlotW = slotWidth - 4
           let drawW = innerPlotW
@@ -410,7 +434,7 @@ export async function buildReportPdf(report: ReportDocument): Promise<JsPdf> {
       if (table.title) {
         doc.setFont('helvetica', 'bold')
         doc.setFontSize(9)
-        const tblTitleLines = doc.splitTextToSize(table.title, contentWidth)
+        const tblTitleLines = doc.splitTextToSize(printable(table.title), contentWidth)
         ensure(tblTitleLines.length * 4 + 14)
         doc.setTextColor(...INK)
         doc.text(tblTitleLines, MARGIN, y + 3)
@@ -426,30 +450,82 @@ export async function buildReportPdf(report: ReportDocument): Promise<JsPdf> {
         y += 7
         continue
       }
+      // Column sizing and the "crushed cell" guard.
+      //
+      // autoTable fits columns to the header text by default, then compresses
+      // every column until the row fits the page. On a 16-column activity log
+      // that compression is what produced the unreadable, oddly-spaced cells:
+      // each word wrapped on its own and the space between glyphs was not the
+      // space the font metrics promised. Two rules fix it here:
+      //
+      //  1. every column gets a floor width measured from its own header, so a
+      //     short column cannot be squeezed to one character per line;
+      //  2. the font is only reduced while the *summed floor* still exceeds the
+      //     content width, and never below the readable floor for a printed
+      //     register (6.4 pt). A table that still cannot fit is allowed to
+      //     overflow its own columns rather than become a wall of single words.
       const dense = table.head.length >= 9
+      const baseFontSize = dense ? 6.9 : 7.4
+      const cellPadding = dense ? 1.2 : 1.5
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(baseFontSize)
+      const columnCount = Math.max(table.head.length, ...table.body.map(row => row.length), table.foot?.length ?? 0)
+      const floorWidths = Array.from({ length: columnCount }, (_, index) => {
+        const header = printable(table.head[index] ?? '')
+        // Measure the longest word of the header, not the whole header, so a
+        // two-word header may wrap but a column is never one letter wide. A
+        // numeric column also reserves its typical figure.
+        const longestWord = header.split(/\s+/).reduce((a, b) => (b.length > a.length ? b : a), '')
+        const headerFloor = doc.getTextWidth ? doc.getTextWidth(longestWord) + cellPadding * 2 + 1.2 : longestWord.length * 1.5
+        const numericFloor = (table.numeric ?? []).includes(index)
+          ? (doc.getTextWidth ? doc.getTextWidth('000,000.000') : 16) + cellPadding * 2
+          : 0
+        return Math.max(headerFloor, numericFloor, 7)
+      })
+      const floorTotal = floorWidths.reduce((sum, width) => sum + width, 0)
+      const fontSize = floorTotal <= contentWidth
+        ? baseFontSize
+        : Math.max(6.4, Number((baseFontSize * (contentWidth / floorTotal)).toFixed(2)))
+      // When the floors cannot all fit even at the minimum size, give the wide
+      // prose column the remainder instead of shrinking every column further.
+      const overflow = Math.max(0, floorTotal * (fontSize / baseFontSize) - contentWidth)
+      const wideColumn = (table.wide ?? [])[0]
       autoTable(doc, {
         startY: y,
         margin: { left: MARGIN, right: MARGIN, top: CONTENT_TOP, bottom: FOOTER_RESERVE },
-        head: [table.head],
-        body: table.body.map(row => row.map(cell => String(cell ?? ''))),
+        tableWidth: contentWidth,
+        head: [table.head.map(cell => printable(cell))],
+        body: table.body.map(row => row.map(cell => printable(cell ?? ''))),
         ...(table.foot?.length ? {
-          foot: [table.foot.map(cell => String(cell ?? ''))],
+          foot: [table.foot.map(cell => printable(cell ?? ''))],
           showFoot: 'lastPage' as const,
-          footStyles: { fillColor: FOOT_BG, textColor: INK, fontStyle: 'bold', fontSize: dense ? 6.8 : 7.3 },
+          footStyles: { fillColor: FOOT_BG, textColor: INK, fontStyle: 'bold', fontSize: Math.max(6.4, fontSize - 0.4) },
         } : {}),
         styles: {
-          fontSize: dense ? 6.6 : 7.2,
-          cellPadding: dense ? 1.3 : 1.6,
+          fontSize,
+          cellPadding,
           textColor: INK,
           lineColor: HAIRLINE,
           lineWidth: 0.1,
+          // ``linebreak`` wraps on word boundaries by default: a cell never
+          // pulls a word apart to fill a line, which was the second half of the
+          // "submi tted" symptom inside table cells.
           overflow: 'linebreak',
+          valign: 'top',
         },
-        headStyles: { fillColor: PETROL, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: dense ? 6.8 : 7.4 },
+        headStyles: { fillColor: PETROL, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: Math.max(6.4, fontSize - 0.2) },
         alternateRowStyles: { fillColor: [246, 248, 249] },
         columnStyles: Object.fromEntries([
           ...(table.numeric ?? []).map(index => [index, { halign: 'right' as const }]),
-          ...(table.wide ?? []).map(index => [index, { cellWidth: 'auto' as const }]),
+          ...floorWidths.map((width, index) => [
+            index,
+            {
+              minCellWidth: index === wideColumn && overflow > 0
+                ? Math.max(12, width - overflow)
+                : width,
+              ...(index === wideColumn ? { cellWidth: 'auto' as const } : {}),
+            },
+          ]),
         ]),
         didDrawPage: () => { y = CONTENT_TOP },
       })
@@ -457,17 +533,46 @@ export async function buildReportPdf(report: ReportDocument): Promise<JsPdf> {
     }
 
     if (section.notes?.length) {
+      // A reading-order paragraph: the lead (date, metric) stays in the left
+      // margin and the prose wraps with a hanging indent. Long narratives used to
+      // be packed into one autoTable cell and squeezed to 6 pt, which is where the
+      // irregular inter-word spacing came from; set as paragraphs they are simply
+      // read at the body size.
       doc.setFont('helvetica', 'normal')
-      doc.setFontSize(7.4)
-      doc.setTextColor(...MUTED)
+      doc.setFontSize(8.1)
+      doc.setTextColor(...INK)
       for (const note of section.notes) {
-        const lines = doc.splitTextToSize(note, contentWidth)
-        ensure(lines.length * 3.4 + 2)
-        doc.text(lines, MARGIN, y + 2)
-        y += lines.length * 3.4 + 1.8
+        const lead = typeof note === 'string' ? '' : printable(note.lead ?? '')
+        const body = printable(typeof note === 'string' ? note : note.body)
+        if (!body && !lead) continue
+        if (lead) {
+          doc.setFont('helvetica', 'bold')
+          const leadWidth = Math.min(NOTE_LEAD_WIDTH, Math.max(18, measureWidth(doc, lead, 8.1) + 2))
+          doc.setFont('helvetica', 'normal')
+          const bodyWidth = contentWidth - leadWidth
+          const lines = body ? doc.splitTextToSize(body, bodyWidth) : []
+          const height = Math.max(lines.length, 1) * 3.9 + 2.2
+          ensure(height)
+          doc.setFont('helvetica', 'bold')
+          doc.setFontSize(7.6)
+          doc.setTextColor(...MUTED)
+          const leadLines = doc.splitTextToSize(lead, leadWidth - 2)
+          doc.text(leadLines, MARGIN, y + 3.1)
+          doc.setFont('helvetica', 'normal')
+          doc.setFontSize(8.1)
+          doc.setTextColor(...INK)
+          if (lines.length) doc.text(lines, MARGIN + leadWidth, y + 3.1)
+          y += height
+        } else {
+          const lines = doc.splitTextToSize(body, contentWidth)
+          const height = lines.length * 3.9 + 2.2
+          ensure(height)
+          doc.text(lines, MARGIN, y + 3.1)
+          y += height
+        }
       }
       doc.setTextColor(...INK)
-      y += 2
+      y += 1
     }
     y += 2.5
   })
@@ -484,9 +589,9 @@ export async function buildReportPdf(report: ReportDocument): Promise<JsPdf> {
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(7)
     doc.setTextColor(...MUTED)
-    doc.text(truncateText(doc, report.title, leftMaxW, 7), MARGIN, pageHeight - 7)
-    if (report.scope) {
-      doc.text(truncateText(doc, report.scope, centerMaxW, 7), pageWidth / 2, pageHeight - 7, { align: 'center' })
+    doc.text(truncateText(doc, reportTitle, leftMaxW, 7), MARGIN, pageHeight - 7)
+    if (reportScope) {
+      doc.text(truncateText(doc, reportScope, centerMaxW, 7), pageWidth / 2, pageHeight - 7, { align: 'center' })
     }
     doc.text(`Page ${page} of ${pages}`, pageWidth - MARGIN, pageHeight - 7, { align: 'right' })
   }

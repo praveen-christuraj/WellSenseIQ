@@ -193,14 +193,34 @@ export function buildOperationSummaryDocument(
       },
       ...(includeNarratives ? [{
         title: '2. The Daily Record, in Words',
-        notes: summary.daily_rollup.flatMap((day) => [
-          `${day.report_date} · Day ${day.day_number ?? '—'} · ${day.report_type} ${day.report_no || '—'} · ${day.status === 'draft' || day.status === 'in_review' ? 'PROVISIONAL · ' : ''}${day.status} · ${day.scope} · ${formatWatShort(day.period_start_at) || '—'} → ${formatWatShort(day.period_end_at) || '—'}`,
-          `MD ${fmtNum(day.depth_start_m, ' m')} → ${fmtNum(day.depth_end_m, ' m')} · TVD ${fmtNum(day.tvd_m, ' m')} · Footage ${fmtNum(day.progress_m, ' m')} · Logged ${fmtNum(day.logged_hours, ' h')} · PT ${fmtNum(day.pt_hours, ' h')} · UPA ${fmtNum(day.upa_hours, ' h')} · NPT ${fmtNum(day.npt_hours, ' h')}`,
-          `Current status: ${day.current_status || 'Not recorded'}`,
-          `Operation summary: ${day.operation_summary || 'Not recorded'}`,
-          `24-hour forecast: ${day.forward_plan || 'Not recorded'}`,
-          `HSE summary: ${day.hse_summary || 'Not recorded'}`,
-        ]),
+        subtitle: 'One block per operating day: the window and the day\'s figures, then the four narratives as the engineer wrote them.',
+        notes: summary.daily_rollup.flatMap((day) => {
+          const provisional = day.status === 'draft' || day.status === 'in_review'
+          const header = [
+            `Day ${day.day_number ?? '-'}`,
+            `${day.report_type} ${day.report_no || '-'}`,
+            provisional ? 'PROVISIONAL' : day.status,
+            day.scope,
+            `${formatWatShort(day.period_start_at) || '-'} to ${formatWatShort(day.period_end_at) || '-'}`,
+          ].join(' | ')
+          const figures = [
+            `MD ${fmtNum(day.depth_start_m, ' m')} to ${fmtNum(day.depth_end_m, ' m')}`,
+            `TVD ${fmtNum(day.tvd_m, ' m')}`,
+            `Footage ${fmtNum(day.progress_m, ' m')}`,
+            `Logged ${fmtNum(day.logged_hours, ' h')}`,
+            `PT ${fmtNum(day.pt_hours, ' h')}`,
+            `UPA ${fmtNum(day.upa_hours, ' h')}`,
+            `NPT ${fmtNum(day.npt_hours, ' h')}`,
+          ].join(' | ')
+          return [
+            { lead: day.report_date, body: header },
+            { lead: '', body: figures },
+            { lead: 'Status', body: day.current_status || 'Not recorded' },
+            { lead: 'Operations', body: day.operation_summary || 'Not recorded' },
+            { lead: 'Forecast', body: day.forward_plan || 'Not recorded' },
+            { lead: 'HSE', body: day.hse_summary || 'Not recorded' },
+          ]
+        }),
       }] : []),
       {
         title: '3. Daily Report Rollup',
