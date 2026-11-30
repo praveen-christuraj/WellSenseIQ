@@ -192,6 +192,20 @@ class Settings(BaseSettings):
     max_failed_logins: int = 5
     lockout_minutes: int = 15
 
+    # Application-layer request budgets for authenticated reads (see
+    # ``app.services.cache``). They sit far above a real page load — one dashboard
+    # is 6–12 calls against a budget of 120–600 — and exist to stop a runaway loop,
+    # not to police a person. Disable only for load tests.
+    rate_limit_disabled: bool = False
+    # The dashboard/reference micro-cache. Disable when every call must hit the
+    # database (for example while diagnosing a figure with a DBA watching).
+    cache_disabled: bool = False
+    # How long an aggregate may be served from cache. Writes invalidate the scope,
+    # so these are an upper bound, not the normal staleness.
+    cache_dashboard_seconds: int = 30
+    cache_reference_seconds: int = 120
+    cache_well_path_seconds: int = 60
+
     # Vendors/PO-SO attachments are stored in the workspace database; this caps one file.
     document_max_size_mb: int = 15
     cors_origins: str = "http://localhost:5173"
@@ -376,6 +390,13 @@ class Settings(BaseSettings):
             raise ValueError("ENTRY_CHECK_PROFILE_WINDOW_DAYS must be between 30 and 3650")
         if not 1 <= self.entry_check_profile_max_age_hours <= 720:
             raise ValueError("ENTRY_CHECK_PROFILE_MAX_AGE_HOURS must be between 1 and 720")
+        for name, low, high in (
+            ("cache_dashboard_seconds", 0, 600),
+            ("cache_reference_seconds", 0, 3600),
+            ("cache_well_path_seconds", 0, 600),
+        ):
+            if not low <= getattr(self, name) <= high:
+                raise ValueError(f"{name.upper()} must be between {low} and {high}")
 
         base_url = (self.ollama_base_url or "").strip().rstrip("/")
         url_problem = _ollama_url_problem(base_url)
