@@ -405,6 +405,40 @@ per user. Series colours are re-ordered for equal *perceived* weight on dark, no
 
 ---
 
+## 7A. Implementation status (API 0.28.0)
+
+This proposal was docs-only. What has actually been built from it so far is
+recorded here so the plan and the code cannot drift apart. Nothing in the sections
+above was edited: they remain the target.
+
+| Proposed | Status | Where |
+| --- | --- | --- |
+| Brass text `#8E6522` (5.20:1) as a token | **done** | `designSystem.ts` → `surface(mode).brassInk` |
+| Meta text at 5.15:1 instead of 3.07:1 | **done** | `surface('light').textDisabled` `#84969D` → `#5F7079`; the old value was also used for *meta*, not only disabled controls |
+| Zoom removal (`#root zoom: 0.875`) | **not done**, deliberately | it changes every existing layout at once; it is the riskiest item in the token layer and belongs in its own change with screenshots for each of the 59 routes |
+| Other palette changes (canvas, primary, radius, title size) | **not done** | taste changes, not defects; batching them with a functional release makes a regression impossible to attribute |
+| Role-aware landing (§5.2) | **done** | `lib/moduleAccess.ts` → `landingRoute(can)`; see `docs/operations/dashboards-rbac-performance.md` §2.4 |
+| Rail with explicit dashboard entries (§5.1) | **done** | `components/Layout.tsx` → `dashboardLinks(can)`, one entry per readable dashboard |
+| Dashboard as an evolution of `BusinessDashboard.tsx`, not a new page | **partly** | the Costing dashboard is unchanged (upgrade guarantee). The Operations Dashboard and Portfolio Overview are new pages that *compose existing endpoints*; neither duplicates a register |
+| Named empty/denied states (§4, "failure is a first-class state") | **done on the new pages** | `DatasetState` `denied` kind names the missing capability on every dashboard panel |
+| Query envelope, `limit ≤ 100`, cursor paging, `202` over 50k (§4) | **not done** | this is phase 02 and the single largest backend commitment; it touches 82 endpoints and needs the §9 decisions (2, 3) answered |
+| Query gate: no fetch on mount | **not done** | depends on the envelope above |
+| `make ui-check` contrast assertion | **not done** | the two colour fixes above were chosen by hand from the measured ratios in the migration table |
+
+Bugs found while implementing, fixed outside the proposal's scope:
+
+* **PDF text corruption and irregular word spacing.** A single character outside
+  WinAnsi (`→`) made jsPDF switch an entire text run to the symbol font, printing
+  `!’` and spacing every word by the wrong metrics. Fixed with a guaranteed-
+  drawable transliteration pass and a table/narrative layout rework — see
+  `docs/operations/pdf-text-rendering.md`.
+* **Consolidated well bundle was not permission-aware.** It offered every module
+  to every account and silently produced empty sections for the ones the API
+  refused. It is now sized to the caller's capabilities, refuses to *fetch* a
+  module it may not read, and names the omitted families in the document.
+
+---
+
 ## 8. Rollout — no big bang
 
 Four phases, each leaving the app coherent and reversible. The token layer ships with
