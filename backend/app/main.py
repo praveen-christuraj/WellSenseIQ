@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import afe, assistant, auth, audit, backup, business_dashboard, cost_intelligence, costing_sets, daily_cost, database_browser, fuel_cost, invoice_processing, lih_cost, master_data, mud_cost, ndt_inspection, rbac, record_templates, report_builder, rig_well, security, service_master, sow_adjustment, usage_reports, vendor_master
@@ -290,6 +290,46 @@ async def integrity_error(request: Request, error: IntegrityError) -> JSONRespon
     return JSONResponse(
         status_code=409,
         content={"detail": "This change conflicts with a record that already exists. Refresh the page and try again."},
+    )
+
+
+@app.exception_handler(DataError)
+async def data_error(request: Request, error: DataError) -> JSONResponse:
+    """Handle a database value/width/range rejection cleanly without crashing ASGI.
+
+    Unlike ``app.exception_handler(Exception)``, which Starlette mounts on
+    ``ServerErrorMiddleware`` and re-raises after sending the 500 body, a typed
+    subclass handler runs inside ``ExceptionMiddleware`` and completes the HTTP
+    response cleanly while still recording the full traceback and reference ID.
+    """
+    reference = uuid4().hex[:12]
+    path = getattr(getattr(request, "url", None), "path", "unknown")
+    log.exception("Database data error [%s] on %s %s", reference, request.method, path)
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": (
+                "The server could not store a field value for this request. The failure was recorded with "
+                f"reference {reference}. Ensure the database schema is up to date (alembic upgrade head) and retry."
+            )
+        },
+    )
+
+
+@app.exception_handler(SQLAlchemyError)
+async def sqlalchemy_error(request: Request, error: SQLAlchemyError) -> JSONResponse:
+    """Handle unexpected database errors inside ExceptionMiddleware without an ASGI crash."""
+    reference = uuid4().hex[:12]
+    path = getattr(getattr(request, "url", None), "path", "unknown")
+    log.exception("Database error [%s] on %s %s", reference, request.method, path)
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": (
+                "The server could not complete this database operation. The failure was recorded with "
+                f"reference {reference}. Retry, and contact the administrator if it continues."
+            )
+        },
     )
 
 
