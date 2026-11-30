@@ -7,8 +7,9 @@ from app.core.security import hash_password, password_expires_at, validate_passw
 from app.core.time import utcnow
 from app.models import User, Role, Permission
 from app.schemas.rbac import (UserCreate, UserUpdate, UserOut, RoleCreate, RoleUpdate, RoleOut,
-                              PermissionCreate, PermissionUpdate, PermissionOut, IDList, Overview)
-from app.services import audit
+                              PermissionCreate, PermissionUpdate, PermissionOut, IDList, Overview,
+                              RoleTemplateOut, RoleTemplateApply)
+from app.services import audit, role_templates
 
 router = APIRouter(tags=["Access management"])
 
@@ -269,3 +270,85 @@ def delete_permission(item_id: str, request: Request, db: Db, user: Current):
                  entity_id=item.id, entity_label=item.key, summary=f"Deleted permission {item.key}", request=request)
     db.delete(item)
     commit(db)
+
+
+# ---------------------------------------------------------------------------
+# Role templates — a starting point for "Costing Engineer", "Team Head", …
+#
+# The product ships capabilities, not roles, and an owner names the roles in
+# their own workspace. These two endpoints turn a 90-checkbox setup into one
+# click without ever writing a role the owner did not ask for: the definition
+# arrives here, is intersected with what this deployment provisions, and is
+# applied to a role the administrator already created.
+# ---------------------------------------------------------------------------
+@router.get("/role-templates", response_model=list[RoleTemplateOut], dependencies=[Depends(require("roles:read"))])
+def list_role_templates(db: Db, user: Current):
+    available = set(db.scalars(select(Permission.key).where(Permission.organization_id == user.organization_id)).all())
+    out = []
+    for template in role_templates.TEMPLATES:
+        present, missing = role_templates.resolve(template, available)
+        out.append({**template.as_dict(), "available": present, "missing": missing})
+    return out
+
+
+@router.post(
+    "/roles/{item_id}/apply-template",
+    response_model=RoleOut,
+    dependencies=[Depends(require("assignments:write"))],
+)
+def apply_role_template(item_id: str, data: RoleTemplateApply, request: Request, db: Db, user: Current):
+    """Replace (or extend) a role's capabilities from a seeded template.
+
+    Guards, in order: the role must be this workspace's; the owner role is
+    immutable; a non-owner administrator may only grant capabilities they hold;
+    and the template must exist. Capabilities this deployment does not provision
+    are reported back in the audit summary rather than silently skipped.
+    """
+    item = scoped(db, Role, item_id, user.organization_id)
+    if item.is_owner:
+        raise HTTPException(403, "Owner role permissions are managed by provisioning")
+    template = role_templates.template_for(data.template)
+    if template is None:
+        known = ", ".join(entry.key for entry in role_templates.TEMPLATES)
+        raise HTTPException(404, f"There is no role template called '{data.template}'. Available templates: {known}.")
+    available = {
+        permission.key: permission
+        for permission in db.scalars(select(Permission).where(Permission.organization_id == user.organization_id))
+    }
+    present, missing = role_templates.resolve(template, set(available))
+
+    if data.mode == "add":
+        existing = {permission.key for permission in item.permissions}
+        keys = sorted(existing | set(present))
+    else:
+        keys = present
+    # The escalation guard runs on the *resulting* set, not just the template: in
+    # `add` mode the role may already hold a capability the caller lacks, and
+    # keeping it because it happens to be there is still the caller writing it.
+    # The owner is exempt, exactly as in `assert_assignable`.
+    if not owner(user):
+        held = granted(user)
+        beyond = [key for key in keys if key not in held]
+        if beyond:
+            raise HTTPException(
+                403,
+                "Cannot grant capabilities you do not hold: " + ", ".join(sorted(beyond)),
+            )
+    item.permissions = [available[key] for key in keys if key in available]
+    audit.record(
+        db,
+        organization_id=user.organization_id,
+        actor=user,
+        action="assign",
+        entity_type="role",
+        entity_id=item.id,
+        entity_label=item.name,
+        summary=(
+            f"Applied role template {template.name} to {item.name} ({data.mode}): "
+            f"{len(item.permissions)} capabilities"
+            + (f"; not provisioned here: {', '.join(missing)}" if missing else "")
+        ),
+        request=request,
+    )
+    commit(db)
+    return item

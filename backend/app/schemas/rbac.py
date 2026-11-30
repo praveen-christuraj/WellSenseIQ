@@ -123,3 +123,34 @@ class AuditPage(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+# ---------------------------------------------------------------------------
+# Role templates
+# ---------------------------------------------------------------------------
+
+class RoleTemplateGroup(BaseModel):
+    family: str
+    capabilities: list[str]
+
+
+class RoleTemplateOut(BaseModel):
+    """One seeded starting point, shown against what this workspace provisions."""
+
+    key: str
+    name: str
+    summary: str
+    groups: list[RoleTemplateGroup]
+    #: Every capability the template names, in definition order.
+    capabilities: list[str]
+    #: The subset that exists in this workspace and would therefore be granted.
+    available: list[str]
+    #: Provisioned capabilities this build expects but the workspace lacks — the
+    #: card names them so a partial application is never a surprise.
+    missing: list[str]
+
+
+class RoleTemplateApply(BaseModel):
+    template: str = Field(min_length=2, max_length=60)
+    #: Replace the whole set (default) or add to what the role already holds.
+    mode: str = Field(default="replace", pattern=r"^(replace|add)$")
