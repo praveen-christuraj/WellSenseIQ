@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WellSenseIQ — Overlays, messages &amp; states specimen</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+  .gal-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px; align-items: start; }
+  .gal-span2 { grid-column: span 2; }
+  .gal-card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--sh-1); overflow: hidden; }
+  .gal-head { display: flex; align-items: center; gap: 7px; padding: 10px 13px; border-bottom: 1px solid var(--line); font-size: 11.75px; font-weight: 660; }
+  .gal-head .ic { width: 13.5px; height: 13.5px; color: var(--primary); }
+  .gal-head .n { margin-left: auto; font-family: var(--mono); font-size: 9px; color: var(--ink-3); }
+  .gal-body { padding: 14px 13px; }
+  .gal-stage { background:
+    radial-gradient(100% 90% at 50% 0%, var(--surface-2), transparent 70%),
+    var(--bg); padding: 16px 13px; position: relative; }
+  .stage-note { font-size: 10.25px; color: var(--ink-3); line-height: 1.55; padding: 9px 13px; border-top: 1px dashed var(--line); background: var(--surface-2); }
+  .stage-note b { color: var(--ink-2); font-weight: 620; }
+  /* inline demos must not be fixed to viewport */
+  .inline-demo .popover, .inline-demo .slideover, .inline-demo .modal, .inline-demo .cmd, .inline-demo .toast { position: static !important; width: auto !important; max-width: none !important; animation: none !important; box-shadow: var(--sh-2); }
+  .inline-demo .slideover { border-radius: var(--r-lg); border: 1px solid var(--line-2); }
+  .inline-demo .modal { max-height: none; }
+  .inline-demo .toasts { position: static; width: auto; }
+  .inline-demo .notif { border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+  .demo-row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
+  .demo-col { display: grid; gap: 10px; flex: 1; min-width: 250px; }
+
+  .lanes { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 0; border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); box-shadow: var(--sh-1); }
+  .lane { padding: 13px 14px 14px; border-right: 1px solid var(--line); }
+  .lane:last-child { border-right: 0; }
+  .lane .ln { display: inline-flex; align-items: center; gap: 6px; font-size: 9.5px; font-weight: 720; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+  .lane .ln .dot { width: 7px; height: 7px; border-radius: 99px; background: var(--primary); }
+  .lane h4 { font-size: 12.5px; font-weight: 670; margin-top: 5px; letter-spacing: -.01em; }
+  .lane p { font-size: 10.75px; color: var(--ink-2); line-height: 1.55; margin-top: 3px; }
+  .lane p b { color: var(--ink); font-weight: 620; }
+  .lane .ex { margin-top: 8px; font-size: 10px; color: var(--ink-3); font-family: var(--mono); }
+
+  .copy-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  .copy-table th { text-align: left; font-size: 9.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-3); font-weight: 700; padding: 8px 10px; border-bottom: 1px solid var(--line-2); }
+  .copy-table td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--ink-2); line-height: 1.55; }
+  .copy-table tr:last-child td { border-bottom: 0; }
+  .copy-table td:first-child { width: 17%; font-weight: 640; color: var(--ink); }
+  .copy-table .no { color: var(--danger); }
+  .copy-table .yes { color: var(--ok); }
+  .copy-table b { color: var(--ink); font-weight: 620; }
+
+  .motion-list { display: grid; gap: 0; }
+  .motion-row { display: grid; grid-template-columns: 150px 88px 1fr; gap: 10px; align-items: baseline; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 11.25px; }
+  .motion-row:last-child { border-bottom: 0; }
+  .motion-row .m { font-weight: 620; color: var(--ink); }
+  .motion-row .ms { font-family: var(--mono); font-size: 10px; color: var(--ink-3); }
+  .motion-row .d { color: var(--ink-2); line-height: 1.5; }
+  .demo-anim { display: inline-flex; gap: 6px; margin-top: 3px }
+  .demo-anim span { width: 9px; height: 9px; border-radius: 3px; background: var(--primary); opacity: .2; transition: opacity .4s var(--ease); }
+
+  @media (max-width: 1400px) { .gal-grid { grid-template-columns: repeat(2, minmax(0,1fr)); } .lanes { grid-template-columns: repeat(2, minmax(0,1fr)); } .lane { border-bottom: 1px solid var(--line); } }
+  @media (max-width: 900px) { .gal-grid { grid-template-columns: minmax(0,1fr); } .gal-span2 { grid-column: auto; } }
+</style>
+</head>
+<body data-module="admin" data-page="Notifications" data-note-title="Overlays &amp; messages" data-note-sub="Every interruption, ranked and styled">
+<div class="app" id="shell" data-rail="expanded">
+  <div class="main">
+    <main class="page" data-wide="true">
+
+      <div class="page-head">
+        <div>
+          <div class="eyebrow" data-tone="primary">Design system / overlays</div>
+          <h1 class="page-title">Pop-ups, messages <span class="lite">and everything that interrupts</span></h1>
+          <p class="page-sub">An interruption is a cost. This page fixes the hierarchy — <b>inline first, slide-over second, dialog only when a decision is owed</b> — and gives each level one shape, one shadow and one exit.</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn" type="button" onclick="window.wsi.openDemo('cmd')"><i data-i="command"></i>Command palette <span class="kbd">Ctrl K</span></button>
+          <button class="btn btn-primary" type="button" onclick="window.wsi.openDemo('slide')"><i data-i="external"></i>Open a record</button>
+        </div>
+      </div>
+
+      <!-- hierarchy -->
+      <div class="lanes" style="margin-bottom:14px">
+        <div class="lane">
+          <span class="ln"><span class="dot" style="background:var(--ok)"></span>Level 0</span>
+          <h4>Inline</h4>
+          <p>Row peek, field error, entry-check strip, saved-state line. <b>No overlay.</b> The user never leaves the page.</p>
+          <span class="ex">e.g. peek under a cost line</span>
+        </div>
+        <div class="lane">
+          <span class="ln"><span class="dot"></span>Level 1</span>
+          <h4>Slide-over</h4>
+          <p>Record detail, edit, drill-through. <b>Keeps the table in place</b> and the breadcrumb intact. Esc closes; the guard asks before discarding.</p>
+          <span class="ex">e.g. invoice 4921 detail</span>
+        </div>
+        <div class="lane">
+          <span class="ln"><span class="dot" style="background:var(--warn)"></span>Level 2</span>
+          <h4>Dialog</h4>
+          <p>Only when an answer is owed: confirm a destructive act, approve/return, a multi-step create. <b>Never a form you could put in a slide-over.</b></p>
+          <span class="ex">e.g. “Return invoice — reason”</span>
+        </div>
+        <div class="lane">
+          <span class="ln"><span class="dot" style="background:var(--danger)"></span>Level 3</span>
+          <h4>System</h4>
+          <p>Command palette and the session-expiry gate. Global, keyboard-first, dismissed with Esc. <b>No nested level 3.</b></p>
+          <span class="ex">e.g. Ctrl K search</span>
+        </div>
+      </div>
+
+      <div class="gal-grid">
+
+        <!-- command palette -->
+        <section class="gal-card gal-span2" aria-labelledby="cmdTitle">
+          <div class="gal-head"><i data-i="command"></i><span id="cmdTitle">Command palette</span><span class="n">level 3 · global</span></div>
+          <div class="gal-stage inline-demo">
+            <div class="cmd" style="margin:0 auto">
+              <div class="cmd-input"><i data-i="search"></i><input placeholder="Search wells, invoices, people, pages — or type a filter…" value="achara"><span class="kbd">Esc</span></div>
+              <div class="cmd-body">
+                <div class="cmd-group">Jump to</div>
+                <div class="cmd-item" data-active="true"><i data-i="drill"></i><span>Achara South 4MH</span><span class="meta">Well · $6.91M spent <span class="kbd">↵</span></span></div>
+                <div class="cmd-item"><i data-i="receipt"></i><span>AFE 2026-014 — Achara South 4MH</span><span class="meta">AFE · over approved</span></div>
+                <div class="cmd-item"><i data-i="file"></i><span>Invoice INV-4921 · Achara South 4MH</span><span class="meta">Pending approval</span></div>
+                <div class="cmd-group">Filter the current register</div>
+                <div class="cmd-item"><i data-i="filter"></i><span>Show only lines for “achara”</span><span class="meta">42 lines</span></div>
+                <div class="cmd-item"><i data-i="flag"></i><span>Show only “needs review”</span><span class="meta">7 lines</span></div>
+                <div class="cmd-group">Actions</div>
+                <div class="cmd-item"><i data-i="plus"></i><span>New daily sheet</span><span class="meta">Daily cost</span></div>
+                <div class="cmd-item"><i data-i="download"></i><span>Export current view…</span><span class="meta">1,432 lines</span></div>
+              </div>
+              <div class="cmd-foot">
+                <span class="k"><span class="kbd">↑</span><span class="kbd">↓</span> navigate</span>
+                <span class="k"><span class="kbd">↵</span> open</span>
+                <span class="k"><span class="kbd">⌘</span><span class="kbd">↵</span> open in new tab</span>
+                <span style="margin-left:auto;display:flex;align-items:center;gap:4px"><i data-i="lock" style="width:10px;height:10px"></i>Results respect your permissions</span>
+              </div>
+            </div>
+          </div>
+          <div class="stage-note"><b>Why:</b> 11 modules and 60+ pages are too many for a rail alone. One keystroke reaches a record, a page or a filter — and the result list is permission-scoped, so the palette can never leak a page a person cannot open.</div>
+        </section>
+
+        <!-- toasts -->
+        <section class="gal-card" aria-labelledby="toastTitle">
+          <div class="gal-head"><i data-i="bell"></i><span id="toastTitle">Toasts</span><span class="n">transient</span></div>
+          <div class="gal-stage inline-demo">
+            <div class="toasts" style="width:100%">
+              <div class="toast" data-tone="ok">
+                <span class="ti"><i data-i="check"></i></span>
+                <div class="tb"><div class="tt">Sheet submitted for review</div><div class="tm">Achara South 4MH · 16 Nov · 9 lines · $486,932.45</div>
+                  <div class="ta"><button class="btn btn-sm btn-ghost" type="button">Undo</button><button class="btn btn-sm btn-ghost" type="button">Open sheet</button></div></div>
+                <button class="tx" type="button"><i data-i="x"></i></button>
+              </div>
+              <div class="toast" data-tone="warn">
+                <span class="ti"><i data-i="warn"></i></span>
+                <div class="tb"><div class="tt">Rate kept at 412.00</div><div class="tm">A reason is required before the sheet can be submitted.</div>
+                  <div class="toast-progress"><i></i></div></div>
+                <button class="tx" type="button"><i data-i="x"></i></button>
+              </div>
+              <div class="toast" data-tone="danger">
+                <span class="ti"><i data-i="error"></i></span>
+                <div class="tb"><div class="tt">Could not save the sheet</div><div class="tm">The record was changed by someone else. Reload to see their version, or copy your edits.</div>
+                  <div class="ta"><button class="btn btn-sm" type="button">Reload</button><button class="btn btn-sm btn-ghost" type="button">Copy edits</button></div></div>
+                <button class="tx" type="button"><i data-i="x"></i></button>
+              </div>
+            </div>
+          </div>
+          <div class="stage-note"><b>Rules:</b> success auto-dismisses at 5 s; warning waits with a progress hairline; error never auto-dismisses and always offers a way out. Max 3 stacked; the fourth replaces the oldest.</div>
+        </section>
+
+        <!-- banners / cautions -->
+        <section class="gal-card gal-span2" aria-labelledby="bannerTitle">
+          <div class="gal-head"><i data-i="flag"></i><span id="bannerTitle">Cautions, advisories and banners</span><span class="n">standing · dismissible</span></div>
+          <div class="gal-body" style="display:grid;gap:10px">
+            <div class="banner" data-tone="danger">
+              <span class="bi"><i data-i="error"></i></span>
+              <div>
+                <div class="bt">This AFE is over its approved value</div>
+                <div class="bm">AFE <b>2026-014</b> has committed <b>$6,770,410</b> against an approved <b>$6,200,000</b> — 9.2% over. Drilling can continue; new commitments need an amendment.</div>
+                <div class="ba"><button class="btn btn-sm btn-danger-quiet" type="button"><i data-i="plus"></i>Raise amendment</button><button class="btn btn-sm btn-ghost" type="button">See committed lines</button></div>
+              </div>
+              <button class="icon-btn bx" title="Dismiss"><i data-i="x"></i></button>
+            </div>
+            <div class="banner" data-tone="warn">
+              <span class="bi"><i data-i="warn"></i></span>
+              <div>
+                <div class="bt">2 entry checks need a decision</div>
+                <div class="bm">These are <b>advice, not blocks</b>. Keep a value with a reason and the sheet submits normally. Dismissed cautions return if the facts change.</div>
+                <div class="ba"><button class="btn btn-sm" type="button">Review checks</button><button class="btn btn-sm btn-ghost" type="button">Show dismissed (3)</button></div>
+              </div>
+              <button class="icon-btn bx" title="Dismiss"><i data-i="x"></i></button>
+            </div>
+            <div class="banner">
+              <span class="bi"><i data-i="info"></i></span>
+              <div>
+                <div class="bt">This period closes in 3 days</div>
+                <div class="bm">7 daily sheets are unposted. Unposted lines carry forward and are visible in the period-close view — nothing is lost, but the close slips.</div>
+                <div class="ba"><button class="btn btn-sm" type="button">Open unposted</button></div>
+              </div>
+              <button class="icon-btn bx" title="Dismiss"><i data-i="x"></i></button>
+            </div>
+            <div class="banner" data-tone="ok">
+              <span class="bi"><i data-i="check"></i></span>
+              <div>
+                <div class="bt">Period close completed</div>
+                <div class="bm">October posted with <b>0 unposted lines</b>. The audit pack and the PDF were generated automatically.</div>
+                <div class="ba"><button class="btn btn-sm" type="button"><i data-i="download"></i>Download pack</button></div>
+              </div>
+              <button class="icon-btn bx" title="Dismiss"><i data-i="x"></i></button>
+            </div>
+          </div>
+          <div class="stage-note"><b>Copy pattern:</b> state the fact with its figures → say what it means for the user → offer the single next action. Never “Warning: something went wrong”, never a caution without a verb.</div>
+        </section>
+
+        <!-- slide-over -->
+        <section class="gal-card" aria-labelledby="soTitle">
+          <div class="gal-head"><i data-i="external"></i><span id="soTitle">Slide-over — record detail</span><span class="n">level 1</span></div>
+          <div class="gal-stage inline-demo" style="padding:0">
+            <div class="slideover">
+              <div class="so-head">
+                <div style="min-width:0">
+                  <div class="so-title">Invoice INV-4921</div>
+                  <div class="so-sub"><span class="status" data-tone="warn">Pending approval</span><span>Delta Barite Ltd · 16 Nov 2026</span></div>
+                </div>
+                <button class="icon-btn" style="margin-left:auto" title="Close"><i data-i="x"></i></button>
+              </div>
+              <div class="so-body">
+                <div class="so-metrics">
+                  <div class="so-metric"><div class="k">Invoice</div><div class="v">$412,880</div></div>
+                  <div class="so-metric"><div class="k">Variance</div><div class="v" data-tone="danger">+3.2%</div></div>
+                  <div class="so-metric"><div class="k">Age</div><div class="v">6 d</div></div>
+                </div>
+                <div class="so-section">
+                  <div class="h"><i data-i="table"></i>Lines — 9</div>
+                  <table class="mini-table">
+                    <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead>
+                    <tbody>
+                      <tr><td><b>Barite, 4.20 sg</b></td><td class="num">84 sx</td><td class="num">412.00</td><td class="num"><b>34,608</b></td></tr>
+                      <tr><td>CaCl₂ brine</td><td class="num">210 bbl</td><td class="num">96.00</td><td class="num"><b>20,160</b></td></tr>
+                      <tr><td>OBM, 1.65 sg</td><td class="num">320 bbl</td><td class="num">128.50</td><td class="num"><b>41,120</b></td></tr>
+                      <tr><td style="color:var(--ink-3)">6 more lines…</td><td></td><td></td><td class="num"><b>317,000</b></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="so-section">
+                  <div class="h"><i data-i="warn"></i>Why it is here</div>
+                  <div class="inline-callout"><i data-i="warn"></i><span>Two quantities differ from the purchase order by more than 5%. <b>Approve with a note</b> or return it to the vendor with the reason.</span></div>
+                </div>
+                <div class="so-section" style="margin-bottom:4px">
+                  <div class="h"><i data-i="history"></i>Activity</div>
+                  <div class="feed">
+                    <div class="feed-item"><span class="feed-icon" data-tone="primary"><i data-i="user"></i></span><div class="feed-body"><b>Ngozi Okafor</b> submitted the invoice<div class="feed-time">16 Nov · 09:12</div></div></div>
+                    <div class="feed-item"><span class="feed-icon" data-tone="brass"><i data-i="sparkle"></i></span><div class="feed-body">Entry checks found <b>2 quantity deltas</b><div class="feed-time">16 Nov · 09:12</div></div></div>
+                  </div>
+                </div>
+              </div>
+              <div class="so-foot">
+                <button class="btn" type="button" onclick="window.wsi.toast('warn','Return','A return needs a reason — the vendor sees it on the portal.')">Return</button>
+                <button class="btn btn-primary" type="button" onclick="window.wsi.toast('ok','Approved','INV-4921 approved · audit-logged · vendor notified.')"><i data-i="check"></i>Approve</button>
+              </div>
+            </div>
+          </div>
+          <div class="stage-note"><b>Rules:</b> opens from the right, 460 px, scrim 38%. Header and actions are fixed; only the body scrolls. A dirty close asks first. The row that opened it stays highlighted underneath.</div>
+        </section>
+
+        <!-- confirmation dialog -->
+        <section class="gal-card" aria-labelledby="modTitle">
+          <div class="gal-head"><i data-i="trash"></i><span id="modTitle">Confirmation — destructive</span><span class="n">level 2</span></div>
+          <div class="gal-stage inline-demo">
+            <div class="modal" data-size="sm" style="margin:0">
+              <div class="modal-head">
+                <span class="modal-icon" data-tone="danger"><i data-i="trash"></i></span>
+                <div>
+                  <div class="modal-title">Delete 3 cost lines?</div>
+                  <div class="modal-sub">Achara South 4MH · 16 Nov 2026 · $148,840.45</div>
+                </div>
+              </div>
+              <div class="modal-body" style="padding-top:13px">
+                <div class="inline-callout" data-tone="danger" style="margin-bottom:12px"><i data-i="error"></i><span>These lines feed the AFE commitment and the DDR totals. Deleting them changes figures a reviewer has already seen.</span></div>
+                <div class="field"><label>Type <span class="mono" style="color:var(--danger);font-size:11px">DELETE</span> to confirm</label>
+                  <div class="input" style="border-color:var(--danger)"><input placeholder="DELETE" aria-label="Type DELETE to confirm"></div>
+                </div>
+                <div class="check" style="margin-top:10px"><span class="box"><i data-i="check"></i></span><span class="txt">Post a reversal instead of a hard delete<small>Recommended — keeps the audit trail and the printed sheet intact</small></span></div>
+              </div>
+              <div class="modal-foot">
+                <span class="left"><i data-i="lock"></i>Audited</span>
+                <span class="spacer"></span>
+                <button class="btn" type="button">Cancel</button>
+                <button class="btn btn-danger" type="button" disabled style="opacity:.5">Delete 3 lines</button>
+              </div>
+            </div>
+          </div>
+          <div class="stage-note"><b>Rules:</b> destructive confirmations name the record, the count and the money; require typing only when the act is irreversible; always offer the safer path first.</div>
+        </section>
+
+        <!-- wizard -->
+        <section class="gal-card" aria-labelledby="wizTitle">
+          <div class="gal-head"><i data-i="plus"></i><span id="wizTitle">Stepper — new record</span><span class="n">level 2</span></div>
+          <div class="gal-stage inline-demo">
+            <div class="modal" style="margin:0;max-width:100%">
+              <div class="modal-head">
+                <span class="modal-icon" data-tone="primary"><i data-i="receipt"></i></span>
+                <div>
+                  <div class="modal-title">New AFE</div>
+                  <div class="modal-sub">Three steps. Nothing is created until you confirm on the last one.</div>
+                </div>
+              </div>
+              <div class="modal-body">
+                <div class="stepper">
+                  <span class="step" data-state="done"><span class="n"><i data-i="check" style="width:10px;height:10px"></i></span>Well</span>
+                  <span class="step-line"></span>
+                  <span class="step" data-state="active"><span class="n">2</span>Estimate</span>
+                  <span class="step-line"></span>
+                  <span class="step"><span class="n">3</span>Review</span>
+                </div>
+                <div class="wizard-grid">
+                  <div class="field"><label>Currency</label><div class="select">USD · workspace default <i data-i="chevronD" class="chev"></i></div></div>
+                  <div class="field"><label>Estimate basis</label><div class="select">Costing set — Onshore dev<i data-i="chevronD" class="chev"></i></div></div>
+                  <div class="field full"><label>Selected wells</label>
+                    <div class="check" data-checked="true"><span class="box"><i data-i="check"></i></span><span class="txt">Achara South 4MH<small>GS-06 · Rig 9 · existing cost lines will be linked</small></span></div>
+                  </div>
+                  <div class="field full">
+                    <div class="inline-callout"><i data-i="warn"></i><span>This well already has <b>AFE 2026-014</b>. A new AFE will start a fresh commitment track; the old one stays intact.</span></div>
+                  </div>
+                </div>
+              </div>
+              <div class="modal-foot">
+                <button class="btn btn-ghost" type="button"><i data-i="chevronL"></i>Back</button>
+                <span class="spacer"></span>
+                <span class="left">Step <b>2</b> of 3</span>
+                <button class="btn btn-primary" type="button">Continue <i data-i="chevronR"></i></button>
+              </div>
+            </div>
+          </div>
+          <div class="stage-note"><b>Rules:</b> a stepper keeps one decision per screen and shows how far is left. Warnings appear inline, not as a blocking pop-up.</div>
+        </section>
+
+        <!-- notification centre -->
+        <section class="gal-card" aria-labelledby="ncTitle">
+          <div class="gal-head"><i data-i="bell"></i><span id="ncTitle">Notifications</span><span class="n">tray + centre</span></div>
+          <div class="gal-stage inline-demo">
+            <div class="notif">
+              <div class="notif-item" data-unread="true"><span class="ni" data-tone="warn"><i data-i="error"></i></span><div style="min-width:0"><div class="nb"><b>AFE 2026-014</b> passed 9% over approved value.</div><div class="nt">12 min ago · Cost control</div></div><span class="udot"></span></div>
+              <div class="notif-item" data-unread="true"><span class="ni"><i data-i="clipboard"></i></span><div style="min-width:0"><div class="nb"><b>C-12 mud chemistry</b> was returned with two changed quantities.</div><div class="nt">38 min ago · Daily cost</div></div><span class="udot"></span></div>
+              <div class="notif-item" data-unread="true"><span class="ni" data-tone="ok"><i data-i="check"></i></span><div style="min-width:0"><div class="nb">Your <b>Q4 drilling report</b> export is ready — 132 KB, 3 sheets.</div><div class="nt">1 h ago · Reports</div></div><span class="udot"></span></div>
+              <div class="notif-item"><span class="ni" data-tone="brass"><i data-i="clock"></i></span><div style="min-width:0"><div class="nb"><b>7 daily sheets</b> wait for review before period close.</div><div class="nt">2 h ago · Daily cost</div></div></div>
+            </div>
+          </div>
+          <div class="stage-note"><b>Rules:</b> the bell shows a single dot, not a count — counts rot. Unread rows carry a 3 px tint and one dot; every row names the record, the fact and the module.</div>
+        </section>
+
+        <!-- states -->
+        <section class="gal-card gal-span2" aria-labelledby="stTitle">
+          <div class="gal-head"><i data-i="layers"></i><span id="stTitle">Empty, loading, failure — the three states every surface owes</span><span class="n">mandatory</span></div>
+          <div class="gal-body" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
+            <div class="card" style="box-shadow:none">
+              <div class="state">
+                <span class="glyph"><i data-i="inbox"></i></span>
+                <h4>No wells match this query</h4>
+                <p>“Achara” found nothing in Q4 2026. Try a wider date range, or check the spelling of the block.</p>
+                <div class="acts"><button class="btn btn-sm" type="button">Clear filters</button><button class="btn btn-sm btn-ghost" type="button">Search all time</button></div>
+              </div>
+            </div>
+            <div class="card" style="box-shadow:none">
+              <div class="state">
+                <span class="glyph"><i data-i="activity"></i></span>
+                <h4>Running the query</h4>
+                <p>1,432 lines in scope. Counts first, then the first 25 rows — the totals below fill in as they arrive.</p>
+                <div class="acts" style="width:100%;justify-content:center"><div class="skeleton" style="height:6px;width:64%"></div></div>
+              </div>
+            </div>
+            <div class="card" style="box-shadow:none">
+              <div class="state">
+                <span class="glyph" data-tone="danger"><i data-i="error"></i></span>
+                <h4>This export is too large</h4>
+                <p>128,000 lines exceed the 50,000-row export cap. Narrow the scope, or run it in the background.</p>
+                <div class="acts"><button class="btn btn-sm" type="button">Narrow scope</button><button class="btn btn-sm btn-ghost" type="button">Background export</button></div>
+              </div>
+            </div>
+          </div>
+          <div class="stage-note"><b>Rule of thumb:</b> an empty state explains <b>why</b> it is empty and offers <b>two ways forward</b>. A failure names the limit, not the error code. A loading state shows the shape of what is coming.</div>
+        </section>
+
+        <!-- copy guidance -->
+        <section class="gal-card" aria-labelledby="copyTitle">
+          <div class="gal-head"><i data-i="edit"></i><span id="copyTitle">Message copy — say it plainly</span><span class="n">voice</span></div>
+          <div class="gal-body" style="padding:0">
+            <table class="copy-table">
+              <thead><tr><th>Situation</th><th>Instead of</th><th>Write</th></tr></thead>
+              <tbody>
+                <tr><td>Empty table</td><td class="no">“No data.”</td><td class="yes">“No cost lines in Q4 2026. Widen the dates or clear the status filter.”</td></tr>
+                <tr><td>Save failure</td><td class="no">“Error 422.”</td><td class="yes">“Amount must be above zero. Line 4 has 0.00.”</td></tr>
+                <tr><td>Caution</td><td class="no">“Warning!”</td><td class="yes">“This rate is 40% above the purchase order. Use 294.00 or keep it with a reason.”</td></tr>
+                <tr><td>Destructive</td><td class="no">“Are you sure?”</td><td class="yes">“Delete 3 lines worth $148,840? A reversal keeps the audit trail.”</td></tr>
+                <tr><td>Permission</td><td class="no">“Forbidden.”</td><td class="yes">“Your role cannot approve invoices. Ask Ada Obi (workspace owner) or your administrator.”</td></tr>
+                <tr><td>Long query</td><td class="no">“Loading…”</td><td class="yes">“128,000 lines is a big question. Narrow the period, or run it in the background.”</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="stage-note"><b>Rule:</b> every message names the record, the number and the next verb. If a message has no verb, it is not finished.</div>
+        </section>
+
+        <!-- motion -->
+        <section class="gal-card" aria-labelledby="motTitle">
+          <div class="gal-head"><i data-i="play"></i><span id="motTitle">Animation — feedback, never decoration</span><span class="n">≤ 260 ms</span></div>
+          <div class="gal-body" style="padding-top:8px">
+            <div class="motion-list">
+              <div class="motion-row"><span class="m">Page enter</span><span class="ms">160 ms</span><span class="d">Children fade 0→1 and rise 5 px, 40 ms apart. Gives the eye a reading order.</span></div>
+              <div class="motion-row"><span class="m">Row peek</span><span class="ms">260 ms</span><span class="d">Reveals down with the ease-out curve; the selected row keeps its tint.</span></div>
+              <div class="motion-row"><span class="m">Slide-over</span><span class="ms">260 ms</span><span class="d">Slides 28 px + fades. Never a full-width wipe.</span></div>
+              <div class="motion-row"><span class="m">Toast</span><span class="ms">260 ms</span><span class="d">Rises 10 px from the corner. Exit is a 120 ms fade.</span></div>
+              <div class="motion-row"><span class="m">Target pulse</span><span class="ms">2.4 s loop</span><span class="d">Only on “live” badges. Stops with <span class="mono">prefers-reduced-motion</span>.</span></div>
+              <div class="motion-row"><span class="m">Chart draw</span><span class="ms">900 ms</span><span class="d">Bars grow once on first data, then never again. Hover changes colour in 120 ms.</span></div>
+            </div>
+            <div class="inline-callout" data-tone="info" style="margin-top:11px;font-size:10.5px"><i data-i="info"></i><span>Everything here is <b>state feedback</b>. There are no parallax, no looping decoration and no spring physics — and all of it is switched off by the OS reduced-motion setting.</span></div>
+            <div class="demo-anim" id="animDemo"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+          </div>
+        </section>
+      </div>
+
+      <div class="banner" data-tone="info" style="margin-top:16px">
+        <span class="bi"><i data-i="sparkle"></i></span>
+        <div>
+          <div class="bt">What this page fixes</div>
+          <div class="bm">Overlays become a <b>ranked system</b> instead of an ad-hoc choice: inline peek for a glance, slide-over for a record, dialog for a decision, palette for navigation — plus one copy voice and a motion budget under 260 ms. The caution language is upgraded from “warning banners” to <b>fact + meaning + single next action</b>.</div>
+          <div class="ba">
+            <a class="btn btn-sm" href="approvals.html"><i data-i="check"></i>See it applied — approvals queue</a>
+            <a class="btn btn-sm" href="table.html"><i data-i="table"></i>See the register</a>
+            <button class="btn btn-sm btn-ghost" type="button" onclick="document.getElementById('notePanel').dataset.open='true'"><i data-i="sparkle"></i>Redesign notes</button>
+          </div>
+        </div>
+        <button class="icon-btn bx" title="Dismiss" onclick="this.closest('.banner').remove()"><i data-i="x"></i></button>
+      </div>
+
+      <div class="statusbar">
+        <span class="grp"><i data-i="layers"></i>4 overlay levels</span>
+        <span class="sep"></span>
+        <span class="grp">Motion budget <b>≤ 260 ms</b></span>
+        <span class="sep"></span>
+        <span class="grp">States specified <b>3</b></span>
+        <span class="right"><span class="grp"><i data-i="command"></i>Palette: <b>Ctrl K</b></span><span class="sep"></span><span class="grp"><i data-i="lock"></i>Read-only sample</span></span>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+window.wsi = window.wsi || {};
+
+/* demo overlays mounted to the body on demand */
+window.wsi.openDemo = function (kind) {
+  var host = document.createElement('div');
+  if (kind === 'cmd') {
+    host.className = 'modal-scrim';
+    host.innerHTML = '<div class="cmd" style="align-self:flex-start;margin-top:9vh">' +
+      '<div class="cmd-input">' + window.wsi.icon('search') + '<input placeholder="Search anything — wells, invoices, people, pages…" autofocus><span class="kbd">Esc</span></div>' +
+      '<div class="cmd-body">' +
+        '<div class="cmd-group">Pages</div>' +
+        '<div class="cmd-item" data-active="true">' + window.wsi.icon('gauge') + '<span>Costing dashboard</span><span class="meta">Command <span class="kbd">↵</span></span></div>' +
+        '<div class="cmd-item">' + window.wsi.icon('table') + '<span>Daily cost register</span><span class="meta">Daily cost</span></div>' +
+        '<div class="cmd-item">' + window.wsi.icon('receipt') + '<span>AFE register</span><span class="meta">AFE &amp; cost</span></div>' +
+        '<div class="cmd-group">Records</div>' +
+        '<div class="cmd-item">' + window.wsi.icon('drill') + '<span>Achara South 4MH</span><span class="meta">Well · over AFE</span></div>' +
+        '<div class="cmd-item">' + window.wsi.icon('file') + '<span>INV-4921 · Delta Barite</span><span class="meta">Pending approval</span></div>' +
+      '</div>' +
+      '<div class="cmd-foot"><span class="k"><span class="kbd">↑</span><span class="kbd">↓</span> navigate</span><span class="k"><span class="kbd">↵</span> open</span><span style="margin-left:auto">' + window.wsi.icon('lock') + ' Permission-scoped</span></div></div>';
+  } else {
+    host.className = 'modal-scrim';
+    host.innerHTML = '<div class="slideover" style="position:relative;height:70vh;max-height:620px">' +
+      '<div class="so-head"><div><div class="so-title">Achara South 4MH</div><div class="so-sub"><span class="status" data-tone="danger">Over AFE</span><span>Rig 9 · GS-06</span></div></div>' +
+      '<button class="icon-btn" style="margin-left:auto" data-close>' + window.wsi.icon('x') + '</button></div>' +
+      '<div class="so-body"><div class="so-metrics"><div class="so-metric"><div class="k">AFE</div><div class="v">$6.20M</div></div><div class="so-metric"><div class="k">Spent</div><div class="v" data-tone="danger">$6.91M</div></div><div class="so-metric"><div class="k">Depth</div><div class="v">78%</div></div></div>' +
+      '<div class="so-section"><div class="h">' + window.wsi.icon('flag') + 'What needs you</div><div class="inline-callout"><i></i><span><b>9.2% over approved.</b> Raise an amendment before new commitments.</span></div></div>' +
+      '<div class="so-section"><div class="h">' + window.wsi.icon('history') + 'Recent activity</div><div class="feed">' +
+      '<div class="feed-item"><span class="feed-icon" data-tone="warn">' + window.wsi.icon('clipboard') + '</span><div class="feed-body">Daily sheet posted — <b>9 lines, $486,932</b><div class="feed-time">Today 06:40</div></div></div>' +
+      '<div class="feed-item"><span class="feed-icon" data-tone="primary">' + window.wsi.icon('drill') + '</span><div class="feed-body">Section deepened to <b>3,120 m MD</b><div class="feed-time">Today 06:12</div></div></div>' +
+      '</div></div></div>' +
+      '<div class="so-foot"><button class="btn" data-close>Close</button><button class="btn btn-primary">Open full record</button></div></div>';
+  }
+  document.body.appendChild(host);
+  host.addEventListener('click', function (e) { if (e.target === host || e.target.closest('[data-close]')) host.remove(); });
+  document.addEventListener('keydown', function esc(e) { if (e.key === 'Escape') { host.remove(); document.removeEventListener('keydown', esc); } });
+};
+
+/* reduced-motion demo strip */
+var timer = null;
+document.addEventListener('DOMContentLoaded', function () {
+  var dots = document.querySelectorAll('#animDemo span');
+  var i = 0;
+  timer = setInterval(function () {
+    dots.forEach(function (d, n) { d.style.opacity = n === i ? '1' : '.2'; });
+    i = (i + 1) % dots.length;
+  }, 260);
+});
+
+window.wsi.notes = [
+  'The <b>four-level hierarchy</b> is the core idea: inline peek → slide-over → dialog → palette. Today the app mixes dialogs and pages for the same job; the level is chosen by <b>how much of the table you need to keep in view</b>.',
+  'The <b>command palette</b> is the answer to 60+ pages. It searches pages, records and filter actions, and it is permission-scoped — a user can never discover a page they cannot open.',
+  'Toasts are <b>contractual</b>: success auto-dismisses with Undo, warnings wait, errors never leave without a Reload and a Copy-edits escape.',
+  'Cautions keep the existing dismissible memory (dismissed until the facts change, “Show dismissed (n)” to restore) but gain a <b>fixed grammar</b>: fact with figures → meaning → one next action.',
+  'The <b>slide-over metrics strip</b> (Invoice / Variance / Age) is the pattern for every record overlay: three numbers, no scrolling to find out if you should care.',
+  'The <b>confirmation modal</b> offers “post a reversal instead” before it offers Delete. Safer path first is a product rule, not a nicety.',
+  'The <b>copy table</b> is buildable guidance — it can become a lint rule in review (“no message may consist only of an error code”).',
+  'Motion is capped at <b>260 ms</b> and is state feedback only. The six-dot strip animates at 260 ms so you can feel the budget; every specimen respects <span class="mono">prefers-reduced-motion</span>.'
+];
+</script>
+<script src="shell.js"></script>
+</body>
+</html>

@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WellSenseIQ — Before / after &amp; the plan</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+  /* ── the "before" render: current app's tokens, faithfully flattened ── */
+  .before {
+    --b-canvas: #F3F6F6; --b-paper: #FFFFFF; --b-line: #DFE7E8; --b-line-2: #C2CFD1;
+    --b-ink: #0D1B22; --b-ink2: #52666D; --b-ink3: #84969D;
+    --b-primary: #15515B; --b-primary-soft: #E7F2F3; --b-brass: #A9782B;
+    --b-rail: #0A1A21;
+    border: 1px solid var(--line-2); border-radius: var(--r-lg); overflow: hidden;
+    background: var(--b-canvas); font-size: 11px; color: var(--b-ink);
+    box-shadow: inset 0 0 0 99999px rgba(0,0,0,0);
+  }
+  html[data-theme='dark'] .before { filter: none; }
+  .before * { font-family: var(--font); }
+  .b-rail { height: 30px; background: var(--b-rail); display: flex; align-items: center; gap: 12px; padding: 0 12px; color: #DCE9EC; font-size: 9.5px; }
+  .b-rail .brand { font-weight: 700; letter-spacing: -.2px; font-size: 11px; }
+  .b-rail .brand span { color: #79B9C1; }
+  .b-rail .it { color: #8399A0; display: flex; align-items: center; gap: 4px; }
+  .b-rail .it[data-on='true'] { color: #C6EAEE; }
+  .b-top { height: 30px; background: #fff; border-bottom: 1px solid var(--b-line); display: flex; align-items: center; padding: 0 12px; gap: 8px; }
+  .b-top .crumb { font-size: 9.5px; color: var(--b-ink3); }
+  .b-top .crumb b { color: var(--b-ink); }
+  .b-top .acts { margin-left: auto; display: flex; gap: 4px; }
+  .b-toolbtn { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--b-line); background: #fff; }
+  .b-body { padding: 12px; }
+  .b-eyebrow { font-size: 7.5px; letter-spacing: .13em; text-transform: uppercase; color: var(--b-brass); font-weight: 700; }
+  .b-h1 { font-size: 19px; font-weight: 760; letter-spacing: -.03em; margin-top: 2px; }
+  .b-sub { font-size: 9.5px; color: var(--b-ink2); margin-top: 3px; line-height: 1.5; }
+  .b-btn { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 6px; font-size: 9.5px; font-weight: 600; border: 1px solid var(--b-line-2); background: #fff; color: var(--b-ink); }
+  .b-btn.primary { background: var(--b-primary); border-color: var(--b-primary); color: #fff; }
+  .b-row { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+  .b-row .spacer { flex: 1; }
+  .b-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+  .b-stat { background: #fff; border: 1px solid var(--b-line); border-radius: 10px; padding: 10px 11px; box-shadow: 0 1px 2px rgba(13,27,34,.045), 0 1px 3px rgba(13,27,34,.035); }
+  .b-stat .k { font-size: 8.5px; color: var(--b-ink3); font-weight: 600; display: flex; align-items: center; gap: 4px; }
+  .b-stat .k .sq { width: 11px; height: 11px; border-radius: 3px; background: var(--b-primary-soft); border: 1px solid #BFDBDE; }
+  .b-stat .v { font-size: 17px; font-weight: 750; letter-spacing: -.03em; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .b-stat .h { font-size: 8px; color: var(--b-ink3); margin-top: 1px; }
+  .b-panel { background: #fff; border: 1px solid var(--b-line); border-radius: 10px; margin-top: 10px; box-shadow: 0 1px 2px rgba(13,27,34,.045); overflow: hidden; }
+  .b-panel .ph { padding: 9px 11px 7px; font-size: 10.5px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+  .b-panel .ps { font-size: 8.5px; color: var(--b-ink2); padding: 0 11px 7px; line-height: 1.5; }
+  .b-toolbar { display: flex; align-items: center; gap: 5px; padding: 6px 9px; border-top: 1px solid var(--b-line); border-bottom: 1px solid var(--b-line); background: #fff; }
+  .b-search { flex: 1; height: 22px; border: 1px solid var(--b-line-2); border-radius: 6px; display: flex; align-items: center; gap: 4px; padding: 0 6px; color: var(--b-ink3); font-size: 9px; background: #fff; }
+  .b-tbtn { height: 22px; border: 1px solid var(--b-line-2); border-radius: 6px; padding: 0 6px; font-size: 8.5px; display: inline-flex; align-items: center; gap: 3px; color: var(--b-ink2); background: #fff; }
+  .b-tbtn.p { background: var(--b-primary); border-color: var(--b-primary); color: #fff; }
+  .b-table { width: 100%; border-collapse: collapse; font-size: 8.75px; }
+  .b-table th { background: #F3F6F6; color: #52666D; text-align: left; font-size: 7.5px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; padding: 5px 7px; border-bottom: 1px solid var(--b-line); white-space: nowrap; }
+  .b-table td { padding: 5px 7px; border-bottom: 1px solid #EDF2F2; white-space: nowrap; color: var(--b-ink); }
+  .b-table tr:nth-child(even) td { background: #FAFCFC; }
+  .b-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .b-table .tag { display: inline-flex; align-items: center; height: 13px; padding: 0 4px; border-radius: 3px; font-size: 7px; font-weight: 700; background: #FAF3E4; color: #76500E; border: 1px solid #EAD7B1; }
+  .b-table .tag.ok { background: #E8F3EC; color: #1B5E3F; border-color: #C4DFCF; }
+  .b-pager { display: flex; align-items: center; gap: 4px; padding: 5px 8px; font-size: 8px; color: var(--b-ink2); border-top: 1px solid var(--b-line); }
+  .b-pager .spacer { flex: 1; }
+  .b-dialog { background: #fff; border: 1px solid var(--b-line); border-radius: 14px; margin: 12px; box-shadow: 0 2px 6px rgba(12,24,32,.07), 0 22px 48px -16px rgba(12,24,32,.28); overflow: hidden; }
+  .b-dialog .dh { padding: 11px 13px 8px; font-size: 11.5px; font-weight: 700; border-bottom: 1px solid var(--b-line); }
+  .b-dialog .ds { font-size: 8.75px; color: var(--b-ink2); font-weight: 400; margin-top: 2px; }
+  .b-dialog .db { padding: 9px 13px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .b-fld { display: grid; gap: 3px; }
+  .b-fld label { font-size: 7.5px; font-weight: 700; color: var(--b-ink2); }
+  .b-fld .in { height: 22px; border: 1px solid var(--b-line-2); border-radius: 6px; background: #fff; font-size: 8.5px; display: flex; align-items: center; padding: 0 6px; color: var(--b-ink2); }
+  .b-dialog .df { padding: 8px 13px; border-top: 1px solid var(--b-line); display: flex; gap: 5px; justify-content: flex-end; background: #F3F6F6; }
+  .b-empty-flag { display: flex; align-items: center; gap: 5px; font-size: 8px; color: var(--b-brass); margin-top: 7px; }
+
+  /* ── after / before layout ─────────────────────────────── */
+  .ba-pair { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 14px; align-items: stretch; margin-bottom: 16px; }
+  .ba-col { display: flex; flex-direction: column; min-width: 0; }
+  .ba-cap { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; }
+  .ba-cap .lbl { font-size: 9.5px; font-weight: 720; letter-spacing: .1em; text-transform: uppercase; }
+  .ba-cap .lbl[data-k='before'] { color: var(--danger); }
+  .ba-cap .lbl[data-k='after'] { color: var(--ok); }
+  .ba-cap .why { margin-left: auto; font-size: 10px; color: var(--ink-3); }
+  .ba-note { margin-top: 8px; font-size: 11px; color: var(--ink-2); line-height: 1.55; }
+  .ba-note b { color: var(--ink); font-weight: 620; }
+  .ba-note .ic { width: 12px; height: 12px; color: var(--ok); display: inline-block; vertical-align: -2px; }
+
+  /* after mini */
+  .after-mini { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg); overflow: hidden; box-shadow: var(--sh-1); }
+  .after-mini .qbar { display: flex; align-items: center; gap: 6px; padding: 8px 10px; background: var(--surface); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .after-mini .qbar .q { font-size: 8.5px; font-weight: 720; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+  .after-mini .body { padding: 10px; }
+  .after-mini .kpis { display: grid; grid-template-columns: repeat(5,1fr); gap: 6px; }
+  .after-mini .kpi { padding: 8px 9px; border-radius: 9px; }
+  .after-mini .kpi-value { font-size: 15px; }
+  .after-mini .kpi-label { font-size: 8px; }
+  .after-mini .kpi-foot .delta { height: 16px; font-size: 8px; padding: 0 4px; }
+  .after-mini .split { display: grid; grid-template-columns: 1.6fr 1fr; gap: 8px; margin-top: 8px; }
+  .after-mini .mini-card { background: var(--surface); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--sh-1); overflow: hidden; }
+  .after-mini .mc-h { padding: 7px 9px 5px; font-size: 9px; font-weight: 660; display: flex; align-items: center; gap: 4px; }
+  .after-mini .mc-h .chip { height: 15px; font-size: 7px; padding: 0 4px; border-radius: 3px; }
+  .after-mini .mc-b { padding: 0 9px 9px; }
+  .after-mini .attn-row { display: grid; grid-template-columns: 2px 18px 1fr auto; gap: 6px; align-items: center; padding: 5px 9px; border-top: 1px solid var(--line); }
+  .after-mini .attn-row .sev { width: 2px; height: 18px; border-radius: 9px; background: var(--warn); }
+  .after-mini .attn-row .ico { width: 18px; height: 18px; border-radius: 5px; background: var(--warn-soft); color: var(--warn); display: grid; place-items: center; }
+  .after-mini .attn-row .ico .ic { width: 10px; height: 10px; }
+  .after-mini .attn-row .t { font-size: 8.25px; font-weight: 580; line-height: 1.3; }
+  .after-mini .attn-row .t small { display: block; color: var(--ink-3); font-size: 7.25px; font-weight: 450; }
+  .after-mini .attn-row .v { font-size: 8.25px; font-weight: 680; }
+  .after-mini .gate-mini { border: 1.5px dashed var(--line-2); border-radius: 9px; padding: 16px 10px; text-align: center; }
+  .after-mini .gate-mini .g { width: 26px; height: 26px; border-radius: 8px; background: var(--primary-soft); color: var(--primary); display: grid; place-items: center; margin: 0 auto 6px; }
+  .after-mini .gate-mini h5 { font-size: 9.75px; font-weight: 660; margin: 0; }
+  .after-mini .gate-mini p { font-size: 8px; color: var(--ink-2); margin-top: 3px; line-height: 1.5; }
+  .after-mini .chips { display: flex; gap: 4px; justify-content: center; margin-top: 7px; flex-wrap: wrap; }
+
+  /* tables of rules */
+  .rule-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  .rule-table th { text-align: left; font-size: 9.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-3); font-weight: 700; padding: 9px 10px; border-bottom: 1px solid var(--line-2); }
+  .rule-table td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--ink-2); line-height: 1.55; }
+  .rule-table tr:last-child td { border-bottom: 0; }
+  .rule-table td:first-child { width: 26%; color: var(--ink); font-weight: 640; }
+  .rule-table code { font-family: var(--mono); font-size: 10px; background: var(--surface-3); border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; color: var(--ink); }
+  .rule-table b { color: var(--ink); font-weight: 620; }
+
+  .phase { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; }
+  .phase-card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--sh-1); padding: 14px; position: relative; overflow: hidden; }
+  .phase-card .pn { font-family: var(--mono); font-size: 9px; color: var(--ink-3); }
+  .phase-card h4 { font-size: 13px; font-weight: 670; letter-spacing: -.014em; margin-top: 3px; }
+  .phase-card .dur { display: inline-flex; align-items: center; gap: 4px; font-size: 9.5px; font-weight: 680; color: var(--primary); background: var(--primary-soft); border: 1px solid var(--primary-line); border-radius: 99px; padding: 1px 7px; margin-top: 6px; }
+  .phase-card ul { margin: 9px 0 0; padding-left: 15px; display: grid; gap: 5px; }
+  .phase-card li { font-size: 10.75px; color: var(--ink-2); line-height: 1.5; }
+  .phase-card li b { color: var(--ink); font-weight: 620; }
+  .phase-card::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--line); }
+  .phase-card[data-p='1']::after { background: var(--primary); }
+  .phase-card[data-p='2']::after { background: var(--brass); }
+  .phase-card[data-p='3']::after { background: var(--info); }
+  .phase-card[data-p='4']::after { background: var(--ok); }
+
+  .keep-list { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; }
+  .keep { display: flex; gap: 9px; padding: 11px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+  .keep .ic { width: 15px; height: 15px; color: var(--ok); flex: none; margin-top: 1px; }
+  .keep b { font-size: 11.5px; font-weight: 640; display: block; }
+  .keep p { font-size: 10.75px; color: var(--ink-2); line-height: 1.5; margin-top: 2px; }
+
+  @media (max-width: 1180px) { .ba-pair { grid-template-columns: minmax(0,1fr); } .phase { grid-template-columns: repeat(2, minmax(0,1fr)); } .keep-list { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+  @media (max-width: 720px) { .phase, .keep-list { grid-template-columns: minmax(0,1fr); } .b-stats { grid-template-columns: repeat(2,1fr); } }
+</style>
+</head>
+<body data-module="command" data-page="Design direction" data-note-title="Before → after &amp; the plan" data-note-sub="Argue about specifics, not taste">
+<div class="app" id="shell" data-rail="expanded">
+  <div class="main">
+    <main class="page">
+
+      <div class="page-head">
+        <div>
+          <div class="eyebrow" data-tone="primary">Design system / decisions</div>
+          <h1 class="page-title">Before <span class="lite">→ after, and what it costs</span></h1>
+          <p class="page-sub">The current screens recreated at token level beside the proposal. Three places where the change is felt most — the register, the dashboard and the form — then the rules, the query contract and a four-phase plan.</p>
+        </div>
+        <div class="head-actions">
+          <a class="btn" href="index.html"><i data-i="chevronL"></i>Back to direction</a>
+          <a class="btn btn-primary" href="dashboard.html">Open the dashboard <i data-i="arrowRight"></i></a>
+        </div>
+      </div>
+
+      <!-- ── pair 1: register ─────────────────────────────── -->
+      <div class="ba-pair">
+        <div class="ba-col">
+          <div class="ba-cap"><span class="lbl" data-k="before">Before</span><span class="why">register on load</span></div>
+          <div class="before">
+            <div class="b-rail"><span class="brand">WellSense<span>IQ</span></span><span class="it" data-on="true">Master data</span><span class="it">Daily cost</span><span class="it">AFE</span><span class="it">Reports</span></div>
+            <div class="b-top"><span class="crumb">Daily cost <b>› Register</b></span><span class="acts"><span class="b-toolbtn"></span><span class="b-toolbtn"></span><span class="b-toolbtn"></span></span></div>
+            <div class="b-body">
+              <div class="b-eyebrow">Daily cost / register</div>
+              <div class="b-h1">Daily cost register</div>
+              <div class="b-sub">Every posted line for this workspace.</div>
+              <div class="b-row"><span class="b-btn">Export</span><span class="b-btn primary">New daily sheet</span></div>
+              <div class="b-panel">
+                <div class="b-toolbar"><span class="b-search">⌕ Search records…</span><span class="b-tbtn">Filter</span><span class="b-tbtn">Columns</span><span class="b-tbtn">CSV</span></div>
+                <table class="b-table">
+                  <thead><tr><th></th><th>Well</th><th>Rig</th><th>Date</th><th>Code</th><th>Qty</th><th>Rate</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead>
+                  <tbody>
+                    <tr><td>☐</td><td>Achara South 4MH</td><td>Rig 9</td><td>16 Nov</td><td>MUD-042</td><td>84</td><td>412.00</td><td>34,608.00</td><td><span class="tag">Check</span></td><td>⋯</td></tr>
+                    <tr><td>☐</td><td>Ogini-34</td><td>Rig 14</td><td>16 Nov</td><td>DRB-006</td><td>1</td><td>62,000</td><td>62,000.00</td><td><span class="tag ok">Clean</span></td><td>⋯</td></tr>
+                    <tr><td>☐</td><td>Saka Creek-3</td><td>Rig 15</td><td>16 Nov</td><td>FUL-002</td><td>4,200</td><td>1.32</td><td>5,544.00</td><td><span class="tag">Check</span></td><td>⋯</td></tr>
+                    <tr><td>☐</td><td>Akuoyibo-4</td><td>Rig 12</td><td>15 Nov</td><td>TNG-031</td><td>2</td><td>18,400</td><td>36,800.00</td><td><span class="tag ok">Clean</span></td><td>⋯</td></tr>
+                    <tr><td>☐</td><td>Enyie SW-7ST</td><td>Rig 5</td><td>15 Nov</td><td>MUD-051</td><td>320</td><td>128.50</td><td>41,120.00</td><td><span class="tag">Check</span></td><td>⋯</td></tr>
+                    <tr><td>☐</td><td>Oguali-19</td><td>Rig 3</td><td>15 Nov</td><td>SRV-301</td><td>1</td><td>58,200</td><td>58,200.00</td><td><span class="tag ok">Clean</span></td><td>⋯</td></tr>
+                    <tr><td>☐</td><td>Akata-12</td><td>Rig 8</td><td>14 Nov</td><td>SRV-412</td><td>1</td><td>32,400</td><td>32,400.00</td><td><span class="tag ok">Clean</span></td><td>⋯</td></tr>
+                  </tbody>
+                </table>
+                <div class="b-pager"><span>Rows per page: 20 ▾</span><span class="spacer"></span><span>1–20 of 1,432</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="ba-note"><b>What is wrong here is not the colour.</b> The page answers a question nobody asked yet: “show me 1,432 rows”. There is no scope, no count, no saved view, and a status column labelled “Check” that doesn't say what to check. The strongest visual element is the toolbar, not the data.</div>
+        </div>
+
+        <div class="ba-col">
+          <div class="ba-cap"><span class="lbl" data-k="after">After</span><span class="why">query-first register</span></div>
+          <div class="after-mini">
+            <div class="qbar"><span class="q">Query</span>
+              <span class="chip" data-tone="primary" style="height:18px;font-size:8px">Q4 2026</span>
+              <span class="chip" style="height:18px;font-size:8px">Needs review</span>
+              <span class="chip chip-btn" style="height:18px;font-size:8px">+ condition</span>
+              <span style="margin-left:auto;font-size:8px;color:var(--ink-3)">1,432 matched · 42 ms</span></div>
+            <div class="body">
+              <div class="gate-mini">
+                <div class="g"><i data-i="search"></i></div>
+                <h5>Nothing is loaded yet</h5>
+                <p>Choose a saved view, set a date range, or start from one of these — the table loads only the page you read.</p>
+                <div class="chips"><span class="chip" style="height:18px;font-size:8px"><i data-i="clock"></i>This month</span><span class="chip" style="height:18px;font-size:8px"><i data-i="flag"></i>Needs review</span><span class="chip" style="height:18px;font-size:8px"><i data-i="star"></i>My views</span></div>
+              </div>
+              <div class="mini-card" style="margin-top:8px">
+                <div class="mc-h"><i data-i="table" style="width:11px;height:11px;color:var(--primary)"></i>25 of 1,432 lines <span style="margin-left:auto;font-size:7.5px;color:var(--ink-3)">server-paginated · 12 ms</span></div>
+                <table class="b-table" style="font-size:8.25px">
+                  <tbody>
+                    <tr><td><b>Achara South 4MH</b><br><span style="color:var(--ink-3);font-size:7px">MUD-042 · Barite</span></td><td style="text-align:right">34,608.00</td><td><span class="status" data-tone="warn" style="height:14px;font-size:6.5px;padding:0 4px">Check</span></td></tr>
+                    <tr><td><b>Ogini-34</b><br><span style="color:var(--ink-3);font-size:7px">DRB-006 · PDC bit</span></td><td style="text-align:right">62,000.00</td><td><span class="status" data-tone="ok" style="height:14px;font-size:6.5px;padding:0 4px">Clean</span></td></tr>
+                    <tr><td><b>Saka Creek-3</b><br><span style="color:var(--ink-3);font-size:7px">FUL-002 · Diesel</span></td><td style="text-align:right">5,544.00</td><td><span class="status" data-tone="warn" style="height:14px;font-size:6.5px;padding:0 4px">Check</span></td></tr>
+                  </tbody>
+                </table>
+                <div style="padding:5px 8px;border-top:1px solid var(--line);font-size:7.5px;color:var(--ink-3)">Page total <b style="color:var(--ink)">$102,152.00</b> · Filtered set <b style="color:var(--ink)">$31.2M</b></div>
+              </div>
+            </div>
+          </div>
+          <div class="ba-note"><span class="ic">✓</span> <b>The same register, asked as a question.</b> A scope bar, a gate, saved views, counts before rows and both totals named. The row now says what to check (“Rate 1.4× the usual”) in the peek instead of a bare “Check”.</div>
+        </div>
+      </div>
+
+      <!-- ── pair 2: dashboard ───────────────────────────── -->
+      <div class="ba-pair">
+        <div class="ba-col">
+          <div class="ba-cap"><span class="lbl" data-k="before">Before</span><span class="why">user-management overview</span></div>
+          <div class="before">
+            <div class="b-rail"><span class="brand">WellSense<span>IQ</span></span><span class="it" data-on="true">User management</span><span class="it">Roles</span><span class="it">Permissions</span></div>
+            <div class="b-top"><span class="crumb">User management <b>› Dashboard</b></span><span class="acts"><span class="b-toolbtn"></span><span class="b-toolbtn"></span></span></div>
+            <div class="b-body">
+              <div class="b-eyebrow">User management / dashboard</div>
+              <div class="b-h1">Welcome, Adeola.</div>
+              <div class="b-sub">People, roles and permissions in this workspace. Membership and access changes are audit logged.</div>
+              <div class="b-stats">
+                <div class="b-stat"><div class="k"><span class="sq"></span>Total users</div><div class="v">48</div><div class="h">41 active members</div></div>
+                <div class="b-stat"><div class="k"><span class="sq"></span>Active roles</div><div class="v">9</div><div class="h">Defined access groups</div></div>
+                <div class="b-stat"><div class="k"><span class="sq"></span>Permissions</div><div class="v">126</div><div class="h">Capabilities available</div></div>
+                <div class="b-stat"><div class="k"><span class="sq"></span>Access status</div><div class="v">85%</div><div class="h">Users currently active</div></div>
+              </div>
+              <div class="b-panel">
+                <div class="ph">Role distribution</div>
+                <div class="ps">Members assigned to each role. A user can hold more than one role, so the bars can exceed the user count.</div>
+                <div style="padding:4px 11px 11px">
+                  <div style="display:grid;gap:5px">
+                    <div style="display:flex;align-items:center;gap:6px;font-size:8px"><span style="width:74px;color:#52666D;white-space:nowrap">Workspace owner</span><span style="height:8px;width:22px;background:#15515B;border-radius:0 2px 2px 0"></span><span style="color:#52666D">4</span></div>
+                    <div style="display:flex;align-items:center;gap:6px;font-size:8px"><span style="width:74px;color:#52666D;white-space:nowrap">Cost controller</span><span style="height:8px;width:96px;background:#15515B;border-radius:0 2px 2px 0"></span><span style="color:#52666D">17</span></div>
+                    <div style="display:flex;align-items:center;gap:6px;font-size:8px"><span style="width:74px;color:#52666D;white-space:nowrap">Drilling engineer</span><span style="height:8px;width:74px;background:#15515B;border-radius:0 2px 2px 0"></span><span style="color:#52666D">13</span></div>
+                    <div style="display:flex;align-items:center;gap:6px;font-size:8px"><span style="width:74px;color:#52666D;white-space:nowrap">Viewer</span><span style="height:8px;width:54px;background:#15515B;border-radius:0 2px 2px 0"></span><span style="color:#52666D">9</span></div>
+                  </div>
+                </div>
+              </div>
+              <div class="b-panel"><div class="ph">Recently added</div><div style="padding:0 11px 9px;font-size:8px;color:#52666D">No users in this workspace yet.</div></div>
+            </div>
+          </div>
+          <div class="ba-note"><b>This is the landing page today.</b> A finance lead signs in and lands on head-count, role distribution and an empty “recently added” panel. The charts are tasteful — the topic is wrong for the audience, and nothing on the page is clickable.</div>
+        </div>
+
+        <div class="ba-col">
+          <div class="ba-cap"><span class="lbl" data-k="after">After</span><span class="why">role-aware costing dashboard</span></div>
+          <div class="after-mini">
+            <div class="qbar"><span class="q">Scope</span><span class="chip" data-tone="primary" style="height:18px;font-size:8px">Q4 2026</span><span class="chip" style="height:18px;font-size:8px">All rigs</span><span style="margin-left:auto;font-size:8px;color:var(--ink-3)">updated 14:32 · 1,432 lines</span></div>
+            <div class="body">
+              <div class="kpis">
+                <div class="kpi" data-accent="primary"><div class="kpi-label">AFE</div><div class="kpi-value">$42.8<small>M</small></div><div class="kpi-foot"><span class="delta"><i data-i="arrowUp"></i>2.4%</span></div></div>
+                <div class="kpi" data-accent="brass"><div class="kpi-label">Committed</div><div class="kpi-value">$31.6<small>M</small></div><div class="kpi-foot"><span class="delta" data-tone="warn"><i data-i="arrowUp"></i>3.1%</span></div></div>
+                <div class="kpi" data-accent="ok"><div class="kpi-label">Spent</div><div class="kpi-value">$27.4<small>M</small></div><div class="kpi-foot"><span class="delta" data-tone="ok"><i data-i="arrowDown"></i>1.8%</span></div></div>
+                <div class="kpi" data-accent="warn"><div class="kpi-label">At risk</div><div class="kpi-value">3<small>of 12</small></div><div class="kpi-foot"><span class="delta" data-tone="warn"><i data-i="arrowUp"></i>1</span></div></div>
+                <div class="kpi" data-accent="danger"><div class="kpi-label">NPT</div><div class="kpi-value">68<small>h</small></div><div class="kpi-foot"><span class="delta" data-tone="danger"><i data-i="arrowUp"></i>22%</span></div></div>
+              </div>
+              <div class="split">
+                <div class="mini-card">
+                  <div class="mc-h"><i data-i="chart" style="width:10px;height:10px;color:var(--primary)"></i>Spend by category <span class="chip" data-tone="warn">5 over plan</span></div>
+                  <div class="mc-b">
+                    <svg viewBox="0 0 220 120" style="width:100%;height:auto">
+                      <g fill="var(--ink-2)" font-size="6.5">
+                        <text x="0" y="12">Drilling</text><rect x="40" y="5" width="100" height="7" rx="2" fill="var(--series-1)" opacity=".13"/><rect x="40" y="6.5" width="80" height="4" rx="1.5" fill="var(--series-1)"/>
+                        <text x="0" y="30">Mud</text><rect x="40" y="23" width="104" height="7" rx="2" fill="var(--series-2)" opacity=".13"/><rect x="40" y="24.5" width="100" height="4" rx="1.5" fill="var(--series-2)"/>
+                        <text x="0" y="48">Services</text><rect x="40" y="41" width="84" height="7" rx="2" fill="var(--series-3)" opacity=".13"/><rect x="40" y="42.5" width="72" height="4" rx="1.5" fill="var(--series-3)"/>
+                        <text x="0" y="66">Fuel</text><rect x="40" y="59" width="62" height="7" rx="2" fill="var(--series-4)" opacity=".13"/><rect x="40" y="60.5" width="56" height="4" rx="1.5" fill="var(--series-4)"/>
+                        <text x="0" y="84">Tangibles</text><rect x="40" y="77" width="52" height="7" rx="2" fill="var(--series-5)" opacity=".13"/><rect x="40" y="78.5" width="40" height="4" rx="1.5" fill="var(--series-5)"/>
+                        <text x="0" y="102">LIH</text><rect x="40" y="95" width="40" height="7" rx="2" fill="var(--series-6)" opacity=".13"/><rect x="40" y="96.5" width="32" height="4" rx="1.5" fill="var(--series-6)"/>
+                      </g>
+                    </svg>
+                    <div style="font-size:7px;color:var(--ink-3);margin-top:3px">Click a bar to filter the register</div>
+                  </div>
+                </div>
+                <div class="mini-card">
+                  <div class="mc-h"><i data-i="flag" style="width:10px;height:10px;color:var(--warn)"></i>Needs attention <span class="chip" data-tone="warn">4</span></div>
+                  <div class="attn-row"><span class="sev" style="background:var(--danger)"></span><span class="ico" style="background:var(--danger-soft);color:var(--danger)"><i data-i="error"></i></span><div class="t">AFE over 9.2%<small>Achara S-4MH · amend</small></div><span class="v">+$1.24M</span></div>
+                  <div class="attn-row"><span class="sev"></span><span class="ico"><i data-i="droplet"></i></span><div class="t">C-12 chemistry changed<small>2 quantities revised</small></div><span class="v">$86k</span></div>
+                  <div class="attn-row"><span class="sev" style="background:var(--info)"></span><span class="ico" style="background:var(--info-soft);color:var(--info)"><i data-i="clock"></i></span><div class="t">7 sheets for review<small>Close 30 Nov</small></div><span class="v">7</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="ba-note"><span class="ic">✓</span> <b>Land on money, not on head-count.</b> Five role-aware KPIs (AFE, committed, spent, at risk, NPT), a spend chart that is also a filter, and an attention queue ranked by money at stake. People management moves to the Workspace module where it belongs.</div>
+        </div>
+      </div>
+
+      <!-- ── pair 3: form ──────────────────────────────── -->
+      <div class="ba-pair">
+        <div class="ba-col">
+          <div class="ba-cap"><span class="lbl" data-k="before">Before</span><span class="why">form dialog</span></div>
+          <div class="before">
+            <div class="b-rail"><span class="brand">WellSense<span>IQ</span></span><span class="it">Daily cost</span></div>
+            <div style="background:rgba(13,27,34,.3);padding:6px">
+              <div class="b-dialog" style="margin:6px">
+                <div class="dh">Add cost line<div class="ds">Fill in the fields below. Required fields are marked.</div></div>
+                <div class="db">
+                  <div class="b-fld"><label>Code *</label><div class="in">MUD-042</div></div>
+                  <div class="b-fld"><label>Quantity *</label><div class="in">84</div></div>
+                  <div class="b-fld"><label>UOM *</label><div class="in">sx ▾</div></div>
+                  <div class="b-fld"><label>Rate *</label><div class="in">412.00</div></div>
+                  <div class="b-fld"><label>Currency</label><div class="in">USD ▾</div></div>
+                  <div class="b-fld"><label>Hole section</label><div class="in">12¼" ▾</div></div>
+                  <div class="b-fld" style="grid-column:1/-1"><label>Description</label><div class="in">Barite, 4.20 sg</div></div>
+                  <div class="b-fld" style="grid-column:1/-1"><label>Note</label><div class="in">Optional</div></div>
+                </div>
+                <div style="padding:0 13px 8px"><div class="b-empty-flag">⚠ Amount will be calculated on save</div></div>
+                <div class="df"><span class="b-btn">Cancel</span><span class="b-btn primary">Save changes</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="ba-note"><b>A dialog for a job that is not a decision.</b> Adding one line to a 34-line sheet should not cover the sheet. The amount is hidden until save, the locked rate isn't shown, and there is no trace of the AFE line or the entry check.</div>
+        </div>
+        <div class="ba-col">
+          <div class="ba-cap"><span class="lbl" data-k="after">After</span><span class="why">inline row + slide-over</span></div>
+          <div class="after-mini">
+            <div class="qbar"><span class="q">Sheet</span><span class="chip" data-tone="primary" style="height:18px;font-size:8px">Achara S-4MH · 16 Nov</span><span style="margin-left:auto;font-size:8px;color:var(--ink-3)">9 lines · $486,932.45</span></div>
+            <div class="body">
+              <div class="mini-card">
+                <div style="display:grid;grid-template-columns:1fr 46px 54px 62px;gap:4px;padding:6px 8px;border-bottom:1px solid var(--line);font-size:6.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-3);font-weight:700"><span>Line</span><span style="text-align:right">Qty</span><span style="text-align:right">Rate</span><span style="text-align:right">Amount</span></div>
+                <div style="display:grid;grid-template-columns:1fr 46px 54px 62px;gap:4px;padding:6px 8px;border-bottom:1px solid var(--line);font-size:7.5px;align-items:center"><span><b>MUD-042 · Barite</b><br><span style="color:var(--ink-3);font-size:6.5px">Mud &amp; chemicals · Delta Barite</span></span><span style="text-align:right"><span style="border:1px solid var(--focus);border-radius:3px;padding:1px 3px;background:var(--surface)">84</span></span><span style="text-align:right;color:var(--ink-2)">🔒 412.00</span><span style="text-align:right;font-weight:650">34,608.00</span></div>
+                <div style="display:grid;grid-template-columns:1fr 46px 54px 62px;gap:4px;padding:6px 8px;background:color-mix(in srgb,var(--warn-soft) 60%,var(--surface));font-size:7.5px;align-items:center"><span><b>MUD-051 · OBM 1.65 sg</b><br><span style="color:var(--warn);font-size:6.5px">⚠ Rate 1.4× the locked PO rate · use 294.00?</span></span><span style="text-align:right">320</span><span style="text-align:right"><span style="border:1px solid var(--warn);border-radius:3px;padding:1px 3px;color:var(--warn)">128.50</span></span><span style="text-align:right;font-weight:650">41,120.00</span></div>
+                <div style="display:grid;grid-template-columns:1fr 46px 54px 62px;gap:4px;padding:6px 8px;border-top:1px dashed var(--line);font-size:7.5px;align-items:center"><span><b>＋ Add line</b> <span style="color:var(--ink-3);font-size:6.5px">Enter to add · Tab to move</span></span><span></span><span></span><span style="text-align:right;font-weight:680">486,932.45</span></div>
+              </div>
+              <div style="display:flex;gap:5px;margin-top:8px;align-items:center">
+                <span class="status" data-tone="warn" style="height:16px;font-size:7px">2 checks advise</span>
+                <span style="font-size:7px;color:var(--ink-3)">never blocks · keep with a reason</span>
+                <span class="btn btn-sm btn-primary" style="margin-left:auto;height:20px;font-size:8px">Submit</span>
+              </div>
+            </div>
+          </div>
+          <div class="ba-note"><span class="ic">✓</span> <b>The line is the form.</b> Add and edit in place — the sheet stays visible, the locked rate shows its source, the check offers the fix inline, and the amount computes as you type. A slide-over carries the full record only when you ask for it. No dialog for a row.</div>
+        </div>
+      </div>
+
+      <!-- ── token table ──────────────────────────────── -->
+      <div class="grid cols-2" style="margin-top:6px">
+        <div class="card">
+          <div class="card-head"><div><div class="card-title"><i data-i="sparkle" style="width:14px;height:14px;color:var(--primary)"></i>Token changes</div><div class="card-sub">All values are already in the specimens; these are the deltas from today's design layer.</div></div></div>
+          <div class="card-body" style="padding:4px 0 6px">
+            <table class="rule-table">
+              <thead><tr><th>Token</th><th>Current</th><th>Proposed</th></tr></thead>
+              <tbody>
+                <tr><td>Canvas</td><td><code>#F3F6F6</code></td><td><code>#F2F5F4</code> — a half step warmer, so white cards separate without a shadow</td></tr>
+                <tr><td>Primary</td><td><code>#15515B</code></td><td><code>#0F5C64</code> — slightly bluer and lighter; 7.68:1 on white</td></tr>
+                <tr><td>Brass</td><td><code>#A9782B</code> · 3.88:1</td><td><code>#8E6522</code> — same hue, 5.20:1, so 9.75 px eyebrows pass AA</td></tr>
+                <tr><td>Radius</td><td>6 / 8 / 10</td><td>6 / 8 / 12 / 16 — cards rounder, controls unchanged; two radii never mix in one component</td></tr>
+                <tr><td>Shadows</td><td>subtle only</td><td>three steps: resting hairline, hover lift, overlay. Only overlays may float.</td></tr>
+                <tr><td>Grid row</td><td>42 px</td><td>42 comfortable / 34 compact toggle; headers 36 px</td></tr>
+                <tr><td>Disabled text</td><td><code>#84969D</code> · 3.07:1</td><td><code>#5F7079</code> · 4.69:1 on canvas for meta text; the old value is kept for controls that are truly disabled</td></tr>
+                <tr><td>Type</td><td>Inter, h1 32 → pages 25–30</td><td>unchanged family; page title 25, KPI 25/690, eyebrow 9.75 + brass</td></tr>
+                <tr><td>Motion</td><td>≤ 220 ms</td><td>≤ 260 ms, only for enter transitions; state feedback stays ≤ 170 ms</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="stack">
+          <div class="card">
+            <div class="card-head"><div><div class="card-title"><i data-i="target" style="width:14px;height:14px;color:var(--primary)"></i>The query contract (performance)</div><div class="card-sub">How “show data only when asked” is enforced in the API and the page, not just promised.</div></div></div>
+            <div class="card-body" style="padding:4px 0 6px">
+              <table class="rule-table">
+                <tbody>
+                  <tr><td>Page load</td><td>No register endpoint fires on mount. The page requests <code>GET …/count</code> for the default scope only — one number and its breakdown.</td></tr>
+                  <tr><td>Every list call</td><td>Takes <code>scope</code>, <code>filters</code>, <code>sort</code>, <code>limit ≤ 100</code> and an opaque <code>cursor</code>. The server never returns an unbounded set.</td></tr>
+                  <tr><td>Response envelope</td><td><code>{ rows, next_cursor, matched, page_total, filtered_total, took_ms, scope_echo }</code> — the UI can print “25 of 1,432 · 42 ms” truthfully.</td></tr>
+                  <tr><td>Aggregates</td><td>Charts read one <code>/aggregate?group_by=</code> endpoint with the same filters. The browser never receives rows to sum.</td></tr>
+                  <tr><td>Guard rails</td><td>Above 50,000 matched rows the API returns <code>202</code> with a “narrow it or run in background” hint instead of a slow query. Exports queue and notify.</td></tr>
+                  <tr><td>Interaction</td><td>Search debounced 250 ms; filters apply on Run or Enter, not per keystroke; a visible <code>took_ms</code> makes slow queries a product problem, not a mystery.</td></tr>
+                  <tr><td>Indexes</td><td>Every default sort and filter pair gets a composite index (org, well, date) — verified with <code>EXPLAIN</code> against a seeded 1M-row set before sign-off.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><div class="card-title"><i data-i="check" style="width:14px;height:14px;color:var(--ok)"></i>What we keep</div><div class="card-sub">The current design layer earned these; the redesign must not lose them.</div></div></div>
+            <div class="card-body" style="padding-top:10px">
+              <div class="keep-list" style="grid-template-columns:1fr">
+                <div class="keep"><i data-i="check"></i><div><b>AG Grid and the column vocabulary</b><p>Frozen action column, 42 px rows, CSV/XLSX/PDF export, saved column sets. Restyled, not replaced.</p></div></div>
+                <div class="keep"><i data-i="check"></i><div><b>Dismissible cautions with memory</b><p>Dismissed until the facts change; “Show dismissed” restores. Entry checks stay advisory and audited.</p></div></div>
+                <div class="keep"><i data-i="check"></i><div><b>Unsaved-data guard everywhere</b><p>Save / Discard / Continue editing, and full-page editors intercept navigation. Non-negotiable in the redesign.</p></div></div>
+                <div class="keep"><i data-i="check"></i><div><b>A real token layer</b><p>Design tokens → MUI theme → CSS mirror. The proposal adds tokens to that chain rather than bypassing it.</p></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── phases ─────────────────────────────────── -->
+      <div class="section-head" style="margin-top:26px">
+        <div>
+          <div class="section-title"><i data-i="arrowRight" style="width:15px;height:15px;color:var(--primary)"></i>Rollout — four phases, each shippable</div>
+          <div class="section-sub">No big-bang redesign. Each phase leaves the app coherent and reversible; the token layer already has a rollback command.</div>
+        </div>
+      </div>
+      <div class="phase">
+        <div class="phase-card" data-p="1">
+          <span class="pn">phase 01</span>
+          <h4>Tokens &amp; shell</h4>
+          <span class="dur"><i data-i="clock" style="width:10px;height:10px"></i>2–3 weeks</span>
+          <ul>
+            <li><b>Update tokens</b> — surface, primary, brass, radii, shadow steps, motion constants; mirror to <code>--wcp-*</code>.</li>
+            <li><b>Rail + topbar</b> — darker rail, quieter active state, breadcrumb, Ctrl K entry point.</li>
+            <li><b>Buttons, chips, status</b> — one vocabulary across 60+ pages via theme overrides.</li>
+            <li><b>Baseline checks</b> — contrast, focus rings, reduced motion, print.</li>
+          </ul>
+        </div>
+        <div class="phase-card" data-p="2">
+          <span class="pn">phase 02</span>
+          <h4>Register contract</h4>
+          <span class="dur"><i data-i="clock" style="width:10px;height:10px"></i>4–5 weeks</span>
+          <ul>
+            <li><b>Query envelope</b> — cursor, matched, totals, took_ms across list endpoints.</li>
+            <li><b>DataTable v2</b> — status line, sticky footer totals, inline peek, bulk bar, gate states.</li>
+            <li><b>Filter rail + saved views</b> — per user and shared; remembered per page.</li>
+            <li><b>Pilot</b> on Daily cost register, then Vendors and AFE register.</li>
+          </ul>
+        </div>
+        <div class="phase-card" data-p="3">
+          <span class="pn">phase 03</span>
+          <h4>Dashboards &amp; drill</h4>
+          <span class="dur"><i data-i="clock" style="width:10px;height:10px"></i>4–6 weeks</span>
+          <ul>
+            <li><b>Role-aware landing</b> — costing dashboard replaces the people overview as home.</li>
+            <li><b>Chart = filter</b> — click a bar, band, segment or heat cell to scope the register.</li>
+            <li><b>Attention queue</b> — one rule engine feeding the queue and the bell.</li>
+            <li><b>Approvals</b> as a first-class triage page with keyboard paths.</li>
+          </ul>
+        </div>
+        <div class="phase-card" data-p="4">
+          <span class="pn">phase 04</span>
+          <h4>Forms &amp; field</h4>
+          <span class="dur"><i data-i="clock" style="width:10px;height:10px"></i>4–6 weeks</span>
+          <ul>
+            <li><b>Inline editors</b> for daily sheets and invoice lines; slide-over + stepper for records.</li>
+            <li><b>Entry checks panel</b> — evidence + suggested fix, keep-with-reason unchanged.</li>
+            <li><b>Mobile/tablet</b> — bottom sheets, approvals, offline draft state.</li>
+            <li><b>Measure</b> — time-to-query, rows fetched per session, task completion.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="banner" data-tone="info" style="margin-top:18px">
+        <span class="bi"><i data-i="sparkle"></i></span>
+        <div>
+          <div class="bt">How to use this in a design review</div>
+          <div class="bm">Pick a screen, put the before and after beside each other, and argue about a specific sentence: <b>what question does this page answer, and what is the cost of opening it?</b> Everything in the specimens — palette, density, motion, copy — is downstream of those two questions. When a decision is contested, the default is the one that shows less data sooner.</div>
+          <div class="ba">
+            <a class="btn btn-sm" href="index.html"><i data-i="chevronL"></i>Back to the direction</a>
+            <a class="btn btn-sm" href="table.html"><i data-i="table"></i>The register contract</a>
+            <a class="btn btn-sm" href="dashboard.html"><i data-i="gauge"></i>The landing page</a>
+          </div>
+        </div>
+        <button class="icon-btn bx" title="Dismiss" onclick="this.closest('.banner').remove()"><i data-i="x"></i></button>
+      </div>
+
+      <div class="statusbar">
+        <span class="grp"><i data-i="compare"></i>3 before/after pairs</span>
+        <span class="sep"></span>
+        <span class="grp">Phases <b>4</b> · ~15–20 weeks</span>
+        <span class="sep"></span>
+        <span class="grp">Token deltas <b>8</b></span>
+        <span class="right"><span class="grp">Rollback <b>make ui-rollback</b></span><span class="sep"></span><span class="grp"><i data-i="lock"></i>Read-only sample</span></span>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+window.wsi = window.wsi || {};
+window.wsi.notes = [
+  'The before panels are recreations at token level, not screenshots — that keeps the comparison honest: same content, same density, only the decisions change.',
+  'The register pair shows the whole argument in one image: <b>a page that answers “show me everything” vs a page that asks a question first.</b>',
+  'The dashboard pair addresses the biggest strategic issue: finance lands on a people list. People management should live in the Workspace module; the landing page should be money.',
+  'The form pair proves that most “dialogs” should be <b>inline rows</b>. A dialog for adding one cost line hides the sheet you are working on.',
+  'The token table is deliberately small — eight deltas. The current palette is close; the redesign is mostly hierarchy, not hue.',
+  'The <b>query contract</b> is the part to take to engineering first. It is testable: no register fetch on mount, limit ≤ 100, envelope with counts, 202 above 50k, aggregates server-side, composite indexes verified with EXPLAIN.',
+  '“What we keep” is not politeness — losing the unsaved guard, the dismissible cautions or the token chain would make the redesign a regression.',
+  'Phases are ordered so each one is shippable and reversible: tokens → register contract → dashboards → forms &amp; field.'
+];
+</script>
+<script src="shell.js"></script>
+</body>
+</html>

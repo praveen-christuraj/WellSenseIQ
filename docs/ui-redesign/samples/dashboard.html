@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WellSenseIQ — Costing dashboard specimen</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+  /* dashboard-only extras */
+  .dash-hero { display: flex; align-items: flex-end; gap: 20px; flex-wrap: wrap; }
+  .dash-meta { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .q-summary { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: 1; min-width: 0; }
+  .q-summary .sep { color: var(--ink-3); font-size: 11px; }
+  .scope-chip-list { display: flex; gap: 5px; flex-wrap: wrap; }
+
+  .split-2 { display: grid; grid-template-columns: minmax(0, 1.62fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  .split-3 { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  .regime-wrap { display: flex; gap: 16px; align-items: center; }
+  .regime-chart { flex: 1; min-width: 0; }
+
+  .footnote { font-size: 10.25px; color: var(--ink-3); display: flex; align-items: center; gap: 5px; margin-top: 7px; }
+  .footnote .ic { width: 11px; height: 11px; }
+
+  .attn-foot { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-top: 1px solid var(--line); background: var(--surface-2); font-size: 10.75px; color: var(--ink-2); }
+  .attn-foot .link-btn { font-size: 10.75px; }
+
+  .kpi[data-active='true'] { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft), var(--sh-2); }
+
+  .chart-hit { cursor: pointer; transition: opacity var(--t-fast) var(--ease); }
+  .chart-hit:hover { opacity: .82; }
+  .chart-hit[data-sel='true'] { filter: saturate(1.25) brightness(1.06); }
+
+  .xlegend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 10.5px; color: var(--ink-2); margin-top: 8px; }
+  .xlegend .li { display: inline-flex; align-items: center; gap: 5px; }
+  .xlegend .sw { width: 9px; height: 9px; border-radius: 2px; }
+  .xlegend .sw.band { height: 7px; width: 22px; border-radius: 2px; background: color-mix(in srgb, var(--series-1) 14%, transparent); }
+
+  .tools-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .divider-v { width: 1px; height: 18px; background: var(--line); }
+
+  @media (max-width: 1280px) {
+    .split-2, .split-3 { grid-template-columns: minmax(0,1fr); }
+  }
+</style>
+</head>
+<body data-module="command" data-page="Costing dashboard" data-note-title="Costing dashboard — the command view" data-note-sub="Landing page for finance and operations">
+<div class="app" id="shell" data-rail="expanded">
+  <div class="main">
+    <main class="page" data-wide="true">
+
+      <!-- ── page head ─────────────────────────────────────────── -->
+      <div class="page-head dash-hero">
+        <div>
+          <div class="eyebrow">Cost control / portfolio</div>
+          <h1 class="page-title">Good morning, Adeola. <span class="lite">Four things need you.</span></h1>
+          <p class="page-sub">
+            Q4 2026 · <b>12 active wells</b> across 4 rigs · spend posted to <b>16 Nov</b>.
+            This page answers "where is the money going and what is off plan" — open a register only when you need rows.
+          </p>
+        </div>
+        <div class="head-actions dash-meta">
+          <div class="seg" role="group" aria-label="Date range">
+            <button type="button" aria-pressed="false">MTD</button>
+            <button type="button" aria-pressed="false">QTD</button>
+            <button type="button" aria-pressed="true">YTD</button>
+            <button type="button" aria-pressed="false">FY 2026</button>
+          </div>
+          <button class="btn btn-icon" type="button" title="Previous period" aria-label="Previous period"><i data-i="chevronL"></i></button>
+          <button class="btn btn-icon" type="button" title="Next period" aria-label="Next period"><i data-i="chevronR"></i></button>
+          <div class="divider-v"></div>
+          <button class="btn" type="button" onclick="window.wsi.toast('info','Export queued','The dashboard PDF will build from the figures on this page.')"><i data-i="download"></i>Export</button>
+          <button class="btn" type="button" onclick="window.wsi.toast('ok','Portfolio is live','Refreshed 14:32 WAT · 128 rows loaded of 1,432 matched.')"><i data-i="refresh"></i>Refresh</button>
+          <button class="btn btn-primary" type="button" onclick="document.querySelector('.scope-chip-list .chip-btn').focus()"><i data-i="filter"></i>Change scope</button>
+        </div>
+      </div>
+
+      <!-- ── query / scope bar ────────────────────────────────── -->
+      <div class="query-bar" aria-label="Current scope">
+        <span class="q-label"><i data-i="filter"></i>Scope</span>
+        <div class="query-scope scope-chip-list">
+          <span class="chip" data-tone="primary">Q4 2026 <button class="x" onclick="window.wsi.toast('info','Scope','Date range is set from the scope bar.')" aria-label="Remove date filter"><i data-i="x"></i></button></span>
+          <span class="chip">All rigs <button class="x" aria-label="Remove rig filter"><i data-i="x"></i></button></span>
+          <span class="chip">All wells <button class="x" aria-label="Remove well filter"><i data-i="x"></i></button></span>
+          <span class="chip">Currency: USD <button class="x" aria-label="Change currency"><i data-i="x"></i></button></span>
+          <button class="chip chip-btn" type="button"><i data-i="plus"></i>Add filter</button>
+        </div>
+        <div class="query-meta">
+          <span class="pulse"></span>
+          <span>Updated <span class="num">14:32</span> WAT</span>
+          <span class="query-divider"></span>
+          <span><span class="num">1,432</span> cost lines in scope</span>
+          <span class="query-divider"></span>
+          <button class="chip" type="button" title="Save this scope as a view"><i data-i="save"></i>Save view</button>
+        </div>
+      </div>
+
+      <!-- ── KPI strip ────────────────────────────────────────── -->
+      <div class="grid cols-5" style="margin-top:14px" aria-label="Portfolio KPIs">
+        <a class="kpi" href="#register" data-accent="primary" data-kpi="afe">
+          <div class="kpi-head"><span class="kpi-label">Approved AFE <span class="q" title="Sum of approved AFE value for wells in scope">?</span></span></div>
+          <div class="kpi-value">$42.8<small>M</small></div>
+          <div class="kpi-foot"><span class="delta"><i data-i="arrowUp"></i>2.4%</span><span class="note">vs prior quarter</span><i data-i="arrowRight" class="go"></i></div>
+          <div class="kpi-track"><i data-tone="primary" style="width:100%"></i></div>
+        </a>
+
+        <a class="kpi" href="#register" data-accent="brass" data-kpi="committed">
+          <div class="kpi-head"><span class="kpi-label">Committed <span class="q" title="AFE plus approved amendments">?</span></span></div>
+          <div class="kpi-value">$31.6<small>M</small></div>
+          <div class="kpi-foot"><span class="delta" data-tone="warn"><i data-i="arrowUp"></i>3.1%</span><span class="note">over AFE baseline</span><i data-i="arrowRight" class="go"></i></div>
+          <div class="kpi-track"><i data-tone="brass" style="width:74%"></i></div>
+        </a>
+
+        <a class="kpi" href="#register" data-accent="ok" data-kpi="spent">
+          <div class="kpi-head"><span class="kpi-label">Spent to 16 Nov <span class="q" title="Posted daily cost, excluding accruals">?</span></span></div>
+          <div class="kpi-value">$27.4<small>M</small></div>
+          <div class="kpi-foot"><span class="delta" data-tone="ok"><i data-i="arrowDown"></i>1.8%</span><span class="note">below committed curve</span><i data-i="arrowRight" class="go"></i></div>
+          <svg class="kpi-spark" viewBox="0 0 74 26" aria-hidden="true">
+            <path d="M0 20 10 18 20 19 30 15 40 16 50 11 60 12 70 8 74 7" stroke="var(--ok)" style="fill:none;stroke-width:1.6"/>
+          </svg>
+          <div class="kpi-track"><i data-tone="ok" style="width:64%"></i></div>
+        </a>
+
+        <a class="kpi" href="#register" data-accent="warn" data-kpi="atrisk">
+          <div class="kpi-head"><span class="kpi-label">At risk <span class="q" title="Wells forecast beyond 100% of approved AFE">?</span></span></div>
+          <div class="kpi-value">3<small>of 12</small></div>
+          <div class="kpi-foot"><span class="delta" data-tone="warn"><i data-i="arrowUp"></i>1</span><span class="note">new since last week</span><i data-i="arrowRight" class="go"></i></div>
+          <div class="kpi-track"><i data-tone="warn" style="width:25%"></i></div>
+        </a>
+
+        <a class="kpi" href="#register" data-accent="danger" data-kpi="npt">
+          <div class="kpi-head"><span class="kpi-label">NPT this month <span class="q" title="Non-productive time, hours reported on DDRs">?</span></span></div>
+          <div class="kpi-value">68<small>hrs</small></div>
+          <div class="kpi-foot"><span class="delta" data-tone="danger"><i data-i="arrowUp"></i>22%</span><span class="note">≈ $310k exposure</span><i data-i="arrowRight" class="go"></i></div>
+          <div class="kpi-track"><i data-tone="danger" style="width:38%"></i></div>
+        </a>
+      </div>
+
+      <!-- ── main split: chart + attention ────────────────────── -->
+      <div class="split-2" style="margin-top:14px">
+        <section class="card" aria-labelledby="spendTitle">
+          <div class="card-head">
+            <div>
+              <div class="card-title" id="spendTitle"><i data-i="chart" style="width:14px;height:14px;color:var(--primary)"></i>Spend by cost category
+                <span class="chip" data-tone="warn" style="height:20px;font-size:10px">5 of 9 over plan</span>
+              </div>
+              <div class="card-sub">Bars are actual spend; the pale band behind each is the approved estimate. <b>Click any bar to filter the register below.</b></div>
+            </div>
+            <div class="card-actions">
+              <button class="icon-btn" type="button" title="Expand chart"><i data-i="expand"></i></button>
+              <button class="icon-btn" type="button" title="Download data"><i data-i="download"></i></button>
+              <button class="icon-btn" type="button" title="More"><i data-i="more"></i></button>
+            </div>
+          </div>
+          <div class="card-body" style="padding-top:10px">
+            <svg class="chart" viewBox="0 0 660 300" role="img" aria-label="Horizontal bar chart of spend by cost category against approved estimate">
+              <g class="gridline" opacity=".7">
+                <line x1="188" y1="12" x2="188" y2="252"/>
+                <line x1="278" y1="12" x2="278" y2="252"/>
+                <line x1="368" y1="12" x2="368" y2="252"/>
+                <line x1="458" y1="12" x2="458" y2="252"/>
+                <line x1="548" y1="12" x2="548" y2="252"/>
+              </g>
+              <g class="axis-label" text-anchor="middle">
+                <text x="188" y="268">0</text><text x="278" y="268">3M</text><text x="368" y="268">6M</text>
+                <text x="458" y="268">9M</text><text x="548" y="268">12M</text>
+              </g>
+              <text class="axis-label" x="548" y="14" text-anchor="start" style="fill:var(--ink-3);font-size:8.5px">USD</text>
+
+              <!-- rows: label, estimate band, actual bar -->
+              <g font-size="10.5" fill="var(--ink-2)">
+                <text x="0" y="31">Drilling &amp; bits</text>
+                <rect x="188" y="18" width="252" height="18" rx="3" fill="var(--series-1)" opacity=".13"/>
+                <rect class="chart-hit" x="188" y="20" width="196" height="14" rx="3" fill="var(--series-1)" onclick="window.wsi.pickCategory(this,'Drilling &amp; bits')"/>
+                <text x="392" y="31" class="axis-label" style="font-weight:650;fill:var(--ink)">$7.2M</text>
+
+                <text x="0" y="61">Mud &amp; chemicals</text>
+                <rect x="188" y="48" width="252" height="18" rx="3" fill="var(--series-2)" opacity=".13"/>
+                <rect class="chart-hit" x="188" y="50" width="248" height="14" rx="3" fill="var(--series-2)" onclick="window.wsi.pickCategory(this,'Mud &amp; chemicals')"/>
+                <text x="444" y="61" class="axis-label" style="font-weight:650;fill:var(--warn)">$8.1M</text>
+                <path d="M440 55.5 444 61l4-5.5" fill="none" stroke="var(--warn)" stroke-width="1" opacity=".8"/>
+
+                <text x="0" y="91">Services — third party</text>
+                <rect x="188" y="78" width="204" height="18" rx="3" fill="var(--series-3)" opacity=".13"/>
+                <rect class="chart-hit" x="188" y="80" width="188" height="14" rx="3" fill="var(--series-3)" onclick="window.wsi.pickCategory(this,'Services')"/>
+                <text x="384" y="91" class="axis-label" style="font-weight:650;fill:var(--ink)">$6.4M</text>
+
+                <text x="0" y="121">Fuel &amp; logistics</text>
+                <rect x="188" y="108" width="150" height="18" rx="3" fill="var(--series-4)" opacity=".13"/>
+                <rect class="chart-hit" x="188" y="110" width="171" height="14" rx="3" fill="var(--series-4)" onclick="window.wsi.pickCategory(this,'Fuel &amp; logistics')"/>
+                <text x="367" y="121" class="axis-label" style="font-weight:650;fill:var(--warn)">$3.9M</text>
+
+                <text x="0" y="151">Tangibles</text>
+                <rect x="188" y="138" width="138" height="18" rx="3" fill="var(--series-5)" opacity=".13"/>
+                <rect class="chart-hit" x="188" y="140" width="116" height="14" rx="3" fill="var(--series-5)" onclick="window.wsi.pickCategory(this,'Tangibles')"/>
+                <text x="312" y="151" class="axis-label" style="font-weight:650;fill:var(--ink)">$2.9M</text>
+
+                <text x="0" y="181">LIH</text>
+                <rect x="188" y="168" width="102" height="18" rx="3" fill="var(--series-6)" opacity=".13"/>
+                <rect class="chart-hit" x="188" y="170" width="96" height="14" rx="3" fill="var(--series-6)" onclick="window.wsi.pickCategory(this,'LIH')"/>
+                <text x="292" y="181" class="axis-label" style="font-weight:650;fill:var(--ink)">$2.0M</text>
+
+                <text x="0" y="211">NDT &amp; inspections</text>
+                <rect x="188" y="198" width="78" height="18" rx="3" fill="var(--series-7)" opacity=".13"/>
+                <rect class="chart-hit" x="188" y="200" width="61" height="14" rx="3" fill="var(--series-7)" onclick="window.wsi.pickCategory(this,'NDT &amp; inspections')"/>
+                <text x="257" y="211" class="axis-label" style="font-weight:650;fill:var(--ink)">$1.6M</text>
+
+                <text x="0" y="241">Other / accruals</text>
+                <rect x="188" y="228" width="66" height="18" rx="3" fill="var(--series-8)" opacity=".13"/>
+                <rect class="chart-hit" x="188" y="230" width="50" height="14" rx="3" fill="var(--series-8)" onclick="window.wsi.pickCategory(this,'Other')"/>
+                <text x="246" y="241" class="axis-label" style="font-weight:650;fill:var(--ink)">$1.3M</text>
+              </g>
+            </svg>
+            <div class="xlegend">
+              <span class="li"><span class="sw" style="background:var(--series-1)"></span>Actual spend</span>
+              <span class="li"><span class="sw band"></span>Approved estimate</span>
+              <span class="li" style="color:var(--warn)"><i data-i="warn" style="width:11px;height:11px"></i>Over estimate</span>
+              <span style="margin-left:auto" class="chart-note">Totals reconcile to the daily cost register · variance ≤ 0.1%</span>
+            </div>
+          </div>
+          <div class="footnote" style="padding:0 16px 12px"><i data-i="info"></i>Aggregated server-side for the scope — the page never receives the 1,432 underlying lines.</div>
+        </section>
+
+        <div class="stack">
+          <section class="card" aria-labelledby="attnTitle">
+            <div class="card-head">
+              <div>
+                <div class="card-title" id="attnTitle"><i data-i="flag" style="width:14px;height:14px;color:var(--warn)"></i>Needs attention
+                  <span class="status" data-tone="warn" data-pulse="true">4 open</span>
+                </div>
+                <div class="card-sub">Ranked by money at stake, not by when it arrived.</div>
+              </div>
+              <div class="card-actions"><button class="icon-btn" type="button" title="Queue settings"><i data-i="sliders"></i></button></div>
+            </div>
+            <div class="attn" style="padding-top:6px">
+              <div class="attn-item" onclick="window.wsi.toast('warn','AFE 2026-014','Achara South 4MH: committed $6.77M vs $6.20M approved (+9.2%); spent $6.91M (+11.5%).')">
+                <span class="sev" data-tone="danger"></span>
+                <span class="ico" data-tone="danger"><i data-i="error"></i></span>
+                <div class="t">Committed is 9.2% over approved<small>Achara South 4MH · spent +11.5% · amendment before restart</small></div>
+                <div class="v">+$1.24M<small>risk</small></div>
+              </div>
+              <div class="attn-item" onclick="window.wsi.toast('info','Mud chemistry','C-12 returned from the vendor with two quantities changed.')">
+                <span class="sev"></span>
+                <span class="ico"><i data-i="droplet"></i></span>
+                <div class="t">C-12 mud chemistry returned with changes<small>Vendor revised 2 of 9 quantities · cost impact not yet posted</small></div>
+                <div class="v">$86k<small>delta</small></div>
+              </div>
+              <div class="attn-item" onclick="window.wsi.toast('info','Period close','7 daily sheets are waiting for your review.')">
+                <span class="sev" data-tone="info"></span>
+                <span class="ico" data-tone="info"><i data-i="clock"></i></span>
+                <div class="t">7 daily sheets wait for review<small>Period closes 30 Nov · 3 have entry checks to resolve</small></div>
+                <div class="v">7<small>sheets</small></div>
+              </div>
+              <div class="attn-item" onclick="window.wsi.toast('ok','Deepest section','OGINI-34 reached section TD 40 m ahead of plan.')">
+                <span class="sev" data-tone="ok"></span>
+                <span class="ico" data-tone="ok"><i data-i="check"></i></span>
+                <div class="t">OGINI-34 reached section TD ahead of plan<small>12¼" section · 40 m ahead · no NPT recorded</small></div>
+                <div class="v">−1.5<small>days</small></div>
+              </div>
+            </div>
+            <div class="attn-foot">Derived from AFE, cost and operations data for the current scope.
+              <button class="link-btn" style="margin-left:auto" onclick="window.wsi.toast('info','Queue','All 11 advisories for the scope are shown in the register.')">All 11 <i data-i="arrowRight"></i></button></div>
+          </section>
+
+          <section class="card" aria-labelledby="regimeTitle">
+            <div class="card-head">
+              <div>
+                <div class="card-title" id="regimeTitle"><i data-i="gauge" style="width:14px;height:14px;color:var(--primary)"></i>Depth progress vs plan</div>
+                <div class="card-sub">Portfolio actual against the planned depth curve, by week.</div>
+              </div>
+            </div>
+            <div class="card-body" style="padding-top:6px">
+              <div class="regime-wrap">
+                <div class="donut" style="--p1:51%;--p2:70%;--p3:80%;--p4:89%" role="img" aria-label="68 percent of total planned depth reached">
+                  <div class="mid"><b>68%</b><small>of plan</small></div>
+                </div>
+                <div class="legend-rows">
+                  <div class="legend-row"><span class="sw" style="background:var(--series-1)"></span>On plan<b>5 wells</b><span class="pct">42%</span></div>
+                  <div class="legend-row"><span class="sw" style="background:var(--series-2)"></span>Ahead<b>3 wells</b><span class="pct">25%</span></div>
+                  <div class="legend-row"><span class="sw" style="background:var(--series-3)"></span>Behind<b>2 wells</b><span class="pct">17%</span></div>
+                  <div class="legend-row"><span class="sw" style="background:var(--series-4)"></span>Hold<b>1 well</b><span class="pct">8%</span></div>
+                  <div class="legend-row"><span class="sw" style="background:var(--series-7)"></span>Not started<b>1 well</b><span class="pct">8%</span></div>
+                </div>
+              </div>
+              <div class="footnote"><i data-i="info"></i>Clicking a segment would scope the register to those wells.</div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- ── heatmap + trend ─────────────────────────────────── -->
+      <div class="split-3" style="margin-top:14px">
+        <section class="card" aria-labelledby="heatTitle">
+          <div class="card-head">
+            <div>
+              <div class="card-title" id="heatTitle"><i data-i="grid" style="width:14px;height:14px;color:var(--primary)"></i>Well × category spend matrix</div>
+              <div class="card-sub">Each cell is spend against that well's estimate. Click a cell to drill straight to those cost lines.</div>
+            </div>
+            <div class="card-actions">
+              <div class="seg" role="group" aria-label="Heatmap measure">
+                <button type="button" aria-pressed="true">Spend</button>
+                <button type="button" aria-pressed="false">Variance</button>
+              </div>
+            </div>
+          </div>
+          <div class="card-body" style="padding-top:10px">
+            <div class="heatmap" id="heatmap" role="grid" aria-label="Spend heatmap">
+              <div></div>
+              <div class="hm-head">Drilling</div><div class="hm-head">Mud</div><div class="hm-head">Services</div><div class="hm-head">Fuel</div><div class="hm-head">Tangibles</div>
+
+              <div class="hm-row">Achara S-4MH</div>
+              <div class="hm-cell" data-sel="true" style="background:color-mix(in srgb,var(--series-1) 78%,var(--surface));color:#fff" onclick="window.wsi.drillCell(this,'Achara S-4MH','Drilling')">2.4M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 58%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Achara S-4MH','Mud')">1.9M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 44%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Achara S-4MH','Services')">1.2M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 26%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Achara S-4MH','Fuel')">0.6M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 18%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Achara S-4MH','Tangibles')">0.4M</div>
+
+              <div class="hm-row">Ogini-34</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 62%,var(--surface));color:#fff" onclick="window.wsi.drillCell(this,'Ogini-34','Drilling')">2.0M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 40%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Ogini-34','Mud')">1.1M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 30%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Ogini-34','Services')">0.8M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 14%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Ogini-34','Fuel')">0.3M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 10%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Ogini-34','Tangibles')">0.2M</div>
+
+              <div class="hm-row">Saka Creek-3</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 52%,var(--surface));color:#fff" onclick="window.wsi.drillCell(this,'Saka Creek-3','Drilling')">1.7M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 32%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Saka Creek-3','Mud')">0.9M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 22%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Saka Creek-3','Services')">0.6M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 12%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Saka Creek-3','Fuel')">0.2M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 8%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Saka Creek-3','Tangibles')">0.1M</div>
+
+              <div class="hm-row">Akuoyibo-4</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 40%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Akuoyibo-4','Drilling')">1.1M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 24%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Akuoyibo-4','Mud')">0.6M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 16%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Akuoyibo-4','Services')">0.4M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 9%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Akuoyibo-4','Fuel')">0.1M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 6%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Akuoyibo-4','Tangibles')">62k</div>
+
+              <div class="hm-row">Enyie SW-7ST</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 28%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Enyie SW-7ST','Drilling')">0.8M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 16%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Enyie SW-7ST','Mud')">0.4M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 11%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Enyie SW-7ST','Services')">0.3M</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 6%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Enyie SW-7ST','Fuel')">94k</div>
+              <div class="hm-cell" style="background:color-mix(in srgb,var(--series-1) 4%,var(--surface));color:var(--ink)" onclick="window.wsi.drillCell(this,'Enyie SW-7ST','Tangibles')">41k</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:10px">
+              <div class="hm-scale"><span>Less</span><span class="ramp"></span><span>More</span></div>
+              <span class="chart-note" style="margin-left:auto">Five wells with the largest exposure in the scope · all 12 in the register</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="trendTitle">
+          <div class="card-head">
+            <div>
+              <div class="card-title" id="trendTitle"><i data-i="activity" style="width:14px;height:14px;color:var(--primary)"></i>Spend against plan</div>
+              <div class="card-sub">Cumulative portfolio spend, weekly.</div>
+            </div>
+          </div>
+          <div class="card-body" style="padding-top:8px">
+            <svg class="chart" viewBox="0 0 340 190" role="img" aria-label="Line chart: cumulative actual spend against planned spend, weekly">
+              <g class="gridline" opacity=".7">
+                <line x1="34" y1="18" x2="330" y2="18"/><line x1="34" y1="58" x2="330" y2="58"/>
+                <line x1="34" y1="98" x2="330" y2="98"/><line x1="34" y1="138" x2="330" y2="138"/>
+              </g>
+              <g class="axis-label" text-anchor="end">
+                <text x="28" y="21">24M</text><text x="28" y="61">18M</text><text x="28" y="101">12M</text><text x="28" y="141">6M</text>
+              </g>
+              <line class="baseline" x1="34" y1="160" x2="330" y2="160"/>
+              <g class="axis-label" text-anchor="middle">
+                <text x="52" y="174">W1</text><text x="108" y="174">W5</text><text x="164" y="174">W9</text>
+                <text x="220" y="174">W13</text><text x="276" y="174">W17</text><text x="326" y="174">W21</text>
+              </g>
+              <!-- planned -->
+              <path class="series-line" d="M52 150 108 132 164 108 220 82 276 52 326 30" stroke="var(--series-7)" stroke-dasharray="4 3"/>
+              <!-- actual -->
+              <path d="M52 153 108 136 164 116 220 88 276 62 326 44 326 160 52 160Z" fill="var(--series-1)" class="series-area" style="opacity:.09"/>
+              <path class="series-line" d="M52 153 108 136 164 116 220 88 276 62 326 44" stroke="var(--series-1)"/>
+              <circle class="marker" cx="326" cy="44" r="3.2" fill="var(--series-1)"/>
+              <circle class="marker" cx="326" cy="30" r="3" fill="var(--surface)" stroke="var(--series-7)" stroke-width="1.6" stroke-dasharray="2 1"/>
+              <text class="annotation" x="300" y="22" text-anchor="end">plan $42.8M</text>
+              <text class="annotation" x="300" y="58" text-anchor="end" style="fill:var(--primary);font-weight:650">actual $27.4M</text>
+            </svg>
+            <div class="legend" style="margin-top:4px">
+              <span class="li"><span class="sw line" style="background:var(--series-1)"></span>Actual</span>
+              <span class="li"><span class="sw dash"></span>Planned</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="mixTitle">
+          <div class="card-head">
+            <div>
+              <div class="card-title" id="mixTitle"><i data-i="layers" style="width:14px;height:14px;color:var(--primary)"></i>Portfolio by rig</div>
+              <div class="card-sub">Wells, depth and spend share.</div>
+            </div>
+          </div>
+          <div class="card-body" style="padding-top:12px">
+            <div class="hbars">
+              <div class="hbar"><span class="l"><i data-i="drill" style="width:12px;height:12px;color:var(--ink-3)"></i>Rig 9 · Achara</span><span class="track"><i style="width:82%"></i></span><span class="v">$12.4M</span></div>
+              <div class="hbar"><span class="l"><i data-i="drill" style="width:12px;height:12px;color:var(--ink-3)"></i>Rig 10 · Achara</span><span class="track"><i data-tone="brass" style="width:64%"></i></span><span class="v">$9.6M</span></div>
+              <div class="hbar"><span class="l"><i data-i="drill" style="width:12px;height:12px;color:var(--ink-3)"></i>Rig 15 · Saka</span><span class="track"><i style="width:47%"></i></span><span class="v">$7.1M</span></div>
+              <div class="hbar"><span class="l"><i data-i="drill" style="width:12px;height:12px;color:var(--ink-3)"></i>Rig 12 · Akuoyibo</span><span class="track"><i data-tone="warn" style="width:27%"></i></span><span class="v">$4.0M</span></div>
+            </div>
+            <div class="footnote" style="margin-top:14px"><i data-i="arrowUpRight"></i>Tap a bar to scope the register to that rig</div>
+            <div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line)">
+              <div class="section-sub" style="font-size:10.5px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin-bottom:8px">Today at a glance</div>
+              <div class="mini-list">
+                <div class="mi"><span>Sheets posted today</span><b>3 of 3</b></div>
+                <div class="mi"><span>Entry-check flags</span><b style="color:var(--warn)">2 to resolve</b></div>
+                <div class="mi"><span>NPT recorded</span><b style="color:var(--danger)">4.5 hrs</b></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- ── register preview ────────────────────────────────── -->
+      <section id="register" style="margin-top:16px" aria-labelledby="regTitle">
+        <div class="section-head">
+          <div>
+            <div class="section-title" id="regTitle"><i data-i="table" style="width:15px;height:15px;color:var(--primary)"></i>Wells in this scope</div>
+            <div class="section-sub">A preview of the register. The dashboard loads its first 8 rows only — the full set lives one click away.</div>
+          </div>
+          <div class="section-actions">
+            <button class="btn btn-sm" type="button"><i data-i="columns"></i>Columns</button>
+            <button class="btn btn-sm" type="button"><i data-i="download"></i>Export</button>
+            <a class="btn btn-sm btn-soft" href="table.html">Open full register <i data-i="arrowRight"></i></a>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <div class="table-toolbar">
+            <span class="count"><b>8</b> shown</span>
+            <span class="count muted">of 12 wells</span>
+            <span class="ms"><i data-i="bolt"></i>Aggregated in 18 ms</span>
+            <span class="ms"><i data-i="filter"></i>Scoped to Q4 2026</span>
+            <div class="spacer" style="flex:1"></div>
+            <button class="btn btn-sm" type="button" onclick="window.wsi.toast('info','Columns','Column visibility is remembered per saved view.')"><i data-i="columns"></i>Columns</button>
+            <button class="btn btn-sm btn-icon" type="button" title="Expand"><i data-i="expand"></i></button>
+          </div>
+          <div class="table-scroll">
+            <table class="grid-table" aria-label="Wells in scope">
+              <thead>
+                <tr>
+                  <th class="sticky-l" style="width:34px"><span class="cbox" aria-hidden="true"><i data-i="check"></i></span></th>
+                  <th><span class="sort">Well <i data-i="sort"></i></span></th>
+                  <th>Rig</th>
+                  <th>Status</th>
+                  <th class="num"><span class="sort">AFE <i data-i="sort"></i></span></th>
+                  <th class="num">Committed</th>
+                  <th class="num">Spent</th>
+                  <th style="min-width:130px">Spend vs AFE</th>
+                  <th style="min-width:150px">Depth progress</th>
+                  <th style="width:64px" class="sticky-r">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr data-attention="true">
+                  <td class="sticky-l"><span class="cbox"><i data-i="check"></i></span></td>
+                  <td><div class="primary-cell"><b>Achara South 4MH</b><small>ACH-S-4MH · GS-06 block</small></div></td>
+                  <td>Rig 9</td>
+                  <td><span class="status" data-tone="danger">Over AFE</span></td>
+                  <td class="num">6.20M</td><td class="num">6.77M</td><td class="num">6.91M</td>
+                  <td><div class="varbar" data-tone="danger"><span class="v">+11.5%</span><span class="bar"><span class="mid"></span><i class="neg" style="width:38%"></i></span></div></td>
+                  <td><div class="progress-cell"><div class="l"><b>78%</b><span>3,120 / 4,000 m</span></div><span class="pbar"><i data-tone="danger" style="width:78%"></i><span class="target" style="left:68%"></span></span></div></td>
+                  <td class="sticky-r"><div class="right-actions"><button class="rowbtn" title="Open"><i data-i="eye"></i></button><button class="rowbtn" title="More"><i data-i="more"></i></button></div></td>
+                </tr>
+                <tr>
+                  <td class="sticky-l"><span class="cbox"><i data-i="check"></i></span></td>
+                  <td><div class="primary-cell"><b>Ogini-34</b><small>OG-34 · GS-04 block</small></div></td>
+                  <td>Rig 14</td>
+                  <td><span class="status" data-tone="ok">On track</span></td>
+                  <td class="num">4.80M</td><td class="num">4.72M</td><td class="num">3.96M</td>
+                  <td><div class="varbar" data-tone="ok"><span class="v">−1.7%</span><span class="bar"><span class="mid"></span><i class="pos" style="width:9%"></i></span></div></td>
+                  <td><div class="progress-cell"><div class="l"><b>82%</b><span>3,690 / 4,500 m</span></div><span class="pbar"><i data-tone="ok" style="width:82%"></i><span class="target" style="left:64%"></span></span></div></td>
+                  <td class="sticky-r"><div class="right-actions"><button class="rowbtn" title="Open"><i data-i="eye"></i></button><button class="rowbtn" title="More"><i data-i="more"></i></button></div></td>
+                </tr>
+                <tr>
+                  <td class="sticky-l"><span class="cbox"><i data-i="check"></i></span></td>
+                  <td><div class="primary-cell"><b>Saka Creek-3</b><small>SKC-3 · GS-07 block</small></div></td>
+                  <td>Rig 15</td>
+                  <td><span class="status" data-tone="warn">Watch</span></td>
+                  <td class="num">3.90M</td><td class="num">4.01M</td><td class="num">3.42M</td>
+                  <td><div class="varbar" data-tone="warn"><span class="v">+2.8%</span><span class="bar"><span class="mid"></span><i class="neg" style="width:12%"></i></span></div></td>
+                  <td><div class="progress-cell"><div class="l"><b>71%</b><span>2,700 / 3,800 m</span></div><span class="pbar"><i data-tone="warn" style="width:71%"></i><span class="target" style="left:66%"></span></span></div></td>
+                  <td class="sticky-r"><div class="right-actions"><button class="rowbtn" title="Open"><i data-i="eye"></i></button><button class="rowbtn" title="More"><i data-i="more"></i></button></div></td>
+                </tr>
+                <tr>
+                  <td class="sticky-l"><span class="cbox"><i data-i="check"></i></span></td>
+                  <td><div class="primary-cell"><b>Akuoyibo-4</b><small>AKB-4 · GS-11 block</small></div></td>
+                  <td>Rig 12</td>
+                  <td><span class="status" data-tone="ok">On track</span></td>
+                  <td class="num">2.60M</td><td class="num">2.55M</td><td class="num">2.20M</td>
+                  <td><div class="varbar" data-tone="ok"><span class="v">−1.9%</span><span class="bar"><span class="mid"></span><i class="pos" style="width:10%"></i></span></div></td>
+                  <td><div class="progress-cell"><div class="l"><b>64%</b><span>1,450 / 2,260 m</span></div><span class="pbar"><i style="width:64%"></i><span class="target" style="left:58%"></span></span></div></td>
+                  <td class="sticky-r"><div class="right-actions"><button class="rowbtn" title="Open"><i data-i="eye"></i></button><button class="rowbtn" title="More"><i data-i="more"></i></button></div></td>
+                </tr>
+                <tr>
+                  <td class="sticky-l"><span class="cbox"><i data-i="check"></i></span></td>
+                  <td><div class="primary-cell"><b>Enyie SW-7ST</b><small>ENY-SW-7ST · GS-02 block</small></div></td>
+                  <td>Rig 5</td>
+                  <td><span class="status" data-tone="info">Planned</span></td>
+                  <td class="num">2.10M</td><td class="num">2.10M</td><td class="num">0.84M</td>
+                  <td><div class="varbar"><span class="v">0.0%</span><span class="bar"><span class="mid"></span></span></div></td>
+                  <td><div class="progress-cell"><div class="l"><b>21%</b><span>460 / 2,180 m</span></div><span class="pbar"><i data-tone="brass" style="width:21%"></i><span class="target" style="left:40%"></span></span></div></td>
+                  <td class="sticky-r"><div class="right-actions"><button class="rowbtn" title="Open"><i data-i="eye"></i></button><button class="rowbtn" title="More"><i data-i="more"></i></button></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="load-more">
+            <span>Showing <b class="num">5</b> of <b class="num">8</b> preview rows</span>
+            <span class="divider-v"></span>
+            <button class="link-btn" onclick="window.wsi.toast('info','Register','Opening the full register keeps this scope and your filters.')">Open the full register to see all 12 <i data-i="arrowRight"></i></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- what changed annotations -->
+      <div class="banner" data-tone="info" style="margin-top:16px">
+        <span class="bi"><i data-i="sparkle"></i></span>
+        <div>
+          <div class="bt">What this page fixes</div>
+          <div class="bm">The dashboard answers <b>“where is the money and what is off plan”</b> before any table appears. Every chart is a filter, every KPI is a link, and the row preview loads <b>8 rows — not 1,432</b>. The scope bar at the top is the one place a query is born; nothing silently fetches the portfolio.</div>
+          <div class="ba">
+            <a class="btn btn-sm" href="table.html"><i data-i="table"></i>See the full register</a>
+            <a class="btn btn-sm" href="overlays.html"><i data-i="layers"></i>See overlays &amp; messages</a>
+            <button class="btn btn-sm btn-ghost" type="button" onclick="document.getElementById('notePanel').dataset.open='true'"><i data-i="sparkle"></i>Redesign notes</button>
+          </div>
+        </div>
+        <button class="icon-btn bx" title="Dismiss" onclick="this.closest('.banner').remove()"><i data-i="x"></i></button>
+      </div>
+
+      <div class="statusbar">
+        <span class="grp"><i data-i="bolt"></i>Queried <b>1,432 lines → 5 aggregates + 8 rows</b></span>
+        <span class="sep"></span>
+        <span class="grp">Server time <b>18 ms</b></span>
+        <span class="sep"></span>
+        <span class="grp">Scope <b>Q4 2026 · 4 rigs · 12 wells</b></span>
+        <span class="right"><span class="grp">Data as at <b>16 Nov 2026, 14:32 WAT</b></span><span class="sep"></span><span class="grp"><i data-i="lock"></i>Read-only sample</span></span>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+window.wsi = window.wsi || {};
+
+window.wsi.pickCategory = function (el, name) {
+  var selected = el.getAttribute('data-sel') === 'true';
+  document.querySelectorAll('[data-cat-sel]').forEach(function (n) { n.removeAttribute('data-cat-sel'); });
+  document.querySelectorAll('.chart-hit').forEach(function (n) { n.setAttribute('data-sel', 'false'); n.style.opacity = ''; });
+  if (selected) { window.wsi.toast('info', 'Filter cleared', 'The register is showing every cost category again.'); return; }
+  el.setAttribute('data-sel', 'true'); el.style.opacity = '.9';
+  var chipHost = document.querySelector('.scope-chip-list');
+  var chip = document.createElement('span');
+  chip.className = 'chip'; chip.setAttribute('data-tone', 'primary'); chip.setAttribute('data-cat-sel', '1');
+  chip.innerHTML = name + ' <span style="opacity:.65;font-weight:500">category</span> <button class="x" aria-label="Remove category filter">' + window.wsi.icon('x') + '</button>';
+  chip.querySelector('.x').addEventListener('click', function () {
+    chip.remove(); el.setAttribute('data-sel', 'false');
+    window.wsi.toast('info', 'Filter cleared', 'Category filter removed from the scope.');
+  });
+  chipHost.insertBefore(chip, chipHost.querySelector('.chip-btn'));
+  document.getElementById('register').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  window.wsi.toast('ok', 'Register scoped to ' + name, '5 rows match this category in the current scope · 32 ms.');
+};
+
+window.wsi.drillCell = function (el, well, category) {
+  document.querySelectorAll('#heatmap .hm-cell').forEach(function (n) { n.removeAttribute('data-sel'); });
+  el.setAttribute('data-sel', 'true');
+  window.wsi.toast('info', well + ' · ' + category, 'A drill-through slide-over would open the ' + (category.toLowerCase()) + ' cost lines for this well. Chart clicks stay on the page; the overlay keeps the thread.');
+};
+
+window.wsi.notes = [
+  '<b>KPI strip → attention queue → chart → register preview.</b> That reading order is the whole redesign in one screen. The current Overview leads with role distribution; this leads with money.',
+  'Every KPI tile is a link (the arrow appears on hover) and carries a one-line definition behind the <span class="mono">?</span>. Finance teams audit definitions; make them one hover away, not in a wiki.',
+  'The <b>scope bar</b> is the only place a query starts. Chips are removable; “Save view” pins the scope. Nothing below it can silently widen the scope.',
+  'Chart bars are <b>filters</b>. Clicking "Mud &amp; chemicals" adds a chip and scrolls to the register — the drill-through stays visible in the URL and in the chips.',
+  'The heatmap is a coverage grid: click any cell to drill into well + category. It replaces a matrix report that today needs a separate page and a download.',
+  'The attention queue is ranked by <b>money at stake</b>, not recency, and each row states the fix in the subtitle. This is where dismissible cautions surface when they are about a specific record.',
+  'The register preview is capped at 8 rows with a named action to open the full view — that is the query-first contract made visible.',
+  'Density: 42px rows, 11–13px text, tabular numerals. The same numbers column-align down the page so the eye can compare without a ruler.'
+];
+</script>
+<script src="shell.js"></script>
+</body>
+</html>

@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WellSenseIQ — Approvals queue specimen</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+  .ap-head { display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; margin-bottom: 14px; }
+  .ap-head .head-actions { margin-left: auto; }
+  .ap-stats { display: flex; align-items: stretch; gap: 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--sh-1); overflow: hidden; margin-bottom: 12px; }
+  .ap-stat { flex: 1; padding: 11px 14px; border-right: 1px solid var(--line); min-width: 0; }
+  .ap-stat:last-child { border-right: 0; }
+  .ap-stat .k { font-size: 9.5px; font-weight: 720; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-3); display: flex; align-items: center; gap: 5px; }
+  .ap-stat .k .ic { width: 11px; height: 11px; }
+  .ap-stat .v { font-size: 19px; font-weight: 690; letter-spacing: -.03em; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .ap-stat .v small { font-size: 11px; font-weight: 560; color: var(--ink-2); letter-spacing: 0; margin-left: 3px; }
+  .ap-stat .v[data-tone='danger'] { color: var(--danger); }
+  .ap-stat .v[data-tone='warn'] { color: var(--warn); }
+  .ap-stat .d { font-size: 10px; color: var(--ink-3); margin-top: 2px; }
+
+  .queue-wrap { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--sh-1); overflow: hidden; }
+  .q-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 9px 11px; border-bottom: 1px solid var(--line); }
+  .q-toolbar .seg button { height: 25px; font-size: 11px; }
+  .queue { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 11.75px; min-width: 980px; }
+  .queue thead th { position: sticky; top: 0; background: var(--surface-2); z-index: 2; text-align: left; font-size: 9.25px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); font-weight: 700; height: 34px; padding: 0 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .queue thead th.num { text-align: right; }
+  .queue tbody td { padding: 0 10px; height: 50px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  .queue tbody tr:hover td { background: var(--surface-2); }
+  .queue tbody tr[data-selected='true'] td { background: var(--primary-soft); }
+  .queue tbody tr[data-flagged='true'] td:first-child { box-shadow: inset 2px 0 0 var(--warn); }
+  .queue tbody tr[data-flagged='true'] td { background: linear-gradient(90deg, color-mix(in srgb, var(--warn-soft) 45%, transparent), transparent 22%); }
+  .queue tbody tr[data-flagged='true']:hover td { background: color-mix(in srgb, var(--warn-soft) 55%, var(--surface)); }
+  .queue td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .q-what { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .q-type { width: 28px; height: 28px; flex: none; border-radius: 8px; display: grid; place-items: center; }
+  .q-type .ic { width: 14.5px; height: 14.5px; }
+  .q-type[data-k='afe'] { background: var(--brass-soft); color: var(--brass); }
+  .q-type[data-k='invoice'] { background: var(--info-soft); color: var(--info); }
+  .q-type[data-k='sheet'] { background: var(--primary-soft); color: var(--primary); }
+  .q-what .t { font-size: 11.75px; font-weight: 620; line-height: 1.3; }
+  .q-what .s { font-size: 10.25px; color: var(--ink-3); margin-top: 1px; }
+  .q-reason { font-size: 10.5px; color: var(--ink-2); line-height: 1.45; max-width: 230px; }
+  .q-reason b { color: var(--ink); font-weight: 620; }
+  .q-age { display: flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .q-age .dot { width: 5px; height: 5px; border-radius: 99px; background: var(--ok); }
+  .q-age[data-sla='warn'] .dot { background: var(--warn); }
+  .q-age[data-sla='danger'] .dot { background: var(--danger); }
+  .q-acts { display: flex; gap: 4px; justify-content: flex-end; }
+  .q-acts .btn { height: 26px; padding: 0 8px; font-size: 10.75px; border-radius: var(--r-sm); }
+  .kbd-hint { display: flex; align-items: center; gap: 10px; padding: 8px 11px; font-size: 10px; color: var(--ink-3); border-top: 1px solid var(--line); background: var(--surface-2); flex-wrap: wrap; }
+  .kbd-hint .k { display: inline-flex; align-items: center; gap: 3px; }
+  .kbd-hint .sep { width: 1px; height: 9px; background: var(--line-2); }
+
+  .return-grid { display: grid; grid-template-columns: 1fr 300px; gap: 14px; align-items: start; }
+  .reason-list { display: grid; gap: 6px; }
+  .reason { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); font-size: 11.25px; cursor: pointer; }
+  .reason:hover { border-color: var(--line-2); }
+  .reason[aria-checked='true'] { border-color: var(--primary-line); background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+  .reason .d { width: 11px; height: 11px; border-radius: 99px; border: 1.5px solid var(--line-2); flex: none; display: grid; place-items: center; }
+  .reason[aria-checked='true'] .d { border-color: var(--primary); }
+  .reason[aria-checked='true'] .d::after { content: ''; width: 5px; height: 5px; border-radius: 99px; background: var(--primary); }
+  .impact { display: grid; gap: 7px; }
+  .impact .ir { display: flex; justify-content: space-between; gap: 10px; font-size: 11px; color: var(--ink-2); }
+  .impact .ir b { color: var(--ink); font-weight: 640; font-variant-numeric: tabular-nums; }
+  .impact .ir.big { font-size: 12.5px; padding-top: 7px; border-top: 1px dashed var(--line); }
+  .impact .ir.big b { font-size: 15px; letter-spacing: -.02em; }
+  @media (max-width: 1100px) { .return-grid { grid-template-columns: minmax(0,1fr); } .ap-stats { flex-wrap: wrap; } .ap-stat { flex: 1 1 45%; border-bottom: 1px solid var(--line); } }
+</style>
+</head>
+<body data-module="command" data-page="Approvals" data-note-title="Approvals — the triage queue" data-note-sub="For owners and approvers">
+<div class="app" id="shell" data-rail="expanded">
+  <div class="main">
+    <main class="page" data-wide="true">
+
+      <div class="ap-head">
+        <div>
+          <div class="eyebrow" data-tone="primary">Command / approvals</div>
+          <h1 class="page-title">Approvals <span class="lite">— 11 items, $2.94M awaiting a decision</span></h1>
+          <p class="page-sub">One queue for AFE amendments, invoices and daily sheets. <b>Oldest money first</b>, not oldest ticket. Decide here; the record opens beside the queue, never on top of it.</p>
+        </div>
+        <div class="head-actions">
+          <div class="seg" aria-label="Queue filter">
+            <button type="button" aria-pressed="true">All 11</button>
+            <button type="button" aria-pressed="false">AFE 3</button>
+            <button type="button" aria-pressed="false">Invoices 6</button>
+            <button type="button" aria-pressed="false">Sheets 2</button>
+          </div>
+          <button class="btn" type="button" onclick="window.wsi.toast('info','Export','The queue exports with reasons and SLA ages attached.')"><i data-i="download"></i>Export</button>
+          <button class="btn btn-primary" type="button" onclick="window.wsi.toast('info','Bulk approve','Select items first — you will see the combined value and consequences before confirming.')"><i data-i="check"></i>Bulk approve</button>
+        </div>
+      </div>
+
+      <div class="ap-stats">
+        <div class="ap-stat"><div class="k"><i data-i="money"></i>Awaiting decision</div><div class="v">$2.94<small>M</small></div><div class="d">Across 11 items · 3 types</div></div>
+        <div class="ap-stat"><div class="k"><i data-i="error"></i>Over value</div><div class="v" data-tone="danger">$1.24<small>M</small></div><div class="d">AFE 2026-014 amendment</div></div>
+        <div class="ap-stat"><div class="k"><i data-i="clock"></i>Oldest item</div><div class="v" data-tone="warn">9<small>days</small></div><div class="d">INV-4882 · Delta Barite</div></div>
+        <div class="ap-stat"><div class="k"><i data-i="target"></i>SLA met</div><div class="v">82<small>%</small></div><div class="d">Target 90% ≤ 3 days</div></div>
+        <div class="ap-stat"><div class="k"><i data-i="user"></i>Your share</div><div class="v">7<small>items</small></div><div class="d">4 delegated to you today</div></div>
+      </div>
+
+      <div class="queue-wrap">
+        <div class="q-toolbar">
+          <div class="seg" aria-label="Sort">
+            <button type="button" aria-pressed="true">Oldest money first</button>
+            <button type="button" aria-pressed="false">Newest</button>
+            <button type="button" aria-pressed="false">Largest</button>
+          </div>
+          <span class="divider-v"></span>
+          <span class="ms" style="border-left:0;padding-left:0;font-size:10.5px;color:var(--ink-3);display:inline-flex;align-items:center;gap:4px"><i data-i="bolt" style="width:11px;height:11px"></i>11 items · no pagination needed</span>
+          <div style="flex:1"></div>
+          <label style="display:flex;align-items:center;gap:7px;font-size:11px;color:var(--ink-2);cursor:pointer">
+            <span class="toggle" role="switch" aria-checked="true" tabindex="0" onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked')==='true'?'false':'true')"></span>
+            Show only mine
+          </label>
+        </div>
+
+        <div class="bulkbar" id="apBulk" style="display:none">
+          <span><b id="apCount">0</b> selected</span><span style="opacity:.6">·</span><span class="num" id="apSum">$0</span>
+          <div class="spacer"></div>
+          <button class="btn btn-sm btn-soft" type="button" onclick="window.wsi.toast('ok','Approved in bulk','The decision is recorded against each item, with your note.')"><i data-i="check"></i>Approve all</button>
+          <button class="btn btn-sm" type="button" onclick="window.wsi.toast('info','Return','A single reason applies to every selected item.')">Return with reason</button>
+          <button class="btn btn-sm btn-ghost" type="button" onclick="window.wsi.clearAp()">Clear</button>
+        </div>
+
+        <div style="overflow-x:auto">
+          <table class="queue" aria-label="Approval queue">
+            <thead>
+              <tr>
+                <th style="width:32px"></th>
+                <th style="min-width:250px">What</th>
+                <th style="min-width:100px">From</th>
+                <th class="num" style="min-width:96px">Value</th>
+                <th style="min-width:230px">Why it is here</th>
+                <th style="min-width:86px">Age</th>
+                <th style="width:190px;text-align:right">Decision</th>
+              </tr>
+            </thead>
+            <tbody id="apBody"></tbody>
+          </table>
+        </div>
+        <div class="kbd-hint">
+          <span class="k"><span class="kbd">J</span><span class="kbd">K</span> move</span><span class="sep"></span>
+          <span class="k"><span class="kbd">A</span> approve</span><span class="sep"></span>
+          <span class="k"><span class="kbd">R</span> return</span><span class="sep"></span>
+          <span class="k"><span class="kbd">↵</span> open beside the queue</span><span class="sep"></span>
+          <span class="k"><span class="kbd">Space</span> select</span>
+          <span style="margin-left:auto;display:inline-flex;align-items:center;gap:4px"><i data-i="lock" style="width:10px;height:10px"></i>Decisions are audited · no undo without a reversal</span>
+        </div>
+      </div>
+
+      <!-- return with reason -->
+      <div class="section-head" style="margin-top:26px">
+        <div>
+          <div class="section-title"><i data-i="compare" style="width:15px;height:15px;color:var(--primary)"></i>Return with reason — the decision with consequences</div>
+          <div class="section-sub">Returning is not a red button and a shrug. The reason is structured, the impact is shown before the click, and the requester gets one message that tells them what to fix.</div>
+        </div>
+      </div>
+      <div class="return-grid">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title"><i data-i="file" style="width:14px;height:14px;color:var(--primary)"></i>INV-4921 · Delta Barite Ltd <span class="status" data-tone="warn" style="margin-left:4px">Pending</span></div>
+              <div class="card-sub">$412,880 against PO-2026-118 Rev 1 · submitted 6 days ago by Ngozi Okafor.</div>
+            </div>
+          </div>
+          <div class="card-body" style="display:grid;gap:12px;padding-top:12px">
+            <div>
+              <div class="label" style="margin-bottom:6px">Reason <span class="req">*</span></div>
+              <div class="reason-list">
+                <div class="reason" role="radio" aria-checked="true" tabindex="0"><span class="d"></span>Quantity differs from the purchase order</div>
+                <div class="reason" role="radio" aria-checked="false" tabindex="0"><span class="d"></span>Rate above the locked order rate</div>
+                <div class="reason" role="radio" aria-checked="false" tabindex="0"><span class="d"></span>Missing or wrong attachment</div>
+                <div class="reason" role="radio" aria-checked="false" tabindex="0"><span class="d"></span>Charged to the wrong AFE line</div>
+                <div class="reason" role="radio" aria-checked="false" tabindex="0"><span class="d"></span>Other — will explain</div>
+              </div>
+            </div>
+            <div class="field">
+              <label for="retNote">Note to the requester</label>
+              <div class="input" style="height:auto;padding:8px 10px"><textarea id="retNote" rows="3" style="border:0;outline:0;background:none;width:100%;resize:vertical;font-size:12px;line-height:1.5" placeholder="Be specific: which lines, what value, what you expect. This is the message they receive.">Lines 3 and 7 key 320 bbl of OBM against an order for 280 bbl. Please confirm the delivery tickets or re-key to the actual volume.</textarea></div>
+              <span class="hint">The two flagged lines are quoted automatically — no need to retype them.</span>
+            </div>
+            <div style="display:flex;gap:7px;flex-wrap:wrap">
+              <button class="btn" type="button" onclick="window.wsi.toast('info','Draft','Return saved as a draft; the requester is not notified until you send.')"><i data-i="save"></i>Save draft</button>
+              <button class="btn btn-primary" type="button" onclick="window.wsi.toast('ok','Returned','INV-4921 returned to Ngozi Okafor with your reason and note. Vendor portal is not notified.')"><i data-i="arrowRight"></i>Return to requester</button>
+              <button class="btn btn-ghost" type="button">Cancel</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="stack">
+          <div class="card">
+            <div class="card-head"><div><div class="card-title" style="font-size:12.5px"><i data-i="activity" style="width:13px;height:13px;color:var(--primary)"></i>Impact if approved</div></div></div>
+            <div class="card-body" style="padding-top:8px">
+              <div class="impact">
+                <div class="ir"><span>Committed before</span><b>$6,770,410</b></div>
+                <div class="ir"><span>This invoice</span><b>+$412,880</b></div>
+                <div class="ir big"><span>Committed after</span><b style="color:var(--danger)">$7,183,290</b></div>
+                <div class="ir"><span>AFE approved</span><b>$6,200,000</b></div>
+                <div class="ir"><span>Overrun after</span><b style="color:var(--danger)">15.9%</b></div>
+              </div>
+              <div class="inline-callout" data-tone="danger" style="margin-top:11px;font-size:10.5px"><i data-i="error"></i><span>Approving this invoice takes the AFE <b>6.7 points further</b> over its approved value. An amendment is the cleaner route.</span></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><div class="card-title" style="font-size:12.5px"><i data-i="clock" style="width:13px;height:13px;color:var(--primary)"></i>SLA</div></div></div>
+            <div class="card-body" style="padding-top:8px">
+              <div class="progress-cell" style="width:100%">
+                <div class="l"><b>6 of 3 days</b><span>over target</span></div>
+                <span class="pbar"><i data-tone="warn" style="width:100%"></i></span>
+              </div>
+              <div class="hint" style="margin-top:6px">Returning stops the clock. The next approver sees the reason in their queue.</div>
+            </div>
+          </div>
+          <div class="note-strip"><i data-i="info"></i>Two of the three actions here are reversible by re-submission. Nothing is deleted.</div>
+        </div>
+      </div>
+
+      <div class="banner" data-tone="info" style="margin-top:18px">
+        <span class="bi"><i data-i="sparkle"></i></span>
+        <div>
+          <div class="bt">What this page fixes</div>
+          <div class="bm">Approval is a <b>queue, not a hunt</b>. One list mixes the three things an owner must decide, sorted by money at risk and age; the reason is structured, the impact is computed before the click, and the record opens beside the queue. Keyboard triage (J/K, A, R) makes 11 decisions take a minute.</div>
+          <div class="ba">
+            <a class="btn btn-sm" href="overlays.html"><i data-i="layers"></i>The overlay hierarchy behind it</a>
+            <button class="btn btn-sm btn-ghost" type="button" onclick="document.getElementById('notePanel').dataset.open='true'"><i data-i="sparkle"></i>Redesign notes</button>
+          </div>
+        </div>
+        <button class="icon-btn bx" title="Dismiss" onclick="this.closest('.banner').remove()"><i data-i="x"></i></button>
+      </div>
+
+      <div class="statusbar">
+        <span class="grp"><i data-i="inbox"></i>Queue <b>11 items · $2.94M</b></span>
+        <span class="sep"></span>
+        <span class="grp">Oldest <b>9 days</b></span>
+        <span class="sep"></span>
+        <span class="grp">SLA <b>82%</b></span>
+        <span class="right"><span class="grp"><i data-i="command"></i>J / K / A / R</span><span class="sep"></span><span class="grp"><i data-i="lock"></i>Read-only sample</span></span>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+window.wsi = window.wsi || {};
+
+var ITEMS = [
+  { k: 'afe', t: 'AFE 2026-014 — amendment', s: 'Achara South 4MH · cost controller request', from: 'T. Kalu', v: 1240000, reason: '<b>Committed 9.2% over approved</b> · drilling waits on the new value', age: 2, sla: 'danger', flagged: true },
+  { k: 'sheet', t: 'Daily sheet — 16 Nov', s: 'Ogini-34 · 34 lines', from: 'D. Obi', v: 486932, reason: '2 entry checks kept with reasons — review the notes', age: 1, sla: 'warn' },
+  { k: 'invoice', t: 'INV-4921 — Delta Barite Ltd', s: 'Mud &amp; chemicals · PO-2026-118 Rev 1', from: 'N. Okafor', v: 412880, reason: 'Two quantities differ from the order by &gt;5%', age: 6, sla: 'danger', flagged: true },
+  { k: 'invoice', t: 'INV-4882 — PetroMud NG', s: 'Mud &amp; chemicals · PO-2026-091 Rev 2', from: 'N. Okafor', v: 298100, reason: 'Oldest item · amended twice · rate now matches', age: 9, sla: 'danger' },
+  { k: 'afe', t: 'AFE 2026-019 — new well', s: 'Enyie SW-7ST · estimate attached', from: 'M. Eze', v: 2100000, reason: 'New AFE — plan linked, no cost lines yet', age: 3, sla: 'warn' },
+  { k: 'sheet', t: 'Daily sheet — 15 Nov', s: 'Saka Creek-3 · 22 lines', from: 'D. Obi', v: 178400, reason: 'Clean sheet · no checks raised', age: 1, sla: 'ok' },
+  { k: 'invoice', t: 'INV-4930 — Halliburton NG', s: 'Cementing · PO-2026-117', from: 'A. Bello', v: 148200, reason: 'Job ticket attached · service matches order', age: 2, sla: 'ok' },
+  { k: 'invoice', t: 'INV-4933 — Weatherford', s: 'Liner hanger · PO-2026-121', from: 'A. Bello', v: 96400, reason: 'Rate above the order rate by $1,200 — flagged', age: 4, sla: 'warn', flagged: true },
+  { k: 'invoice', t: 'INV-4935 — Schlumberger', s: 'Wireline · PO-2026-122', from: 'N. Okafor', v: 74200, reason: 'First submission · runs match the DDR', age: 1, sla: 'ok' },
+  { k: 'invoice', t: 'INV-4940 — Delta Barite Ltd', s: 'Barite · PO-2026-126', from: 'N. Okafor', v: 58300, reason: 'Rate locked · quantity matches the delivery ticket', age: 1, sla: 'ok' },
+  { k: 'afe', t: 'AFE 2026-021 — revision 1', s: 'Akuoyibo-4 · scope change', from: 'T. Kalu', v: 318000, reason: 'Additional 8½" run added after NPT', age: 5, sla: 'warn' }
+];
+
+var TYPE_ICON = { afe: 'receipt', invoice: 'file', sheet: 'clipboard' };
+
+function money(v) { return '$' + (v / 1000).toLocaleString('en-US', { maximumFractionDigits: 0 }) + 'k'; }
+
+function render() {
+  document.getElementById('apBody').innerHTML = ITEMS.map(function (it, i) {
+    return '<tr data-idx="' + i + '"' + (it.flagged ? ' data-flagged="true"' : '') + '>' +
+      '<td><span class="cbox" role="checkbox" aria-checked="false" tabindex="0"><i data-i="check"></i></span></td>' +
+      '<td><div class="q-what"><span class="q-type" data-k="' + it.k + '"><i data-i="' + TYPE_ICON[it.k] + '"></i></span>' +
+        '<div style="min-width:0"><div class="t">' + it.t + '</div><div class="s">' + it.s + '</div></div></div></td>' +
+      '<td><span style="display:flex;align-items:center;gap:6px"><span class="avatar" style="width:22px;height:22px;font-size:8.5px">' + it.from.split(' ').map(function (x) { return x[0]; }).join('') + '</span>' + it.from + '</span></td>' +
+      '<td class="num strong">' + money(it.v) + '</td>' +
+      '<td><div class="q-reason">' + it.reason + '</div></td>' +
+      '<td><span class="q-age" data-sla="' + it.sla + '"><span class="dot"></span>' + it.age + ' d</span></td>' +
+      '<td><div class="q-acts"><button class="btn btn-sm" data-a="return"><i data-i="arrowRight"></i>Return</button>' +
+      '<button class="btn btn-sm btn-primary" data-a="approve"><i data-i="check"></i>Approve</button></div></td></tr>';
+  }).join('');
+  document.querySelectorAll('#apBody [data-i]').forEach(function (el) {
+    el.outerHTML = window.wsi.icon(el.getAttribute('data-i'), el.getAttribute('class') || '');
+  });
+  window.wsi.bindAp();
+}
+
+window.wsi.bindAp = function () {
+  var body = document.getElementById('apBody');
+  if (body.dataset.bound) return;
+  body.dataset.bound = '1';
+  body.addEventListener('click', function (e) {
+    var tr = e.target.closest('tr[data-idx]');
+    if (!tr) return;
+    var it = ITEMS[Number(tr.getAttribute('data-idx'))];
+    if (e.target.closest('.cbox')) {
+      var b = tr.querySelector('.cbox');
+      var on = b.getAttribute('data-checked') === 'true';
+      b.setAttribute('data-checked', on ? 'false' : 'true');
+      tr.setAttribute('data-selected', on ? 'false' : 'true');
+      updateAp(); return;
+    }
+    var act = e.target.closest('[data-a]');
+    if (act && act.getAttribute('data-a') === 'approve') {
+      window.wsi.toast('ok', 'Approved — ' + it.t, money(it.v) + ' committed. The decision and your name are on the record.');
+      act.closest('tr').style.opacity = '.4';
+      return;
+    }
+    if (act) {
+      window.wsi.toast('info', 'Return — ' + it.t, 'The structured reason and the impact panel are shown before anything is sent.');
+      document.querySelector('.return-grid').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    window.wsi.toast('info', it.t, 'The record opens in a slide-over beside the queue — the next decision stays one click away.');
+  });
+};
+
+function updateAp() {
+  var sel = Array.from(document.querySelectorAll('#apBody tr[data-selected="true"]'));
+  var bar = document.getElementById('apBulk');
+  bar.style.display = sel.length ? 'flex' : 'none';
+  document.getElementById('apCount').textContent = sel.length;
+  var sum = sel.reduce(function (n, tr) { return n + ITEMS[Number(tr.getAttribute('data-idx'))].v; }, 0);
+  document.getElementById('apSum').textContent = '$' + sum.toLocaleString('en-US');
+}
+window.wsi.clearAp = function () {
+  document.querySelectorAll('#apBody tr').forEach(function (tr) {
+    tr.removeAttribute('data-selected');
+    tr.querySelector('.cbox').setAttribute('data-checked', 'false');
+  });
+  updateAp();
+};
+
+document.addEventListener('DOMContentLoaded', render);
+
+window.wsi.notes = [
+  'Approvals gets its own page because the current app spreads approvals across AFE, invoices and daily sheets. An owner should not have to remember which register holds the pending decision.',
+  'Sorting is <b>oldest money first</b> — value × age, not ticket age. The 9-day invoice and the AFE overrun surface together.',
+  'Each row states <b>why it is here</b> in one line, written by the rule that queued it. That line is the difference between a queue and a list.',
+  'The inline Return / Approve buttons are the fast path; J/K/A/R make it a keyboard triage. Both write the same audit record.',
+  'The <b>return flow</b> is structured: a reason from a short list, a note prefilled with the offending lines quoted, and an impact panel showing what approving would do. Returning stops the SLA clock.',
+  'Bulk approve only appears after selection and carries the combined value — never a blind “select all, approve”.',
+  'The queue has no pagination because it is bounded by design: 11 items. A queue that needs pages is a register, not a queue.'
+];
+</script>
+<script src="shell.js"></script>
+</body>
+</html>

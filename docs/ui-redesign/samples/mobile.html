@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WellSenseIQ — Field &amp; mobile specimen</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+  .field-grid { display: grid; grid-template-columns: repeat(3, 372px); gap: 30px; justify-content: center; }
+  .lab { text-align: center; margin-top: 13px; }
+  .lab .lt { font-size: 12.5px; font-weight: 670; letter-spacing: -.01em; }
+  .lab .ls { font-size: 10.75px; color: var(--ink-2); margin-top: 3px; line-height: 1.5; max-width: 34ch; margin-inline: auto; }
+  .tablet-wrap { display: flex; justify-content: center; margin-top: 8px; }
+  .tablet { width: 100%; max-width: 980px; border-radius: 26px; background: var(--rail); padding: 14px; box-shadow: var(--sh-3), 0 0 0 1px var(--line-2); }
+  .tablet-screen { border-radius: 15px; overflow: hidden; background: var(--bg); display: grid; grid-template-columns: 208px minmax(0,1fr); min-height: 600px; }
+  .t-rail { background: var(--rail); color: var(--rail-text); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .t-rail .tr-brand { display: flex; align-items: center; gap: 8px; padding: 2px 8px 12px; }
+  .t-rail .tr-brand .mark { width: 26px; height: 26px; border-radius: 7px; }
+  .t-rail .tr-brand .mark svg { width: 15px; height: 15px; }
+  .t-rail .tr-brand .brand-word { font-size: 13.5px; }
+  .t-rail .nav-item { padding: 7px 9px; font-size: 11.5px; }
+  .t-main { padding: 16px; min-width: 0; }
+  .t-head { display: flex; align-items: center; gap: 10px; margin-bottom: 13px; }
+  .t-head h2 { font-size: 19px; font-weight: 700; letter-spacing: -.028em; }
+  .t-head .spacer { flex: 1; }
+  .t-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; margin-bottom: 12px; }
+  .t-kpis .kpi { padding: 9px 11px; }
+  .t-kpis .kpi-value { font-size: 18px; }
+  .t-kpis .kpi-label { font-size: 9.5px; }
+  .t-split { display: grid; grid-template-columns: minmax(0,1.5fr) minmax(0,1fr); gap: 11px; }
+  .t-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--sh-1); overflow: hidden; }
+  .t-card .th { padding: 10px 12px 8px; font-size: 11.5px; font-weight: 660; display: flex; align-items: center; gap: 6px; }
+  .t-card .th .ic { width: 13px; height: 13px; color: var(--primary); }
+  .t-card .th .spacer { flex: 1; }
+  .t-list { display: grid; }
+  .t-list .row { display: grid; grid-template-columns: 1fr auto auto; gap: 9px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 11px; }
+  .t-list .row .w { font-weight: 600; font-size: 11.25px; }
+  .t-list .row .s { font-size: 9.5px; color: var(--ink-3); }
+  @media (max-width: 1240px) { .field-grid { grid-template-columns: repeat(2, 372px); } }
+  @media (max-width: 860px) { .field-grid { grid-template-columns: 372px; } .tablet-screen { grid-template-columns: minmax(0,1fr); } .t-rail { display: none; } .t-kpis { grid-template-columns: repeat(2,1fr); } .t-split { grid-template-columns: minmax(0,1fr); } }
+</style>
+</head>
+<body data-module="daily" data-page="Field view" data-note-title="Tablet &amp; mobile — the same product" data-note-sub="Query-first, thumb-first">
+<div class="app" id="shell" data-rail="expanded">
+  <div class="main">
+    <main class="page">
+
+      <div class="page-head">
+        <div>
+          <div class="eyebrow" data-tone="primary">Design system / field</div>
+          <h1 class="page-title">In the field <span class="lite">— a tablet, one hand, bad signal</span></h1>
+          <p class="page-sub">Rig engineers and cost controllers check numbers on site. The phone is not a shrunken desktop: it is <b>one question at a time</b> — pick the scope, see the count, open the card, decide.</p>
+        </div>
+        <div class="head-actions">
+          <span class="chip" data-tone="ok"><i data-i="wifi"></i>Offline draft supported</span>
+          <span class="chip"><i data-i="target"></i>44 px touch targets</span>
+        </div>
+      </div>
+
+      <div class="field-grid">
+
+        <!-- phone 1: dashboard -->
+        <div>
+          <div class="phone">
+            <div class="phone-screen">
+              <div class="phone-status"><span>09:41</span><span class="dots">4G <span class="battery"></span></span></div>
+              <div class="phone-head">
+                <h3>Good morning, Adeola</h3>
+                <p>Q4 2026 · 12 wells · 3 need you</p>
+              </div>
+              <div class="phone-content">
+                <div class="msearch"><i data-i="search"></i>Search or scan a job ticket…</div>
+                <div class="mchips">
+                  <span class="chip" data-tone="primary">Q4 2026 <button class="x"><i data-i="x"></i></button></span>
+                  <span class="chip">All rigs <button class="x"><i data-i="x"></i></button></span>
+                  <span class="chip chip-btn"><i data-i="plus"></i>Filter</span>
+                </div>
+
+                <div class="mcard">
+                  <div class="top"><div><div class="t">Spent to 16 Nov</div><div class="s">vs committed curve</div></div><div class="amt">$27.4M<small>−1.8%</small></div></div>
+                  <div class="kpi-track" style="margin-top:9px"><i data-tone="ok" style="width:64%"></i></div>
+                </div>
+
+                <div class="mcard">
+                  <div class="top">
+                    <span class="ico" style="width:26px;height:26px;border-radius:7px;display:grid;place-items:center;background:var(--danger-soft);color:var(--danger);flex:none"><i data-i="error"></i></span>
+                    <div style="min-width:0"><div class="t">AFE 2026-014 is over</div><div class="s">Achara S-4MH · committed +9.2%</div></div>
+                    <div class="amt" style="color:var(--danger)">+$1.24M<small>risk</small></div>
+                  </div>
+                  <div class="foot"><span class="status" data-tone="danger">Over AFE</span><span class="chip" style="height:20px;font-size:9.5px"><i data-i="clock"></i>2 days</span><button class="btn btn-sm btn-primary" style="margin-left:auto;height:26px;font-size:10.5px" onclick="window.wsi.toast('info','Approval','Opening the amendment in a full-screen sheet.')">Review</button></div>
+                </div>
+
+                <div class="mcard">
+                  <div class="top"><div><div class="t">Wells in scope</div><div class="s">tap a row for the well card</div></div><div class="amt" style="font-size:11px;font-weight:600;color:var(--primary)">All 12 <i data-i="chevronR" style="width:11px;height:11px;display:inline-block;vertical-align:-1px"></i></div></div>
+                  <div class="rows">
+                    <div class="r"><span>Achara S-4MH</span><b style="color:var(--danger)">$6.91M</b></div>
+                    <div class="r"><span>Ogini-34</span><b>$3.96M</b></div>
+                    <div class="r"><span>Saka Creek-3</span><b>$3.42M</b></div>
+                    <div class="r"><span>Akuoyibo-4</span><b>$2.20M</b></div>
+                  </div>
+                </div>
+
+                <div class="mcard" style="border-style:dashed;background:transparent;box-shadow:none">
+                  <div style="display:flex;align-items:center;gap:8px;font-size:11px;color:var(--ink-2)"><i data-i="bolt" style="width:13px;height:13px;color:var(--primary)"></i>Not loaded: full register. <a href="#" onclick="return false" style="font-weight:600">Query it</a></div>
+                </div>
+              </div>
+              <div class="phone-tabbar">
+                <span class="pt" data-active="true"><i data-i="gauge"></i>Home</span>
+                <span class="pt"><i data-i="table"></i>Register</span>
+                <span class="fab"><i data-i="plus"></i></span>
+                <span class="pt"><i data-i="inbox"></i>Queue</span>
+                <span class="pt"><i data-i="user"></i>Me</span>
+              </div>
+            </div>
+          </div>
+          <div class="lab"><div class="lt">Home — the query-first dashboard</div><div class="ls">Two KPIs, the one item that needs a decision, and a counted well list. The full register is a deliberate tap, never a silent fetch on a rig connection.</div></div>
+        </div>
+
+        <!-- phone 2: bottom sheet drill -->
+        <div>
+          <div class="phone">
+            <div class="phone-screen">
+              <div class="phone-status"><span>09:44</span><span class="dots">4G <span class="battery"></span></span></div>
+              <div class="phone-head">
+                <h3>Achara South 4MH</h3>
+                <p>Rig 9 · GS-06 · over AFE</p>
+              </div>
+              <div class="phone-content" style="padding-bottom:290px">
+                <div class="mcard"><div class="top"><div><div class="t">AFE 2026-014</div><div class="s">approved value</div></div><div class="amt">$6.20M<small>Rev 2</small></div></div>
+                  <div class="rows"><div class="r"><span>Committed</span><b>$6.77M</b></div><div class="r"><span>Spent</span><b>$6.91M</b></div><div class="r"><span>Spent vs approved</span><b style="color:var(--danger)">+11.5%</b></div></div>
+                  <div class="kpi-track" style="margin-top:9px"><i data-tone="danger" style="width:100%"></i></div>
+                </div>
+                <div class="mcard"><div class="top"><div><div class="t">Depth</div><div class="s">3,120 / 4,000 m</div></div><div class="amt">78%</div></div>
+                  <div class="kpi-track" style="margin-top:9px"><i data-tone="danger" style="width:78%"></i></div>
+                </div>
+                <div class="mcard"><div class="top"><div><div class="t">NPT today</div><div class="s">2 events · 4.5 hrs</div></div><div class="amt" style="color:var(--danger)">4.5<small>hrs</small></div></div></div>
+              </div>
+
+              <!-- bottom sheet -->
+              <div class="msheet">
+                <div class="grab"></div>
+                <div class="h-scroll"><h4 style="font-size:14px;font-weight:680;letter-spacing:-.02em">Committed lines — 5 over estimate</h4>
+                  <div style="font-size:10.75px;color:var(--ink-2);margin-top:2px">Tap a line for the peek; drag down to close.</div>
+                </div>
+                <div class="mscroll">
+                  <div class="mcard" style="box-shadow:none">
+                    <div class="top"><div style="min-width:0"><div class="t" style="font-size:11.5px">MUD-051 · OBM 1.65 sg</div><div class="s">PetroMud NG · PO-2026-091</div></div><div class="amt" style="font-size:11.5px">$41,120<small style="color:var(--warn)">+18%</small></div></div>
+                  </div>
+                  <div class="mcard" style="box-shadow:none">
+                    <div class="top"><div style="min-width:0"><div class="t" style="font-size:11.5px">DRB-006 · PDC bit 8½"</div><div class="s">Halliburton NG · PO-2026-118</div></div><div class="amt" style="font-size:11.5px">$62,000<small>locked</small></div></div>
+                  </div>
+                </div>
+                <button class="btn btn-primary" style="width:100%;margin-top:10px" type="button" onclick="window.wsi.toast('info','Register','Opening the daily cost register scoped to this well and AFE.')"><i data-i="table"></i>Open all 214 lines</button>
+              </div>
+            </div>
+          </div>
+          <div class="lab"><div class="lt">Drill — a bottom sheet, not a new page</div><div class="ls">The well card keeps its context behind the sheet. “Open all 214 lines” is the explicit query; the sheet itself only summarises.</div></div>
+        </div>
+
+        <!-- phone 3: approvals -->
+        <div>
+          <div class="phone">
+            <div class="phone-screen">
+              <div class="phone-status"><span>09:52</span><span class="dots">4G <span class="battery"></span></span></div>
+              <div class="phone-head">
+                <h3>Approvals <span class="status" data-tone="warn" style="font-size:9px;vertical-align:2px">7</span></h3>
+                <p>$2.94M awaiting you · oldest 9 d</p>
+              </div>
+              <div class="phone-content" style="padding-bottom:80px">
+                <div class="mchips">
+                  <span class="chip" data-tone="primary">Oldest money</span>
+                  <span class="chip">Mine</span>
+                  <span class="chip">AFE</span>
+                </div>
+                <div class="mcard">
+                  <div class="top"><span class="status" data-tone="danger" style="font-size:9px">AFE</span><div style="min-width:0;margin-left:2px"><div class="t" style="font-size:12px">AFE 2026-014 amendment</div><div class="s">Achara S-4MH · T. Kalu · 2 d</div></div><div class="amt">$1.24M</div></div>
+                  <div class="foot" style="gap:5px"><button class="btn btn-sm" style="flex:1" type="button" onclick="window.wsi.toast('warn','Return','Structured reason required.')">Return</button><button class="btn btn-sm btn-primary" style="flex:1" type="button" onclick="window.wsi.toast('ok','Approved','Recorded against your name.')">Approve</button></div>
+                </div>
+                <div class="mcard">
+                  <div class="top"><span class="status" data-tone="info" style="font-size:9px">INV</span><div style="min-width:0;margin-left:2px"><div class="t" style="font-size:12px">INV-4921 · Delta Barite</div><div class="s">N. Okafor · 6 d · 2 deltas</div></div><div class="amt">$412.9k</div></div>
+                  <div class="foot" style="gap:5px"><button class="btn btn-sm" style="flex:1" type="button">Return</button><button class="btn btn-sm btn-primary" style="flex:1" type="button" onclick="window.wsi.toast('ok','Approved','INV-4921 approved.')">Approve</button></div>
+                </div>
+                <div class="mcard">
+                  <div class="top"><span class="status" data-tone="primary" style="font-size:9px">SHEET</span><div style="min-width:0;margin-left:2px"><div class="t" style="font-size:12px">Sheet — Ogini-34, 16 Nov</div><div class="s">D. Obi · 34 lines · 2 notes</div></div><div class="amt">$486.9k</div></div>
+                  <div class="foot" style="gap:5px"><button class="btn btn-sm" style="flex:1" type="button">Return</button><button class="btn btn-sm btn-primary" style="flex:1" type="button" onclick="window.wsi.toast('ok','Approved','Sheet approved for period close.')">Approve</button></div>
+                </div>
+                <div style="text-align:center;font-size:9.75px;color:var(--ink-3);padding:2px 0 4px">Swipe a card left to defer · right to approve</div>
+              </div>
+              <div class="phone-tabbar">
+                <span class="pt"><i data-i="gauge"></i>Home</span>
+                <span class="pt"><i data-i="table"></i>Register</span>
+                <span class="fab"><i data-i="plus"></i></span>
+                <span class="pt" data-active="true"><i data-i="inbox"></i>Queue</span>
+                <span class="pt"><i data-i="user"></i>Me</span>
+              </div>
+            </div>
+          </div>
+          <div class="lab"><div class="lt">Approvals — big targets, one decision per card</div><div class="ls">Approve and Return are full-width halves, 44 px tall. The reason for queuing is in the subtitle; the value is right-aligned.</div></div>
+        </div>
+      </div>
+
+      <!-- tablet -->
+      <div class="section-head" style="margin-top:26px">
+        <div>
+          <div class="section-title"><i data-i="table" style="width:15px;height:15px;color:var(--primary)"></i>Tablet landscape — the rig office</div>
+          <div class="section-sub">A collapsed icon rail, the same four KPIs, and a chart beside the queue. Tables switch to cards below 900 px rather than scrolling sideways.</div>
+        </div>
+      </div>
+      <div class="tablet-wrap">
+        <div class="tablet">
+          <div class="tablet-screen">
+            <div class="t-rail">
+              <div class="tr-brand"><div class="mark"><i data-i="drill" style="width:15px;height:15px;color:#D9F4F5"></i></div><div class="brand-word">WellSense<span style="color:var(--rail-accent)">IQ</span></div></div>
+              <a class="nav-item" aria-current="page" href="#"><i data-i="gauge" style="width:16px;height:16px;margin-right:2px"></i>Dashboard</a>
+              <a class="nav-item" href="#"><i data-i="table" style="width:16px;height:16px;margin-right:2px"></i>Register</a>
+              <a class="nav-item" href="#"><i data-i="receipt" style="width:16px;height:16px;margin-right:2px"></i>AFE</a>
+              <a class="nav-item" href="#"><i data-i="clipboard" style="width:16px;height:16px;margin-right:2px"></i>Sheets</a>
+              <a class="nav-item" href="#"><i data-i="inbox" style="width:16px;height:16px;margin-right:2px"></i>Approvals <span class="nav-badge">7</span></a>
+              <a class="nav-item" href="#"><i data-i="flag" style="width:16px;height:16px;margin-right:2px"></i>Attention <span class="nav-badge" data-tone="warn">4</span></a>
+              <div style="margin-top:auto"><a class="nav-item" href="#"><i data-i="settings" style="width:16px;height:16px;margin-right:2px"></i>Settings</a></div>
+            </div>
+            <div class="t-main">
+              <div class="t-head">
+                <div><h2>Cost control</h2><div style="font-size:10.5px;color:var(--ink-2);margin-top:1px">Q4 2026 · 12 wells · posted to 16 Nov</div></div>
+                <div class="spacer"></div>
+                <span class="chip" style="height:24px"><i data-i="wifi"></i>Synced 2 min ago</span>
+                <button class="btn btn-sm btn-primary" type="button"><i data-i="refresh"></i>Refresh</button>
+              </div>
+              <div class="t-kpis">
+                <div class="kpi" data-accent="primary"><div class="kpi-label">Approved AFE</div><div class="kpi-value">$42.8<small>M</small></div><div class="kpi-foot"><span class="delta"><i data-i="arrowUp"></i>2.4%</span></div></div>
+                <div class="kpi" data-accent="brass"><div class="kpi-label">Committed</div><div class="kpi-value">$31.6<small>M</small></div><div class="kpi-foot"><span class="delta" data-tone="warn"><i data-i="arrowUp"></i>3.1%</span></div></div>
+                <div class="kpi" data-accent="ok"><div class="kpi-label">Spent</div><div class="kpi-value">$27.4<small>M</small></div><div class="kpi-foot"><span class="delta" data-tone="ok"><i data-i="arrowDown"></i>1.8%</span></div></div>
+                <div class="kpi" data-accent="danger"><div class="kpi-label">NPT</div><div class="kpi-value">68<small>hrs</small></div><div class="kpi-foot"><span class="delta" data-tone="danger"><i data-i="arrowUp"></i>22%</span></div></div>
+              </div>
+              <div class="t-split">
+                <div class="t-card">
+                  <div class="th"><i data-i="chart"></i>Spend by category<span class="spacer"></span><span class="chip" style="height:19px;font-size:9px">5 over plan</span></div>
+                  <div style="padding:10px 12px 12px">
+                    <div class="hbars" style="gap:7px">
+                      <div class="hbar" style="grid-template-columns:88px 1fr 46px;font-size:10.5px"><span class="l">Drilling</span><span class="track" style="height:8px"><i style="width:82%"></i></span><span class="v" style="font-size:10.5px">$7.2M</span></div>
+                      <div class="hbar" style="grid-template-columns:88px 1fr 46px;font-size:10.5px"><span class="l">Mud</span><span class="track" style="height:8px"><i data-tone="warn" style="width:96%"></i></span><span class="v" style="font-size:10.5px;color:var(--warn)">$8.1M</span></div>
+                      <div class="hbar" style="grid-template-columns:88px 1fr 46px;font-size:10.5px"><span class="l">Services</span><span class="track" style="height:8px"><i style="width:68%"></i></span><span class="v" style="font-size:10.5px">$6.4M</span></div>
+                      <div class="hbar" style="grid-template-columns:88px 1fr 46px;font-size:10.5px"><span class="l">Fuel</span><span class="track" style="height:8px"><i style="width:52%"></i></span><span class="v" style="font-size:10.5px">$3.9M</span></div>
+                      <div class="hbar" style="grid-template-columns:88px 1fr 46px;font-size:10.5px"><span class="l">Tangibles</span><span class="track" style="height:8px"><i style="width:36%"></i></span><span class="v" style="font-size:10.5px">$2.9M</span></div>
+                    </div>
+                    <div class="chart-note" style="margin-top:9px">Tap a bar to scope the register · aggregated server-side</div>
+                  </div>
+                </div>
+                <div class="t-card">
+                  <div class="th"><i data-i="flag" style="color:var(--warn)"></i>Needs attention<span class="spacer"></span><span class="status" data-tone="warn" style="font-size:8.5px">4 open</span></div>
+                  <div class="t-list">
+                    <div class="row"><div><div class="w">AFE 2026-014 over 9.2%</div><div class="s">Achara S-4MH · amendment</div></div><span class="status" data-tone="danger" style="font-size:8.5px">Over</span><b style="font-size:10px">$1.24M</b></div>
+                    <div class="row"><div><div class="w">C-12 chemistry changed</div><div class="s">Vendor revised 2 quantities</div></div><span class="status" data-tone="warn" style="font-size:8.5px">Check</span><b style="font-size:10px">$86k</b></div>
+                    <div class="row"><div><div class="w">7 sheets for review</div><div class="s">Period closes 30 Nov</div></div><span class="status" data-tone="info" style="font-size:8.5px">Queue</span><b style="font-size:10px">7</b></div>
+                    <div class="row"><div><div class="w">OGINI-34 ahead of plan</div><div class="s">40 m ahead · no NPT</div></div><span class="status" data-tone="ok" style="font-size:8.5px">Good</span><b style="font-size:10px">−1.5d</b></div>
+                  </div>
+                </div>
+              </div>
+              <div class="t-card" style="margin-top:11px">
+                <div class="th"><i data-i="table"></i>Wells in scope <span class="chip" style="margin-left:auto;height:19px;font-size:9px">8 preview rows · query the rest</span></div>
+                <div class="t-list">
+                  <div class="row" style="grid-template-columns:1.4fr .7fr .7fr .6fr auto"><div><div class="w">Achara South 4MH</div><div class="s">Rig 9 · GS-06</div></div><span class="status" data-tone="danger" style="font-size:8.5px">Over AFE</span><b style="font-size:10.5px">$6.91M</b><span style="font-size:10.25px;color:var(--danger);font-weight:650">+11.5%</span><button class="rowbtn" title="Open"><i data-i="eye"></i></button></div>
+                  <div class="row" style="grid-template-columns:1.4fr .7fr .7fr .6fr auto"><div><div class="w">Ogini-34</div><div class="s">Rig 14 · GS-04</div></div><span class="status" data-tone="ok" style="font-size:8.5px">On track</span><b style="font-size:10.5px">$3.96M</b><span style="font-size:10.25px;color:var(--ok);font-weight:650">−1.7%</span><button class="rowbtn" title="Open"><i data-i="eye"></i></button></div>
+                  <div class="row" style="grid-template-columns:1.4fr .7fr .7fr .6fr auto"><div><div class="w">Saka Creek-3</div><div class="s">Rig 15 · GS-07</div></div><span class="status" data-tone="warn" style="font-size:8.5px">Watch</span><b style="font-size:10.5px">$3.42M</b><span style="font-size:10.25px;color:var(--warn);font-weight:650">+2.8%</span><button class="rowbtn" title="Open"><i data-i="eye"></i></button></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- field rules -->
+      <div class="section-head" style="margin-top:26px">
+        <div>
+          <div class="section-title"><i data-i="target" style="width:15px;height:15px;color:var(--primary)"></i>Field rules</div>
+          <div class="section-sub">What changes when the hand holding the device is wearing gloves.</div>
+        </div>
+      </div>
+      <div class="grid cols-4">
+        <div class="card"><div class="card-body" style="padding:14px">
+          <div class="eyebrow" style="margin-bottom:6px;--x:0">Touch</div>
+          <div style="font-size:12px;font-weight:660">44 px minimum</div>
+          <p style="font-size:11px;color:var(--ink-2);line-height:1.55;margin-top:4px">Row actions become full-width buttons in cards. The icon-only row buttons stay on desktop, where a pointer is precise.</p>
+        </div></div>
+        <div class="card"><div class="card-body" style="padding:14px">
+          <div class="eyebrow" style="margin-bottom:6px">Signal</div>
+          <div style="font-size:12px;font-weight:660">Offline draft, explicit sync</div>
+          <p style="font-size:11px;color:var(--ink-2);line-height:1.55;margin-top:4px">A draft sheet is written locally and marked “on device”. Sync is a named action with a timestamp, never a silent background push that could clobber a reviewer's edit.</p>
+        </div></div>
+        <div class="card"><div class="card-body" style="padding:14px">
+          <div class="eyebrow" style="margin-bottom:6px">Reading</div>
+          <div style="font-size:12px;font-weight:660">Cards, never sideways tables</div>
+          <p style="font-size:11px;color:var(--ink-2);line-height:1.55;margin-top:4px">Below 900 px a register becomes a list of key facts — well, value, variance, status. Columns reappear only when there is width to compare them.</p>
+        </div></div>
+        <div class="card"><div class="card-body" style="padding:14px">
+          <div class="eyebrow" style="margin-bottom:6px">Scope</div>
+          <div style="font-size:12px;font-weight:660">One question per screen</div>
+          <p style="font-size:11px;color:var(--ink-2);line-height:1.55;margin-top:4px">The phone answers “what needs me”. Drill-down is a bottom sheet; a full register is an explicit action that warns about size on a metered connection.</p>
+        </div></div>
+      </div>
+
+      <div class="statusbar">
+        <span class="grp"><i data-i="target"></i>Touch targets <b>≥ 44 px</b></span>
+        <span class="sep"></span>
+        <span class="grp">Breakpoints <b>900 / 720 px</b></span>
+        <span class="right"><span class="grp"><i data-i="lock"></i>Read-only sample</span></span>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+window.wsi = window.wsi || {};
+window.wsi.notes = [
+  'Mobile is a <b>different question</b>, not a smaller desktop. Home answers “what needs me”; the register is deliberately behind a tap because 1,432 rows on a rig connection is a hostile default.',
+  'The bottom sheet is the third overlay level for touch: it keeps the well card visible behind it, drags to dismiss, and its primary action is the <b>explicit query</b> (“Open all 214 lines”).',
+  'Approvals on the phone are full-width button pairs — 44 px — with the reason in the subtitle. Swipe gestures are hinted, never required.',
+  'The tablet layout keeps the icon rail (no labels), four KPIs and a chart next to the queue — the rig-office view for a 10" screen.',
+  'Below 900 px, tables become cards. A horizontally scrolling data table on a phone is a design failure disguised as responsiveness.',
+  'Offline is a <b>named state</b>: drafts say “on device”, sync is an action with a timestamp. That keeps the standing rule — unsaved data is never silently lost — true on a rig with no signal.'
+];
+</script>
+<script src="shell.js"></script>
+</body>
+</html>

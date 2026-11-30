@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WellSenseIQ — Daily sheet &amp; form craft specimen</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+  .form-shell { display: grid; grid-template-columns: 196px minmax(0, 1fr) 316px; gap: 14px; align-items: start; }
+  .section-nav { position: sticky; top: calc(var(--topbar-h) + 12px); display: grid; gap: 2px; }
+  .section-nav .sn-h { font-size: 9.5px; font-weight: 700; letter-spacing: .11em; text-transform: uppercase; color: var(--ink-3); padding: 0 8px 6px; }
+  .sn-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; background: none; border-radius: var(--r-sm); font-size: 11.75px; color: var(--ink-2); text-align: left; }
+  .sn-item:hover { background: var(--surface-2); color: var(--ink); }
+  .sn-item .n { width: 17px; height: 17px; border-radius: 99px; border: 1px solid var(--line-2); font-size: 9px; font-weight: 700; display: grid; place-items: center; color: var(--ink-3); flex: none; }
+  .sn-item[data-state='done'] .n { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok); }
+  .sn-item[aria-current='true'] { background: var(--primary-soft); color: var(--primary); font-weight: 640; }
+  .sn-item[aria-current='true'] .n { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+  .sn-item .badge { margin-left: auto; font-size: 9px; font-weight: 750; padding: 1px 5px; border-radius: 99px; background: var(--warn-soft); color: var(--warn); }
+  .sn-item .badge.ok { background: var(--ok-soft); color: var(--ok); }
+
+  .context-strip { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--sh-1); position: sticky; top: var(--topbar-h); z-index: 20; }
+  .cs-item { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+  .cs-item .k { font-size: 8.75px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-3); }
+  .cs-item .v { font-size: 11.75px; font-weight: 640; white-space: nowrap; display: flex; align-items: center; gap: 5px; }
+  .cs-item .v .ic { width: 12px; height: 12px; color: var(--ink-3); }
+  .cs-sep { width: 1px; height: 24px; background: var(--line); }
+  .cs-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+
+  .fld-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; }
+  .fld-grid .span2 { grid-column: span 2; }
+  .fld-grid .full { grid-column: 1 / -1; }
+  .input .suffix { color: var(--ink-3); font-size: 10.5px; font-weight: 620; background: var(--surface-3); border-radius: 4px; padding: 2px 5px; flex: none; }
+  .input .lock { color: var(--brass); }
+  .input[data-locked='true'] { background: var(--surface-2); border-style: dashed; }
+  .input .calc { color: var(--ink); font-weight: 680; font-variant-numeric: tabular-nums; margin-left: auto; }
+  .field-note { display: flex; align-items: center; gap: 4px; font-size: 10.25px; color: var(--ink-3); }
+  .field-note .ic { width: 11px; height: 11px; }
+
+  .line-editor { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 11.75px; min-width: 760px; }
+  .line-editor th { text-align: left; font-size: 9.25px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); font-weight: 700; padding: 0 8px; height: 32px; background: var(--surface-2); border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .line-editor th.num { text-align: right; }
+  .line-editor td { padding: 0 8px; height: 42px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  .line-editor tr:last-child td { border-bottom: 0; }
+  .line-editor td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .line-editor .code { font-family: var(--mono); font-size: 10.25px; color: var(--ink-2); }
+  .line-editor .desc { font-size: 11.75px; font-weight: 560; }
+  .line-editor .desc small { display: block; font-weight: 450; font-size: 9.75px; color: var(--ink-3); margin-top: 1px; }
+  .line-editor input.cell { width: 100%; height: 27px; border: 1px solid transparent; background: transparent; border-radius: 5px; padding: 0 6px; font-size: 11.75px; font-variant-numeric: tabular-nums; color: var(--ink); text-align: right; }
+  .line-editor input.cell:hover { border-color: var(--line); background: var(--surface); }
+  .line-editor input.cell:focus { outline: 0; border-color: var(--focus); background: var(--surface); box-shadow: 0 0 0 2px var(--focus-ring); }
+  .line-editor input.cell[data-invalid='true'] { border-color: var(--danger); background: var(--danger-soft); }
+  .line-editor tr[data-editing='true'] { box-shadow: inset 2px 0 0 var(--primary); }
+  .line-editor tr[data-editing='true'] td { background: color-mix(in srgb, var(--primary-soft) 40%, var(--surface)); }
+  .line-editor tr[data-flagged='true'] { box-shadow: inset 2px 0 0 var(--warn); }
+  .line-editor .locked-rate { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .line-editor .locked-rate .ic { width: 11px; height: 11px; color: var(--brass); }
+  .row-tools { display: flex; gap: 2px; justify-content: flex-end; }
+  .add-line { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-top: 1px dashed var(--line-2); background: var(--surface-2); font-size: 11px; color: var(--ink-2); }
+  .add-line .kbd { font-size: 9.5px; }
+
+  /* entry check card */
+  .check-card { border: 1px solid var(--warn-line); border-radius: var(--r-lg); background:
+    linear-gradient(180deg, var(--warn-soft), var(--surface) 46%); box-shadow: var(--sh-1); overflow: hidden; }
+  .cc-head { display: flex; align-items: center; gap: 8px; padding: 11px 13px 9px; }
+  .cc-head .ic { width: 15px; height: 15px; color: var(--warn); }
+  .cc-head .t { font-size: 12.25px; font-weight: 670; }
+  .cc-head .c { margin-left: auto; font-size: 10px; font-weight: 700; color: var(--warn); background: rgba(255,255,255,.55); border: 1px solid var(--warn-line); border-radius: 99px; padding: 1px 6px; }
+  html[data-theme='dark'] .cc-head .c { background: rgba(0,0,0,.2); }
+  .cc-item { padding: 11px 13px; border-top: 1px solid var(--warn-line); }
+  .cc-item .q { font-size: 11.25px; font-weight: 620; line-height: 1.45; display: flex; gap: 6px; }
+  .cc-item .q .ic { width: 13px; height: 13px; color: var(--warn); flex: none; margin-top: 1px; }
+  .cc-item .ev { margin-top: 5px; font-size: 10.5px; color: var(--ink-2); line-height: 1.55; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 7px 8px; }
+  .cc-item .ev b { color: var(--ink); font-weight: 620; font-variant-numeric: tabular-nums; }
+  .cc-item .ev .src { display: block; font-size: 9.25px; color: var(--ink-3); margin-top: 3px; }
+  .cc-acts { display: flex; gap: 5px; margin-top: 7px; flex-wrap: wrap; }
+  .cc-foot { padding: 9px 13px; border-top: 1px solid var(--warn-line); font-size: 10px; color: var(--ink-2); background: var(--surface-2); line-height: 1.5; }
+
+  .side-card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--sh-1); }
+  .side-card .sc-head { display: flex; align-items: center; gap: 7px; padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 11.75px; font-weight: 660; }
+  .side-card .sc-head .ic { width: 13px; height: 13px; color: var(--primary); }
+  .side-card .sc-body { padding: 11px 12px; }
+  .trace { display: grid; gap: 7px; }
+  .trace .tr { display: flex; justify-content: space-between; gap: 10px; font-size: 10.75px; color: var(--ink-2); }
+  .trace .tr b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+
+  /* sticky save bar */
+  .savebar {
+    position: sticky; bottom: 12px; z-index: 25; margin-top: 14px;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 10px 12px; border-radius: var(--r-lg);
+    background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(10px);
+    border: 1px solid var(--line-2); box-shadow: var(--sh-3);
+  }
+  .savebar .dirty { display: flex; align-items: center; gap: 7px; font-size: 11.75px; color: var(--ink-2); }
+  .savebar .dirty .dotw { width: 7px; height: 7px; border-radius: 99px; background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 15%, transparent); animation: pulse 2.4s var(--ease) infinite; }
+  .savebar .dirty b { color: var(--ink); font-weight: 650; }
+  .savebar .autosave { font-size: 10.25px; color: var(--ink-3); display: flex; align-items: center; gap: 4px; }
+  .savebar .autosave .ic { width: 11px; height: 11px; color: var(--ok); }
+  .savebar .acts { margin-left: auto; display: flex; gap: 7px; flex-wrap: wrap; }
+
+  /* field states specimen */
+  .state-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; }
+  .state-cell { display: grid; gap: 5px; }
+  .state-cell .cap { font-size: 9.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+  .radio-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .radio { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface); font-size: 11.25px; color: var(--ink-2); cursor: pointer; }
+  .radio .d { width: 11px; height: 11px; border-radius: 99px; border: 1.5px solid var(--line-2); display: grid; place-items: center; }
+  .radio[aria-checked='true'] { border-color: var(--primary-line); background: var(--primary-soft); color: var(--primary); font-weight: 620; }
+  .radio[aria-checked='true'] .d { border-color: var(--primary); }
+  .radio[aria-checked='true'] .d::after { content: ''; width: 5px; height: 5px; border-radius: 99px; background: var(--primary); }
+
+  @media (max-width: 1400px) {
+    .form-shell { grid-template-columns: minmax(0,1fr) 300px; }
+    .section-nav { display: none; }
+  }
+  @media (max-width: 1100px) {
+    .form-shell { grid-template-columns: minmax(0,1fr); }
+    .state-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .fld-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  }
+</style>
+</head>
+<body data-module="daily" data-page="Daily cost register" data-crumb="Sheet" data-note-title="Daily sheet — form craft" data-note-sub="Entry, checks and the save contract">
+<div class="app" id="shell" data-rail="expanded">
+  <div class="main">
+    <main class="page" data-wide="true">
+
+      <div class="page-head">
+        <div>
+          <div class="eyebrow" data-tone="primary">Daily cost / sheet entry</div>
+          <h1 class="page-title">Daily cost sheet <span class="lite">— Achara South 4MH</span></h1>
+          <p class="page-sub">Rig 9 · 16 Nov 2026 · 12¼" section at 3,120 m MD. <b>Draft with 3 unsaved changes.</b> Entry checks advise — they never block a save and never change a figure on their own.</p>
+        </div>
+        <div class="head-actions">
+          <span class="status" data-tone="warn" data-pulse="true">Draft · unsaved</span>
+          <button class="btn" type="button" onclick="window.wsi.toast('info','Preview','The A4 sheet preview uses the same figures as this form.')"><i data-i="eye"></i>Preview sheet</button>
+          <button class="btn btn-primary" type="button" onclick="window.wsi.toast('ok','Submitted','The sheet is queued for review. Unsaved-guard is off while the saved state is confirmed.')"><i data-i="arrowRight"></i>Submit for review</button>
+        </div>
+      </div>
+
+      <div class="context-strip" style="margin-bottom:12px">
+        <div class="cs-item"><span class="k">Well</span><span class="v">Achara South 4MH</span></div>
+        <div class="cs-sep"></div>
+        <div class="cs-item"><span class="k">Rig</span><span class="v">Rig 9 · GS-06</span></div>
+        <div class="cs-sep"></div>
+        <div class="cs-item"><span class="k">Sheet date</span><span class="v"><i data-i="calendar"></i>16 Nov 2026</span></div>
+        <div class="cs-sep"></div>
+        <div class="cs-item"><span class="k">Hole section</span><span class="v">12¼" · OBM</span></div>
+        <div class="cs-sep"></div>
+        <div class="cs-item"><span class="k">AFE</span><span class="v mono" style="font-size:10.5px">2026-014 · Rev 2</span></div>
+        <div class="cs-right">
+          <span class="chip" data-tone="warn" style="height:22px"><i data-i="warn"></i>2 entry checks</span>
+          <span class="chip" style="height:22px"><i data-i="paperclip"></i>3 files</span>
+          <button class="btn btn-sm btn-icon" type="button" title="Sheet history"><i data-i="history"></i></button>
+        </div>
+      </div>
+
+      <div class="form-shell">
+        <!-- ── section nav ─────────────────────────────────────── -->
+        <nav class="section-nav" aria-label="Sheet sections">
+          <div class="sn-h">On this sheet</div>
+          <button class="sn-item" data-state="done" type="button"><span class="n"><i data-i="check" style="width:9px;height:9px"></i></span>Header</button>
+          <button class="sn-item" aria-current="true" type="button"><span class="n">2</span>Cost lines <span class="badge" style="background:var(--primary-soft);color:var(--primary)">9</span></button>
+          <button class="sn-item" type="button"><span class="n">3</span>Entry checks <span class="badge">2</span></button>
+          <button class="sn-item" data-state="done" type="button"><span class="n"><i data-i="check" style="width:9px;height:9px"></i></span>Attachments</button>
+          <button class="sn-item" type="button"><span class="n">5</span>Review</button>
+          <div style="margin-top:10px;padding:9px 8px;border-top:1px solid var(--line)">
+            <div class="field-note" style="margin-bottom:5px"><i data-i="clock"></i>Opened 06:12 WAT</div>
+            <div class="field-note"><i data-i="user"></i>You · owner</div>
+          </div>
+        </nav>
+
+        <!-- ── centre column: the form ─────────────────────────── -->
+        <div class="stack">
+          <section class="card" aria-labelledby="hdrTitle">
+            <div class="card-head">
+              <div>
+                <div class="card-title" id="hdrTitle"><i data-i="clipboard" style="width:14px;height:14px;color:var(--primary)"></i>Sheet header</div>
+                <div class="card-sub">Most fields are prefilled from the plan and the well record. Anything locked comes from an order or the plan — hover the lock to see its source.</div>
+              </div>
+              <div class="card-actions"><span class="chip" data-tone="ok" style="height:21px"><i data-i="check"></i>Header complete</span></div>
+            </div>
+            <div class="card-body" style="padding-top:12px">
+              <div class="fld-grid">
+                <div class="field">
+                  <label for="f-date">Date <span class="req">*</span></label>
+                  <div class="input"><i data-i="calendar"></i><input id="f-date" type="text" value="16 Nov 2026"></div>
+                  <span class="hint">One sheet per well per day</span>
+                </div>
+                <div class="field">
+                  <label for="f-rig">Rig <span class="req">*</span></label>
+                  <div class="input" data-locked="true"><i data-i="drill"></i><input id="f-rig" type="text" value="Rig 9" readonly><i data-i="lock" class="lock"></i></div>
+                  <span class="field-note"><i data-i="lock"></i>Set by the active plan</span>
+                </div>
+                <div class="field">
+                  <label for="f-depth">Depth (MD) <span class="req">*</span></label>
+                  <div class="input"><input id="f-depth" type="text" value="3,120" style="text-align:right"><span class="suffix">m</span></div>
+                </div>
+                <div class="field">
+                  <label for="f-sec">Hole section <span class="req">*</span></label>
+                  <div class="input" data-locked="true"><input id="f-sec" type="text" value="12¼&quot; · OBM" readonly><i data-i="lock" class="lock"></i></div>
+                  <span class="field-note"><i data-i="lock"></i>Derived from depth</span>
+                </div>
+
+                <div class="field span2">
+                  <label for="f-npt">Operations summary</label>
+                  <div class="input"><input id="f-npt" type="text" placeholder="e.g. Drilled 3,060–3,120 m · 14.2 m/hr · no NPT"></div>
+                  <span class="hint">Pulled into the DDR narrative — keep it factual</span>
+                </div>
+                <div class="field">
+                  <label for="f-curr">Currency <span class="req">*</span></label>
+                  <div class="input"><i data-i="money"></i><input id="f-curr" type="text" value="USD · workspace default" readonly><i data-i="chevronD" class="chev"></i></div>
+                </div>
+                <div class="field">
+                  <label for="f-xr">Exchange rate</label>
+                  <div class="input" data-invalid="true"><input id="f-xr" type="text" value="1,620.00" style="text-align:right;color:var(--danger);font-weight:650"><span class="suffix">NGN / USD</span></div>
+                  <span class="error-text"><i data-i="error"></i>Looks reversed — 1,620 USD per NGN is the other way round</span>
+                </div>
+
+                <div class="field span2">
+                  <label>Sheet type</label>
+                  <div class="radio-row" role="radiogroup" aria-label="Sheet type">
+                    <span class="radio" role="radio" aria-checked="true" tabindex="0"><span class="d"></span>Drilling</span>
+                    <span class="radio" role="radio" aria-checked="false" tabindex="0"><span class="d"></span>Completion</span>
+                    <span class="radio" role="radio" aria-checked="false" tabindex="0"><span class="d"></span>Workover</span>
+                  </div>
+                  <span class="hint">Sets which cost categories the line editor offers</span>
+                </div>
+                <div class="field span2">
+                  <label style="justify-content:space-between">NPT recorded <span class="toggle" role="switch" aria-checked="false" tabindex="0" onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked')==='true'?'false':'true')"></span></label>
+                  <div class="check" data-checked="true" style="margin-top:1px">
+                    <span class="box"><i data-i="check"></i></span>
+                    <span class="txt">Carry the operations summary into the DDR<small>One write, two records — the DDR stays the source of truth</small></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="card" aria-labelledby="linesTitle">
+            <div class="card-head">
+              <div>
+                <div class="card-title" id="linesTitle"><i data-i="table" style="width:14px;height:14px;color:var(--primary)"></i>Cost lines
+                  <span class="chip" style="height:20px;font-size:10px">9 lines · $ 486,932.45</span>
+                </div>
+                <div class="card-sub">Type in a cell, press <span class="kbd">Tab</span> to move, <span class="kbd">Enter</span> to add a line. Amount is computed; a locked rate cannot be overwritten.</div>
+              </div>
+              <div class="card-actions">
+                <div class="seg" role="group" aria-label="Line view">
+                  <button type="button" aria-pressed="true">All</button>
+                  <button type="button" aria-pressed="false">Flagged</button>
+                </div>
+                <button class="icon-btn" type="button" title="Import lines"><i data-i="upload"></i></button>
+              </div>
+            </div>
+            <div style="overflow-x:auto;margin-top:10px">
+              <table class="line-editor" aria-label="Editable cost lines">
+                <thead>
+                  <tr>
+                    <th style="width:28px">#</th>
+                    <th style="min-width:110px">Code</th>
+                    <th style="min-width:210px">Description</th>
+                    <th class="num" style="width:84px">Qty</th>
+                    <th style="width:64px">UOM</th>
+                    <th class="num" style="min-width:106px">Rate</th>
+                    <th class="num" style="min-width:116px">Amount</th>
+                    <th style="width:70px"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="muted">1</td>
+                    <td><span class="code">MUD-042</span></td>
+                    <td><div class="desc">Barite, 4.20 sg<small>Mud &amp; chemicals · vendor: Delta Barite Ltd</small></div></td>
+                    <td class="num"><input class="cell" value="84"></td>
+                    <td><span class="chip" style="height:20px;font-size:9.5px">sx</span></td>
+                    <td class="num"><input class="cell" value="412.00"></td>
+                    <td class="num strong">34,608.00</td>
+                    <td><div class="row-tools"><button class="rowbtn" title="Duplicate"><i data-i="copy"></i></button><button class="rowbtn" title="Remove"><i data-i="trash"></i></button></div></td>
+                  </tr>
+                  <tr data-flagged="true">
+                    <td class="muted">2</td>
+                    <td><span class="code">DRB-006</span></td>
+                    <td><div class="desc">PDC bit 8½", 6-blade<small>Drilling &amp; bits · PO-2026-118 · Rev 1</small></div></td>
+                    <td class="num"><input class="cell" value="1"></td>
+                    <td><span class="chip" style="height:20px;font-size:9.5px">ea</span></td>
+                    <td class="num"><span class="locked-rate" title="Rate locked by PO-2026-118 Rev 1"><i data-i="lock"></i>62,000.00</span></td>
+                    <td class="num strong">62,000.00</td>
+                    <td><div class="row-tools"><button class="rowbtn" title="Duplicate"><i data-i="copy"></i></button><button class="rowbtn" title="Remove"><i data-i="trash"></i></button></div></td>
+                  </tr>
+                  <tr data-editing="true">
+                    <td class="muted">3</td>
+                    <td><input class="cell" value="FUL-002" style="text-align:left;font-family:var(--mono);font-size:10.25px"></td>
+                    <td><input class="cell" value="Diesel, AGO" style="text-align:left;font-size:11.75px"></td>
+                    <td class="num"><input class="cell" value="4200"></td>
+                    <td><span class="chip" style="height:20px;font-size:9.5px">L</span></td>
+                    <td class="num"><input class="cell" value="1.32"></td>
+                    <td class="num strong" style="color:var(--ink-3)">5,544.00</td>
+                    <td><div class="row-tools"><button class="rowbtn" title="Done" style="color:var(--primary)"><i data-i="check"></i></button><button class="rowbtn" title="Remove"><i data-i="trash"></i></button></div></td>
+                  </tr>
+                  <tr>
+                    <td class="muted">4</td>
+                    <td><span class="code">SRV-118</span></td>
+                    <td><div class="desc">Directional drilling, day rate<small>Services · third party · Rig 9 crew</small></div></td>
+                    <td class="num"><input class="cell" value="1"></td>
+                    <td><span class="chip" style="height:20px;font-size:9.5px">day</span></td>
+                    <td class="num"><span class="locked-rate" title="Day rate locked by PO-2026-104"><i data-i="lock"></i>48,500.00</span></td>
+                    <td class="num strong">48,500.00</td>
+                    <td><div class="row-tools"><button class="rowbtn" title="Duplicate"><i data-i="copy"></i></button><button class="rowbtn" title="Remove"><i data-i="trash"></i></button></div></td>
+                  </tr>
+                  <tr data-flagged="true">
+                    <td class="muted">5</td>
+                    <td><span class="code">MUD-051</span></td>
+                    <td><div class="desc">OBM, 1.65 sg<small>Mud &amp; chemicals · vendor: PetroMud NG</small></div></td>
+                    <td class="num"><input class="cell" value="320"></td>
+                    <td><span class="chip" style="height:20px;font-size:9.5px">bbl</span></td>
+                    <td class="num"><input class="cell" data-invalid="true" value="128.50"></td>
+                    <td class="num strong">41,120.00</td>
+                    <td><div class="row-tools"><button class="rowbtn" title="See check"><i data-i="warn" style="color:var(--warn)"></i></button><button class="rowbtn" title="Remove"><i data-i="trash"></i></button></div></td>
+                  </tr>
+                  <tr>
+                    <td class="muted">6</td>
+                    <td><span class="code">SRV-204</span></td>
+                    <td><div class="desc">Mud logging, 2 days<small>Formation evaluation · Rig 9</small></div></td>
+                    <td class="num"><input class="cell" value="2"></td>
+                    <td><span class="chip" style="height:20px;font-size:9.5px">day</span></td>
+                    <td class="num"><input class="cell" value="6750.00"></td>
+                    <td class="num strong">13,500.00</td>
+                    <td><div class="row-tools"><button class="rowbtn" title="Duplicate"><i data-i="copy"></i></button><button class="rowbtn" title="Remove"><i data-i="trash"></i></button></div></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="add-line">
+              <button class="btn btn-sm" type="button" onclick="window.wsi.toast('info','New line','A blank row is appended in edit mode with the cursor in the code cell.')"><i data-i="plus"></i>Add line</button>
+              <span class="kbd">Enter</span> on the last cell adds the next line
+              <span style="margin-left:auto;display:inline-flex;gap:10px;align-items:center">
+                <span>Subtotal <b class="num" style="color:var(--ink)">486,932.45</b></span>
+                <span class="chip" data-tone="brass" style="height:20px;font-size:9.5px"><i data-i="lock"></i>4 rates locked</span>
+              </span>
+            </div>
+          </section>
+
+          <!-- form states specimen -->
+          <section class="card" aria-labelledby="statesTitle">
+            <div class="card-head">
+              <div>
+                <div class="card-title" id="statesTitle"><i data-i="sliders" style="width:14px;height:14px;color:var(--primary)"></i>Field states — the vocabulary</div>
+                <div class="card-sub">Every state is designed, including the ones that are easy to forget. Validation reserves its line, so nothing jumps when an error appears.</div>
+              </div>
+            </div>
+            <div class="card-body" style="padding-top:12px">
+              <div class="state-grid">
+                <div class="state-cell"><span class="cap">Default</span><div class="input"><input placeholder="Enter a value" value=""></div><span class="hint">Helper text sits below</span></div>
+                <div class="state-cell"><span class="cap">Focused</span><div class="input" style="border-color:var(--focus);box-shadow:0 0 0 3px var(--focus-ring)"><input value="3,120"></div><span class="hint">Focus ring is outside the border</span></div>
+                <div class="state-cell"><span class="cap">Error</span><div class="input" data-invalid="true"><input value="1,620.00" style="color:var(--danger)"></div><span class="error-text"><i data-i="error"></i>Must be below 2,000</span></div>
+                <div class="state-cell"><span class="cap">Locked</span><div class="input" data-locked="true"><input value="62,000.00" readonly><i data-i="lock" class="lock"></i></div><span class="field-note"><i data-i="lock"></i>From PO-2026-118 Rev 1</span></div>
+                <div class="state-cell"><span class="cap">Calculated</span><div class="input" data-locked="true"><span class="dim" style="font-size:11px">84 × 412.00</span><span class="calc">34,608.00</span></div><span class="hint">Never editable; shows its formula</span></div>
+                <div class="state-cell"><span class="cap">Suggestion</span><div class="input" style="border-color:var(--warn-line);background:var(--warn-soft)"><input value="412.00" style="color:var(--warn);font-weight:640"><button class="btn btn-sm" type="button" style="height:22px;padding:0 6px;font-size:10px" onclick="window.wsi.toast('ok','Applied','Rate set to 294.00 — the original is kept in the audit trail.')">Use 294</button></div><span class="hint" style="color:var(--warn)">Suggested by an entry check</span></div>
+                <div class="state-cell"><span class="cap">Disabled</span><div class="input" style="opacity:.55;background:var(--surface-3)"><input value="Not available for this AFE" readonly></div><span class="hint">Explains why it is disabled</span></div>
+                <div class="state-cell"><span class="cap">Search / type-ahead</span><div class="input" style="border-color:var(--focus);box-shadow:0 0 0 3px var(--focus-ring)"><i data-i="search"></i><input value="mud chem" placeholder="Search 214 services"></div><span class="hint">Matches code and name; 3 shown</span></div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- ── right column: entry checks, trace ──────────────── -->
+        <div class="stack">
+          <div class="check-card" aria-labelledby="ccTitle">
+            <div class="cc-head"><i data-i="warn"></i><span class="t" id="ccTitle">Entry checks</span><span class="c">2 to review</span></div>
+            <div class="cc-item">
+              <div class="q"><i data-i="droplet"></i><span>Rate for <b>Barite</b> is 1.4× the usual price</span></div>
+              <div class="ev">Entered <b>412.00</b> vs locked PO rate <b>294.00</b> for the same grade.<span class="src">Derived from PO-2026-118 Rev 1 · 84 sx</span></div>
+              <div class="cc-acts">
+                <button class="btn btn-sm btn-soft" type="button" onclick="window.wsi.toast('ok','Applied','Rate set to 294.00 · line 1 updated · change audited.')"><i data-i="check"></i>Use 294.00</button>
+                <button class="btn btn-sm btn-ghost" type="button" onclick="window.wsi.toast('info','Kept','You kept 412.00 — a reason is required before submit.')">Keep, add reason</button>
+              </div>
+            </div>
+            <div class="cc-item">
+              <div class="q"><i data-i="warn"></i><span>Depth 3,120 m sits outside the 8½" section</span></div>
+              <div class="ev">The well plan puts the 8½" section at <b>3,140–4,000 m</b>. A line keyed to it at 3,120 m is either the previous section or a typo.<span class="src">Derived from the locked well plan · line 5</span></div>
+              <div class="cc-acts">
+                <button class="btn btn-sm btn-soft" type="button" onclick="window.wsi.toast('ok','Applied','Line moved to the 12¼" section.')"><i data-i="check"></i>Move to 12¼"</button>
+                <button class="btn btn-sm btn-ghost" type="button">Keep, add reason</button>
+              </div>
+            </div>
+            <div class="cc-foot">Advice only — checks never block a save and never change a figure by themselves. Your decision is written to the audit trail either way.</div>
+          </div>
+
+          <div class="side-card">
+            <div class="sc-head"><i data-i="link"></i>Trace &amp; provenance</div>
+            <div class="sc-body">
+              <div class="trace">
+                <div class="tr"><span>AFE</span><b>2026-014 · Rev 2</b></div>
+                <div class="tr"><span>Approved value</span><b>$ 6,200,000.00</b></div>
+                <div class="tr"><span>Committed to date</span><b>$ 6,770,410.00</b></div>
+                <div class="tr"><span>This sheet</span><b>$ 486,932.45</b></div>
+                <div class="tr"><span>Plan section</span><b>12¼" · 2,960–3,480 m</b></div>
+              </div>
+              <div class="inline-callout" style="margin-top:10px;font-size:10.5px">
+                <i data-i="flag"></i><span>Committed is <b>9.2% over approved</b> (spent +11.5%). An amendment is needed before drilling restarts.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="side-card">
+            <div class="sc-head"><i data-i="paperclip"></i>Attachments <span class="chip" style="margin-left:auto;height:19px;font-size:9.5px">3</span></div>
+            <div class="sc-body" style="padding-top:9px">
+              <div class="mini-list">
+                <div class="mi"><span style="display:flex;align-items:center;gap:5px"><i data-i="file" style="width:12px;height:12px;color:var(--ink-3)"></i>Job ticket CT-8891.pdf</span><b>840 KB</b></div>
+                <div class="mi"><span style="display:flex;align-items:center;gap:5px"><i data-i="file" style="width:12px;height:12px;color:var(--ink-3)"></i>Mud recap 16-11.xlsx</span><b>212 KB</b></div>
+                <div class="mi"><span style="display:flex;align-items:center;gap:5px"><i data-i="file" style="width:12px;height:12px;color:var(--ink-3)"></i>PO-2026-118 Rev1.pdf</span><b>1.2 MB</b></div>
+              </div>
+              <button class="btn btn-sm" style="width:100%;margin-top:10px" type="button" onclick="window.wsi.toast('info','Attach','Drop files or pick from the order attachments.')"><i data-i="upload"></i>Attach a file</button>
+            </div>
+          </div>
+
+          <div class="note-strip">
+            <i data-i="shield"></i>Leaving this page with unsaved lines opens the <b>save-first guard</b> — never a silent loss.
+          </div>
+        </div>
+      </div>
+
+      <!-- sticky save bar -->
+      <div class="savebar">
+        <div class="dirty"><span class="dotw"></span><b>3 unsaved changes</b> · line 3 edited, line 5 rate, header exchange rate</div>
+        <div class="autosave"><i data-i="check"></i>Draft autosaved 06:38 WAT</div>
+        <div class="acts">
+          <button class="btn" type="button" onclick="window.wsi.toast('warn','Discard changes?','Save / Discard / Continue editing — this dialog never silently loses input.')">Discard</button>
+          <button class="btn" type="button" onclick="window.wsi.toast('ok','Draft saved','3 changes saved. The sheet stays in Draft until submitted.')"><i data-i="save"></i>Save draft</button>
+          <button class="btn btn-primary" type="button" onclick="window.wsi.toast('ok','Submitted','Queued for review by the cost controller.')">Submit for review <i data-i="arrowRight"></i></button>
+        </div>
+      </div>
+
+      <div class="banner" data-tone="info" style="margin-top:18px">
+        <span class="bi"><i data-i="sparkle"></i></span>
+        <div>
+          <div class="bt">What this page fixes</div>
+          <div class="bm">Entry is a <b>conversation, not a submission</b>: a sticky context strip that never scrolls away, a section rail that shows completeness, inline line editing with computed amounts, and an entry-check panel that <b>quotes its evidence</b> and offers the fix. The save contract is always visible — dirty count, autosave time, and three explicit ways out. Locked values show their source, so nobody hunts for who set the rate.</div>
+          <div class="ba">
+            <a class="btn btn-sm" href="overlays.html"><i data-i="layers"></i>See the save-first guard &amp; overlays</a>
+            <button class="btn btn-sm btn-ghost" type="button" onclick="document.getElementById('notePanel').dataset.open='true'"><i data-i="sparkle"></i>Redesign notes</button>
+          </div>
+        </div>
+        <button class="icon-btn bx" title="Dismiss" onclick="this.closest('.banner').remove()"><i data-i="x"></i></button>
+      </div>
+
+      <div class="statusbar">
+        <span class="grp"><i data-i="save"></i>Draft <b>3 unsaved</b></span>
+        <span class="sep"></span>
+        <span class="grp">Checks <b>2 advisory</b></span>
+        <span class="sep"></span>
+        <span class="grp">Lines <b>9 · $486,932.45</b></span>
+        <span class="right"><span class="grp">AFE <b>2026-014 Rev 2</b></span><span class="sep"></span><span class="grp"><i data-i="lock"></i>Read-only sample</span></span>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+window.wsi = window.wsi || {};
+window.wsi.notes = [
+  'The <b>sticky context strip</b> is the answer to “which well am I on?”. It holds well, rig, date, section and AFE, plus the check and attachment counts. It stays at the top of the viewport while the form scrolls.',
+  'The <b>section rail</b> turns a long sheet into five visible steps with completion badges — the same information the stepper shows on a new record, scaled for an edit.',
+  'Money fields carry their <b>unit as a suffix</b> and are right-aligned with tabular figures. Computed amounts show their formula on hover and are never editable.',
+  'A <b>locked rate shows its source</b> (PO-2026-118 Rev 1) directly in the tooltip and in the trace panel — the current app already locks rates; this makes the lock legible.',
+  'The <b>entry checks panel</b> is the most important pattern on this page: it quotes the figures it derived from, names the line, and offers the suggested value as a button. “Keep, add reason” is always there — advice never becomes a block.',
+  'Errors <b>reserve their line</b> under the field, so a validation message never pushes the rest of the form down. The exchange-rate error demonstrates it.',
+  'The <b>save bar</b> is sticky and states exactly what is dirty. Discard opens save / discard / continue editing — the standing product convention survives the redesign.',
+  'The field-state grid is the vocabulary to build against: default, focus, error, locked, calculated, suggestion, disabled, type-ahead. A new form should use only these states.'
+];
+</script>
+<script src="shell.js"></script>
+</body>
+</html>
