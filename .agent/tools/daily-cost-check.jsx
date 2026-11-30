@@ -780,17 +780,20 @@ const mobCheckbox = [...document.querySelectorAll('input[type="checkbox"]')].fin
 assert.ok(mobCheckbox, 'the Mobilization cost item is tickable in the same entry')
 await click(mobCheckbox, 'include a one-time mobilization without selecting the service again')
 await click([...document.querySelectorAll('button')].find(button => button.textContent === 'Add service'), 'save operation and mobilization in one entry')
-assert.ok(allocatedSave, 'single submit produces service charge lines')
-assert.equal(allocatedSave.length, 2)
-assert.equal(allocatedSave[0].quantity, '24')
+assert.ok(allocatedSave, 'single submit produces a service line with priced charge components')
+assert.equal(allocatedSave.length, 1, 'one activity allocation produces one visible service line')
+assert.equal(allocatedSave[0].quantity, '24', 'the primary Operation remains a 24-hour parent line')
 assert.equal(allocatedSave[0].quantity_unit, 'hours')
-assert.equal(allocatedSave[1].charge_category, 'Mobilization')
-assert.equal(allocatedSave[1].quantity, '1')
-assert.equal(allocatedSave[1].quantity_unit, 'unit')
+assert.equal(allocatedSave[0].charge_category, 'Operation', 'the primary AFE cost item leads the parent line')
+assert.deepEqual(
+  allocatedSave[0].rate_items?.map(item => [item.baseline_service_rate_id, item.quantity, item.quantity_unit]),
+  [['sr-1', '24', 'hours'], ['sr-mob', '1', 'unit']],
+  'Operation hours and one-time Mobilization are retained as separate priced child items',
+)
 
 // A service whose AFE line carries several cost items is entered ONCE: every
-// ticked cost item becomes its own ledger line, so nobody has to add the same
-// service twice to reach a second cost item (and the duplicate guard is per item).
+// ticked item becomes a distinct priced component on the one visible service
+// line, so nobody has to add the same service twice (the duplicate guard is per item).
 await act(async () => scopedRoot.unmount())
 let multiItemSave = null
 const multiRoot = createRoot(document.createElement('div'))
@@ -810,34 +813,41 @@ assert.equal(costItemBoxes.length, 3, 'Operation, Standby and Mobilization are a
 const standbyBox = costItemBoxes.find(input => input.getAttribute('aria-label') === 'Include Standby cost item')
 await click(standbyBox, 'tick a second cost item of the same service')
 assert.ok(document.body.textContent.includes('AFE cost items · 2 of 3 selected'), 'the count follows the ticks')
-assert.ok(document.body.textContent.includes('2 cost items will be saved as 2 lines of this one service'), 'the copy explains the expansion')
+assert.ok(document.body.textContent.includes('2 cost items will be grouped into one service line'), 'the copy explains the parent-and-components shape')
 await click([...document.querySelectorAll('button')].find(button => button.textContent === 'Add service'), 'one submit bills both cost items')
-assert.equal(multiItemSave.length, 2, 'one service entry saves one line per ticked cost item')
-assert.equal(multiItemSave[0].charge_category, 'Operation', 'the primary cost item leads')
-assert.deepEqual(multiItemSave.map(line => line.charge_category), ['Operation', 'Standby'])
-assert.deepEqual(multiItemSave.map(line => line.baseline_service_rate_id), ['sr-1', 'sr-standby'], 'each line keeps its own locked AFE cost-item rate')
-assert.ok(multiItemSave.every(line => line.service_id === 'svc-1' && line.sub_activity_id === 'sub-comp-only'), 'both lines are the same service under one sub activity')
-assert.deepEqual(multiItemSave.map(line => line.quantity + line.quantity_unit), ['24hours', '24hours'], 'both cost items are billed on the same 24-hour allocation')
+assert.equal(multiItemSave.length, 1, 'one service entry saves one visible parent line')
+assert.equal(multiItemSave[0].charge_category, 'Operation', 'the primary cost item leads the parent line')
+assert.equal(multiItemSave[0].baseline_service_rate_id, 'sr-1', 'the parent retains the primary locked AFE rate')
+assert.deepEqual(
+  multiItemSave[0].rate_items?.map(item => [item.baseline_service_rate_id, item.quantity, item.quantity_unit]),
+  [['sr-1', '24', 'hours'], ['sr-standby', '24', 'hours']],
+  'Operation and Standby keep their own locked rates and billing quantities as components',
+)
+assert.deepEqual(
+  multiItemSave[0].rate_items?.map(item => scopedBaseline.service_rates.find(rate => rate.id === item.baseline_service_rate_id)?.charge_category),
+  ['Operation', 'Standby'],
+  'each selected component resolves to its own AFE charge category',
+)
+assert.ok(multiItemSave[0].service_id === 'svc-1' && multiItemSave[0].sub_activity_id === 'sub-comp-only', 'the parent stays under the selected service and sub activity')
 await act(async () => multiRoot.unmount())
 
-// A genuine duplicate is still refused, and the message names the cost item
-// (never "you cannot add this service twice" — the same service twice is fine,
-// the same cost item twice is not).
+// A genuine duplicate rate item is refused; the multi-item entry above proves
+// additional distinct rates can be grouped without repeating the service.
 await act(async () => multiRoot.unmount())
 let duplicateSave = null
 const duplicateRoot = createRoot(document.createElement('div'))
 await act(async () => duplicateRoot.render(<MemoryRouter><ThemeProvider theme={buildTheme('light')}>
   <DailyCostLineDialog
-    open kind="service" initialLine={null} serviceLines={[{ id: 'existing', service_id: 'svc-1', sub_activity_id: 'sub-comp-only', hole_section_id: 'sec-c1', phase_id: 'ph-c1', charge_category: 'Operation', activity_id: 'act-1', quantity: '8', quantity_unit: 'hours' }]} lineIndex={null}
+    open kind="service" initialLine={null} serviceLines={[{ id: 'existing', service_id: 'svc-1', baseline_service_rate_id: 'sr-1', sub_activity_id: 'sub-comp-only', hole_section_id: 'sec-c1', phase_id: 'ph-c1', charge_category: 'Operation', activity_id: 'act-1', quantity: '8', quantity_unit: 'hours' }]} lineIndex={null}
     baseline={scopedBaseline} reference={scopedReference} wellId="well-1" scope="completion"
     onClose={() => {}} onSave={lines => { duplicateSave = lines }}
   />
 </ThemeProvider></MemoryRouter>))
 await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-await click([...document.querySelectorAll('button')].find(button => button.textContent === 'Add service'), 'submit a cost item the sheet already holds')
-assert.equal(duplicateSave, null, 'a repeated cost item is not saved')
-assert.ok(document.body.textContent.includes('Operation is already entered for this sub activity on this sheet'), 'the message names the clashing cost item')
-assert.ok(document.body.textContent.includes('add the service again under a different sub activity'), 'and says what to do instead')
+await click([...document.querySelectorAll('button')].find(button => button.textContent === 'Add service'), 'submit a rate item the sheet already holds')
+assert.equal(duplicateSave, null, 'a repeated locked cost item is not saved')
+assert.ok(document.body.textContent.includes('This service is already entered for the same activity, sub activity and scope'), 'the duplicate parent allocation is refused')
+assert.ok(document.body.textContent.includes('Edit the existing service row and include the other cost items there'), 'the message guides the user back to the existing parent row')
 await act(async () => duplicateRoot.unmount())
 
 // A row that bills only a one-time cost item is not asked for working hours.
@@ -879,7 +889,17 @@ const distributed = allocateService(allocatedSave[0], allocationRows, scopedBase
 assert.deepEqual(distributed.map(line => line.quantity), ['10', '11', '3'])
 assert.deepEqual(distributed.map(line => line.party_name), ['Not Applicable', 'Team N', 'Team U'])
 assert.deepEqual(distributed.map(line => line.actual_depth), ['100', '101', '102'])
-assert.equal(allocateService(allocatedSave[1], allocationRows, scopedBaseline, allocationReference).length, 1, 'mobilization never multiplies with activity count')
+const mobilizationItem = allocatedSave[0].rate_items?.find(item => item.baseline_service_rate_id === 'sr-mob')
+const mobilizationRate = scopedBaseline.service_rates.find(rate => rate.id === 'sr-mob')
+assert.ok(mobilizationItem && mobilizationRate, 'the one-time component remains available for allocation checks')
+const allocatedMobilization = allocateService({
+  ...allocatedSave[0], ...mobilizationItem,
+  charging_basis: mobilizationRate.charging_basis,
+  charge_category: mobilizationRate.charge_category,
+}, allocationRows, scopedBaseline, allocationReference)
+assert.equal(allocatedMobilization.length, 1, 'mobilization never multiplies with activity count')
+assert.equal(allocatedMobilization[0].quantity, '1')
+assert.equal(allocatedMobilization[0].quantity_unit, 'unit')
 assert.equal(allocateService({ ...allocatedSave[0], charging_basis: 'Per Service Rate', baseline_service_rate_id: null }, allocationRows, scopedBaseline, allocationReference)[0].quantity_unit, 'service')
 assert.equal(allocateService({ ...allocatedSave[0], charging_basis: 'Per Section Rate', baseline_service_rate_id: null }, [], scopedBaseline, allocationReference)[0].quantity, '1')
 assert.equal(allocateService({ ...allocatedSave[0], id: 'existing', charging_basis: 'Per Service Rate', quantity_unit: 'service', quantity: '2' }, [], scopedBaseline, allocationReference)[0].quantity, '2', 'editing existing non-time quantities never silently resets them')
@@ -918,7 +938,7 @@ const rigWellDeletedPage = readFileSync('../frontend/src/pages/RigWellDeleted.ts
 for (const required of ['row => `${row.entity_type}:${row.id}:${row.scope ?? \'all\'}`', '? `?scope=${encodeURIComponent(target.scope)}`']) {
   assert.ok(rigWellDeletedPage.includes(required), `rig-well deleted page retains ${required}`)
 }
-console.log('Daily cost checks passed: merged group-ordered Services/Consumables cover schedule and totals, blank costing-set remarks, separate cumulative schedules, multi-activity and multi-charge entry, several cost items of one service in a single entry, per-cost-item duplicate refusal, one-time charging, scoped depths, bulk rate upgrades, advanced selection, report-day columns, saved milestone/lead-lag, bulk first-page printing, mud/loss matrices, three-decimal presentation, print portal cleanup and register wiring.')
+console.log('Daily cost checks passed: merged group-ordered Services/Consumables cover schedule and totals, blank costing-set remarks, separate cumulative schedules, multi-activity allocations, multiple AFE rate components grouped under one service line, per-cost-item duplicate refusal, one-time charging, scoped depths, bulk rate upgrades, advanced selection, report-day columns, saved milestone/lead-lag, bulk first-page printing, mud/loss matrices, three-decimal presentation, print portal cleanup and register wiring.')
 
 dom.window.close()
 process.exit(0)
