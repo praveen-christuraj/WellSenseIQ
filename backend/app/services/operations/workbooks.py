@@ -13,6 +13,7 @@ from openpyxl import load_workbook
 
 from app.core.precision import rounded
 from app.core.units import depth_to_meters
+from app.domain.operations.durations import closes_printed_day, normalise_end_clock
 from app.domain.operations.normalise import parse_date_flexible
 
 MAX_ITEMS = 2000
@@ -466,6 +467,13 @@ def daily_workbook(content, day, boundary=0):
                     "source": f"Summary row {idx}",
                 }
             )
+        # The same day-level reading as the tabular log: the printed 23:59 close is
+        # the day boundary, so a Summary day that is one printed minute short is
+        # stored as 24 h, carried by the block that ends the day.
+        if _close_printed_day(blocks, finish):
+            warnings.append(
+                "The printed 23:59 close was read as 24:00 (next-day 00:00) so the day closes at exactly 24 h."
+            )
         if not blocks:
             raise ValueError("No time blocks overlap this report date in Summary.")
         end_mds = [b["depth_to_m"] for b in blocks if b.get("depth_to_m") is not None]
@@ -495,6 +503,28 @@ def daily_workbook(content, day, boundary=0):
             "warnings": warnings,
             "operation_summary": " ".join(b["narrative"][:180] for b in blocks[:4] if b["narrative"]).strip(),
         }
+
+
+def _close_printed_day(blocks: list[dict], period_end: datetime) -> bool:
+    """Read the day's printed 23:59 close as the next-day 00:00.
+
+    Only when the log is the whole day bar the one printed minute
+    (``durations.closes_printed_day``); the minute is carried by the last block
+    that ends the day, so the day totals exactly 24 h. A short day, a genuine
+    ``19:30 → 23:59`` block in a complete day and a next-day spill are untouched.
+    Returns True when a block moved.
+    """
+    logged = sum(int((b["end"] - b["start"]).total_seconds()) // 60 for b in blocks)
+    if not closes_printed_day(logged):
+        return False
+    closing = [
+        b for b in blocks if (b["end"].hour, b["end"].minute, b["end"].second) == (23, 59, 0)
+    ]
+    latest = max(closing, key=lambda b: b["start"], default=None)
+    if latest is None:
+        return False
+    latest["end"], fired = normalise_end_clock(latest["start"], latest["end"], period_end=period_end)
+    return fired
 
 
 def tabular_day(sheet, day, boundary):
@@ -551,6 +581,7 @@ def tabular_day(sheet, day, boundary):
     end = start + timedelta(days=1)
     blocks = []
     warnings = []
+    normalised_rows = 0
     for n, row in enumerate(
         sheet.iter_rows(min_row=i + 1, max_row=min(sheet.max_row or 10000, 10000), max_col=56, values_only=True),
         i + 1,
@@ -605,6 +636,14 @@ def tabular_day(sheet, day, boundary):
                 "operation": printed_token(cell('operation')),
                 "cause": printed_token(cell('cause')),
             }
+        )
+    # The printed day closes at 23:59: a day that is the whole day bar that one
+    # printed minute stores exactly 24 h, never 1,439 minutes.
+    if _close_printed_day(blocks, end):
+        normalised_rows += 1
+    if normalised_rows:
+        warnings.append(
+            "The printed 23:59 close was read as 24:00 (next-day 00:00) so the day closes at exactly 24 h."
         )
     if not blocks:
         raise ValueError("The time log has no activities in the selected operating day.")

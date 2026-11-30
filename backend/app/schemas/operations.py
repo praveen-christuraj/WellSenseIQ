@@ -626,6 +626,10 @@ class OpsReportOut(_Strict):
     blocks: list[OpsActivityBlockOut] = []
     unaccounted_minutes: int = 0
     total_block_minutes: int = 0
+    #: One line per block whose printed 23:59 close the save read as the day
+    #: boundary (empty on a read). Never stored: the block's own ended_at carries
+    #: the normalised instant and ``classification_evidence`` carries the stamp.
+    clock_notes: list[str] = []
     model_config = ConfigDict(from_attributes=True, extra="forbid")
 
 
@@ -1463,8 +1467,10 @@ class OpsKpiOut(_Strict):
     unaccounted_hours: float
     avg_rop: float | None
     #: **Schedule position**, not the sequence variance: planned cumulative days at the
-    #: confirmed checkpoint minus elapsed days. Negative = ahead of the programme.
+    #: confirmed checkpoint minus elapsed days. Positive = ahead; negative = behind.
     lag_days: float | None
+    schedule_position_basis: str = ""
+    schedule_position_source: str = ""
     #: Stable display meaning for ``lag_days`` (B6). Kept additive with the existing key.
     label: str = "schedule position"
     wells_covered: int

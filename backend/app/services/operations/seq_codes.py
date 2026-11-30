@@ -265,7 +265,7 @@ def report_codes(db: Session, organization_id: str, report_id: str, block_ids: l
             {"kind": f.kind, "message": f.message, "item_id": f.item_id, "severity": f.severity}
             for f in ledger.findings
         ],
-        "schedule_position_days": _schedule_position(db, baseline)[0],
+        "schedule_position_days": _schedule_position(db, baseline, ledger)[0],
     }
 
 
@@ -310,7 +310,7 @@ def sequence_summary(db: Session, organization_id: str, *, well_id: str, scope: 
             "upa_hours": float(row.upa_hours) if row.upa_hours is not None else None,
             "sp_hours": float(row.sp_hours) if row.sp_hours is not None else None,
         }
-    position, position_basis = _schedule_position(db, baseline)
+    position, position_basis = _schedule_position(db, baseline, ledger)
     return {
         "plan_version_id": baseline.id,
         "plan_label": baseline.label or f"v{baseline.version_no}",
@@ -1273,7 +1273,7 @@ def ledger_detail(db: Session, organization_id: str, plan_id: str) -> dict:
     )
     policy = sequence_policy.policy_for(db, baseline.organization_id)
     ledger = sequence.build_ledger(rows, contributions, policy, confirmed_only=True)
-    position, position_basis = _schedule_position(db, baseline)
+    position, position_basis = _schedule_position(db, baseline, ledger)
 
     report_ids = {b.report_id for b in blocks if b.report_id}
     report_rows = (
@@ -1373,7 +1373,7 @@ def timeline_rollup(db: Session, organization_id: str, plan_id: str, user: User)
     # asks where the well is against the programme today, using elapsed days. It is
     # computed here from the same effective curve so the two can never disagree
     # about which activities were skipped.
-    position, position_basis = _schedule_position(db, baseline)
+    position, position_basis = _schedule_position(db, baseline, ledger)
 
     return {
         "plan_version_id": baseline.id,
@@ -1488,15 +1488,18 @@ def timeline_rollup(db: Session, organization_id: str, plan_id: str, user: User)
     }
 
 
-def _schedule_position(db: Session, baseline: OpsPlanVersion) -> tuple[Decimal | None, str]:
+def _schedule_position(
+    db: Session, baseline: OpsPlanVersion, ledger: sequence.Ledger | None = None
+) -> tuple[Decimal | None, str]:
     """Where the well is against the programme today, in days.
 
-    Measured from the programme start (or the latest report's own elapsed-days
-    basis) to the confirmed checkpoint, on the curve with skipped activities
-    removed. Distinct from the sequence variance above, and labelled as such: this
-    one answers "are we ahead today", which is a different question from "did the
-    work we finished take the hours allowed".
+    One computation, owned by ``domain.operations.schedule``: the effective planned
+    cumulative days at the confirmed checkpoint (or the deepest closed code) minus
+    the elapsed days. Distinct from the sequence variance above, and labelled as
+    such: this one answers "are we ahead today", which is a different question from
+    "did the work we finished take the hours allowed".
     """
+    from app.domain.operations import schedule
     from app.services.operations import analytics
 
     report = db.scalar(
@@ -1515,23 +1518,38 @@ def _schedule_position(db: Session, baseline: OpsPlanVersion) -> tuple[Decimal |
     if report is None:
         return None, "no approved report yet"
     rows = reports_svc._plan_rows(db, baseline)
-    elapsed = None
-    basis = ""
-    origin = baseline.planned_start_at
-    if origin is not None and report.period_end_at is not None:
-        elapsed = Decimal(
-            str((utc(report.period_end_at) - utc(origin)).total_seconds() / 86400)
-        )
-        basis = "programme start"
-    elif report.scope == "drilling" and report.dfs_days is not None:
-        elapsed = reports_svc._as_decimal(report.dfs_days)
-        basis = "reported DFS"
+    first = db.scalar(
+        select(OpsDailyReport.period_start_at)
+        .where(OpsDailyReport.organization_id == baseline.organization_id,
+               OpsDailyReport.well_id == baseline.well_id,
+               OpsDailyReport.scope == baseline.scope,
+               OpsDailyReport.is_deleted.is_(False),
+               OpsDailyReport.is_current.is_(True),
+               OpsDailyReport.status.in_(analytics.VERIFIED))
+        .order_by(OpsDailyReport.period_start_at.asc()).limit(1)
+    )
+    elapsed, basis = schedule.elapsed_from(
+        planned_start_at=baseline.planned_start_at,
+        dfs_days=reports_svc._as_decimal(report.dfs_days) if report.dfs_days is not None else None,
+        scope=report.scope,
+        as_of=report.period_end_at,
+        first_period_start=first,
+    )
     if elapsed is None:
         return None, "no elapsed-days basis (set a programme start or report DFS)"
-    checkpoint = report.completed_plan_item_id
-    if checkpoint is None:
-        # No confirmed checkpoint: fall back to the deepest accepted code by
-        # sequence order, and say so rather than inventing a position.
-        return None, "no confirmed programme checkpoint"
-    position = sequence.schedule_position(rows, checkpoint, elapsed)
-    return position, f"{basis} · confirmed checkpoint"
+    if basis == schedule.BASIS_FIRST_REPORT:
+        return None, "only relative elapsed days from the first submitted period; set programme start or DFS"
+    if ledger is None:
+        ledger = reports_svc._ledger(db, baseline)
+    reading = schedule.position(
+        rows,
+        checkpoint_item_id=report.completed_plan_item_id,
+        elapsed_days=elapsed,
+        elapsed_basis=basis,
+        ledger=ledger,
+        as_of=report.period_end_at,
+        confirmed_report_id=report.id,
+    )
+    if not reading.known:
+        return None, reading.basis
+    return reading.days, reading.basis

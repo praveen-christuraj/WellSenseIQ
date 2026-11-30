@@ -55,14 +55,17 @@ separate scope.**
 ### 1.3 The 24-hour window is midnight-to-midnight
 
 Every report's operation summary starts at `0:00` and closes at `23:59`/`0:00`. Several reports continue
-into the next calendar date inside the last block (`23:59 → 6:00 … **17/11/2026**`). Durations sum to
-23.98 h, not 24.00 h, merely because `23:59` is used as end-of-day.
+into the next calendar date inside the last block (`23:59 → 6:00 … **17/11/2026**`). The printed close is
+one minute short of the data's own day — `23:59` is how the sheet writes midnight — so a day that sums to
+1,439 minutes is **whole**, and the close is read as the next-day `00:00` (**24.000 h**). The exact
+one-minute shortfall is what licenses the reading: a day short by any other amount is reported as
+unaccounted time, and a `19:30 → 23:59` block inside a complete day is left exactly as printed.
 
 Consequences for the design:
 
 - default report period = **00:00 → 24:00 local**, configurable per workspace (the earlier plan's
   06:00-to-06:00 default is not what these reports do);
-- a 1-minute tolerance (23.98 vs 24.00) must be treated as *complete*, not as missing time;
+- a 1,439-minute day is the printed whole day, read as 1,440 minutes at the close — never "58 minutes unaccounted";
 - the last block may legitimately spill past midnight, so block timestamps must carry full dates and the
   completeness rule must allow a documented spill of up to one block.
 
@@ -280,7 +283,7 @@ From the `Codes` sheet (all values captured in `docs/operations/activity-taxonom
 | Q6 | Spud date in the future or after report date | `Start date 11/12/2026` while reports run to 16/11/2026 | warn, do not block; day number cannot be computed from a future spud |
 | Q7 | DFS ≠ report number | SAKA-CREEK-3: report no. 81, DFS 76.00 | store both; DFN (days from spud) is the schedule figure, report number is the document sequence |
 | Q8 | Last casing string formatting | `16.000 in @ 247.0 ft`, `7.000 in @ 3,713.00 m` | parse size + depth + unit |
-| Q9 | Operation summary sums to 23.98 h | every report | 1-minute tolerance; never report a false "58 minutes unaccounted" |
+| Q9 | Operation summary sums to 23.98 h | every report | read the printed `23:59` close as the next-day `00:00` (24.000 h); never report a false "58 minutes unaccounted" |
 | Q10 | Block spills into the next day | last block `23:59 → 6:00` carrying `**17/11/2026**` | store dated timestamps, allow one spill block, flag the report |
 | Q11 | Narrative interleaves columns | `"2,323.0CONTINUE TO DRILL 8-1/2’’"` | geometry-based column binding (§1.6) |
 | Q12 | Same activity coded differently | POOH coded `06`; TDS saver-sub change coded `07` | classification is inferred + reviewed; the code is a feature, not a verdict |
@@ -368,3 +371,5 @@ deterministically, in this repo's layering (`domain → services → api`), agai
 | Dashboards & exports | 12+ KPIs, 3 chart types, PDF/XLSX/CSV, print of the DDR form |
 
 This is what the following plan phases are sized against.
+
+See [the Operation summary, bundled well report and schedule-position implementation plan](../reviews/operation-summary-bundle-and-lead-lag-plan.md) for how these printed fields appear on the consolidated page and in its PDF; the day-level 23:59 rule is explained in §5.1.

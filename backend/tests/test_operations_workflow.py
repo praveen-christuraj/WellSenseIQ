@@ -142,7 +142,10 @@ def test_real_programme_to_reviewed_daily_kpis():
         draft = post("/reports/from-document", json=source)
         address = "/reports/" + draft["id"]
         assert draft["extraction_status"] == "needs_review" and draft["status"] == "draft"
-        assert len(draft["blocks"]) == 3 and draft["total_block_minutes"] == 1439
+        # The DDR prints its day as ``00:00–23:59``; that printed close is read as
+        # the next-day 00:00, so the day is exactly 24 h (1,440 minutes) and never
+        # 1,439. The block count is unchanged: no row is invented.
+        assert len(draft["blocks"]) == 3 and draft["total_block_minutes"] == 1440
         assert [b["classification"] for b in draft["blocks"]] == ["Planned", "NPT", "Planned"]
         assert all(b["review_state"] == "suggested" and b["source_page"] for b in draft["blocks"])
         assert "Programme A" in draft["blocks"][0]["classification_evidence"]
@@ -233,7 +236,7 @@ def test_real_programme_to_reviewed_daily_kpis():
         assert "Engineer verified" in get(address + "/brief")["summary"]
         dash = get("/dashboard", params=folder)
         k = dash["kpis"]
-        assert k["total_logged_hours"] == 23.983 and k["npt_hours"] == round(block["duration_minutes"] / 60, 3)
+        assert k["total_logged_hours"] == 24.0 and k["npt_hours"] == round(block["duration_minutes"] / 60, 3)
         assert k["avg_rop"] == round(135 / 13.42, 3) and dash["npt_by_agency"][0]["agency"] == "Rig contractor"
         curve = get("/analytics/time-depth", params=folder)
         assert curve["actual"][0]["cum_days"] == 54 and curve["actual"][0]["depth_m"] == 4127

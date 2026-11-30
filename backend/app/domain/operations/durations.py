@@ -6,12 +6,93 @@ from zoneinfo import ZoneInfo
 
 COMPLETENESS_TOLERANCE_MINUTES = 2
 
+#: The clock a printed daily report uses to close its day. 23:59 is one minute
+#: short of midnight, and a log that reads ``00:00–23:59`` therefore sums to 1,439
+#: minutes (23.983 h) instead of the 24 h the report itself claims. It is a
+#: printing convention, never a missing minute.
+PRINTED_CLOSE_HOUR = 23
+PRINTED_CLOSE_MINUTE = 59
+
+#: The span a printed ``00:00 → 23:59`` close actually stores: one minute short.
+PRINTED_CLOSE_SHORT_MINUTES = PRINTED_CLOSE_HOUR * 60 + PRINTED_CLOSE_MINUTE
+
+#: Stamped on a block whose printed close was read as the day boundary, so a
+#: reader (and the next save) can tell a normalised clock from a typed one.
+CLOCK_NORMALISED_23_59 = "23:59 read as 24:00"
+
 
 def resolve_period(
     report_date: date, day_boundary_hour: int = 0, zone: str = "Africa/Lagos"
 ) -> tuple[datetime, datetime]:
     start = datetime.combine(report_date, time(day_boundary_hour), ZoneInfo(zone))
     return start.astimezone(UTC), (start + timedelta(days=1)).astimezone(UTC)
+
+
+def _wall(clock: datetime) -> datetime:
+    """The wall-clock reading of an instant, with no zone attached.
+
+    A report prints clocks, never instants. Callers pass workspace-local clocks
+    (the extraction adapters build them from the printed time; the save guard
+    converts stored UTC instants into the workspace zone first), so every
+    comparison below is a calendar-and-clock comparison, never an instant
+    comparison across zones.
+    """
+    return clock.replace(tzinfo=None) if clock.tzinfo is not None else clock
+
+
+def closes_printed_day(total_minutes: int, period_minutes: int = 1440) -> bool:
+    """True when a day's log is the whole day **bar the one printed minute**.
+
+    ``00:00–23:59`` sums to 1,439 minutes for a 1,440-minute day. That exact
+    one-minute shortfall is the signature of the printing convention, so it is
+    what licenses reading the close as the boundary. A log that is short by any
+    other amount (a genuinely missing block) is left alone and reported as
+    unaccounted time, and nothing is ever added to a log that is already whole.
+    """
+    return total_minutes == period_minutes - 1
+
+
+def printed_close_as_boundary(
+    started_at: datetime, ended_at: datetime, *, period_end: datetime | None = None
+) -> bool:
+    """True when ``started_at → ended_at`` ends on a printed 23:59 close.
+
+    The block-level shape only: the end clock is exactly **23:59:00**, the start
+    is strictly earlier and on the same calendar day, and — when the report's
+    period is known — the normalised end lands exactly on that period's close.
+    Lengthening a block is never decided here: the caller first proves the *day*
+    is the printed one minute short (:func:`closes_printed_day`), so a genuine
+    ``19:30 → 23:59`` block in a complete day is never touched. The legitimate
+    next-day spill (``23:59 → 06:00``) has 23:59 as its *start* and fails the
+    first test.
+    """
+    start, end = _wall(started_at), _wall(ended_at)
+    if (end.hour, end.minute, end.second) != (PRINTED_CLOSE_HOUR, PRINTED_CLOSE_MINUTE, 0):
+        return False
+    if end <= start or end.date() != start.date():
+        return False
+    if period_end is not None and end + timedelta(minutes=1) != _wall(period_end):
+        return False
+    return True
+
+
+def normalise_end_clock(
+    started_at: datetime, ended_at: datetime, *, period_end: datetime | None = None
+) -> tuple[datetime, bool]:
+    """Read a printed 23:59 close as the next-day 00:00 boundary.
+
+    Returns ``(ended_at, changed)``. The caller only reaches here once it has
+    proved the day is the printed one minute short, so the day becomes exactly
+    24.000 h — the DDR closes at its own midnight, not a minute before it. A
+    ``23:59 → 23:59`` identical-clock row is not a close at all (no duration);
+    the adapter turns that printed last minute into a one-minute block on its
+    own, and a ``23:59 → 06:00`` spill is a legitimate next-day block. The
+    returned instant keeps the input's zone: only the clock moves, by the one
+    printed minute that was standing in for midnight.
+    """
+    if not printed_close_as_boundary(started_at, ended_at, period_end=period_end):
+        return ended_at, False
+    return ended_at + timedelta(minutes=1), True
 
 
 def utc(value: datetime) -> datetime:

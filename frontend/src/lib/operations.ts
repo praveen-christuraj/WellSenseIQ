@@ -486,6 +486,8 @@ export type OpsReport = {
   blocks: OpsBlock[]
   unaccounted_minutes: number
   total_block_minutes: number
+  /** Returned on a draft save when a printed 23:59 close was read as 24:00. */
+  clock_notes: string[]
 }
 
 export type OpsActivityType = 'Planned' | 'UPA' | 'NPT'
@@ -616,6 +618,8 @@ export type OpsKpi = {
   unaccounted_hours: number
   avg_rop: number | null
   lag_days: number | null
+  schedule_position_basis: string
+  schedule_position_source: string
   /** The API's display-only label for lag_days; its meaning is schedule position. */
   label: string
   wells_covered: number
@@ -2347,6 +2351,8 @@ export type OpsSummaryActivity = {
 export type OpsSummaryDay = {
   report_id: string
   report_date: string
+  period_start_at: string | null
+  period_end_at: string | null
   scope: string
   report_type: string
   report_no: string
@@ -2377,6 +2383,10 @@ export type OpsSummaryDay = {
   productive_pct: number
   unaccounted_hours: number
   block_count: number
+  blocks_count?: number
+  planned_hours?: number
+  cum_days?: number
+  lag_days?: number | null
   survey_count: number
   current_status: string
   operation_summary: string
@@ -2470,7 +2480,12 @@ export type OpsWellSummary = {
     total_logged_hours: number
     total_logged_days: number
     planned_days: number | null
-    schedule_variance_days: number | null
+    schedule_position_days: number | null
+    schedule_position_basis: string
+    schedule_position_source: string
+    sequence_variance_days: number | null
+    /** Alias of schedule_position_days for legacy Command centre readers. */
+    lag_days: number | null
     productive_hours: number
     nonproductive_hours: number
     pt_hours: number

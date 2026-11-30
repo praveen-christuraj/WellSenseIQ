@@ -27,6 +27,8 @@ export function WellBundlePdfDialog({
   initialDateFrom = '',
   initialDateTo = '',
   initialIncludeDraft = true,
+  initialScope = 'both',
+  initialModules,
 }: {
   open: boolean
   onClose: () => void
@@ -35,18 +37,20 @@ export function WellBundlePdfDialog({
   initialDateFrom?: string
   initialDateTo?: string
   initialIncludeDraft?: boolean
+  initialScope?: BundleScope
+  initialModules?: BundleModuleKey[]
 }) {
   const titleId = useId()
   const [fetchedWells, setFetchedWells] = useState<DailyCostWellOption[]>([])
   const [loadingWells, setLoadingWells] = useState(false)
   const [wellId, setWellId] = useState(initialWellId)
-  const [scope, setScope] = useState<BundleScope>('both')
+  const [scope, setScope] = useState<BundleScope>(initialScope)
   const [mode, setMode] = useState<'inception' | 'range'>(initialDateFrom ? 'range' : 'inception')
   const [dateFrom, setDateFrom] = useState(initialDateFrom)
   const [dateTo, setDateTo] = useState(initialDateTo || localToday())
   const [includeDraft, setIncludeDraft] = useState(initialIncludeDraft)
   const [orientation, setOrientation] = useState<'landscape' | 'portrait'>('landscape')
-  const [selectedModules, setSelectedModules] = useState<BundleModuleKey[]>(BUNDLE_MODULES.map(m => m.key))
+  const [selectedModules, setSelectedModules] = useState<BundleModuleKey[]>(initialModules ?? BUNDLE_MODULES.map(m => m.key))
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState('')
   const [error, setError] = useState('')
@@ -58,7 +62,8 @@ export function WellBundlePdfDialog({
     if (!open) return
     setError('')
     setProgress('')
-    setSelectedModules(BUNDLE_MODULES.map(m => m.key))
+    setSelectedModules(initialModules ?? BUNDLE_MODULES.map(m => m.key))
+    setScope(initialScope)
     setOrientation('landscape')
     setIncludeDraft(initialIncludeDraft)
     setMode(initialDateFrom ? 'range' : 'inception')
@@ -76,7 +81,7 @@ export function WellBundlePdfDialog({
         .catch(caught => setError(caught instanceof Error ? caught.message : 'Could not load wells'))
         .finally(() => setLoadingWells(false))
     }
-  }, [open, providedWells, initialWellId, initialDateFrom, initialDateTo, initialIncludeDraft])
+  }, [open, providedWells, initialWellId, initialDateFrom, initialDateTo, initialIncludeDraft, initialScope, initialModules])
 
   // Auto-align scope options when a well only has Drilling or only Completion configured.
   const scopeOptions = useMemo(() => {
@@ -146,7 +151,7 @@ export function WellBundlePdfDialog({
         Consolidated Well PDF Bundle
       </Box>
       <Box component="span" sx={{ display: 'block', mt: .5, fontSize: 12.5, fontWeight: 400, color: 'text.secondary', lineHeight: 1.5 }}>
-        Export one continuous PDF dossier combining AFE Estimate, Daily Cost Report, Drill-In Report, Well Cost Analysis Visualized, LIH Cost Register, NDT Inspection Register and Mud Cost Analysis — strictly filtered to the chosen scope.
+        One well, one scope, one PDF: four Well Operations modules followed by seven Costing modules. Every selected module is read from its existing report route.
       </Box>
     </DialogTitle>
     <DialogContent sx={{ px: `${space[6]}px`, pb: 1.5 }}>
@@ -233,7 +238,7 @@ export function WellBundlePdfDialog({
 
         <FormControlLabel
           control={<Switch checked={includeDraft} disabled={busy} onChange={event => setIncludeDraft(event.target.checked)}/>}
-          label={<Typography fontSize={12.5}>Include draft daily cost sheets</Typography>}
+          label={<Typography fontSize={12.5}>Include draft operations and daily cost sheets</Typography>}
           sx={{ m: 0 }}
         />
 
@@ -253,29 +258,28 @@ export function WellBundlePdfDialog({
               </Button>
             </Box>
           </Box>
-          <FormGroup sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: .25 }}>
-            {BUNDLE_MODULES.map(mod => (
-              <FormControlLabel
-                key={mod.key}
-                sx={{ mx: 0, alignItems: 'flex-start' }}
-                control={
-                  <Checkbox
-                    size="small"
-                    checked={selectedModules.includes(mod.key)}
-                    disabled={busy}
-                    onChange={() => toggleModule(mod.key)}
-                    sx={{ py: .4 }}
-                  />
-                }
-                label={
-                  <Box sx={{ pt: .25 }}>
+          {([['WELL OPERATIONS · 1–4', BUNDLE_MODULES.slice(0, 4)], ['COSTING · 5–11', BUNDLE_MODULES.slice(4)]] as const).map(([group, items]) => {
+            const keys = items.map(mod => mod.key)
+            const selected = keys.filter(key => selectedModules.includes(key)).length
+            return <Box key={group} sx={{ mt: 1 }}>
+              <Box display="flex" alignItems="center" justifyContent="space-between" gap={1}>
+                <Typography fontSize={11} fontWeight={800} color="primary">{group}</Typography>
+                <Button size="small" disabled={busy} onClick={() => setSelectedModules(current =>
+                  selected === keys.length ? current.filter(key => !keys.includes(key)) :
+                    [...new Set([...current, ...keys])],
+                )}>{selected === keys.length ? 'Clear group' : 'Select group'}</Button>
+              </Box>
+              <FormGroup sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: .25 }}>
+                {items.map(mod => <FormControlLabel key={mod.key} sx={{ mx: 0, alignItems: 'flex-start' }}
+                  control={<Checkbox size="small" checked={selectedModules.includes(mod.key)} disabled={busy}
+                    onChange={() => toggleModule(mod.key)} sx={{ py: .4 }} />}
+                  label={<Box sx={{ pt: .25 }}>
                     <Typography fontSize={12} fontWeight={700}>{mod.label}</Typography>
                     <Typography fontSize={10.8} color="text.secondary" sx={{ lineHeight: 1.35 }}>{mod.description}</Typography>
-                  </Box>
-                }
-              />
-            ))}
-          </FormGroup>
+                  </Box>} />)}
+              </FormGroup>
+            </Box>
+          })}
         </Box>
 
         {busy && <Box>

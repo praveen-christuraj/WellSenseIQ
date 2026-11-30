@@ -83,7 +83,7 @@ const modules: NavModule[] = [
     { label: 'Command centre', path: '/operations', icon: DashboardOutlined, permission: 'ops-dashboard:read' },
     { label: 'Plans & timeline', path: '/operations/plans', icon: AssessmentOutlined, permission: 'ops-plan:read' },
     { label: 'Daily reports', path: '/operations/reports', icon: ScheduleRounded, permission: 'ops-report:read' },
-    { label: 'Sequence ledger', path: '/operations/summary', icon: TableChartOutlined, permission: 'ops-report:read' },
+    { label: 'Operation summary', path: '/operations/summary', icon: TableChartOutlined, permission: 'ops-report:read' },
     { label: 'Analytics', path: '/operations/analytics', icon: InsightsOutlined, permission: 'ops-analytics:read' },
     { label: 'Well path', path: '/operations/well-path', icon: TimelineOutlined, anyOf: ['ops-dashboard:read', 'ops-report:read', 'ops-analytics:read'] },
     { label: 'Documents', path: '/operations/documents', icon: DescriptionOutlined, permission: 'ops-doc:read' },

@@ -48,6 +48,8 @@ import { ErrorMessage, Tag, type Tone } from '../../components/Common'
 import { Caution, RestoreCautions } from '../../components/ui/Caution'
 import { DataTable } from '../../components/DataTable'
 import { OpsAiReviewPanel } from '../../components/operations/OpsAiReviewPanel'
+import { SummaryReading } from '../../components/operations/summary/SummaryReading'
+import { WellBundlePdfDialog } from '../../components/reports/WellBundlePdfDialog'
 import {
   OpsAllocationBadge,
   OpsShellV2,
@@ -86,7 +88,7 @@ import { formatWatDateTime, WAT_SHORT, watTodayIso } from '../../lib/time'
 import { DISPOSITION_LABELS, STATE_LABELS } from '../../components/operations/report/sequenceBudget'
 
 type SummaryTab = 'activities' | 'daily' | 'breakdown' | 'phases' | 'surveys'
-type LedgerView = 'sequence' | 'day'
+type LedgerView = 'summary' | 'day' | 'sequence'
 
 const fmtNum = (v: number | string | null | undefined, suffix = ''): string => {
   if (v === null || v === undefined || v === '') return '—'
@@ -136,8 +138,9 @@ export default function OperationsSummary() {
   const [from, setFrom] = useState(params.get('from') || '')
   const [to, setTo] = useState(params.get('to') || '')
   const [includeDrafts, setIncludeDrafts] = useState(params.get('drafts') !== 'false')
-  const [view, setView] = useState<LedgerView>(params.get('view') === 'day' ? 'day' : 'sequence')
+  const [view, setView] = useState<LedgerView>(params.get('view') === 'day' || params.get('view') === 'sequence' ? params.get('view') as LedgerView : 'summary')
   const [tab, setTab] = useState<SummaryTab>('activities')
+  const [selectedLineId, setSelectedLineId] = useState(params.get('line') || '')
 
   const [summary, setSummary] = useState<OpsWellSummary | null>(null)
   const [dayLoading, setDayLoading] = useState(false)
@@ -147,6 +150,7 @@ export default function OperationsSummary() {
   const [error, setError] = useState('')
   const [ledgerError, setLedgerError] = useState('')
   const [exporting, setExporting] = useState<'' | 'pdf' | 'xlsx' | 'csv'>('')
+  const [bundleOpen, setBundleOpen] = useState(false)
 
   // Sequence-view filters — the ones the ledger payload can actually answer.
   const [query, setQuery] = useState('')
@@ -187,20 +191,21 @@ export default function OperationsSummary() {
     if (rig) next.set('rig', rig)
     if (well) next.set('well', well)
     if (scope) next.set('scope', scope)
-    if (view === 'day') next.set('view', 'day')
+    next.set('view', view)
     // The register's own window belongs to the by-day sibling; the ledger is plan-scoped.
-    if (view === 'day') {
+    if (view !== 'sequence') {
       if (from) next.set('from', from)
       if (to) next.set('to', to)
       if (!includeDrafts) next.set('drafts', 'false')
     }
     if (view === 'sequence' && selectedItemId) next.set('code', selectedItemId)
+    if (view === 'summary' && selectedLineId) next.set('line', selectedLineId)
     setParams(next, { replace: true })
-  }, [rig, well, scope, from, to, includeDrafts, view, selectedItemId, setParams])
+  }, [rig, well, scope, from, to, includeDrafts, view, selectedItemId, selectedLineId, setParams])
 
   // The by-day register is compiled on demand — it is the expensive read on this page.
   useEffect(() => {
-    if (view !== 'day' || !well) {
+    if (view === 'sequence' || !well) {
       setSummary(null)
       return
     }
@@ -604,7 +609,7 @@ export default function OperationsSummary() {
         : summary
           ? ` · ${summary.first_report_date ?? '—'} → ${summary.last_report_date ?? '—'}`
           : ''}
-      {view === 'day' && summary ? ` · compiled ${formatWatDateTime(summary.generated_at)}` : ''}
+      {view !== 'sequence' && summary ? ` · compiled ${formatWatDateTime(summary.generated_at)}` : ''}
     </>
   )
 
@@ -660,7 +665,7 @@ export default function OperationsSummary() {
   return (
     <OpsShellV2
       eyebrow={`Well Operations${wellCode ? ` · ${wellCode}` : ''} · ${WAT_SHORT}`}
-      title="Sequence ledger · where every hour went"
+      title="Operation summary · the well, day by day"
       facts={facts}
       actions={
         <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center" useFlexGap>
@@ -707,6 +712,7 @@ export default function OperationsSummary() {
               </>
             )
           )}
+          {mayExport && <Button size="small" variant="outlined" disabled={!well} onClick={() => setBundleOpen(true)}>Bundle PDF</Button>}
           <ToggleButtonGroup
             size="small"
             exclusive
@@ -716,16 +722,16 @@ export default function OperationsSummary() {
             }}
             aria-label="Ledger views"
           >
-            <ToggleButton value="sequence" sx={{ textTransform: 'none', fontSize: 12, px: 1.5 }}>
-              By sequence
-            </ToggleButton>
+            <ToggleButton value="summary" sx={{ textTransform: 'none', fontSize: 12, px: 1.5 }}>Summary</ToggleButton>
             <ToggleButton value="day" sx={{ textTransform: 'none', fontSize: 12, px: 1.5 }}>
               By day
             </ToggleButton>
+            <ToggleButton value="sequence" sx={{ textTransform: 'none', fontSize: 12, px: 1.5 }}>By sequence</ToggleButton>
           </ToggleButtonGroup>
         </Stack>
       }
     >
+      <WellBundlePdfDialog open={bundleOpen} onClose={() => setBundleOpen(false)} initialWellId={well} initialDateFrom={from} initialDateTo={to} initialIncludeDraft={includeDrafts} initialScope={scope === 'drilling' || scope === 'completion' ? scope : 'both'} />
       <RestoreCautions page={CAUTION_PAGE} />
 
       {/* Scope & Date Filter Bar */}
@@ -804,7 +810,7 @@ export default function OperationsSummary() {
           sx={{ ml: 0.5 }}
           title={view === 'sequence' ? 'Drafts are listed per sequence and never enter the confirmed total' : undefined}
         />
-        {view === 'day' && (
+        {view !== 'sequence' && (
           <Button component={RouterLink} to="/operations/reports" variant="outlined" size="small" startIcon={<DescriptionOutlined />} sx={{ ml: 'auto' }}>
             Daily reports
           </Button>
@@ -1183,6 +1189,12 @@ export default function OperationsSummary() {
           )}
         </>
       )}
+
+      {/* -------------------------------------------------- consolidated summary */}
+      {view === 'summary' && <>
+        {dayLoading && <Box display="flex" alignItems="center" gap={1.5} py={4} justifyContent="center" role="status"><CircularProgress size={22} />Compiling the well narrative…</Box>}
+        {!dayLoading && summary && <SummaryReading summary={summary} lineId={selectedLineId} onSelectLine={setSelectedLineId} />}
+      </>}
 
       {/* -------------------------------------------------------- by day */}
       {view === 'day' && (

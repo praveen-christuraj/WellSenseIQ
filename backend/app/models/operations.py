@@ -802,7 +802,7 @@ class OpsDailyMetric(Base):
     cum_footage_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
     plan_cum_days_at_depth: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
     lag_days: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
-    lag_basis: Mapped[str] = mapped_column(String(50), default="", nullable=False)
+    lag_basis: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     npt_block_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     avg_confidence: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), default=Decimal(0), nullable=False)
     review_state: Mapped[str] = mapped_column(String(20), default="draft", nullable=False)

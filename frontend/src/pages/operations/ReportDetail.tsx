@@ -221,6 +221,7 @@ export default function OperationsReportDetail({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [clockNotes, setClockNotes] = useState<string[]>([])
   // Set when the API reports that the request was rewritten on the way to it
   // (the browser sent POST, the server received GET) — see the inline banner.
   const [rewrittenRequest, setRewrittenRequest] = useState(false)
@@ -380,6 +381,7 @@ export default function OperationsReportDetail({
     setBusy(true)
     setError('')
     setNotice('')
+    setClockNotes([])
     try {
       const payload = updatedBlocks.map((b, i) => ({
         ...Object.fromEntries(editFields.map((k) => [k, b[k]])),
@@ -395,6 +397,7 @@ export default function OperationsReportDetail({
         surveys,
       })
       reset(r)
+      setClockNotes(r.clock_notes ?? [])
       void refreshBrief()
       void refreshReadiness(r.id)
       void onChanged()
@@ -743,6 +746,9 @@ export default function OperationsReportDetail({
               </Typography>
             </Alert>
           )}
+          {clockNotes.length > 0 && <Caution cautionKey="printed-close-normalised" page={CAUTION_PAGE} signature={[report.id, report.updated_at, ...clockNotes]}>
+            {clockNotes.join(' ')} The block records the corrected instant and its evidence; no submitted or approved report was changed.
+          </Caution>}
           {notice && (
             <Alert severity="success" onClose={() => setNotice('')}>
               {notice}

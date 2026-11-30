@@ -3,12 +3,14 @@
 import itertools
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
 from app.core.time import as_wat
 from app.domain.operations.durations import utc
+from app.domain.operations import schedule, sequence
 from app.domain.operations.metrics import compute_rop, penetration, period_balance
 from app.models.operations import (
     OpsActivityBlock,
@@ -131,6 +133,8 @@ def dashboard(db, organization_id, well_id=None, rig_id=None, date_from=None, da
     total = sum(logged.values())
     counts = Counter(r.status for r in reports)
     lag = None
+    lag_basis = ""
+    lag_source = ""
     if well_id and scope:
         # One basis for lead/lag across the product: whatever the report list
         # shows for these reports, in date order, is what the dashboard reports.
@@ -139,6 +143,8 @@ def dashboard(db, organization_id, well_id=None, rig_id=None, date_from=None, da
         )
         ordered = [recorded[r.id] for r in reports if r.id in recorded]
         lag = ordered[0]["lag_days"] if ordered else None
+        lag_basis = ordered[0].get("elapsed_basis", "") if ordered else ""
+        lag_source = ordered[0].get("source", "") if ordered else ""
     wells = db.scalars(well_q).all()
     # The well picture on the dashboard: current depth from the latest report,
     # casing seats and surveys exactly as the Well Path page reads them.
@@ -195,6 +201,8 @@ def dashboard(db, organization_id, well_id=None, rig_id=None, date_from=None, da
             # obvious and stops a stray block from ever producing one.
             "avg_rop": None if scope == "completion" or not hours else round(gain / hours, 3),
             "lag_days": lag,
+            "schedule_position_basis": lag_basis,
+            "schedule_position_source": lag_source,
             # B6: the key stays for API stability; this names what the number is.
             "label": "schedule position",
             "wells_covered": len({r.well_id for r in reports}),
@@ -289,30 +297,35 @@ def time_depth(db, organization_id, well_id, scope="drilling"):
     # The effective curve: the saved cumulative days with skipped activities
     # removed. A saving reaches the schedule here, once, without rewriting the
     # baseline a submitted month was signed against.
-    effective_hours = defaultdict(float)
     effective = {}
+    rows_by_version = defaultdict(list)
     for item in db.scalars(
         select(OpsPlanItem)
         .where(OpsPlanItem.organization_id == organization_id, OpsPlanItem.plan_version_id.in_(versions))
         .order_by(OpsPlanItem.sequence_no)
     ):
         days = float(item.cum_planned_days or 0)
+        rows_by_version[item.plan_version_id].append(sequence.PlanRow(
+            item_id=item.id, sequence_no=item.sequence_no,
+            planned_hours=Decimal(str(item.planned_hours)) if item.planned_hours is not None else None,
+            skipped=getattr(item, "state", "planned") == "skipped",
+        ))
         checkpoints[item.id] = days
-        if getattr(item, "state", "planned") != "skipped":
-            effective_hours[item.plan_version_id] += float(item.planned_hours or 0)
-        effective[item.id] = round(effective_hours[item.plan_version_id] / 24, 3)
         # Completions have no meaningful depth axis: the same programme measured in
         # activity numbers (1..n) is what the engineer can read against days.
-        sequence = len(timelines[item.plan_version_id]) + 1
+        activity_no = len(timelines[item.plan_version_id]) + 1
         timelines[item.plan_version_id].append(
             {
                 "cum_days": days,
                 "depth_m": float(item.target_depth_m) if item.target_depth_m is not None else None,
                 "label": item.description,
-                "activity_no": sequence,
+                "activity_no": activity_no,
                 "activity_id": item.id,
             }
         )
+    for plan_rows in rows_by_version.values():
+        effective.update({item_id: float(days) if days is not None else None
+                          for item_id, days in sequence.effective_cum_days(plan_rows).items()})
     plan = timelines[version.id] if version else []
     actual = []
     lag = []
@@ -333,6 +346,9 @@ def time_depth(db, organization_id, well_id, scope="drilling"):
     npt = []
     projection = []
     blocks = _blocks(db, organization_id, reports)
+    # Load each confirmed ledger once; a closed code beats a depth interpolation.
+    from app.services.operations import reports as reports_svc
+    ledgers = {key: reports_svc._ledger(db, v) for key, v in versions.items()}
     for r in reports:
         for b in blocks[r.id]:
             if b.allocation == "NPT":
@@ -344,19 +360,18 @@ def time_depth(db, organization_id, well_id, scope="drilling"):
                     }
                 )
         baseline = versions.get(r.baseline_plan_id)
-        origin = baseline.planned_start_at if baseline else None
-        # Campaign days are never the sum of the reported time blocks.
-        if origin and r.period_end_at:
-            elapsed = (utc(r.period_end_at) - utc(origin)).total_seconds() / 86400
-            basis = "programme start"
-        elif r.scope == "drilling" and r.dfs_days is not None:
-            elapsed = float(r.dfs_days)
-            basis = "reported DFS"
-        elif r.period_end_at and reports[0].period_start_at:
-            elapsed = (utc(r.period_end_at) - utc(reports[0].period_start_at)).total_seconds() / 86400
-            basis = "first submitted period"
-        else:
+        # Campaign days are never the sum of the reported time blocks: one basis
+        # function owns the order (programme start → reported DFS → first period).
+        elapsed_days, basis = schedule.elapsed_from(
+            planned_start_at=baseline.planned_start_at if baseline else None,
+            dfs_days=r.dfs_days,
+            scope=r.scope,
+            first_period_start=reports[0].period_start_at if reports else None,
+            as_of=r.period_end_at,
+        )
+        if elapsed_days is None:
             continue
+        elapsed = float(elapsed_days)
         depth = float(r.depth_end_m) if r.depth_end_m is not None else None
         # compute_rop() itself returns None for completion scope, so the page and
         # the export never render a drilling rate against completion work.
@@ -387,19 +402,42 @@ def time_depth(db, organization_id, well_id, scope="drilling"):
             if planned is not None
             else "at measured depth"
         )
-        if planned is None and baseline and depth is not None:
-            planned = planned_at_depth(timelines[baseline.id], depth)
-        if planned is not None and baseline and basis != "first submitted period":
+        reading = None
+        if baseline and basis != schedule.BASIS_FIRST_REPORT:
+            depth_points = [
+                {**p, "cum_days": effective.get(p["activity_id"], p["cum_days"])}
+                for p in timelines[baseline.id]
+            ]
+            depth_plan = planned_at_depth(depth_points, depth) if depth is not None else None
+            reading = schedule.position(
+                rows_by_version[baseline.id],
+                checkpoint_item_id=None,
+                confirmed_item_id=r.completed_plan_item_id,
+                ledger=ledgers.get(baseline.id),
+                as_of=r.period_end_at,
+                confirmed_report_id=r.id,
+                elapsed_days=elapsed_days,
+                elapsed_basis=basis,
+                planned_at_depth=Decimal(str(depth_plan)) if depth_plan is not None else None,
+            )
+        if reading is not None and reading.known:
+            # Lead positive, lag negative — the same sign the UI and guide use, and
+            # the same convention the summary and the register print, because the
+            # sign comes from ``metrics.lag_days`` through ``schedule.position``.
             lag.append(
                 {
                     "report_date": str(r.report_date),
                     "report_id": r.id,
-                    # Lead positive, lag negative — the same sign the UI and guide use.
                     # This is the *schedule position*: where the well is against the
                     # programme today, not the hours a finished activity overran.
-                    "lag_days": round(planned - elapsed, 3),
+                    "lag_days": float(reading.days),
+                    "schedule_position_days": float(reading.days),
+                    "source": reading.checkpoint_basis,
+                    "planned_days": float(reading.planned_days) if reading.planned_days is not None else None,
+                    "elapsed_days": float(reading.elapsed_days) if reading.elapsed_days is not None else None,
                     "depth_m": depth,
-                    "basis": comparison,
+                    "basis": ("confirmed programme activity (skipped activities removed)" if shifted else "confirmed programme activity") if reading.checkpoint_basis == schedule.CHECKPOINT_CONFIRMED else reading.checkpoint_basis,
+                    "elapsed_basis": basis,
                     "baseline": f"{baseline.label} v{baseline.version_no}",
                 }
             )
