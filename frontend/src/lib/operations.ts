@@ -1764,8 +1764,12 @@ export function saveReport(
   return api<OpsReport>(`/operations/reports/${id}`, { method: 'PUT', body: body(data), action: 'Save report' })
 }
 
+// Submit and approve carry no fields, but they still travel as a JSON POST
+// (`{}` body): a proxy or web filter that mishandles body-less POSTs — the
+// usual cause of a submit arriving as GET — is sidestepped, and the API ignores
+// the body on these routes.
 export function submitReport(id: string) {
-  return api<OpsReport>(`/operations/reports/${id}/submit`, { method: 'POST', action: 'Submit report' })
+  return api<OpsReport>(`/operations/reports/${id}/submit`, { method: 'POST', body: body({}), action: 'Submit report' })
 }
 
 /** What still stops this report being submitted; the same list the refusal carries. */
@@ -1787,7 +1791,7 @@ export function submitReadiness(id: string) {
 }
 
 export function approveReport(id: string) {
-  return api<OpsReport>(`/operations/reports/${id}/approve`, { method: 'POST', action: 'Approve report' })
+  return api<OpsReport>(`/operations/reports/${id}/approve`, { method: 'POST', body: body({}), action: 'Approve report' })
 }
 
 export function rejectReport(id: string, reason: string) {

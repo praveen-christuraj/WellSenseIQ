@@ -14,6 +14,7 @@ import { ErrorMessage, FormDialog, PageHeading, Tag, useUnsavedChangesGuard } fr
 import { DailyCostLineDialog, type DailyCostLineKind, type EditableDailyCostLine } from '../components/daily-cost/DailyCostLineDialog'
 import { TemplatePickerDialog } from '../components/templates/TemplatePickerDialog'
 import { DailyCostBulkScopeDialog } from '../components/daily-cost/DailyCostBulkScopeDialog'
+import { DailyCostConsumableScopeDialog, type ConsumableScopeInitial } from '../components/daily-cost/DailyCostConsumableScopeDialog'
 import { WellProgressPanel } from '../components/daily-cost/WellProgressPanel'
 import { EntryChecksPanel } from '../components/daily-cost/EntryChecksPanel'
 import { CostingSetPickerDialog } from '../components/CostingSetPickerDialog'
@@ -33,7 +34,7 @@ import {
   type DailyCostBaseline, type DailyCostComparisonLine, type DailyCostDay, type DailyCostGroup,
   type AnyDailyCostLine, type DailyCostImportResult, type DailyCostPreview, type DailyCostReference,
   type DailyCostSavePayload, type DailyCostServiceInput, type WellProgressScope,
-  type ConsumableCategory, type ConsumableKind, type DailyCostWellSummary, type DailyLeadLagKind,
+  type ConsumableCategory, type ConsumableKind, type ConsumableScopeAssignment, type DailyCostWellSummary, type DailyLeadLagKind,
 } from '../lib/dailyCost'
 import {
   ENTRY_CHECK_GROUP_LABEL, applyEntryCheck, entryCheckCounts, entryCheckSummary, fetchEntryChecks, reopenEntryChecks,
@@ -163,6 +164,15 @@ export default function DailyCostSheet() {
   const [consumableSelectionResetKey, setConsumableSelectionResetKey] = useState(0)
   const [tangibleSelectionResetKey, setTangibleSelectionResetKey] = useState(0)
   const [bulkScopeOpen, setBulkScopeOpen] = useState(false)
+  const [consumableBulkOpen, setConsumableBulkOpen] = useState(false)
+  // "Add from set" for consumables is two steps: the usage quantities are
+  // entered first, then one scope (Activity, sub activity, section, phase,
+  // depth) places them all, so no line needs an individual edit afterwards.
+  // The quantities survive a Cancel on the scope step; a Cancel on the
+  // quantity step discards both.
+  const [consumableSetQuantities, setConsumableSetQuantities] = useState<Record<string, string>>({})
+  const [pendingConsumableUsage, setPendingConsumableUsage] = useState<{ rows: AdvancedSelectorSelection[]; skipped: number } | null>(null)
+  const consumableUsageStagedRef = useRef(false)
   const [amendments, setAmendments] = useState<DailyCostAmendment[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
   const clearServiceSelection = () => {
@@ -253,6 +263,34 @@ export default function DailyCostSheet() {
     }),
     [selectedServiceIndices, payload.services],
   )
+  const selectedConsumableLines = useMemo(
+    () => selectedConsumableIndices.flatMap(index => payload.consumables[index] ? [payload.consumables[index]] : []),
+    [selectedConsumableIndices, payload.consumables],
+  )
+  // Where the placement step starts: the last consumable line's Activity, sub
+  // activity and scope, else the first Planned Activity's sub activity and the
+  // first section — so the usual case is one click. Depth is never pre-filled
+  // for new lines: a stale depth from another section must not be placed by
+  // accident.
+  const consumableScopeInitial = useMemo<ConsumableScopeInitial | null>(() => {
+    if (!day || !baseline || !reference) return null
+    const sheetScope = reference.afes.find(item => item.id === day.entry.afe_id)?.configuration_scope ?? 'drilling'
+    const last = payload.consumables[payload.consumables.length - 1]
+    const preferredActivityId = last?.activity_id
+      ?? payload.services[0]?.activity_id
+      ?? reference.activities.find(item => deriveClassification(item) === 'Planned')?.id
+      ?? reference.activities[0]?.id
+      ?? ''
+    const subActivity = reference.sub_activities.find(item => item.id === last?.sub_activity_id && item.activity_id === preferredActivityId)
+      ?? reference.sub_activities.find(item => item.well_id === day.entry.well_id && (item.scope ?? 'drilling') === sheetScope && item.activity_id === preferredActivityId)
+      ?? null
+    const sectionId = last?.hole_section_id ?? baseline.sections[0]?.hole_section_id ?? null
+    const section = baseline.sections.find(item => item.hole_section_id === sectionId)
+    const phaseId = section
+      ? (last?.hole_section_id === section.hole_section_id ? last?.phase_id : section.phases[0]?.phase_id) ?? null
+      : null
+    return { activity_id: preferredActivityId, sub_activity_id: subActivity?.id ?? null, hole_section_id: sectionId, phase_id: phaseId }
+  }, [day, baseline, reference, payload.consumables, payload.services])
   const originalPayload = useMemo(() => day ? saveFromDay(day) : null, [day])
   const dirty = Boolean(originalPayload && JSON.stringify(payload) !== JSON.stringify(originalPayload))
   const editable = Boolean(day && day.entry.status === 'draft' && can('daily-cost:update'))
@@ -735,6 +773,7 @@ export default function DailyCostSheet() {
     }
     if (costingSet.item_group === 'consumables') {
       setPendingConsumableSet(costingSet)
+      setConsumableSetQuantities({})
       setSetPickerGroup(null)
       return
     }
@@ -823,47 +862,128 @@ export default function DailyCostSheet() {
     })
   }, [pendingConsumableSet, baseline, reference])
 
-  const addConsumableSetUsage = (rows: AdvancedSelectorSelection[]): string | null => {
+  /**
+   * Step 1 of "Add from set" for consumables: accept the usage quantities. The
+   * rows are staged, not added — the scope dialog that opens next places them
+   * under one Activity, sub activity and section, so no line needs an
+   * individual edit afterwards. An error keeps the quantity selector open.
+   */
+  const stageConsumableSetUsage = (rows: AdvancedSelectorSelection[]): string | null => {
     if (!day || !baseline || !reference || !pendingConsumableSet) return 'The daily sheet is not ready.'
-    const preferredActivityId = payload.services[0]?.activity_id
-      ?? reference.activities.find(item => deriveClassification(item) === 'Planned')?.id
-      ?? reference.activities[0]?.id ?? ''
-    const sheetScope = reference.afes.find(item => item.id === day.entry.afe_id)?.configuration_scope ?? 'drilling'
-    const activity = reference.activities.find(item => item.id === preferredActivityId)
-    const subActivity = reference.sub_activities.find(item => item.well_id === day.entry.well_id
-      && (item.scope ?? 'drilling') === sheetScope && item.activity_id === preferredActivityId)
-    const section = baseline.sections[0]
-    const phase = section?.phases[0]
-    if (!activity || !subActivity || !section) return 'Configure a planned activity, well sub activity and section before adding consumable usage.'
-    if (deriveClassification(activity) !== 'Planned' && !subActivity.responsible_party.trim()) return 'The selected activity needs a responsible party.'
+    const accepted: AdvancedSelectorSelection[] = []
+    let skipped = 0
+    for (const row of rows) {
+      const [kindText, itemId] = row.item.id.split(':', 2)
+      const snapshot = baseline.catalogue_rates.find(item => item.item_kind === kindText && item.id === itemId)
+      const catalogue = reference.catalogue_items.find(item => item.item_kind === kindText && item.id === itemId)
+      // Unpriced or unavailable items cannot be placed; the same item twice in
+      // one batch would need two scopes, so it is placed once and reported.
+      if (!catalogue || !snapshot || accepted.some(item => item.item.id === row.item.id)
+        || (!baseline.exchange_rates[snapshot.currency] && snapshot.currency !== 'USD')) { skipped += 1; continue }
+      accepted.push(row)
+    }
+    if (!accepted.length) return `No entered usage can be added.${skipped ? ` ${skipped} duplicate, unavailable or unpriced item(s) were skipped.` : ''}`
+    consumableUsageStagedRef.current = true
+    setConsumableSetQuantities(Object.fromEntries(rows.map(row => [row.item.id, row.quantity])))
+    setPendingConsumableUsage({ rows: accepted, skipped })
+    return null
+  }
+
+  const closeConsumableSetSelector = () => {
+    // Once the quantities are accepted the selector yields to the scope step
+    // and the set stays chosen, so Cancel there can come back here with the
+    // quantities intact; a plain Cancel discards both steps.
+    if (!consumableUsageStagedRef.current) {
+      setPendingConsumableSet(null)
+      setConsumableSetQuantities({})
+    }
+    consumableUsageStagedRef.current = false
+  }
+
+  /** Step 2: the chosen scope places every staged usage row as its own line. */
+  const placeConsumableSetUsage = (assignment: ConsumableScopeAssignment) => {
+    const staged = pendingConsumableUsage
+    if (!day || !baseline || !reference || !pendingConsumableSet || !staged) return
+    const activity = reference.activities.find(item => item.id === assignment.activity_id)
+    const subActivity = reference.sub_activities.find(item => item.id === assignment.sub_activity_id)
+    if (!activity || !subActivity) {
+      setSaveError('The selected Activity or well sub activity is no longer available. Choose the set again.')
+      setPendingConsumableUsage(null)
+      setPendingConsumableSet(null)
+      setConsumableSetQuantities({})
+      return
+    }
+    const classification = deriveClassification(activity)
+    const partyName = classification === 'Planned' ? 'Not Applicable' : subActivity.responsible_party || ''
     const existing = new Set(payload.consumables.map(line => `${line.item_kind}:${line.item_id}:${line.activity_id}:${line.sub_activity_id ?? ''}`))
     const categoryByKind: Record<ConsumableKind, ConsumableCategory> = {
       mud_chemical: 'Mud Chemicals', cement_additive: 'Cement Additives', fuel: 'Fuel', drill_bit: 'Drill Bits',
     }
     const additions: DailyCostSavePayload['consumables'] = []
-    let skipped = 0
-    for (const row of rows) {
+    let skipped = staged.skipped
+    for (const row of staged.rows) {
       const [kindText, itemId] = row.item.id.split(':', 2)
       const kind = kindText as ConsumableKind
-      const catalogue = reference.catalogue_items.find(item => item.item_kind === kind && item.id === itemId)
       const snapshot = baseline.catalogue_rates.find(item => item.item_kind === kind && item.id === itemId)
       const duplicateKey = `${kind}:${itemId}:${activity.id}:${subActivity.id}`
-      if (!catalogue || !snapshot || existing.has(duplicateKey)
-        || (!baseline.exchange_rates[snapshot.currency] && snapshot.currency !== 'USD')) { skipped += 1; continue }
+      if (!snapshot || existing.has(duplicateKey)) { skipped += 1; continue }
       additions.push({
-        id: null, activity_id: activity.id, hole_section_id: section.hole_section_id,
-        phase_id: phase?.phase_id ?? null, sub_activity_id: subActivity.id, vendor_id: null,
-        party_name: subActivity.responsible_party || '', quantity: row.quantity, currency: snapshot.currency,
+        id: null, activity_id: activity.id, sub_activity_id: subActivity.id,
+        hole_section_id: assignment.section === 'keep' ? null : assignment.section,
+        phase_id: assignment.phase === 'keep' ? null : assignment.phase,
+        actual_depth: assignment.depth === 'keep' ? null : assignment.depth?.value ?? null,
+        actual_depth_unit: assignment.depth && assignment.depth !== 'keep' ? assignment.depth.unit : 'm',
+        vendor_id: null, party_name: partyName, quantity: row.quantity, currency: snapshot.currency,
         override_rate: null, override_reason: '', remarks: '',
         category: categoryByKind[kind], item_kind: kind, item_id: itemId,
       })
       existing.add(duplicateKey)
     }
-    if (!additions.length) return `No entered usage was added.${skipped ? ` ${skipped} duplicate, unavailable or unpriced item(s) were skipped.` : ''}`
-    setPayload(current => ({ ...current, consumables: [...current.consumables, ...additions] }))
-    setPreview(null); setPreviewError('')
-    setNotice(`${additions.length} used chemical${additions.length === 1 ? '' : 's'} added from “${pendingConsumableSet.name}”. Empty quantities were ignored.${skipped ? ` ${skipped} item(s) skipped.` : ''}`)
-    return null
+    if (additions.length) {
+      setPayload(current => ({ ...current, consumables: [...current.consumables, ...additions] }))
+      setPreview(null); setPreviewError('')
+    }
+    const section = baseline.sections.find(item => item.hole_section_id === assignment.section)
+    const scopeText = section ? `${section.section_code} · ${section.section_name}` : 'the chosen scope'
+    setNotice(additions.length
+      ? `${additions.length} consumable line${additions.length === 1 ? '' : 's'} added from “${pendingConsumableSet.name}” under ${activity.display_name} · ${subActivity.display_name} · ${scopeText}.${skipped ? ` ${skipped} duplicate, unavailable or unpriced item(s) were skipped.` : ''} Review the draft, then save.`
+      : `No line was added from “${pendingConsumableSet.name}”: every entered item is already on the sheet under ${activity.display_name} · ${subActivity.display_name}.`)
+    setPendingConsumableUsage(null)
+    setPendingConsumableSet(null)
+    setConsumableSetQuantities({})
+  }
+
+  /** Bulk edit: one Activity, sub activity and (optionally) scope, depth and quantity for the ticked consumables. */
+  const applyBulkConsumableScope = (assignment: ConsumableScopeAssignment) => {
+    if (!reference) return
+    const activity = reference.activities.find(item => item.id === assignment.activity_id)
+    const subActivity = reference.sub_activities.find(item => item.id === assignment.sub_activity_id)
+    const classification = deriveClassification(activity)
+    const selected = new Set(selectedConsumableIndices)
+    const keepSection = assignment.section === 'keep'
+    setPayload(current => ({
+      ...current,
+      consumables: current.consumables.map((line, index) => {
+        if (!selected.has(index)) return line
+        return {
+          ...line,
+          activity_id: assignment.activity_id,
+          sub_activity_id: assignment.sub_activity_id,
+          hole_section_id: keepSection ? line.hole_section_id : assignment.section,
+          phase_id: keepSection ? line.phase_id : assignment.phase,
+          actual_depth: assignment.depth === 'keep' ? line.actual_depth : assignment.depth?.value ?? null,
+          actual_depth_unit: assignment.depth && assignment.depth !== 'keep' ? assignment.depth.unit : line.actual_depth_unit,
+          quantity: assignment.quantity && assignment.quantity !== 'keep' ? assignment.quantity : line.quantity,
+          vendor_id: classification === 'Planned' ? null : line.vendor_id,
+          party_name: classification === 'Planned' ? 'Not Applicable' : (subActivity?.responsible_party || line.party_name),
+        }
+      }),
+    }))
+    clearConsumableSelection()
+    setConsumableBulkOpen(false)
+    setPreview(null)
+    setPreviewError('')
+    setNotice(`${selected.size} consumable line${selected.size === 1 ? '' : 's'} updated in the draft. Preview will validate the changes; save to commit them.`)
   }
 
   if (loading && !day) return <Box py={12} display="grid" sx={{ placeItems: 'center' }}><CircularProgress/></Box>
@@ -1585,6 +1705,7 @@ export default function DailyCostSheet() {
         onExport={recordExport} onAdd={() => setLineEditor({ kind: 'consumable', index: null })} onImport={openImport}
         selectable selectedCount={selectedConsumableIndices.length} selectionResetKey={consumableSelectionResetKey}
         onSelectionChange={rows => setSelectedConsumableIndices(rows.map(row => row.lineIndex))}
+        onBulkEdit={() => setConsumableBulkOpen(true)} bulkEditLabel="Assign activity / scope / depth"
         onBulkDelete={() => setLineDelete({ kind: 'consumable', indices: selectedConsumableIndices, label: `${selectedConsumableIndices.length} selected consumables` })}
         onAddFromSet={canReadCostingSets ? () => setSetPickerGroup('consumables') : undefined}
         total={tableTotal('consumables')}
@@ -1724,17 +1845,46 @@ export default function DailyCostSheet() {
       onApply={applyCostingSet}
     />
     <AdvancedSelectorDialog
-      open={Boolean(pendingConsumableSet) && editable}
+      open={Boolean(pendingConsumableSet) && !pendingConsumableUsage && editable}
       title={`Enter usage from set — ${pendingConsumableSet?.name ?? ''}`}
-      subtitle="Enter a usage quantity only for chemicals used on this daily sheet. Items left empty are ignored and are not added."
+      subtitle="Enter a usage quantity only for chemicals used on this daily sheet. Items left empty are ignored. Next, choose the Activity, sub activity and hole section every entered item is charged to."
       itemNoun="used chemical"
       items={consumableSetItems}
       quantityEntryOnly
       quantityLabel="Usage quantity"
+      initialQuantities={consumableSetQuantities}
       rateText={item => dailyMoney(item.rate, item.currency ?? standard)}
       existingIds={payload.consumables.map(line => `${line.item_kind}:${line.item_id}`)}
-      onClose={() => setPendingConsumableSet(null)}
-      onAdd={addConsumableSetUsage}
+      onClose={closeConsumableSetSelector}
+      onAdd={stageConsumableSetUsage}
+    />
+    {/* Step 2 of "Add from set": one scope for the whole batch, chosen before any line exists. */}
+    <DailyCostConsumableScopeDialog
+      open={Boolean(pendingConsumableUsage) && editable}
+      mode="new"
+      title={`Place ${pendingConsumableUsage?.rows.length ?? 0} consumable line${pendingConsumableUsage?.rows.length === 1 ? '' : 's'} from “${pendingConsumableSet?.name ?? ''}”`}
+      subtitle={`Every entered usage below is added under one Activity, well sub activity and hole section (phase and depth optional).${pendingConsumableUsage?.skipped ? ` ${pendingConsumableUsage.skipped} duplicate, unavailable or unpriced item(s) were already skipped.` : ''}`}
+      items={(pendingConsumableUsage?.rows ?? []).map(row => ({ code: row.item.code, name: row.item.name, quantity: row.quantity }))}
+      initial={consumableScopeInitial}
+      baseline={baseline}
+      reference={reference}
+      wellId={entry.well_id}
+      scope={reference.afes.find(item => item.id === entry.afe_id)?.configuration_scope ?? 'drilling'}
+      onClose={() => setPendingConsumableUsage(null)}
+      onApply={placeConsumableSetUsage}
+    />
+    <DailyCostConsumableScopeDialog
+      open={consumableBulkOpen && editable}
+      mode="bulk"
+      title={`Bulk edit ${selectedConsumableLines.length} selected consumable line(s)`}
+      subtitle="Apply one Activity and well sub activity to the selected consumables, optionally with one section and phase, actual depth and usage quantity. Each line keeps its locked catalogue price."
+      lines={selectedConsumableLines}
+      baseline={baseline}
+      reference={reference}
+      wellId={entry.well_id}
+      scope={reference.afes.find(item => item.id === entry.afe_id)?.configuration_scope ?? 'drilling'}
+      onClose={() => setConsumableBulkOpen(false)}
+      onApply={applyBulkConsumableScope}
     />
 
     <TemplatePickerDialog
