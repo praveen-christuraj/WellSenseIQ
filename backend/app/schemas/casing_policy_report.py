@@ -36,6 +36,9 @@ class CasingPolicyComparisonWellOut(DecimalResponseModel):
     days_variance: Decimal | None
     planned_amounts: list[CurrencyAmountOut] | None = None
     actual_amounts: list[CurrencyAmountOut] | None = None
+    # Of which: LIH (already inside actual_amounts) and unplanned-section cost (Phase C).
+    lih_amounts: list[CurrencyAmountOut] | None = None
+    unplanned_amounts: list[CurrencyAmountOut] | None = None
     variance_amounts: list[CurrencyAmountOut] | None = None
     utilisation_pct: Decimal | None
     cost_pending: bool
@@ -57,6 +60,9 @@ class CasingPolicySummaryOut(DecimalResponseModel):
     average_actual_days: Decimal | None
     planned_amounts: list[CurrencyAmountOut] | None = None
     actual_amounts: list[CurrencyAmountOut] | None = None
+    # Of which: LIH (already inside actual_amounts) and unplanned-section cost (Phase C).
+    lih_amounts: list[CurrencyAmountOut] | None = None
+    unplanned_amounts: list[CurrencyAmountOut] | None = None
     variance_amounts: list[CurrencyAmountOut] | None = None
     utilisation_pct: Decimal | None
     cost_pending: bool

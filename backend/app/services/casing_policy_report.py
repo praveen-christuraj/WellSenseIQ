@@ -13,10 +13,14 @@ own rule so it matches the Well-wise cost comparison:
 - planned cost: the AFE of the scope, at the approved SOW-adjusted total where
   one exists, otherwise the saved total (pending conversions are flagged, not
   guessed);
-- actual cost: submitted (and, when included, draft) daily cost entries of AFEs
-  in the scope, plus the mud reconciliation adjustment. Mud reconciliation is
-  per well and is attributed to the drilling scope, since mud chemicals are a
-  drilling cost. LIH is not included here, matching the Actual Cost column.
+- actual cost: daily cost entries of AFEs in the scope (submitted, plus drafts
+  when included), plus the mud reconciliation adjustment, plus LIH. Mud
+  reconciliation is per well and is attributed to the drilling scope, since mud
+  chemicals are a drilling cost. LIH has no draft state, so the draft switch does
+  not change it; LIH without an AFE is counted in the drilling scope.
+- LIH and unplanned-section cost are each reported on their own as well ("of
+  which"), and are already inside actual cost. Unplanned-section cost (Phase C)
+  never changes the AFE, so it is not in planned cost.
 
 Money is kept per currency and is never added across currencies. A utilisation
 percentage is given only when the row has one currency.
@@ -34,7 +38,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.afe import Afe
-from app.models.daily_cost import DailyCostEntry
+from app.models.daily_cost import DailyCostConsumableLine, DailyCostEntry, DailyCostServiceLine
+from app.models.lih_cost import LihCostEntry
 from app.models.master_data import CasingCompletionPolicy
 from app.models.rig_well import Rig, Well
 from app.schemas.casing_policy_report import (
@@ -146,6 +151,77 @@ def _entry_totals(
     return out
 
 
+def _lih_totals(
+    db: Session,
+    organization_id: str,
+    well_ids: list[str],
+    *,
+    date_from: date | None,
+    date_to: date | None,
+) -> dict[tuple[str, str], dict[str, Decimal]]:
+    """LIH cost per (well, scope) by currency. No AFE means the drilling scope."""
+    scope_expr = func.coalesce(Afe.configuration_scope, "drilling")
+    stmt = (
+        select(LihCostEntry.well_id, scope_expr, LihCostEntry.currency, func.sum(LihCostEntry.total_cost))
+        .outerjoin(Afe, Afe.id == LihCostEntry.afe_id)
+        .where(
+            LihCostEntry.organization_id == organization_id,
+            LihCostEntry.is_deleted.is_(False),
+            LihCostEntry.well_id.in_(well_ids),
+        )
+        .group_by(LihCostEntry.well_id, scope_expr, LihCostEntry.currency)
+    )
+    if date_from:
+        stmt = stmt.where(LihCostEntry.cost_date >= date_from)
+    if date_to:
+        stmt = stmt.where(LihCostEntry.cost_date <= date_to)
+    out: dict[tuple[str, str], dict[str, Decimal]] = {}
+    for well_id, scope, currency, total in db.execute(stmt).all():
+        _add(out.setdefault((well_id, str(scope)), {}), currency, _dec(total))
+    return out
+
+
+def _unplanned_totals(
+    db: Session,
+    organization_id: str,
+    well_ids: list[str],
+    *,
+    date_from: date | None,
+    date_to: date | None,
+    include_draft: bool,
+) -> dict[tuple[str, str], dict[str, Decimal]]:
+    """Unplanned-section service and consumable cost (Phase C) per (well, scope) by currency."""
+    out: dict[tuple[str, str], dict[str, Decimal]] = {}
+    for line_model in (DailyCostServiceLine, DailyCostConsumableLine):
+        stmt = (
+            select(
+                DailyCostEntry.well_id,
+                Afe.configuration_scope,
+                DailyCostEntry.standard_currency,
+                func.sum(line_model.standard_amount),
+            )
+            .join(DailyCostEntry, DailyCostEntry.id == line_model.entry_id)
+            .outerjoin(Afe, Afe.id == DailyCostEntry.afe_id)
+            .where(
+                line_model.organization_id == organization_id,
+                line_model.unplanned_section_id.is_not(None),
+                DailyCostEntry.organization_id == organization_id,
+                DailyCostEntry.is_deleted.is_(False),
+                DailyCostEntry.well_id.in_(well_ids),
+            )
+            .group_by(DailyCostEntry.well_id, Afe.configuration_scope, DailyCostEntry.standard_currency)
+        )
+        if date_from:
+            stmt = stmt.where(DailyCostEntry.cost_date >= date_from)
+        if date_to:
+            stmt = stmt.where(DailyCostEntry.cost_date <= date_to)
+        if not include_draft:
+            stmt = stmt.where(DailyCostEntry.status == "submitted")
+        for well_id, scope, currency, total in db.execute(stmt).all():
+            _add(out.setdefault((well_id, str(scope or "drilling")), {}), currency, _dec(total))
+    return out
+
+
 def _planned_totals(
     afes: list[Any], scope: str,
 ) -> tuple[dict[str, Decimal], bool]:
@@ -207,6 +283,10 @@ def comparison(
     for afe in list_afes(db, organization_id, deleted=False):
         if afe.well_id in well_set:
             afes_by_well[afe.well_id].append(afe)
+    lih_by_key = _lih_totals(db, organization_id, well_ids, date_from=date_from, date_to=date_to) if wells else {}
+    unplanned_by_key = _unplanned_totals(
+        db, organization_id, well_ids, date_from=date_from, date_to=date_to, include_draft=include_draft,
+    ) if wells else {}
     mud_by_well = {
         item.well_id: item for item in mud_reconciliation_overview(
             db, organization_id, date_from=date_from, date_to=date_to, include_draft=include_draft,
@@ -233,6 +313,10 @@ def comparison(
         mud = mud_by_well.get(well.id)
         if mud is not None and mud.has_mud_reconciliation and mud.currency:
             _add(actual_cost, mud.currency, _dec(mud.mud_cost_adjustment))
+        lih_cost = dict(lih_by_key.get((well.id, scope), {}))
+        for currency, amount in lih_cost.items():
+            _add(actual_cost, currency, amount)
+        unplanned_cost = dict(unplanned_by_key.get((well.id, scope), {}))
 
         rig = rigs.get(well.rig_id)
         if not show_daily:
@@ -255,6 +339,8 @@ def comparison(
             days_variance=_q3(_dec(actual_days) - planned_days) if actual_days is not None else None,
             planned_amounts=_amounts(planned_cost) if show_afe else None,
             actual_amounts=_amounts(actual_cost) if show_daily else None,
+            lih_amounts=_amounts(lih_cost) if show_daily else None,
+            unplanned_amounts=_amounts(unplanned_cost) if show_daily else None,
             variance_amounts=_amounts(_variance(planned_cost, actual_cost)) if show_afe and show_daily else None,
             utilisation_pct=_utilisation(planned_cost, actual_cost) if show_afe and show_daily else None,
             cost_pending=pending if show_afe else False,
@@ -314,11 +400,17 @@ def _summary(
     days_variance = sum((row.days_variance for row in actual_rows), ZERO) if actual_rows else None
     planned_cost: dict[str, Decimal] = {}
     actual_cost: dict[str, Decimal] = {}
+    lih_cost: dict[str, Decimal] = {}
+    unplanned_cost: dict[str, Decimal] = {}
     for row in rows:
         for amount in row.planned_amounts or []:
             _add(planned_cost, amount.currency, amount.amount)
         for amount in row.actual_amounts or []:
             _add(actual_cost, amount.currency, amount.amount)
+        for amount in row.lih_amounts or []:
+            _add(lih_cost, amount.currency, amount.amount)
+        for amount in row.unplanned_amounts or []:
+            _add(unplanned_cost, amount.currency, amount.amount)
     cost_visible = show_afe and show_daily
     if not show_daily:
         actual_days = None
@@ -335,6 +427,8 @@ def _summary(
         average_actual_days=_q3(actual_days / len(actual_rows)) if actual_rows and actual_days is not None else None,
         planned_amounts=_amounts(planned_cost) if show_afe else None,
         actual_amounts=_amounts(actual_cost) if show_daily else None,
+        lih_amounts=_amounts(lih_cost) if show_daily else None,
+        unplanned_amounts=_amounts(unplanned_cost) if show_daily else None,
         variance_amounts=_amounts(_variance(planned_cost, actual_cost)) if cost_visible else None,
         utilisation_pct=_utilisation(planned_cost, actual_cost) if cost_visible else None,
         cost_pending=any(row.cost_pending for row in rows) if show_afe else False,

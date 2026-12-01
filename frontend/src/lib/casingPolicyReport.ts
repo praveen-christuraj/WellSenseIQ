@@ -19,6 +19,9 @@ export type CasingPolicySummary = {
   average_actual_days: string | null
   planned_amounts: CurrencyAmount[] | null
   actual_amounts: CurrencyAmount[] | null
+  // Of which: LIH and unplanned-section cost. Both are already inside actual_amounts.
+  lih_amounts: CurrencyAmount[] | null
+  unplanned_amounts: CurrencyAmount[] | null
   variance_amounts: CurrencyAmount[] | null
   utilisation_pct: string | null
   cost_pending: boolean
@@ -42,6 +45,9 @@ export type CasingPolicyWell = {
   days_variance: string | null
   planned_amounts: CurrencyAmount[] | null
   actual_amounts: CurrencyAmount[] | null
+  // Of which: LIH and unplanned-section cost. Both are already inside actual_amounts.
+  lih_amounts: CurrencyAmount[] | null
+  unplanned_amounts: CurrencyAmount[] | null
   variance_amounts: CurrencyAmount[] | null
   utilisation_pct: string | null
   cost_pending: boolean

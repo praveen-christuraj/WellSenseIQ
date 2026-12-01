@@ -54,7 +54,8 @@ function StatusCaution() {
   return <Caution cautionKey="currency-and-scope" page={CAUTION_PAGE} severity="info" icon={false} sx={{ mb: 2 }}>
     Amounts are grouped by currency and never added across currencies. Utilisation is shown only when a row has one currency.
     Actual days are exact elapsed time from each well's spud instant, at three decimals.
-    Mud reconciliation is counted in the Drilling scope, and LIH cost is not included in actual cost.
+    Actual cost includes LIH and unplanned-section cost. Both are also shown on their own ("of which").
+    Mud reconciliation is counted in the Drilling scope. LIH has no draft state, so the draft switch does not change it.
   </Caution>
 }
 
@@ -122,7 +123,9 @@ export default function CasingPolicyComparisonReport() {
       headerName: 'PLANNED COST', field: 'planned_amounts', minWidth: 190,
       valueGetter: params => money(params.data?.planned_amounts, params.data?.cost_pending),
     },
-    { headerName: 'ACTUAL COST', field: 'actual_amounts', minWidth: 190, valueGetter: params => money(params.data?.actual_amounts) },
+    { headerName: 'ACTUAL COST', field: 'actual_amounts', minWidth: 190, valueGetter: params => money(params.data?.actual_amounts), headerTooltip: 'Daily cost, mud reconciliation and LIH' },
+    { headerName: 'OF WHICH LIH', field: 'lih_amounts', minWidth: 170, valueGetter: params => money(params.data?.lih_amounts), headerTooltip: 'LIH cost, already included in actual cost' },
+    { headerName: 'OF WHICH UNPLANNED', field: 'unplanned_amounts', minWidth: 190, valueGetter: params => money(params.data?.unplanned_amounts), headerTooltip: 'Unplanned-section services and consumables, already included in actual cost. The AFE is unchanged.' },
     { headerName: 'VARIANCE', field: 'variance_amounts', minWidth: 190, valueGetter: params => money(params.data?.variance_amounts, false, true) },
     { headerName: 'UTILISATION', field: 'utilisation_pct', minWidth: 130, valueFormatter: params => fmtPct(params.value) },
   ], [])
@@ -154,7 +157,9 @@ export default function CasingPolicyComparisonReport() {
     },
     { headerName: 'DAYS VARIANCE', field: 'days_variance', minWidth: 140, valueFormatter: params => (params.value == null ? '—' : fmtDays(params.value)) },
     { headerName: 'PLANNED COST', field: 'planned_amounts', minWidth: 190, valueGetter: params => money(params.data?.planned_amounts, params.data?.cost_pending) },
-    { headerName: 'ACTUAL COST', field: 'actual_amounts', minWidth: 190, valueGetter: params => money(params.data?.actual_amounts) },
+    { headerName: 'ACTUAL COST', field: 'actual_amounts', minWidth: 190, valueGetter: params => money(params.data?.actual_amounts), headerTooltip: 'Daily cost, mud reconciliation and LIH' },
+    { headerName: 'OF WHICH LIH', field: 'lih_amounts', minWidth: 170, valueGetter: params => money(params.data?.lih_amounts), headerTooltip: 'LIH cost, already included in actual cost' },
+    { headerName: 'OF WHICH UNPLANNED', field: 'unplanned_amounts', minWidth: 190, valueGetter: params => money(params.data?.unplanned_amounts), headerTooltip: 'Unplanned-section services and consumables, already included in actual cost. The AFE is unchanged.' },
     { headerName: 'COST VARIANCE', field: 'variance_amounts', minWidth: 190, valueGetter: params => money(params.data?.variance_amounts, false, true) },
     { headerName: 'UTILISATION', field: 'utilisation_pct', minWidth: 130, valueFormatter: params => fmtPct(params.value) },
     { headerName: 'FIRST COST', field: 'first_cost_date', minWidth: 130, valueFormatter: params => fmtDate(params.value) },
