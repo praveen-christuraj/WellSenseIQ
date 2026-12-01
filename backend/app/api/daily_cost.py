@@ -22,6 +22,9 @@ from app.schemas.daily_cost import (
     DailyCostRigLatestOut,
     DailyCostReopenIn,
     DailyCostSaveIn,
+    DailyCostUnplannedSectionIn,
+    DailyCostUnplannedSectionOut,
+    DailyCostUnplannedSectionUpdate,
     DailyCostStatusIn,
     DailyCostWellOption,
     DailyCostWellMudOverviewItem,
@@ -225,6 +228,54 @@ def list_entries(
         db, user.organization_id, well_id=well_id, afe_id=afe_id, status=status,
         date_from=date_from, date_to=date_to,
     )
+
+
+@router.get(
+    "/unplanned-sections", response_model=list[DailyCostUnplannedSectionOut],
+    dependencies=[Depends(require("daily-cost:read"))],
+)
+def list_unplanned_sections(
+    db: Db, user: Current, well_id: str, scope: Literal["drilling", "completion"],
+    include_deleted: bool = False,
+) -> list[DailyCostUnplannedSectionOut]:
+    """Unplanned sections for one well and scope, shown in the register's dialog and the sheet's section list."""
+    return service.unplanned_sections(db, user.organization_id, well_id, scope, include_deleted=include_deleted)
+
+
+@router.post(
+    "/unplanned-sections", response_model=DailyCostUnplannedSectionOut, status_code=201,
+    dependencies=[Depends(require("daily-cost:update"))],
+)
+def create_unplanned_section(
+    data: DailyCostUnplannedSectionIn, request: Request, db: Db, user: Current,
+) -> DailyCostUnplannedSectionOut:
+    return service.create_unplanned_section(db, user.organization_id, data, user, request)
+
+
+@router.put(
+    "/unplanned-sections/{section_id}", response_model=DailyCostUnplannedSectionOut,
+    dependencies=[Depends(require("daily-cost:update"))],
+)
+def update_unplanned_section(
+    section_id: str, data: DailyCostUnplannedSectionUpdate, request: Request, db: Db, user: Current,
+) -> DailyCostUnplannedSectionOut:
+    return service.update_unplanned_section(db, user.organization_id, section_id, data, user, request)
+
+
+@router.post(
+    "/unplanned-sections/{section_id}/delete", response_model=DailyCostUnplannedSectionOut,
+    dependencies=[Depends(require("daily-cost:update"))],
+)
+def delete_unplanned_section(section_id: str, request: Request, db: Db, user: Current) -> DailyCostUnplannedSectionOut:
+    return service.delete_unplanned_section(db, user.organization_id, section_id, user, request)
+
+
+@router.post(
+    "/unplanned-sections/{section_id}/restore", response_model=DailyCostUnplannedSectionOut,
+    dependencies=[Depends(require("daily-cost:update"))],
+)
+def restore_unplanned_section(section_id: str, request: Request, db: Db, user: Current) -> DailyCostUnplannedSectionOut:
+    return service.restore_unplanned_section(db, user.organization_id, section_id, user, request)
 
 
 @router.post("/entries", response_model=DailyCostDayOut, status_code=201, dependencies=[Depends(require("daily-cost:create"))])

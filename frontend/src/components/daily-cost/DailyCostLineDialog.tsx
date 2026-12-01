@@ -19,6 +19,7 @@ import { CreateWellSubActivity } from './CreateWellSubActivity'
 import { ActivityAllocationEditor } from './ActivityAllocationEditor'
 import { allocateService, allocationErrors, type ActivityAllocation } from '../../lib/dailyAllocations'
 import { FormDialog, Tag } from '../Common'
+import { api } from '../../lib/api'
 import {
   AdvancedSelectorDialog,
   type AdvancedSelectorItem,
@@ -46,6 +47,7 @@ import {
   type DailyCostTangibleInput,
   type DailyQuantityUnit,
   type OtherExpenseType,
+  type DailyCostUnplannedSection,
 } from '../../lib/dailyCost'
 import { formatDepthMeters, normalizeDepthUnit, type DepthUnit } from '../../lib/units'
 
@@ -68,6 +70,8 @@ type Props = {
   reference: DailyCostReference
   wellId: string
   scope?: 'drilling' | 'completion'
+  /** Live unplanned sections of this well and scope; offered for Service and Consumable lines only. */
+  unplannedSections?: DailyCostUnplannedSection[]
   onClose: () => void
   onSave: (lines: EditableDailyCostLine | EditableDailyCostLine[]) => void
 }
@@ -195,6 +199,7 @@ export function DailyCostLineDialog({
   reference,
   wellId,
   scope = 'drilling',
+  unplannedSections = [],
   onClose,
   onSave,
 }: Props) {
@@ -206,6 +211,9 @@ export function DailyCostLineDialog({
   const [commonSubActivityId, setCommonSubActivityId] = useState<string | null>(null)
   const [commonHoleSectionId, setCommonHoleSectionId] = useState<string | null>(null)
   const [commonPhaseId, setCommonPhaseId] = useState<string | null>(null)
+  // Set when the common hole section is an unplanned section (outside the AFE).
+  const [commonUnplannedId, setCommonUnplannedId] = useState<string | null>(null)
+  const [masterPhases, setMasterPhases] = useState<{ id: string; code: string; name: string }[]>([])
   const [commonActualDepth, setCommonActualDepth] = useState('')
   const [commonDepthUnit, setCommonDepthUnit] = useState<DepthUnit>('m')
   const [commonQuantity, setCommonQuantity] = useState('24')
@@ -249,6 +257,7 @@ export function DailyCostLineDialog({
     setCommonActivityId(initialActivity)
     setCommonSubActivityId(initialSubId)
     setCommonHoleSectionId(initialLine ? initialLine.hole_section_id : defaultSection?.hole_section_id ?? null)
+    setCommonUnplannedId(initialLine?.unplanned_section_id ?? null)
     setCommonPhaseId(initialLine ? initialLine.phase_id : defaultSection?.phases[0]?.phase_id ?? null)
     setCommonActualDepth(
       initialLine?.actual_depth !== null && initialLine?.actual_depth !== undefined
@@ -429,6 +438,7 @@ export function DailyCostLineDialog({
           commonActivityId,
           commonSubActivityId,
           commonHoleSectionId,
+          commonUnplannedId,
           commonPhaseId,
           commonActualDepth,
           commonDepthUnit,
@@ -447,6 +457,7 @@ export function DailyCostLineDialog({
     commonActivityId,
     commonSubActivityId,
     commonHoleSectionId,
+    commonUnplannedId,
     commonPhaseId,
     commonActualDepth,
     commonDepthUnit,
@@ -462,6 +473,7 @@ export function DailyCostLineDialog({
     commonActivityId,
     commonSubActivityId,
     commonHoleSectionId,
+    commonUnplannedId,
     commonPhaseId,
     commonActualDepth,
     commonDepthUnit,
@@ -476,6 +488,17 @@ export function DailyCostLineDialog({
 
   const sections = baseline.sections
   const selectedCommonSection = sections.find(section => section.hole_section_id === commonHoleSectionId)
+  // Unplanned sections are a Services / Consumables choice only (D7).
+  const offerUnplanned = (kind === 'service' || kind === 'consumable') && unplannedSections.length > 0
+  const selectedUnplanned = commonUnplannedId ? unplannedSections.find(item => item.id === commonUnplannedId) ?? null : null
+
+  // An unplanned section with no declared phases takes any Master Data phase.
+  useEffect(() => {
+    if (!open || !selectedUnplanned || selectedUnplanned.phases.length || masterPhases.length) return
+    void api<{ id: string; code: string; name: string; is_deleted?: boolean }[]>('/master-data/phases?include_deleted=false')
+      .then(rows => setMasterPhases(rows.filter(row => !row.is_deleted).map(row => ({ id: row.id, code: row.code, name: row.name }))))
+      .catch(() => setMasterPhases([]))
+  }, [open, selectedUnplanned, masterPhases.length])
   const eligibleSubActivities = useMemo(
     () => reference.sub_activities.filter(
       item => item.well_id === wellId
@@ -864,6 +887,7 @@ export function DailyCostLineDialog({
         activity_id: commonActivityId,
         sub_activity_id: commonSubActivityId,
         hole_section_id: commonHoleSectionId,
+        unplanned_section_id: commonUnplannedId,
         phase_id: commonHoleSectionId ? commonPhaseId : null,
         actual_depth: parsedDepth,
         actual_depth_unit: commonDepthUnit,
@@ -916,6 +940,8 @@ export function DailyCostLineDialog({
             vendor_id: derivedClassification === 'Planned' ? null : commonVendorId,
             party_name: derivedClassification === 'Planned' ? 'Not Applicable' : commonPartyName.trim(),
             hole_section_id: secId,
+            // A row on its own AFE section is never an unplanned cost, even when the common section is unplanned.
+            unplanned_section_id: row.customScope ? null : commonUnplannedId,
             phase_id: secId ? phId : null,
             actual_depth: parsedDepth,
             actual_depth_unit: commonDepthUnit,
@@ -999,6 +1025,7 @@ export function DailyCostLineDialog({
           activity_id: commonActivityId,
           sub_activity_id: commonSubActivityId,
           hole_section_id: commonHoleSectionId,
+          unplanned_section_id: commonUnplannedId,
           phase_id: commonHoleSectionId ? commonPhaseId : null,
           actual_depth: parsedDepth,
           actual_depth_unit: commonDepthUnit,
@@ -1131,35 +1158,65 @@ export function DailyCostLineDialog({
             <TextField
               select
               label="Hole section"
-              value={commonHoleSectionId ?? ''}
+              value={commonUnplannedId ? `unplanned:${commonUnplannedId}` : (commonHoleSectionId ?? '')}
               onChange={e => {
-                const sId = e.target.value || null
+                const value = e.target.value
+                if (value.startsWith('unplanned:')) {
+                  const id = value.slice('unplanned:'.length)
+                  const unplanned = unplannedSections.find(item => item.id === id)
+                  setCommonUnplannedId(id)
+                  setCommonHoleSectionId(unplanned?.hole_section_id ?? null)
+                  setCommonPhaseId(null)
+                  return
+                }
+                const sId = value || null
                 const sec = sections.find(s => s.hole_section_id === sId)
+                setCommonUnplannedId(null)
                 setCommonHoleSectionId(sId)
                 setCommonPhaseId(sec?.phases[0]?.phase_id ?? null)
               }}
             >
               <MenuItem value="">No hole section</MenuItem>
+              {offerUnplanned && <ListSubheader>AFE sections</ListSubheader>}
               {sections.map(sec => (
                 <MenuItem key={sec.hole_section_id} value={sec.hole_section_id}>
                   {sectionLabel(sec)}
                 </MenuItem>
               ))}
+              {offerUnplanned && <ListSubheader>Unplanned sections (outside AFE)</ListSubheader>}
+              {offerUnplanned && unplannedSections.map(item => (
+                <MenuItem key={`unplanned-${item.id}`} value={`unplanned:${item.id}`}>
+                  {item.section_code} · {item.section_name} — unplanned, outside AFE
+                </MenuItem>
+              ))}
             </TextField>
+            {commonUnplannedId && (
+              <Alert severity="warning" sx={{ py: 0 }}>
+                Unplanned section: these costs are added to the sheet totals and highlighted. The AFE does not change, and remarks are required.
+              </Alert>
+            )}
 
             <TextField
               select
               label="Phase (optional)"
               value={commonPhaseId ?? ''}
-              disabled={!selectedCommonSection}
+              disabled={!selectedCommonSection && !selectedUnplanned}
               onChange={e => setCommonPhaseId(e.target.value || null)}
             >
               <MenuItem value="">No phase</MenuItem>
-              {selectedCommonSection?.phases.map(p => (
-                <MenuItem key={p.phase_id} value={p.phase_id}>
-                  {p.phase_code} · {p.phase_name}
-                </MenuItem>
-              ))}
+              {selectedUnplanned
+                ? (selectedUnplanned.phases.length
+                  ? selectedUnplanned.phases.map(p => (
+                    <MenuItem key={p.phase_id} value={p.phase_id}>{p.phase_code} · {p.phase_name}</MenuItem>
+                  ))
+                  : masterPhases.map(p => (
+                    <MenuItem key={p.id} value={p.id}>{p.code} · {p.name}</MenuItem>
+                  )))
+                : selectedCommonSection?.phases.map(p => (
+                  <MenuItem key={p.phase_id} value={p.phase_id}>
+                    {p.phase_code} · {p.phase_name}
+                  </MenuItem>
+                ))}
             </TextField>
 
             {/* Actual Depth + Standardized Unit Selector */}

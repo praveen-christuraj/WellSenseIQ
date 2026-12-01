@@ -37,6 +37,8 @@ from app.models.daily_cost import (
     DailyCostServiceLine,
     DailyCostServiceRateItem,
     DailyCostTangibleLine,
+    DailyCostUnplannedSection,
+    DailyCostUnplannedSectionPhase,
     DailyCostWellRateBaseline,
 )
 from app.models.catalogue import (

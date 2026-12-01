@@ -414,6 +414,8 @@ class DailyCostEntry(Base):
     # Accounted apart from the three cost groups, so the AFE reconciliation can show
     # the deduction explicitly. total_cost already includes it.
     other_expenses_total: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), default=Decimal("0"), server_default="0", nullable=False)
+    unplanned_services_total: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), default=Decimal("0"), server_default="0", nullable=False)
+    unplanned_consumables_total: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), default=Decimal("0"), server_default="0", nullable=False)
     total_cost: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), default=Decimal("0"), server_default="0", nullable=False)
     upa_total: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), default=Decimal("0"), server_default="0", nullable=False)
     npt_total: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), default=Decimal("0"), server_default="0", nullable=False)
@@ -522,6 +524,12 @@ class DailyCostLine(Base):
 
 class DailyCostServiceLine(DailyCostLine):
     __tablename__ = "daily_cost_service_lines"
+    # Set only for an unplanned section (drilled outside the locked AFE plan).
+    # The line is still a Services / Consumables cost; it is highlighted and kept
+    # out of the AFE allowance and the out-of-scope total.
+    unplanned_section_id: Mapped[str | None] = mapped_column(
+        ForeignKey("daily_cost_unplanned_sections.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
     __table_args__ = (
         CheckConstraint(_in("classification", COST_CLASSIFICATIONS), name="ck_daily_cost_service_classification"),
         CheckConstraint(_in("charging_basis", DAILY_CHARGING_BASES), name="ck_daily_cost_service_basis"),
@@ -561,6 +569,12 @@ class DailyCostServiceLine(DailyCostLine):
 
 class DailyCostConsumableLine(DailyCostLine):
     __tablename__ = "daily_cost_consumable_lines"
+    # Set only for an unplanned section (drilled outside the locked AFE plan).
+    # The line is still a Services / Consumables cost; it is highlighted and kept
+    # out of the AFE allowance and the out-of-scope total.
+    unplanned_section_id: Mapped[str | None] = mapped_column(
+        ForeignKey("daily_cost_unplanned_sections.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
     __table_args__ = (
         CheckConstraint(_in("classification", COST_CLASSIFICATIONS), name="ck_daily_cost_consumable_classification"),
         CheckConstraint(_in("category", DAILY_CONSUMABLE_CATEGORIES), name="ck_daily_cost_consumable_category"),
@@ -693,3 +707,71 @@ class DailyCostServiceCostItem(Base):
     description: Mapped[str] = mapped_column(String(500), nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=False)
     __table_args__ = (CheckConstraint("amount >= 0", name="ck_service_cost_item_amount"),)
+
+
+class DailyCostUnplannedSection(Base):
+    """A hole section drilled without an AFE / SOW allowance, kept per well and scope.
+
+    The record is cost-only: it never changes the locked AFE baseline, planned
+    days or the SOW. Daily Services and Consumables lines may reference it; their
+    cost is added to the group totals and highlighted. Soft-deleted like other
+    entries and restored from Deleted Entries.
+    """
+
+    __tablename__ = "daily_cost_unplanned_sections"
+    __table_args__ = (
+        CheckConstraint("scope IN ('drilling', 'completion')", name="ck_daily_cost_unplanned_scope"),
+        CheckConstraint("from_depth IS NULL OR from_depth >= 0", name="ck_daily_cost_unplanned_from"),
+        CheckConstraint(
+            "from_depth IS NULL OR to_depth IS NULL OR to_depth >= from_depth", name="ck_daily_cost_unplanned_depths"
+        ),
+        Index("ix_daily_cost_unplanned_well_scope", "organization_id", "well_id", "scope"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    well_id: Mapped[str] = mapped_column(ForeignKey("wells.id", ondelete="RESTRICT"), nullable=False, index=True)
+    scope: Mapped[str] = mapped_column(String(20), nullable=False)
+    hole_section_id: Mapped[str] = mapped_column(
+        ForeignKey("hole_sections.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    section_code_snapshot: Mapped[str] = mapped_column(String(50), nullable=False)
+    section_name_snapshot: Mapped[str] = mapped_column(String(150), nullable=False)
+    from_depth: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    to_depth: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(255), default="", server_default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now, nullable=False)
+
+    phases: Mapped[list["DailyCostUnplannedSectionPhase"]] = relationship(
+        back_populates="section", cascade="all, delete-orphan", order_by="DailyCostUnplannedSectionPhase.sort_order",
+        lazy="selectin", passive_deletes=True,
+    )
+
+
+class DailyCostUnplannedSectionPhase(Base):
+    """A phase declared for an unplanned section (Master Data phase, no day plan)."""
+
+    __tablename__ = "daily_cost_unplanned_section_phases"
+    __table_args__ = (
+        UniqueConstraint("unplanned_section_id", "phase_id", name="uq_daily_cost_unplanned_phase"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    unplanned_section_id: Mapped[str] = mapped_column(
+        ForeignKey("daily_cost_unplanned_sections.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    phase_id: Mapped[str] = mapped_column(ForeignKey("phases.id", ondelete="RESTRICT"), nullable=False, index=True)
+    phase_code_snapshot: Mapped[str] = mapped_column(String(50), nullable=False)
+    phase_name_snapshot: Mapped[str] = mapped_column(String(150), nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+
+    section: Mapped[DailyCostUnplannedSection] = relationship(back_populates="phases", lazy="select")

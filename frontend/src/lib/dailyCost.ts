@@ -25,6 +25,16 @@ export type DailyCostSectionOption = {
   hole_section_id: string; section_code: string; section_name: string
   from_depth: string; to_depth: string; total_days: string; phases: DailyCostPhaseOption[]
 }
+/** A hole section drilled without an AFE / SOW allowance (cost only; the AFE is unchanged). */
+export type DailyCostUnplannedPhase = { phase_id: string; phase_code: string; phase_name: string }
+export type DailyCostUnplannedSection = {
+  id: string; well_id: string; scope: WellScopeKey
+  hole_section_id: string; section_code: string; section_name: string
+  phases: DailyCostUnplannedPhase[]
+  from_depth: string | null; to_depth: string | null; reason: string
+  is_deleted: boolean; deleted_at: string | null; created_by: string; created_at: string
+  services_cost: string; consumables_cost: string; total_cost: string; line_count: number
+}
 /** One rig's latest saved daily sheet, as returned by /daily-cost/entries/latest-per-rig. */
 export type DailyCostRigLatest = {
   rig_id: string
@@ -147,6 +157,8 @@ export type DailyCostEntry = {
   services_count: number; consumables_count: number; tangibles_count: number; other_expenses_count: number
   services_total: string; consumables_total: string; tangibles_total: string; other_expenses_total: string
   total_cost: string
+  /** Subset of services_total / consumables_total spent against unplanned sections. */
+  unplanned_services_total?: string; unplanned_consumables_total?: string
   upa_total: string; npt_total: string
   usd_exchange_rate?: string
   services_total_usd?: string; consumables_total_usd?: string; tangibles_total_usd?: string; other_expenses_total_usd?: string
@@ -161,6 +173,8 @@ export type DailyCostEntry = {
 
 export type DailyCostLineBase = {
   id?: string | null; activity_id: string; hole_section_id: string | null; phase_id: string | null
+  /** Set when a Services or Consumables line is costed against an unplanned section (outside the AFE). */
+  unplanned_section_id?: string | null
   sub_activity_id: string | null; vendor_id: string | null; party_name: string
   quantity: string; currency: string
   exchange_rate?: string | null
@@ -481,6 +495,7 @@ export function saveFromDay(day: DailyCostDay): DailyCostSavePayload {
       })),
       remarks: line.remarks, service_id: line.service_id, baseline_service_rate_id: line.baseline_service_rate_id,
       charging_basis: line.charging_basis, charge_category: line.charge_category, quantity_unit: line.quantity_unit,
+      unplanned_section_id: line.unplanned_section_id ?? null,
     })),
     consumables: day.consumables.map(line => ({
       id: line.id, activity_id: line.activity_id, hole_section_id: line.hole_section_id,
@@ -488,6 +503,7 @@ export function saveFromDay(day: DailyCostDay): DailyCostSavePayload {
       vendor_id: line.vendor_id, party_name: line.party_name, quantity: line.quantity,
       currency: line.currency, ...lineFxAndDepth(line), override_rate: line.override_rate, override_reason: line.override_reason,
       remarks: line.remarks, category: line.category, item_kind: line.item_kind, item_id: line.item_id,
+      unplanned_section_id: line.unplanned_section_id ?? null,
     })),
     tangibles: day.tangibles.map(line => ({
       id: line.id, activity_id: line.activity_id, hole_section_id: line.hole_section_id,
@@ -648,6 +664,8 @@ export type DailyCostForecast = {
 /** Spend with no AFE allowance behind it: out of scope by definition. */
 export type DailyCostOutOfScope = {
   available: boolean; currency: string; amount: string; line_count: number
+  /** Cost booked against unplanned sections: reported beside out-of-scope, never inside it. */
+  unplanned_section_amount?: string
   share_percent: string; planned_amount: string; other_expenses: string; unbudgeted: string
   lines: Array<{
     budget_key: string; cost_group: string; item_code: string; item_name: string
