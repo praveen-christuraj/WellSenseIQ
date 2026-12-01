@@ -7,7 +7,7 @@ import {
 import {
   DashboardOutlined, PeopleOutline, AdminPanelSettingsOutlined, VpnKeyOutlined, KeyboardArrowDownRounded,
   LogoutRounded, AccountTreeOutlined, LightModeOutlined, DarkModeOutlined, MenuRounded, HistoryOutlined,
-  DataObjectOutlined, DeleteOutlineRounded, TableChartOutlined,
+  DataObjectOutlined, DeleteOutlineRounded, HourglassBottomOutlined, TableChartOutlined,
   StorefrontOutlined, DescriptionOutlined, BuildOutlined, GridViewOutlined, PrecisionManufacturingOutlined,
   OpacityOutlined, ListAltOutlined, BusinessOutlined, PublicOutlined, TaskAltOutlined, RequestQuoteOutlined,
   InsightsOutlined, SettingsOutlined, StorageOutlined, PlaylistAddCheckRounded, WaterDropOutlined,
@@ -69,12 +69,14 @@ const modules: NavModule[] = [
     { label: 'LIH Cost Register', path: '/daily-cost/lih-register', icon: PlaylistAddCheckRounded, permission: 'daily-cost:read' },
     { label: 'Fuel Cost Register', path: '/daily-cost/fuel-cost-register', icon: LocalGasStationOutlined, permission: 'daily-cost:read' },
     { label: 'NDT Inspection Register', path: '/daily-cost/ndt-inspections', icon: FactCheckOutlined, permission: 'daily-cost:read' },
+    { label: 'Elapsed hours', path: '/daily-cost/elapsed-hours', icon: HourglassBottomOutlined, permission: 'daily-cost:read' },
     { label: 'Well Cost Analysis', path: '/daily-cost/analysis', icon: InsightsOutlined, permission: 'daily-cost:read' },
   ] },
   { label: 'Well operations', icon: InsightsOutlined, items: [
     { label: 'Command centre', path: '/operations', icon: DashboardOutlined, permission: 'ops-dashboard:read' },
     { label: 'Plans & timeline', path: '/operations/plans', icon: AssessmentOutlined, permission: 'ops-plan:read' },
     { label: 'Daily reports', path: '/operations/reports', icon: ScheduleRounded, permission: 'ops-report:read' },
+    { label: 'Elapsed days', path: '/operations/elapsed-days', icon: HourglassBottomOutlined, permission: 'ops-report:read' },
     { label: 'Operation summary', path: '/operations/summary', icon: TableChartOutlined, permission: 'ops-report:read' },
     { label: 'Analytics', path: '/operations/analytics', icon: InsightsOutlined, permission: 'ops-analytics:read' },
     { label: 'Well path', path: '/operations/well-path', icon: TimelineOutlined, anyOf: ['ops-dashboard:read', 'ops-report:read', 'ops-analytics:read'] },

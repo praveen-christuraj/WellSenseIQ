@@ -1,3 +1,4 @@
+import { api, body } from './api'
 import { currencySymbol } from './currency'
 import { formatWatDate, watTodayIso } from './time'
 
@@ -696,4 +697,73 @@ export function entryQuery(filter: DailyCostEntryFilter): string {
   if (filter.to) params.set('to', filter.to)
   const query = params.toString()
   return query ? `?${query}` : ''
+}
+
+// ---------------------------------------------------------------------------
+// Elapsed Hours (Costing): days only (D6). Reads daily_cost_* only, never ops_*.
+// ---------------------------------------------------------------------------
+export type DailyCostElapsedRow = {
+  date: string
+  depth_m: number | null
+  hole_section_label: string
+  phase_label: string
+  activity_label: string
+  sub_activity_label: string
+  activity_sub_label: string
+  no_activity: boolean
+  elapsed_days: number
+}
+
+export type DailyCostElapsedKpis = {
+  total_days: number
+  days_with_allocation: number
+  avg_days_per_allocated_day: number
+  planned_days: number
+  upa_days: number
+  npt_days: number
+  sections: number
+  phases: number
+  activities: number
+  partial_days: number
+  no_activity_days: number
+  first_date: string | null
+  last_date: string | null
+}
+
+export type DailyCostElapsed = {
+  generated_at: string
+  timezone_label: string
+  well_id: string
+  well_code: string
+  well_name: string
+  rig_code: string
+  scope: string
+  date_from: string | null
+  date_to: string | null
+  include_draft: boolean
+  kpis: DailyCostElapsedKpis
+  rows: DailyCostElapsedRow[]
+}
+
+export function getDailyCostElapsedHours(params: {
+  well_id: string
+  scope?: string
+  from?: string
+  to?: string
+  include_draft?: boolean
+}) {
+  const q = new URLSearchParams({ well_id: params.well_id })
+  if (params.scope) q.set('scope', params.scope)
+  if (params.from) q.set('from', params.from)
+  if (params.to) q.set('to', params.to)
+  q.set('include_draft', String(params.include_draft ?? true))
+  return api<DailyCostElapsed>(`/daily-cost/elapsed-hours?${q.toString()}`, { action: 'Load elapsed hours' })
+}
+
+export function auditDailyCostElapsedExport(format: 'csv' | 'xlsx' | 'pdf', record_count: number) {
+  return api<void>('/daily-cost/export-audit', {
+    method: 'POST',
+    body: body({ module: 'elapsed-hours', format, record_count, well_id: '' }),
+    action: 'Audit elapsed hours export',
+  })
 }

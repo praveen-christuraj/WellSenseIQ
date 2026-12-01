@@ -2700,3 +2700,104 @@ export function auditSummaryExport(format: 'csv' | 'xlsx' | 'pdf', record_count:
     action: 'Audit summary export',
   })
 }
+
+// ---------------------------------------------------------------------------
+// Elapsed days (Operations): days only, from ops_* tables (D5/D6).
+// ---------------------------------------------------------------------------
+export type OpsElapsedRow = {
+  hole_section_label: string
+  phase_label: string
+  sub_phase_label: string
+  activity_label: string
+  activity_type: string
+  entries: number
+  reports: number
+  elapsed_days: number
+  share_pct: number
+  pt_days: number
+  upa_days: number
+  npt_days: number
+}
+
+export type OpsElapsedKpis = {
+  total_days: number
+  entries: number
+  reports: number
+  days_with_logs: number
+  phases: number
+  activities: number
+  pt_share_pct: number
+  upa_share_pct: number
+  npt_share_pct: number
+  first_date: string | null
+  last_date: string | null
+}
+
+export type OpsElapsedDays = {
+  generated_at: string
+  timezone_label: string
+  well_id: string
+  well_code: string
+  well_name: string
+  rig_code: string
+  scope: string
+  date_from: string | null
+  date_to: string | null
+  include_drafts: boolean
+  kpis: OpsElapsedKpis
+  rows: OpsElapsedRow[]
+}
+
+export function getElapsedDays(params: {
+  well_id: string
+  scope?: string
+  from?: string
+  to?: string
+  include_drafts?: boolean
+}) {
+  const q = new URLSearchParams({ well_id: params.well_id })
+  if (params.scope) q.set('scope', params.scope)
+  if (params.from) q.set('from', params.from)
+  if (params.to) q.set('to', params.to)
+  q.set('include_drafts', String(params.include_drafts ?? true))
+  return api<OpsElapsedDays>(`/operations/elapsed-days?${q.toString()}`, { action: 'Load elapsed days' })
+}
+
+export function auditElapsedDaysExport(format: 'csv' | 'xlsx' | 'pdf', record_count: number) {
+  return api<void>('/operations/elapsed-days/export-audit', {
+    method: 'POST',
+    body: body({ format, record_count }),
+    action: 'Audit elapsed days export',
+  })
+}
+
+/** Totals for the Operations Log strip. Same NPT → UPA → PT precedence as the backend. */
+export type OpsLogTotals = {
+  rows: number
+  totalMinutes: number
+  ptMinutes: number
+  upaMinutes: number
+  nptMinutes: number
+  holeSections: number
+  phases: number
+}
+
+export function operationsLogTotals(rows: OpsSummaryActivity[]): OpsLogTotals {
+  const totals: OpsLogTotals = {
+    rows: rows.length, totalMinutes: 0, ptMinutes: 0, upaMinutes: 0, nptMinutes: 0, holeSections: 0, phases: 0,
+  }
+  const sections = new Set<string>()
+  const phases = new Set<string>()
+  for (const row of rows) {
+    const minutes = Number(row.duration_minutes) || 0
+    totals.totalMinutes += minutes
+    if (row.classification === 'NPT' || row.allocation === 'NPT') totals.nptMinutes += minutes
+    else if (row.classification === 'UPA' || row.allocation === 'UPA') totals.upaMinutes += minutes
+    else totals.ptMinutes += minutes
+    if (row.hole_section_label) sections.add(row.hole_section_label)
+    if (row.phase_label) phases.add(row.phase_label)
+  }
+  totals.holeSections = sections.size
+  totals.phases = phases.size
+  return totals
+}

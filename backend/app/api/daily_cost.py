@@ -6,6 +6,8 @@ from typing import Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
 
 from app.api.deps import Current, Db, granted, owner, require
+from app.schemas.daily_cost import DailyCostElapsedOut
+from app.services import daily_cost_elapsed as elapsed_svc
 from app.schemas.daily_cost import (
     DailyCostBaselineOut,
     DailyCostDateUpdate,
@@ -390,6 +392,28 @@ def restore_entry(entry_id: str, request: Request, db: Db, user: Current) -> Dai
 def permanently_delete_entry(entry_id: str, request: Request, db: Db, user: Current) -> Response:
     service.permanently_delete(db, user.organization_id, [entry_id], user, request)
     return Response(status_code=204)
+
+
+@router.get("/elapsed-hours", response_model=DailyCostElapsedOut, dependencies=[Depends(require("daily-cost:read"))])
+def elapsed_hours(
+    db: Db,
+    user: Current,
+    well_id: str = Query(min_length=1, max_length=36),
+    scope: Literal["", "drilling", "completion"] = "",
+    date_from: date | None = Query(default=None, alias="from"),
+    date_to: date | None = Query(default=None, alias="to"),
+    include_draft: bool = True,
+) -> DailyCostElapsedOut:
+    """Elapsed days (Costing) by date, hole section, phase and activity. Days only (D6); reads daily_cost_* only."""
+    return elapsed_svc.elapsed_hours_summary(
+        db,
+        user.organization_id,
+        well_id,
+        scope=scope or None,
+        date_from=date_from,
+        date_to=date_to,
+        include_draft=include_draft,
+    )
 
 
 @router.post("/export-audit", status_code=204, dependencies=[Depends(require("daily-cost:export"))])

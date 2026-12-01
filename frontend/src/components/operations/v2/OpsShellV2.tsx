@@ -61,6 +61,13 @@ const PRIMARY_NAV: NavItem[] = [
     perm: 'ops-plan:read',
   },
   {
+    id: 'elapsed-days',
+    label: 'Elapsed days',
+    to: '/operations/elapsed-days',
+    match: (p) => p.startsWith('/operations/elapsed-days'),
+    perm: 'ops-report:read',
+  },
+  {
     id: 'summary',
     label: 'Operation summary',
     to: '/operations/summary',

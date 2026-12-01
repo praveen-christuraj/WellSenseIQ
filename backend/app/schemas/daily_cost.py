@@ -367,7 +367,7 @@ class DailyCostImportResponse(BaseModel):
 
 
 class DailyCostExportAudit(_Strict):
-    module: Literal["entries", "deleted", "day-sheet", "budget-comparison", "well-cost-sheet"]
+    module: Literal["entries", "deleted", "day-sheet", "budget-comparison", "well-cost-sheet", "elapsed-hours"]
     format: Literal["csv", "xlsx", "pdf"]
     record_count: int = Field(ge=0, le=1_000_000)
     include_deleted: bool = False
@@ -1503,3 +1503,51 @@ class DailyCostUnplannedSectionOut(BaseModel):
     consumables_cost: Decimal = Decimal("0")
     total_cost: Decimal = Decimal("0")
     line_count: int = 0
+
+
+# ---------------------------------------------------------------------------
+# Elapsed Hours (Costing): elapsed days by date, hole section, phase and activity.
+# Days only (D6). Reads daily_cost_* only; never ops_* (decoupling record).
+# ---------------------------------------------------------------------------
+class DailyCostElapsedRowOut(_Strict):
+    date: date
+    depth_m: float | None = None
+    hole_section_label: str = ""
+    phase_label: str = ""
+    activity_label: str = ""
+    sub_activity_label: str = ""
+    activity_sub_label: str = ""
+    no_activity: bool = False
+    elapsed_days: float
+
+
+class DailyCostElapsedKpiOut(_Strict):
+    total_days: float
+    days_with_allocation: int
+    avg_days_per_allocated_day: float
+    planned_days: float
+    upa_days: float
+    npt_days: float
+    sections: int
+    phases: int
+    activities: int
+    partial_days: int
+    no_activity_days: int
+    first_date: date | None = None
+    last_date: date | None = None
+
+
+class DailyCostElapsedOut(_Strict):
+    generated_at: datetime
+    timezone: str = "Africa/Lagos"
+    timezone_label: str = "WAT (UTC+1:00)"
+    well_id: str
+    well_code: str
+    well_name: str
+    rig_code: str = ""
+    scope: str = ""
+    date_from: date | None = None
+    date_to: date | None = None
+    include_draft: bool = True
+    kpis: DailyCostElapsedKpiOut
+    rows: list[DailyCostElapsedRowOut]

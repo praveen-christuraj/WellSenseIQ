@@ -152,6 +152,7 @@ digraph WellSenseIQ {
   "backend/app/services/cost_intelligence.py";
   "backend/app/services/cost_intelligence_ai.py";
   "backend/app/services/daily_cost.py";
+  "backend/app/services/daily_cost_elapsed.py";
   "backend/app/services/database_browser.py";
   "backend/app/services/dependencies.py";
   "backend/app/services/entry_checks.py";
@@ -167,6 +168,7 @@ digraph WellSenseIQ {
   "backend/app/services/operations/bulk_assign.py";
   "backend/app/services/operations/correlations.py";
   "backend/app/services/operations/documents.py";
+  "backend/app/services/operations/elapsed.py";
   "backend/app/services/operations/extraction.py";
   "backend/app/services/operations/guide.py";
   "backend/app/services/operations/masters.py";
@@ -320,6 +322,7 @@ digraph WellSenseIQ {
   "frontend/src/components/operations/report/sequenceBudget.ts";
   "frontend/src/components/operations/summary/ActivityDetailRail.tsx";
   "frontend/src/components/operations/summary/DayNarrativeCard.tsx";
+  "frontend/src/components/operations/summary/OperationsLogKpis.tsx";
   "frontend/src/components/operations/summary/SummaryReading.tsx";
   "frontend/src/components/operations/v2/OpsAllocationBadge.tsx";
   "frontend/src/components/operations/v2/OpsContext.tsx";
@@ -426,6 +429,7 @@ digraph WellSenseIQ {
   "frontend/src/pages/CustomReportViewer.tsx";
   "frontend/src/pages/CustomReports.tsx";
   "frontend/src/pages/DailyCostAnalysis.tsx";
+  "frontend/src/pages/DailyCostElapsedHours.tsx";
   "frontend/src/pages/DailyCostManagement.tsx";
   "frontend/src/pages/DailyCostSheet.tsx";
   "frontend/src/pages/DatabaseBrowser.tsx";
@@ -472,6 +476,7 @@ digraph WellSenseIQ {
   "frontend/src/pages/operations/CalculatorPage.tsx";
   "frontend/src/pages/operations/CommandCentre.tsx";
   "frontend/src/pages/operations/Documents.tsx";
+  "frontend/src/pages/operations/ElapsedDays.tsx";
   "frontend/src/pages/operations/ExtractionReviewPage.tsx";
   "frontend/src/pages/operations/Guide.tsx";
   "frontend/src/pages/operations/Library.tsx";
@@ -907,6 +912,11 @@ digraph WellSenseIQ {
   "backend/app/services/daily_cost.py" -> "backend/app/services/__init__.py";
   "backend/app/services/daily_cost.py" -> "backend/app/services/operational_time.py";
   "backend/app/services/daily_cost.py" -> "backend/app/services/sow_adjustment.py";
+  "backend/app/services/daily_cost_elapsed.py" -> "backend/app/core/time.py";
+  "backend/app/services/daily_cost_elapsed.py" -> "backend/app/models/afe.py";
+  "backend/app/services/daily_cost_elapsed.py" -> "backend/app/models/daily_cost.py";
+  "backend/app/services/daily_cost_elapsed.py" -> "backend/app/models/rig_well.py";
+  "backend/app/services/daily_cost_elapsed.py" -> "backend/app/services/operational_time.py";
   "backend/app/services/database_browser.py" -> "backend/app/core/spreadsheets.py";
   "backend/app/services/dependencies.py" -> "backend/app/core/database.py";
   "backend/app/services/entry_checks.py" -> "backend/app/core/config.py";
@@ -980,6 +990,10 @@ digraph WellSenseIQ {
   "backend/app/services/operations/documents.py" -> "backend/app/models/operations.py";
   "backend/app/services/operations/documents.py" -> "backend/app/services/audit.py";
   "backend/app/services/operations/documents.py" -> "backend/app/services/operations/scope.py";
+  "backend/app/services/operations/elapsed.py" -> "backend/app/core/time.py";
+  "backend/app/services/operations/elapsed.py" -> "backend/app/models/operations.py";
+  "backend/app/services/operations/elapsed.py" -> "backend/app/models/rig_well.py";
+  "backend/app/services/operations/elapsed.py" -> "backend/app/services/operations/report_labels.py";
   "backend/app/services/operations/extraction.py" -> "backend/app/core/precision.py";
   "backend/app/services/operations/extraction.py" -> "backend/app/domain/operations/__init__.py";
   "backend/app/services/operations/extraction.py" -> "backend/app/domain/operations/classify.py";
@@ -1171,6 +1185,7 @@ digraph WellSenseIQ {
   "frontend/src/App.tsx" -> "frontend/src/pages/CustomReportViewer.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/CustomReports.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/DailyCostAnalysis.tsx";
+  "frontend/src/App.tsx" -> "frontend/src/pages/DailyCostElapsedHours.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/DailyCostManagement.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/DailyCostSheet.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/DatabaseBrowser.tsx";
@@ -1217,6 +1232,7 @@ digraph WellSenseIQ {
   "frontend/src/App.tsx" -> "frontend/src/pages/operations/CalculatorPage.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/operations/CommandCentre.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/operations/Documents.tsx";
+  "frontend/src/App.tsx" -> "frontend/src/pages/operations/ElapsedDays.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/operations/ExtractionReviewPage.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/operations/Guide.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/operations/Library.tsx";
@@ -1656,6 +1672,7 @@ digraph WellSenseIQ {
   "frontend/src/components/operations/summary/ActivityDetailRail.tsx" -> "frontend/src/lib/operations.ts";
   "frontend/src/components/operations/summary/DayNarrativeCard.tsx" -> "frontend/src/lib/operations.ts";
   "frontend/src/components/operations/summary/DayNarrativeCard.tsx" -> "frontend/src/lib/time.ts";
+  "frontend/src/components/operations/summary/OperationsLogKpis.tsx" -> "frontend/src/lib/operations.ts";
   "frontend/src/components/operations/summary/SummaryReading.tsx" -> "frontend/src/components/operations/summary/ActivityDetailRail.tsx";
   "frontend/src/components/operations/summary/SummaryReading.tsx" -> "frontend/src/components/operations/summary/DayNarrativeCard.tsx";
   "frontend/src/components/operations/summary/SummaryReading.tsx" -> "frontend/src/lib/operations.ts";
@@ -1736,6 +1753,7 @@ digraph WellSenseIQ {
   "frontend/src/lib/costIntelligence.ts" -> "frontend/src/lib/currency.ts";
   "frontend/src/lib/currency.ts" -> "frontend/src/lib/precision.ts";
   "frontend/src/lib/dailyAllocations.ts" -> "frontend/src/lib/dailyCost.ts";
+  "frontend/src/lib/dailyCost.ts" -> "frontend/src/lib/api.ts";
   "frontend/src/lib/dailyCost.ts" -> "frontend/src/lib/currency.ts";
   "frontend/src/lib/dailyCost.ts" -> "frontend/src/lib/entryChecks.ts";
   "frontend/src/lib/dailyCost.ts" -> "frontend/src/lib/time.ts";
@@ -1989,6 +2007,11 @@ digraph WellSenseIQ {
   "frontend/src/pages/DailyCostAnalysis.tsx" -> "frontend/src/lib/serviceGroups.ts";
   "frontend/src/pages/DailyCostAnalysis.tsx" -> "frontend/src/lib/time.ts";
   "frontend/src/pages/DailyCostAnalysis.tsx" -> "frontend/src/lib/units.ts";
+  "frontend/src/pages/DailyCostElapsedHours.tsx" -> "frontend/src/components/Common.tsx";
+  "frontend/src/pages/DailyCostElapsedHours.tsx" -> "frontend/src/components/DataTable.tsx";
+  "frontend/src/pages/DailyCostElapsedHours.tsx" -> "frontend/src/context/AuthContext.tsx";
+  "frontend/src/pages/DailyCostElapsedHours.tsx" -> "frontend/src/lib/api.ts";
+  "frontend/src/pages/DailyCostElapsedHours.tsx" -> "frontend/src/lib/dailyCost.ts";
   "frontend/src/pages/DailyCostManagement.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/pages/DailyCostManagement.tsx" -> "frontend/src/components/DataTable.tsx";
   "frontend/src/pages/DailyCostManagement.tsx" -> "frontend/src/components/daily-cost/BulkDailyCostPrintDialog.tsx";
@@ -2419,6 +2442,12 @@ digraph WellSenseIQ {
   "frontend/src/pages/operations/Documents.tsx" -> "frontend/src/lib/api.ts";
   "frontend/src/pages/operations/Documents.tsx" -> "frontend/src/lib/operations.ts";
   "frontend/src/pages/operations/Documents.tsx" -> "frontend/src/lib/time.ts";
+  "frontend/src/pages/operations/ElapsedDays.tsx" -> "frontend/src/components/Common.tsx";
+  "frontend/src/pages/operations/ElapsedDays.tsx" -> "frontend/src/components/DataTable.tsx";
+  "frontend/src/pages/operations/ElapsedDays.tsx" -> "frontend/src/components/operations/v2/index.ts";
+  "frontend/src/pages/operations/ElapsedDays.tsx" -> "frontend/src/context/AuthContext.tsx";
+  "frontend/src/pages/operations/ElapsedDays.tsx" -> "frontend/src/lib/operations.ts";
+  "frontend/src/pages/operations/ElapsedDays.tsx" -> "frontend/src/lib/time.ts";
   "frontend/src/pages/operations/ExtractionReviewPage.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/pages/operations/ExtractionReviewPage.tsx" -> "frontend/src/components/operations/console/index.ts";
   "frontend/src/pages/operations/ExtractionReviewPage.tsx" -> "frontend/src/components/operations/v2/index.ts";
@@ -2515,6 +2544,7 @@ digraph WellSenseIQ {
   "frontend/src/pages/operations/Summary.tsx" -> "frontend/src/components/operations/OpsAiReviewPanel.tsx";
   "frontend/src/pages/operations/Summary.tsx" -> "frontend/src/components/operations/console/index.ts";
   "frontend/src/pages/operations/Summary.tsx" -> "frontend/src/components/operations/report/sequenceBudget.ts";
+  "frontend/src/pages/operations/Summary.tsx" -> "frontend/src/components/operations/summary/OperationsLogKpis.tsx";
   "frontend/src/pages/operations/Summary.tsx" -> "frontend/src/components/operations/summary/SummaryReading.tsx";
   "frontend/src/pages/operations/Summary.tsx" -> "frontend/src/components/operations/v2/index.ts";
   "frontend/src/pages/operations/Summary.tsx" -> "frontend/src/components/reports/WellBundlePdfDialog.tsx";
