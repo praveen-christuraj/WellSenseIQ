@@ -16,6 +16,8 @@ class MasterDataCreate(BaseModel):
     # Only honoured by the Activities module: Planned, UPA or NPT. Well
     # Operations reads it as a daily block's Activity type.
     activity_type: str | None = Field(default=None, max_length=10)
+    # Casing & completion policies only: Drilling or Completion.
+    policy_scope: str | None = Field(default=None, max_length=20)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -38,6 +40,8 @@ class MasterDataUpdate(BaseModel):
     # Only honoured by the Currency module; rejected for every other module.
     is_default: bool | None = None
     activity_type: str | None = Field(default=None, max_length=10)
+    # Casing & completion policies only: Drilling or Completion.
+    policy_scope: str | None = Field(default=None, max_length=20)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -62,6 +66,7 @@ class MasterDataRecordOut(BaseModel):
     is_default: bool | None = None
     # Activities only: Planned, UPA or NPT. None for every other module.
     activity_type: str | None = None
+    policy_scope: str | None = None
     is_deleted: bool
     deleted_at: datetime | None = None
     created_at: datetime

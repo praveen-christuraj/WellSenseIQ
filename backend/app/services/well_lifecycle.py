@@ -45,6 +45,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.services import casing_policies
 from app.models import Afe, DailyCostEntry, Well
 from app.models.rig_well import (
     WELL_CLOSED_STATUSES,
@@ -241,6 +242,9 @@ def _state_reason(transition: Transition, well: Well, scope: str) -> str:
                      f"this move needs a {' or '.join(plan_label(item) for item in transition.from_plans)} plan."
             )
         return f"Mark the {name} plan of {well.well_code} as Configured first."
+    # Every scope needs its own casing / completion policy before it runs (D3).
+    if transition.to_status == "active":
+        return policy_blocker(well, scope)
     return ""
 
 
@@ -409,15 +413,26 @@ def apply_transition(
     return AppliedTransition(transition, status_before, status_after, plan_before, plan_after)
 
 
+def policy_blocker(well: Well, scope: str) -> str:
+    """Why the scope cannot become Active yet ('' when its casing / completion policy is set)."""
+    if casing_policies.is_set(well, scope):
+        return ""
+    return casing_policies.missing_message(well.well_code, scope)
+
+
 def auto_start(well: Well, scope: str) -> bool:
     """Promote an upcoming scope to active because operations demonstrably began.
 
     The first daily cost sheet and a recorded spud both prove the scope is
     running, so the register follows without the operator pressing Start. A scope
     that is already active — or already closed — is left exactly as it is.
+    A scope with no policy is not started: the save is refused with the reason (D3).
     """
     if well.scope_value(scope, "status") != "upcoming":
         return False
+    blocker = policy_blocker(well, scope)
+    if blocker:
+        raise HTTPException(status_code=409, detail=blocker)
     well.set_scope_value(scope, "status", "active")
     return True
 

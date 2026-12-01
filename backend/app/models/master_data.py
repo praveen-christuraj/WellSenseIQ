@@ -91,6 +91,25 @@ class HoleSection(MasterDataRecord):
     section_name: Mapped[str] = mapped_column(String(150), nullable=False)
 
 
+class CasingCompletionPolicy(MasterDataRecord):
+    """Casing (Drilling) or completion (Completion) policy a well scope is tracked against.
+
+    ``policy_scope`` is one of ``Drilling`` / ``Completion``. Codes are unique per
+    scope, so Drilling and Completion can each have a ``STD-01``. Wells reference
+    a policy per scope; the reference is required before that scope can be Active.
+    """
+
+    __tablename__ = "casing_completion_policies"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "policy_scope", "policy_code", name="uq_casing_policies_org_scope_code"),
+        CheckConstraint("policy_scope IN ('Drilling', 'Completion')", name="ck_casing_policies_scope"),
+    )
+
+    policy_code: Mapped[str] = mapped_column(String(50), nullable=False)
+    policy_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    policy_scope: Mapped[str] = mapped_column(String(20), nullable=False, default="Drilling", server_default="Drilling")
+
+
 class Activity(MasterDataRecord):
     """Standardized well activity.
 

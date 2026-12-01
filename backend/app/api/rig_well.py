@@ -31,6 +31,7 @@ from app.models import (
     Activity,
     Afe,
     AuditLog,
+    CasingCompletionPolicy,
     Block,
     DailyCostConsumableLine,
     DailyCostEntry,
@@ -51,7 +52,7 @@ from app.models import (
     WellSubActivity,
 )
 from app.models.rig_well import WELL_CLOSED_STATUSES, rolled_up_plan, rolled_up_status
-from app.services import well_lifecycle
+from app.services import casing_policies, well_lifecycle
 from app.services.retention import (
     AFE_LABEL,
     DAILY_SHEET_LABEL,
@@ -67,6 +68,9 @@ from app.schemas.rig_well import (
     BlockDropdownOut,
     BlockOut,
     BlockUpdate,
+    CasingPolicyAssignIn,
+    CasingPolicyAssignOut,
+    ScopeActivateIn,
     DeletedRigWellRecord,
     DeletedSelection,
     RigCreate,
@@ -590,6 +594,14 @@ def _well_out(
         sub_activity_count=sub_activity_count,
         drilling_sub_activity_count=drilling_sub_activity_count,
         completion_sub_activity_count=completion_sub_activity_count,
+        drilling_casing_policy_id=well.drilling_casing_policy_id,
+        drilling_casing_policy_code=well.drilling_casing_policy.policy_code if well.drilling_casing_policy else None,
+        drilling_casing_policy_name=well.drilling_casing_policy.policy_name if well.drilling_casing_policy else None,
+        drilling_policy_missing=_policy_missing(well, "drilling"),
+        completion_casing_policy_id=well.completion_casing_policy_id,
+        completion_casing_policy_code=well.completion_casing_policy.policy_code if well.completion_casing_policy else None,
+        completion_casing_policy_name=well.completion_casing_policy.policy_name if well.completion_casing_policy else None,
+        completion_policy_missing=_policy_missing(well, "completion"),
         drilling_is_deleted=well.drilling_is_deleted,
         drilling_deleted_at=well.drilling_deleted_at,
         drilling_purged=well.drilling_purged,
@@ -1904,6 +1916,8 @@ def list_wells(
     config_status: Literal["draft", "configured", "completed"] | None = None,
     block: str | None = Query(default=None, max_length=200),
     search: str | None = Query(default=None, max_length=200),
+    casing_policy_id: str | None = Query(default=None, max_length=36),
+    missing_policy: bool = False,
 ) -> list[WellOut]:
     """Well register rows, optionally segregated by well status.
 
@@ -1917,6 +1931,8 @@ def list_wells(
         .options(
             joinedload(Well.rig),
             joinedload(Well.block_record),
+            joinedload(Well.drilling_casing_policy),
+            joinedload(Well.completion_casing_policy),
             selectinload(Well.sections).selectinload(WellSection.phases),
             selectinload(Well.completion_sections).selectinload(WellSection.phases),
         )
@@ -1945,6 +1961,16 @@ def list_wells(
         statement = statement.where(_scope_deleted_column(scope).is_(False))
     if config_status:
         statement = statement.where(_any_scope_plan_clause(scope, config_status))
+    policy_scopes = [scope] if scope else ["drilling", "completion"]
+    if casing_policy_id:
+        # Wells tracked against this policy in the scope(s) asked for (drill-through, D4).
+        statement = statement.where(or_(*[getattr(Well, _POLICY_FIELD[item]) == casing_policy_id for item in policy_scopes]))
+    if missing_policy:
+        # Live scopes with no policy yet: the bulk-assignment worklist.
+        statement = statement.where(or_(*[
+            and_(getattr(Well, _POLICY_FIELD[item]).is_(None), _scope_deleted_column(item).is_(False))
+            for item in policy_scopes
+        ]))
     if block and block.strip():
         text = block.strip()
         statement = statement.where(
@@ -1982,6 +2008,69 @@ def list_wells(
     ]
 
 
+_POLICY_FIELD = casing_policies.POLICY_FIELD
+
+
+def _policy_missing(well: Well, scope: str) -> bool:
+    return not well.scope_is_deleted(scope) and getattr(well, _POLICY_FIELD[scope]) is None
+
+
+def _create_policy_ids(db: Session, user: Any, data: WellCreate) -> dict[str, str | None]:
+    """Policies taken at creation: each must match its scope; an Active start needs both (D3)."""
+    chosen: dict[str, str | None] = {}
+    for scope, policy_id in (("drilling", data.drilling_casing_policy_id), ("completion", data.completion_casing_policy_id)):
+        included = scope in data.scopes
+        if policy_id and not included:
+            raise HTTPException(
+                status_code=422,
+                detail=f"The {_scope_label(scope)} scope is not added to this well, so it cannot take a {casing_policies.POLICY_WORD[scope]}",
+            )
+        if policy_id:
+            casing_policies.validate_for_scope(db, user.organization_id, policy_id, scope)
+        if included and data.status == "active" and not policy_id:
+            raise HTTPException(status_code=409, detail=casing_policies.missing_message(data.well_code, scope))
+        chosen[scope] = policy_id if included else None
+    return chosen
+
+
+def _set_scope_policy(db: Session, user: Any, well: Well, scope: str, policy_id: str | None) -> str | None:
+    """Set, change or clear one scope's casing / completion policy (D2).
+
+    Returns a note for the caller's audit summary, or None when nothing changed.
+    Clearing is refused once the scope has started; the policy itself must belong
+    to this workspace and to the same scope.
+    """
+    field = _POLICY_FIELD[scope]
+    current = getattr(well, field)
+    if policy_id == current:
+        return None
+    label = casing_policies.POLICY_WORD[scope]
+    if well.scope_is_deleted(scope):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Restore or add the {_scope_label(scope)} scope on well {well.well_code} before setting its {label}",
+        )
+    status_now = well.scope_value(scope, "status")
+    old = well.drilling_casing_policy if scope == "drilling" else well.completion_casing_policy
+    old_code = old.policy_code if old is not None else "none"
+    if policy_id is None:
+        if status_now != "upcoming":
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"The {label} of {well.well_code} cannot be cleared once its {_scope_label(scope)} scope has started. "
+                    "Choose another policy instead."
+                ),
+            )
+        new_code = "none"
+    else:
+        new_policy = casing_policies.validate_for_scope(db, user.organization_id, policy_id, scope)
+        new_code = new_policy.policy_code
+    setattr(well, field, policy_id)
+    db.flush()
+    return f"{label} {old_code} → {new_code} ({_scope_label(scope)} scope {status_now.replace('_', ' ')})"
+
+
 @router.post(
     "/wells",
     response_model=WellOut,
@@ -1993,6 +2082,7 @@ def create_well(data: WellCreate, request: Request, db: Db, user: Current) -> We
     block = _block_or_404(db, data.block_id, user.organization_id, include_deleted=False)
     include_drilling = "drilling" in data.scopes
     include_completion = "completion" in data.scopes
+    policy_ids = _create_policy_ids(db, user, data)
     existing = db.scalar(
         select(Well).where(
             Well.organization_id == user.organization_id,
@@ -2018,6 +2108,8 @@ def create_well(data: WellCreate, request: Request, db: Db, user: Current) -> We
         existing.completion_is_deleted = not include_completion
         existing.completion_deleted_at = None
         existing.completion_purged = not include_completion
+        existing.drilling_casing_policy_id = policy_ids["drilling"]
+        existing.completion_casing_policy_id = policy_ids["completion"]
         existing.is_deleted = False
         existing.deleted_at = None
         _record_audit(
@@ -2047,6 +2139,8 @@ def create_well(data: WellCreate, request: Request, db: Db, user: Current) -> We
         drilling_purged=not include_drilling,
         completion_is_deleted=not include_completion,
         completion_purged=not include_completion,
+        drilling_casing_policy_id=policy_ids["drilling"],
+        completion_casing_policy_id=policy_ids["completion"],
     )
     db.add(well)
     db.flush()
@@ -2072,6 +2166,7 @@ def activate_well_scope(
     request: Request,
     db: Db,
     user: Current,
+    body: ScopeActivateIn | None = None,
 ) -> WellOut:
     well = _well_or_404(db, well_id, user.organization_id, include_deleted=False)
     _rig_or_404(db, well.rig_id, user.organization_id, include_deleted=False)
@@ -2089,6 +2184,11 @@ def activate_well_scope(
         well.drilling_is_deleted = False
         well.drilling_deleted_at = None
         well.drilling_purged = False
+    notes: list[str] = []
+    if body is not None and body.casing_policy_id:
+        note = _set_scope_policy(db, user, well, scope, body.casing_policy_id)
+        if note:
+            notes.append(note)
     well.sync_deleted_from_scopes()
     _record_audit(
         db,
@@ -2097,7 +2197,8 @@ def activate_well_scope(
         entity_type="well",
         record_id=well.id,
         entity_label=well.well_code,
-        summary=f"Enabled {_scope_label(scope)} scope on well {well.well_code}",
+        summary=f"Enabled {_scope_label(scope)} scope on well {well.well_code}"
+        + (f"; {'; '.join(notes)}" if notes else ""),
         request=request,
     )
     _commit(db)
@@ -2114,6 +2215,12 @@ def update_well(well_id: str, data: WellUpdate, request: Request, db: Db, user: 
     well = _well_or_404(db, well_id, user.organization_id, include_deleted=False)
     payload = data.model_dump(exclude_unset=True)
     changed: list[str] = []
+    for scope in ("drilling", "completion"):
+        key = f"{scope}_casing_policy_id"
+        if key in payload:
+            note = _set_scope_policy(db, user, well, scope, payload.pop(key))
+            if note:
+                changed.append(note)
     for field, value in payload.items():
         if value is None:
             continue
@@ -2162,6 +2269,51 @@ def update_well(well_id: str, data: WellUpdate, request: Request, db: Db, user: 
         _commit(db)
         db.refresh(well)
     return _well_out_for(db, user, well)
+
+
+@router.post(
+    "/wells/casing-policy-assignments",
+    response_model=CasingPolicyAssignOut,
+    dependencies=[Depends(require("rig-well:update"))],
+)
+def assign_casing_policy(data: CasingPolicyAssignIn, request: Request, db: Db, user: Current) -> CasingPolicyAssignOut:
+    """Assign one policy of a scope to many wells at once (legacy Active wells, D4)."""
+    policy = casing_policies.validate_for_scope(db, user.organization_id, data.policy_id, data.scope)
+    wells = db.scalars(select(Well).where(
+        Well.organization_id == user.organization_id,
+        Well.id.in_(data.well_ids),
+        Well.is_deleted.is_(False),
+    )).all()
+    if len(wells) != len(set(data.well_ids)):
+        raise HTTPException(status_code=422, detail="Some selected wells are not live in this workspace. Refresh the register and try again.")
+    field = _POLICY_FIELD[data.scope]
+    updated: list[str] = []
+    skipped = 0
+    for well in sorted(wells, key=lambda item: item.well_code):
+        if well.scope_is_deleted(data.scope) or getattr(well, field) == policy.id:
+            skipped += 1
+            continue
+        setattr(well, field, policy.id)
+        updated.append(well.well_code)
+    if updated:
+        listed = ", ".join(updated[:20]) + (f" and {len(updated) - 20} more" if len(updated) > 20 else "")
+        _record_audit(
+            db, user=user, action="update", entity_type="well", record_id=None,
+            entity_label="Well register",
+            summary=(
+                f"Assigned {casing_policies.POLICY_WORD[data.scope]} {policy.policy_code} to {len(updated)} "
+                f"{_scope_label(data.scope)} well(s): {listed}"
+            ),
+            request=request,
+        )
+        _commit(db)
+    return CasingPolicyAssignOut(
+        updated_count=len(updated),
+        skipped_count=skipped,
+        skipped_reason=(
+            "Skipped wells already on this policy or with the scope deleted." if skipped else ""
+        ),
+    )
 
 
 @router.delete(
@@ -2615,6 +2767,34 @@ def import_wells(data: RigWellImportRequest, request: Request, db: Db, user: Cur
         if payload.status not in ("upcoming", "active"):
             errors.append(f"Row {row_number}: status must be upcoming or active (got '{payload.status}')")
             continue
+        # Casing / completion policy by code, matched within its own scope (D1). A blank
+        # cell leaves the well's policy unchanged, so a re-import never clears one (D2).
+        policy_ids: dict[str, str | None] = {"drilling": None, "completion": None}
+        policy_codes: dict[str, str] = {}
+        policy_error = ""
+        for scope in ("drilling", "completion"):
+            code = _string(_row_value(row, f"{scope}_policy_code", f"{scope}_casing_policy_code", f"{scope}_policy"))
+            if not code:
+                continue
+            found = db.scalar(select(CasingCompletionPolicy).where(
+                CasingCompletionPolicy.organization_id == user.organization_id,
+                CasingCompletionPolicy.policy_scope == casing_policies.SCOPE_NAME[scope],
+                func.upper(CasingCompletionPolicy.policy_code) == code.upper(),
+                CasingCompletionPolicy.is_deleted.is_(False),
+            ))
+            if found is None:
+                policy_error = f"{scope}_policy_code '{code}' is not an active {casing_policies.SCOPE_NAME[scope]} policy in Master Data"
+                break
+            policy_ids[scope] = found.id
+            policy_codes[scope] = found.policy_code
+        if policy_error:
+            errors.append(f"Row {row_number}: {policy_error}")
+            continue
+        if existing is None and payload.status == "active":
+            missing = [scope for scope in ("drilling", "completion") if not policy_ids[scope]]
+            if missing:
+                errors.append(f"Row {row_number} ({payload.well_code}): {casing_policies.missing_message(payload.well_code, missing[0])}")
+                continue
         if existing is None:
             existing = Well(
                 organization_id=user.organization_id,
@@ -2627,6 +2807,8 @@ def import_wells(data: RigWellImportRequest, request: Request, db: Db, user: Cur
                 remarks=payload.remarks,
                 status=payload.status,
                 completion_status=payload.status,
+                drilling_casing_policy_id=policy_ids["drilling"],
+                completion_casing_policy_id=policy_ids["completion"],
             )
             db.add(existing)
             action = "create"
@@ -2641,7 +2823,12 @@ def import_wells(data: RigWellImportRequest, request: Request, db: Db, user: Cur
             existing.remarks = payload.remarks
             existing.is_deleted = False
             existing.deleted_at = None
-            summary = f"{'Restored and updated' if action == 'restore' else 'Updated'} well {payload.well_code} from import"
+            notes = []
+            for scope in ("drilling", "completion"):
+                if policy_ids[scope] and policy_ids[scope] != getattr(existing, _POLICY_FIELD[scope]):
+                    notes.append(f"{casing_policies.POLICY_WORD[scope]} set to {policy_codes[scope]}")
+                    setattr(existing, _POLICY_FIELD[scope], policy_ids[scope])
+            summary = f"{'Restored and updated' if action == 'restore' else 'Updated'} well {payload.well_code} from import" + (f" ({'; '.join(notes)})" if notes else "")
         db.flush()
         _record_audit(
             db, user=user, action=action, entity_type="well", record_id=existing.id,
