@@ -374,7 +374,7 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
                 ? `The ${scope} scope is in ${trackingLabel(scopeStatus)} and its plan is closed. Return the scope to Active in the well register before recording an adjustment.`
                 : `Mark the ${scope} plan as Configured before recording an adjustment — only adjustments to a configured plan are allowed.`}
             </Alert>}
-            {canAdjust && configured && <Box sx={{ p: 1.8, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+            {canAdjust && configured && <Box sx={{ p: 1.8, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
               <Typography fontWeight={800} fontSize={14} mb={.3}>{editingId ? 'Edit draft revision' : 'New adjustment draft'}</Typography>
               <Typography color="text.secondary" fontSize={12} mb={1.5}>
                 {editingId
@@ -424,7 +424,7 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
                   const change = sectionChange(section, baseline)
                   const selectedSection = optionById(options.hole_sections, section.hole_section_id)
                   const phaseDays = section.phases.reduce((sum, phase) => sum + numberValue(phase.days), 0)
-                  return <Card key={section.key} variant="outlined" sx={{ borderRadius: 2, borderColor: change === 'added' ? 'success.main' : change === 'modified' ? 'info.main' : 'divider' }}>
+                  return <Card key={section.key} variant="outlined" sx={{ borderRadius: 1.5, borderColor: change === 'added' ? 'success.main' : change === 'modified' ? 'info.main' : 'divider' }}>
                     <CardContent sx={{ p: '14px !important' }}>
                       <Box display="flex" justifyContent="space-between" alignItems="center" gap={1} mb={1.2}>
                         <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
@@ -498,7 +498,7 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
             </Box>}
             {scoped.length === 0
               ? <Typography color="text.secondary" fontSize={13}>No {scope} adjustments recorded yet.</Typography>
-              : scoped.map(adjustment => <Box key={adjustment.id} sx={{ p: 1.8, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+              : scoped.map(adjustment => <Box key={adjustment.id} sx={{ p: 1.8, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
                 <Box display="flex" justifyContent="space-between" alignItems="center" gap={1.5} flexWrap="wrap">
                   <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
                     <Typography fontWeight={800} fontSize={14}>Revision {adjustment.revision_number}</Typography>

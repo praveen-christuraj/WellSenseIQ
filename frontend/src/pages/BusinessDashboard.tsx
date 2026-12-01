@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Link as RouterLink } from 'react-router-dom'
+import { Link as RouterLink, useSearchParams } from 'react-router-dom'
 import type { EChartsOption } from 'echarts'
 import {
   AccountBalanceWalletOutlined, AlignVerticalBottomRounded, ArrowForwardRounded, CalendarMonthOutlined,
@@ -38,6 +38,45 @@ import {
   type DashboardRigRow, type DashboardWellRow, type Money,
 } from '../lib/businessDashboard'
 
+/**
+ * The dashboard's scope lives in the URL, so a colleague can be sent the exact
+ * view and Back reliably undoes a filter. Parameter names follow the redesign
+ * contract: `from`, `to`, `rig`, `well`, `afe`, `afe_type`, `status`,
+ * `currency`, `draft` (0 = submitted only) and `all=1` for an all-time view.
+ * With no parameters the page keeps its familiar current-year default.
+ */
+const SCOPE_KEYS = ['from', 'to', 'rig', 'well', 'afe', 'afe_type', 'status', 'currency', 'draft', 'all'] as const
+
+function scopeFromParams(params: URLSearchParams): DashboardFilters {
+  if (!SCOPE_KEYS.some(key => params.has(key))) return currentYearFilters()
+  if (params.get('all') === '1') return { ...EMPTY_FILTERS }
+  const base = currentYearFilters()
+  return {
+    ...base,
+    from: params.get('from') ?? base.from,
+    to: params.get('to') ?? base.to,
+    rig: params.get('rig') ?? '',
+    well: params.get('well') ?? '',
+    afe: params.get('afe') ?? '',
+    afeType: params.get('afe_type') ?? '',
+    status: params.get('status') ?? '',
+    currency: params.get('currency') ?? '',
+    includeDraft: params.get('draft') !== '0',
+  }
+}
+
+function scopeParams(filters: DashboardFilters): URLSearchParams {
+  const params = new URLSearchParams()
+  const entries: [string, string][] = [
+    ['from', filters.from], ['to', filters.to], ['rig', filters.rig], ['well', filters.well],
+    ['afe', filters.afe], ['afe_type', filters.afeType], ['status', filters.status], ['currency', filters.currency],
+  ]
+  for (const [key, value] of entries) if (value) params.set(key, value)
+  if (!filters.includeDraft) params.set('draft', '0')
+  if (!params.toString()) params.set('all', '1')
+  return params
+}
+
 /** Local-storage namespace for the dismissible cautions shown on this dashboard. */
 const CAUTION_PAGE = 'business-dashboard'
 
@@ -72,8 +111,10 @@ export default function BusinessDashboard() {
   const { mode } = useColorMode()
   const theme = useTheme()
   const palette = useMemo(() => chartPalette(mode), [mode])
-  const [filters, setFilters] = useState<DashboardFilters>(() => currentYearFilters())
-  const [filterDraft, setFilterDraft] = useState<DashboardFilters>(() => currentYearFilters())
+  const [searchParams, setSearchParams] = useSearchParams()
+  const initialScope = useMemo(() => scopeFromParams(searchParams), []) // first paint only
+  const [filters, setFilters] = useState<DashboardFilters>(initialScope)
+  const [filterDraft, setFilterDraft] = useState<DashboardFilters>(initialScope)
   const [data, setData] = useState<BusinessDashboardData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -104,6 +145,30 @@ export default function BusinessDashboard() {
   }, [filters])
 
   useEffect(() => { void load() }, [load])
+
+  // Keep the address bar in step with what the dashboard is actually showing.
+  // Each applied scope is a history entry, so Back undoes the filter.
+  const writtenScope = useRef('')
+  const firstScopeWrite = useRef(true)
+  useEffect(() => {
+    const next = scopeParams(filters).toString()
+    if (next === writtenScope.current) return
+    writtenScope.current = next
+    // The first write normalizes the landing URL; later ones are history entries
+    // so Back undoes a filter.
+    setSearchParams(new URLSearchParams(next), { replace: firstScopeWrite.current })
+    firstScopeWrite.current = false
+  }, [filters, setSearchParams])
+
+  // The reverse direction: Back/Forward or a pasted URL becomes the page's scope.
+  useEffect(() => {
+    const target = searchParams.toString()
+    if (!target || target === writtenScope.current) return
+    const next = scopeFromParams(searchParams)
+    writtenScope.current = target
+    setFilters(next)
+    setFilterDraft(next)
+  }, [searchParams])
 
   // "Real time" here means the page re-reads the ledger on a fixed interval;
   // the switch is off by default so a shared screen is not hammering the API.
@@ -712,7 +777,7 @@ export default function BusinessDashboard() {
       title: 'Effective AFE amount (SOW adjusted, otherwise the saved estimate) less recorded actual cost.',
       badge: <Box sx={{ mt: .25 }}>
         <LinearProgress variant="determinate" value={Math.min(100, Math.max(0, Number(data!.kpis.utilisation_percent ?? 0)))} aria-label={`${percent(data!.kpis.utilisation_percent)} of the effective plan used`}
-          sx={{ height: 4, borderRadius: 2, bgcolor: 'divider', '& .MuiLinearProgress-bar': { transition: 'none', bgcolor: Number(data!.kpis.afe_balance ?? 0) < 0 ? 'error.main' : 'primary.main' } }}/>
+          sx={{ height: 4, borderRadius: 1.5, bgcolor: 'divider', '& .MuiLinearProgress-bar': { transition: 'none', bgcolor: Number(data!.kpis.afe_balance ?? 0) < 0 ? 'error.main' : 'primary.main' } }}/>
       </Box>,
     },
   ].filter(Boolean) as { key: string; label: string; value: string; hint: string; icon: ReactNode; tone?: 'error' | 'positive' | 'info'; title?: string; badge?: ReactNode }[]
@@ -762,7 +827,7 @@ export default function BusinessDashboard() {
       title: 'Actual depth from the daily cost register (standardized in meters, ft ÷ 3.281) against planned well depth in meters across all wells.',
       badge: <Box sx={{ mt: .25 }}>
         <LinearProgress variant="determinate" value={Math.min(100, Math.max(0, Number(data!.kpis.depth_progress_percent ?? 0)))} aria-label={`Depth progress ${percent(data!.kpis.depth_progress_percent)}`}
-          sx={{ height: 4, borderRadius: 2, bgcolor: 'divider', '& .MuiLinearProgress-bar': { transition: 'none', bgcolor: 'primary.main' } }}/>
+          sx={{ height: 4, borderRadius: 1.5, bgcolor: 'divider', '& .MuiLinearProgress-bar': { transition: 'none', bgcolor: 'primary.main' } }}/>
       </Box>,
     },
   ].filter(Boolean) as { key: string; label: string; value: string; hint: string; icon: ReactNode; tone?: 'default' | 'warning' | 'error' | 'info'; title?: string; badge?: ReactNode }[]
@@ -941,7 +1006,7 @@ export default function BusinessDashboard() {
     />
 
     {/* Scope bar: the date range, currency and inclusion basis the whole page reads through. */}
-    <Paper variant="outlined" sx={{ borderColor: 'divider', borderRadius: 2.5, mb: 2, overflow: 'hidden' }}>
+    <Paper variant="outlined" sx={{ borderColor: 'divider', borderRadius: 1.5, mb: 2, overflow: 'hidden' }}>
       <Box sx={{ px: 1.75, py: 1.25, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.default', display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
         <Box display="flex" alignItems="center" gap={.9} sx={{ minWidth: 0 }}>
           <CalendarMonthOutlined sx={{ fontSize: 17, color: 'text.secondary' }}/>
@@ -1198,7 +1263,7 @@ export default function BusinessDashboard() {
                 <Typography fontSize={12.5} fontWeight={700} className="tnum">{money(row.actual, currency)}</Typography>
               </Box>
               <Box display="flex" alignItems="center" gap={1} mt={.6}>
-                <LinearProgress variant="determinate" value={Math.min(100, Math.max(0, Number(row.share ?? 0)))} aria-label={`${row.key} share ${percent(row.share)}`} sx={{ flex: 1, height: 4, borderRadius: 2, bgcolor: 'divider', '& .MuiLinearProgress-bar': { transition: 'none', bgcolor: row.key === 'NPT' ? 'error.main' : row.key === 'UPA' ? 'warning.main' : 'primary.main' } }}/>
+                <LinearProgress variant="determinate" value={Math.min(100, Math.max(0, Number(row.share ?? 0)))} aria-label={`${row.key} share ${percent(row.share)}`} sx={{ flex: 1, height: 4, borderRadius: 1.5, bgcolor: 'divider', '& .MuiLinearProgress-bar': { transition: 'none', bgcolor: row.key === 'NPT' ? 'error.main' : row.key === 'UPA' ? 'warning.main' : 'primary.main' } }}/>
                 <Typography fontSize={10.5} color="text.secondary" className="tnum" sx={{ flex: '0 0 auto', whiteSpace: 'nowrap' }}>{percent(row.share)} of cost</Typography>
               </Box>
             </Box>)}

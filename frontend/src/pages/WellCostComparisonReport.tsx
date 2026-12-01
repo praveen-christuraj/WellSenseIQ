@@ -77,7 +77,7 @@ function exactDaysText(days: number | null): string {
 }
 
 function StatCard({ label, value, note, icon }: { label: string; value: string; note: string; icon: ReactNode }) {
-  return <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 2, minWidth: 0 }}>
+  return <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 1.5, minWidth: 0 }}>
     <Box display="flex" justifyContent="space-between" alignItems="center" gap={1}>
       <Typography color="text.secondary" fontSize={10.5} fontWeight={800} letterSpacing={.75} textTransform="uppercase">{label}</Typography>
       <Box className="table-icon">{icon}</Box>
@@ -351,9 +351,9 @@ export default function WellCostComparisonReport() {
       LIH Cost Register cost is added to the actual cost and deducted from the AFE before the balance and the percentage are calculated.
     </Caution>
     {loading
-      ? <Paper variant="outlined" sx={{ minHeight: 220, display: 'grid', placeItems: 'center', borderRadius: 2 }}><CircularProgress size={28}/></Paper>
+      ? <Paper variant="outlined" sx={{ minHeight: 220, display: 'grid', placeItems: 'center', borderRadius: 1.5 }}><CircularProgress size={28}/></Paper>
       : wellsWithAfe === 0 && wellsWithActual === 0 && rows.length === 0
-        ? <Paper variant="outlined" sx={{ p: 3, textAlign: 'center', borderRadius: 2 }}><Typography color="text.secondary">No wells are available for this report.</Typography></Paper>
+        ? <Paper variant="outlined" sx={{ p: 3, textAlign: 'center', borderRadius: 1.5 }}><Typography color="text.secondary">No wells are available for this report.</Typography></Paper>
         : <DataTable
             rows={rows}
             columns={columns}

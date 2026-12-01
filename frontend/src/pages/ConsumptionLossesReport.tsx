@@ -19,7 +19,7 @@ function dateText(value: string) {
 }
 
 function Stat({ label, value, note, icon }: { label: string; value: string; note: string; icon: ReactNode }) {
-  return <Paper variant="outlined" sx={{ p: 1.7, borderRadius: 2, minWidth: 0 }}>
+  return <Paper variant="outlined" sx={{ p: 1.7, borderRadius: 1.5, minWidth: 0 }}>
     <Box display="flex" alignItems="center" justifyContent="space-between" gap={1}>
       <Typography color="text.secondary" fontSize={10.5} fontWeight={800} letterSpacing={.7} textTransform="uppercase">{label}</Typography>
       <Box className="table-icon">{icon}</Box>
@@ -164,7 +164,7 @@ export default function ConsumptionLossesReport() {
         <Button variant="outlined" startIcon={<RefreshRounded/>} onClick={() => setRefreshKey(value => value + 1)} disabled={loading}>Refresh</Button>
       </Box>}
     />
-    <Paper variant="outlined" sx={{ p: 1.7, borderRadius: 2, mb: 1.7 }}>
+    <Paper variant="outlined" sx={{ p: 1.7, borderRadius: 1.5, mb: 1.7 }}>
       <Box display="grid" gap={1.3} sx={{ gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
         <TextField select size="small" label="Rig" value={rigId} onChange={event => { setRigId(event.target.value); setSectionId(ALL) }}>
           <MenuItem value="">Select rig</MenuItem>{rigOptions.map(rig => <MenuItem key={rig.id} value={rig.id}>{rig.display_name}</MenuItem>)}
@@ -195,8 +195,8 @@ export default function ConsumptionLossesReport() {
       <Stat label="Other losses" value={mudQuantity(filteredTotals.other)} note="Five other-loss rows" icon={<WaterDropOutlined/>}/>
       <Stat label="Total losses" value={mudQuantity(filteredTotals.total)} note="Surface + Other losses" icon={<CalendarMonthOutlined/>}/>
     </Box>
-    {loading && !report ? <Paper variant="outlined" sx={{ minHeight: 220, display: 'grid', placeItems: 'center', borderRadius: 2 }}><CircularProgress size={28}/></Paper> : <>
-      <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, mb: 1.7, overflowX: 'auto' }}>
+    {loading && !report ? <Paper variant="outlined" sx={{ minHeight: 220, display: 'grid', placeItems: 'center', borderRadius: 1.5 }}><CircularProgress size={28}/></Paper> : <>
+      <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 1.5, mb: 1.7, overflowX: 'auto' }}>
         <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} mb={1.1}>
           <Box><Typography fontWeight={800} fontSize={14}>Cumulative loss matrix</Typography><Typography color="text.secondary" fontSize={11.2}>Sections and mud types are columns; loss categories and totals are rows.</Typography></Box>
           <Tag tone="info">{matrixRows.length} section{matrixRows.length === 1 ? '' : 's'}</Tag>

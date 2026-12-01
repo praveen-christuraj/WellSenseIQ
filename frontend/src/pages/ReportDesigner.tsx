@@ -328,7 +328,7 @@ export default function ReportDesigner() {
       </Step>)}
     </Stepper>
 
-    <Paper variant="outlined" sx={{ p: { xs: 2, md: 2.8 }, borderRadius: 2, minHeight: 320 }}>{stepContent}</Paper>
+    <Paper variant="outlined" sx={{ p: { xs: 2, md: 2.8 }, borderRadius: 1.5, minHeight: 320 }}>{stepContent}</Paper>
 
     <Box display="flex" justifyContent="space-between" gap={1} mt={2.5} flexWrap="wrap">
       <Button startIcon={<ArrowBackRounded/>} disabled={step === 0} onClick={() => setStep(value => Math.max(0, value - 1))}>Back</Button>
@@ -406,7 +406,7 @@ function DataStep({ design, catalog, detail, update, changeSource }: {
         {(['TABULAR', 'MATRIX'] as const).map(type => <Paper key={type} variant="outlined" role="button" tabIndex={0}
           onClick={() => update({ report_type: type })}
           onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') update({ report_type: type }) }}
-          sx={{ p: 1.6, borderRadius: 2, cursor: 'pointer', minWidth: 190, flex: '1 1 200px',
+          sx={{ p: 1.6, borderRadius: 1.5, cursor: 'pointer', minWidth: 190, flex: '1 1 200px',
             borderColor: design.report_type === type ? 'primary.main' : 'divider',
             bgcolor: design.report_type === type ? 'action.selected' : 'transparent' }}>
           <Typography fontWeight={800} fontSize={13}>{reportTypeLabel(type)}</Typography>
@@ -495,7 +495,7 @@ function ColumnCard({ column, index, options, taken, last, updateColumn, removeC
   const numeric = column.data_type === 'number' || column.aggregate === 'COUNT' || column.aggregate === 'COUNT_DISTINCT'
   const aggregateOptions = column.data_type === 'number' ? AGGREGATES : TEXT_AGGREGATES
 
-  return <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+  return <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5 }}>
     <Box display="flex" alignItems="center" gap={1} mb={1.6} flexWrap="wrap">
       <Chip size="small" label={`${index + 1}`} sx={{ fontWeight: 800 }}/>
       <Typography fontWeight={800} fontSize={13.5}>{column.label || column.formula || 'New column'}</Typography>
@@ -591,7 +591,7 @@ function FormulaEditor({ column, index, updateColumn }: {
       onChange={event => updateColumn(index, { formula: event.target.value })}
       placeholder="ROUND([cost_total] / NULLIF([days], 0), 2)"
       helperText="Reference other columns by their key in square brackets. The value is computed for every row before any summary is applied."/>
-    <Accordion expanded={open} onChange={(_, expanded) => setOpen(expanded)} disableGutters elevation={0} sx={{ mt: 1, border: '1px solid', borderColor: 'divider', borderRadius: 2, '&:before': { display: 'none' } }}>
+    <Accordion expanded={open} onChange={(_, expanded) => setOpen(expanded)} disableGutters elevation={0} sx={{ mt: 1, border: '1px solid', borderColor: 'divider', borderRadius: 1.5, '&:before': { display: 'none' } }}>
       <AccordionSummary expandIcon={<ExpandMoreRounded/>}><Typography fontSize={12.5} fontWeight={700}>Functions and operators</Typography></AccordionSummary>
       <AccordionDetails>
         <Box sx={{ display: 'grid', gap: .8, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' } }}>
@@ -834,7 +834,7 @@ function FiltersStep({ design, options, setDesign }: {
         A question becomes a control above the results. Mark it required when the report is meaningless without an answer.
       </Typography>
       {design.runtime_filters.length === 0 && <Typography color="text.secondary" fontSize={12}>No questions: the reader only chooses a date range.</Typography>}
-      {design.runtime_filters.map((question, index) => <Paper key={index} variant="outlined" sx={{ p: 1.6, borderRadius: 2, mb: 1.4 }}>
+      {design.runtime_filters.map((question, index) => <Paper key={index} variant="outlined" sx={{ p: 1.6, borderRadius: 1.5, mb: 1.4 }}>
         <Box sx={{ display: 'grid', gap: 1.2, gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' }, alignItems: 'center' }}>
           <TextField size="small" label="Question" value={question.label}
             onChange={event => setRuntime(design.runtime_filters.map((item, position) => position === index ? { ...item, label: event.target.value, key: item.key || keyFromLabel(event.target.value, design.runtime_filters.map(entry => entry.key)) } : item))}/>
@@ -904,7 +904,7 @@ function SharingStep({ design, update, setDesign, lookups }: {
         {(['private', 'shared', 'internal'] as const).map(option => <Paper key={option} variant="outlined" role="button" tabIndex={0}
           onClick={() => update({ visibility: option })}
           onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') update({ visibility: option }) }}
-          sx={{ p: 1.4, borderRadius: 2, cursor: 'pointer', borderColor: design.visibility === option ? 'primary.main' : 'divider', bgcolor: design.visibility === option ? 'action.selected' : 'transparent' }}>
+          sx={{ p: 1.4, borderRadius: 1.5, cursor: 'pointer', borderColor: design.visibility === option ? 'primary.main' : 'divider', bgcolor: design.visibility === option ? 'action.selected' : 'transparent' }}>
           <Typography fontWeight={800} fontSize={12.8}>{visibilityLabel(option)}</Typography>
           <Typography color="text.secondary" fontSize={11.5}>
             {option === 'private' ? 'Only you, and whoever you grant below. Best while designing.'
@@ -989,7 +989,7 @@ function PreviewStep({ design, run, previewing, onPreview, record }: {
         page="report-preview"
         signature={[warning, run.generated_at]}
       >{warning}</Caution>)}
-      <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'auto', maxHeight: '52vh' }}>
+      <Paper variant="outlined" sx={{ borderRadius: 1.5, overflow: 'auto', maxHeight: '52vh' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
           <thead>
             <tr>

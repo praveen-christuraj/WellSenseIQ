@@ -266,7 +266,7 @@ export function WellBundlePdfDialog({
           sx={{ m: 0 }}
         />
 
-        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.4 }}>
+        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.4 }}>
           <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} mb={.6}>
             <Typography fontSize={12} fontWeight={800}>Reports included in bundle</Typography>
             <Box display="flex" gap={1} alignItems="center">

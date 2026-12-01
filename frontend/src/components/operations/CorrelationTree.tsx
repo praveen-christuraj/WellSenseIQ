@@ -127,7 +127,7 @@ export function CorrelationTree({ root, handlers, label }: { root: TreeNode; han
       sx={{
         border: '1px solid',
         borderColor: 'divider',
-        borderRadius: 2,
+        borderRadius: 1.5,
         bgcolor: 'background.paper',
         px: 1.25,
         py: 1,

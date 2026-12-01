@@ -29,7 +29,7 @@ export function AnswerCard({ answer, onAsk, onRetryAi, onCheckAi }: {
   const pageSources = answer.sources.filter(source => source.route)
   const referenceSources = answer.sources.filter(source => !source.route)
   const aiTiming = answer.ai_used ? formatAiDuration(answer.ai_duration_ms) : ''
-  return <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.4 }, borderRadius: 2, bgcolor: 'background.paper' }}>
+  return <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.4 }, borderRadius: 1.5, bgcolor: 'background.paper' }}>
     {answer.ai_error && <Box sx={{ mb: 1.6 }}>
       <AiStatusAlert
         message={answer.ai_error}
@@ -67,7 +67,7 @@ export function AnswerCard({ answer, onAsk, onRetryAi, onCheckAi }: {
       <Typography className="eyebrow" sx={{ mb: .8 }}>The figures behind it</Typography>
       <Box display="grid" gap={1} gridTemplateColumns={{ xs: '1fr', sm: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
         {answer.facts.map((fact, index) => {
-          const content = <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.6, p: 1.35, height: '100%' }}>
+          const content = <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.35, height: '100%' }}>
             <Box display="flex" alignItems="center" justifyContent="space-between" gap={1}>
               <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} textTransform="uppercase" color="text.secondary">{fact.label}</Typography>
               {fact.permission && <LockOutlined sx={{ fontSize: 13, color: 'text.disabled' }} titleAccess={`Requires ${fact.permission}`}/>}
@@ -188,7 +188,7 @@ export function AnswerCard({ answer, onAsk, onRetryAi, onCheckAi }: {
 
 /** The empty state: what this guide is, and the four things worth asking first. */
 export function GuideIntro({ prompts, onAsk }: { prompts: string[]; onAsk?: (question: string) => void }) {
-  return <Paper variant="outlined" sx={{ p: 2.4, borderRadius: 2 }}>
+  return <Paper variant="outlined" sx={{ p: 2.4, borderRadius: 1.5 }}>
     <Box display="flex" alignItems="center" gap={1} mb={1}>
       <MenuBookOutlined sx={{ fontSize: 19, color: 'primary.main' }}/>
       <Typography fontWeight={800} fontSize={14}>The guide answers from recorded memory, not from guesses</Typography>

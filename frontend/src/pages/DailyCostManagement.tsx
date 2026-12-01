@@ -626,7 +626,7 @@ export default function DailyCostManagement() {
       </Box>}
     />
 
-    {!deletedView && <Paper variant="outlined" data-testid="daily-cost-working-scope" sx={{ borderRadius: 2.5, mb: 2, overflow: 'hidden' }}>
+    {!deletedView && <Paper variant="outlined" data-testid="daily-cost-working-scope" sx={{ borderRadius: 1.5, mb: 2, overflow: 'hidden' }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.4, flexWrap: 'wrap', px: 2, py: 1.25 }}>
         <Box display="flex" alignItems="center" gap={.9} sx={{ mr: .5 }}>
           <PlaceOutlined sx={{ fontSize: 17, color: 'text.secondary' }}/>
@@ -724,7 +724,7 @@ export default function DailyCostManagement() {
         </Typography>
       </Caution>}
 
-      {!deletedView && <Paper variant="outlined" sx={{ borderRadius: 2.5, mb: 2, overflow: 'hidden' }}>
+      {!deletedView && <Paper variant="outlined" sx={{ borderRadius: 1.5, mb: 2, overflow: 'hidden' }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', px: 2, py: .95, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.default' }}>
           <FilterListRounded sx={{ fontSize: 16, color: 'text.secondary' }}/>
           <Typography sx={{ fontSize: 10, fontWeight: 750, letterSpacing: '.11em', textTransform: 'uppercase', color: 'text.secondary' }}>Register filters</Typography>
@@ -787,7 +787,7 @@ export default function DailyCostManagement() {
         {!deletedView && viewMode === 'grouped' && !openGroup ? (
           <Box data-testid="daily-cost-grouped-directory" display="grid" gap={1.5}>
             {!groupedTree.length ? (
-              <Paper variant="outlined" sx={{ p: 4, borderRadius: 2.5, textAlign: 'center' }}>
+              <Paper variant="outlined" sx={{ p: 4, borderRadius: 1.5, textAlign: 'center' }}>
                 <Typography fontSize={14} fontWeight={700} mb={.5}>No daily cost sheets in this view</Typography>
                 <Typography fontSize={12.5} color="text.secondary">
                   {filtersActive ? 'Adjust or clear the register filters above to view saved sheets.' : 'Start from a saved AFE estimate on a configured well.'}
@@ -796,7 +796,7 @@ export default function DailyCostManagement() {
             ) : groupedTree.map(rig => {
               const collapsed = Boolean(collapsedRigs[rig.rigId || rig.rigCode])
               return (
-                <Paper key={rig.rigId || rig.rigCode} variant="outlined" sx={{ borderRadius: 2.5, overflow: 'hidden' }}>
+                <Paper key={rig.rigId || rig.rigCode} variant="outlined" sx={{ borderRadius: 1.5, overflow: 'hidden' }}>
                   <Box
                     sx={{
                       px: 2, py: 1.15, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap',
@@ -820,7 +820,7 @@ export default function DailyCostManagement() {
                   <Collapse in={!collapsed}>
                     <Box sx={{ p: 1.5, display: 'grid', gap: 1.25 }}>
                       {rig.wells.map(well => (
-                        <Paper key={well.wellId} variant="outlined" sx={{ p: 1.35, borderRadius: 2, bgcolor: 'background.paper' }}>
+                        <Paper key={well.wellId} variant="outlined" sx={{ p: 1.35, borderRadius: 1.5, bgcolor: 'background.paper' }}>
                           <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} flexWrap="wrap" mb={1}>
                             <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
                               <Typography fontSize={13} fontWeight={700}>{well.wellCode} · {well.wellName}</Typography>
@@ -841,7 +841,7 @@ export default function DailyCostManagement() {
                                 variant="outlined"
                                 onClick={() => enterScopeGroup(rig, well, scope)}
                                 sx={{
-                                  p: 1.25, borderRadius: 2, cursor: 'pointer',
+                                  p: 1.25, borderRadius: 1.5, cursor: 'pointer',
                                   display: 'flex', flexDirection: 'column', gap: .7,
                                   transition: 'border-color 140ms ease, background-color 140ms ease',
                                   '&:hover': { borderColor: 'primary.main', bgcolor: 'action.hover' },
@@ -896,7 +896,7 @@ export default function DailyCostManagement() {
           </Box>
         ) : <>
         {!deletedView && openGroup && (
-          <Paper variant="outlined" data-testid="daily-cost-group-breadcrumb" sx={{ px: 2, py: 1.15, borderRadius: 2, mb: 1.5, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', bgcolor: 'background.default' }}>
+          <Paper variant="outlined" data-testid="daily-cost-group-breadcrumb" sx={{ px: 2, py: 1.15, borderRadius: 1.5, mb: 1.5, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', bgcolor: 'background.default' }}>
             <Button size="small" variant="outlined" startIcon={<ArrowBackRounded sx={{ fontSize: 16 }}/>} onClick={() => { setOpenGroup(null); setSelected([]) }}>
               All Rig → Well → Scope groups
             </Button>
@@ -921,7 +921,7 @@ export default function DailyCostManagement() {
             )}
           </Paper>
         )}
-        {selected.length > 0 && <Paper variant="outlined" sx={{ p: 1.4, borderRadius: 2, mb: 1.5, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        {selected.length > 0 && <Paper variant="outlined" sx={{ p: 1.4, borderRadius: 1.5, mb: 1.5, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
           <Typography fontSize={12} fontWeight={700} mr="auto">{selected.length} sheet{selected.length === 1 ? '' : 's'} selected</Typography>
           {!deletedView && can('daily-cost:export') && <Button
             size="small" variant="contained" startIcon={<PrintOutlined/>}

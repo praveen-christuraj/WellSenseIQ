@@ -147,7 +147,7 @@ export default function DatabaseTableView() {
     <ErrorMessage message={error}/>
     <ErrorMessage message={downloadError}/>
     {busy && !structure ? <Box py={8} display="grid" sx={{ placeItems: 'center' }}><CircularProgress size={28}/></Box> : structure && rows && <>
-      <Paper variant="outlined" sx={{ borderColor: 'divider', borderRadius: 2, overflow: 'hidden' }}>
+      <Paper variant="outlined" sx={{ borderColor: 'divider', borderRadius: 1.5, overflow: 'hidden' }}>
         <Tabs
           value={view}
           onChange={(_event, next: 'data' | 'structure') => setParams(next === 'structure' ? { view: 'structure' } : {}, { replace: true })}

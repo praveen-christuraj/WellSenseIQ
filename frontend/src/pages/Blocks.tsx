@@ -165,7 +165,7 @@ export default function Blocks() {
       </Box>}
     />
 
-    <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2.2 }, mb: 2, borderRadius: 2 }}>
+    <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2.2 }, mb: 2, borderRadius: 1.5 }}>
       <Box display="flex" justifyContent="space-between" alignItems="center" gap={2} flexWrap="wrap">
         <Box><Typography fontWeight={800} fontSize={15}>Block register</Typography><Typography color="text.secondary" fontSize={12} mt={.35}>{rows.length} active {rows.length === 1 ? 'block' : 'blocks'} · {rows.reduce((total, block) => total + Number(block.well_count ?? 0), 0)} active wells assigned.</Typography></Box>
         <Box display="flex" gap={1} flexWrap="wrap">

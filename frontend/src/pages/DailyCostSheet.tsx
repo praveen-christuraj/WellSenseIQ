@@ -11,6 +11,7 @@ import {
 import type { ColDef, ICellRendererParams } from 'ag-grid-community'
 import { DataTable } from '../components/DataTable'
 import { ErrorMessage, FormDialog, PageHeading, Tag, useUnsavedChangesGuard } from '../components/Common'
+import { ContextBar } from '../components/ui/ContextBar'
 import { DailyCostLineDialog, type DailyCostLineKind, type EditableDailyCostLine } from '../components/daily-cost/DailyCostLineDialog'
 import { TemplatePickerDialog } from '../components/templates/TemplatePickerDialog'
 import { DailyCostBulkScopeDialog } from '../components/daily-cost/DailyCostBulkScopeDialog'
@@ -70,7 +71,7 @@ type StatusAction = 'submit' | 'reopen'
 type LineDelete = { kind: DailyCostLineKind; indices: number[]; label: string } | null
 
 function StatCard({ label, value, hint, tone }: { label: string; value: string; hint: string; tone?: 'good' | 'bad' }) {
-  return <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 2, minWidth: 0 }}>
+  return <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 1.5, minWidth: 0 }}>
     <Typography color="text.secondary" fontSize={10} fontWeight={800} letterSpacing={.7} textTransform="uppercase">{label}</Typography>
     <Typography fontWeight={800} fontSize={21} mt={.6} sx={{ color: tone === 'good' ? 'success.main' : tone === 'bad' ? 'error.main' : 'text.primary', overflowWrap: 'anywhere' }}>{value}</Typography>
     <Typography color="text.secondary" fontSize={10.8} mt={.3}>{hint}</Typography>
@@ -1465,20 +1466,28 @@ export default function DailyCostSheet() {
       </Box>}
     />
 
-    <Paper variant="outlined" sx={{ p: 1.4, borderRadius: 2, mb: 1.6, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap' }}>
-      <Box display="flex" alignItems="baseline" gap={1} flexWrap="wrap">
-        <Typography fontSize={12} fontWeight={800} color="text.secondary">Sheet date</Typography>
-        <Typography fontSize={15} fontWeight={800}>{displayDate(entry.cost_date)}</Typography>
-        <Typography fontSize={11.5} color="text.secondary">
+    <Box sx={{ mb: 1.6 }}>
+      <ContextBar
+        label="Daily sheet context"
+        items={[
+          { label: 'Well', value: `${entry.well_code} · ${entry.well_name}`, title: `${entry.well_code} ${entry.well_name}` },
+          { label: 'Rig', value: entry.rig_code },
+          { label: 'AFE', value: `${entry.afe_code} ${entry.afe_name}`, title: `${entry.afe_code} ${entry.afe_name}` },
+          { label: 'Sheet date', value: <span className="tnum">{displayDate(entry.cost_date)}</span> },
+          { label: 'Status', value: <Tag tone={entry.status === 'submitted' ? 'success' : 'info'}>{DAILY_COST_STATUSES[entry.status]}</Tag> },
+        ]}
+        status={<Typography fontSize={11.5} color="text.secondary">
           {editable
-            ? 'Draft — correct the operating date without re-entering costs.'
+            ? 'Correct the operating date without re-entering costs.'
             : entry.status === 'draft'
-              ? 'Draft — read-only without the Daily Cost update permission.'
-              : 'Submitted — the operating date is locked.'}
-        </Typography>
-      </Box>
-      {editable && <Button variant="outlined" size="small" startIcon={<EditOutlined/>} disabled={saving || dateBusy} onClick={openDateDialog}>Change date</Button>}
-    </Paper>
+              ? 'Read-only without the Daily Cost update permission.'
+              : 'The operating date is locked after submission.'}
+        </Typography>}
+        actions={editable
+          ? <Button variant="outlined" size="small" startIcon={<EditOutlined/>} disabled={saving || dateBusy} onClick={openDateDialog}>Change date</Button>
+          : undefined}
+      />
+    </Box>
 
     {progress && <WellProgressPanel
       wellId={entry.well_id} scopes={[progress]} canEdit={can('daily-cost:update')}
@@ -1488,7 +1497,7 @@ export default function DailyCostSheet() {
       onDirtyChange={setProgressDirty} saveRef={progressSaveRef}
     />}
 
-    <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 2, mb: 1.6 }}>
+    <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 1.5, mb: 1.6 }}>
       <Box display="grid" gap={1.2} alignItems="center" sx={{ gridTemplateColumns: { xs: '1fr', md: '1.4fr .7fr .7fr 1.2fr' } }}>
         <Box>
           <Typography fontWeight={800} fontSize={13.5}>Cost report lead / lag</Typography>
@@ -1573,7 +1582,7 @@ export default function DailyCostSheet() {
     />}
 
     {standard.toUpperCase() !== 'USD' && (
-      <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, mb: 1.5, display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
+      <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 1.5, mb: 1.5, display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
         <Box flex={1} minWidth={240}>
           <Typography fontSize={12} fontWeight={800}>Standardized USD Conversion Rate ({standard.toUpperCase()} → USD)</Typography>
           <Typography fontSize={11} color="text.secondary">
@@ -1655,7 +1664,7 @@ export default function DailyCostSheet() {
       {amendments[amendments.length - 1] ? ` — latest by ${amendments[amendments.length - 1].reopened_by || 'workspace user'} on ${formatWatDateTime(amendments[amendments.length - 1].reopened_at)}: ${amendments[amendments.length - 1].reason}` : ''}.
     </Caution>}
 
-    <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 2, mb: 1.7 }}>
+    <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 1.5, mb: 1.7 }}>
       <Box display="flex" justifyContent="space-between" gap={1.5} flexWrap="wrap" alignItems="center">
         <Box>
           <Typography fontWeight={800} fontSize={14}>Immutable daily cost baseline</Typography>
@@ -1729,7 +1738,7 @@ export default function DailyCostSheet() {
       />
     </Box>
 
-    <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, mt: 1.8 }}>
+    <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, mt: 1.8 }}>
       <Box display="flex" justifyContent="space-between" alignItems="start" gap={2} flexWrap="wrap" mb={1.3}>
         <Box>
           <Typography fontWeight={800} fontSize={15}>AFE budget reconciliation</Typography>
@@ -1779,7 +1788,7 @@ export default function DailyCostSheet() {
       />
     </Paper>
 
-    <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, mt: 1.8 }}>
+    <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, mt: 1.8 }}>
       <Box display="flex" justifyContent="space-between" alignItems="flex-start" gap={1.5} flexWrap="wrap">
         <Box>
           <Typography fontWeight={800} fontSize={15}>LIH cost against this AFE</Typography>
@@ -1989,7 +1998,7 @@ function LineGroup({
   onBulkDelete?: () => void
   total?: string
 }) {
-  return <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
+  return <Paper variant="outlined" sx={{ borderRadius: 1.5, overflow: 'hidden' }}>
     <Box display="flex" justifyContent="space-between" alignItems="center" gap={1.5} flexWrap="wrap" p={1.8}>
       <Box><Typography fontWeight={800} fontSize={14}>{title} <Typography component="span" fontSize={12} color="text.secondary" fontWeight={600}>({count})</Typography></Typography><Typography color="text.secondary" fontSize={11.2} mt={.25}>{subtitle}</Typography></Box>
       {editable && <Box display="flex" gap={.7} flexWrap="wrap">

@@ -236,7 +236,7 @@ export function ReportHeaderSections({
             </Typography>
           )}
           {narratives && (
-            <Box sx={{ p: 1.25, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+            <Box sx={{ p: 1.25, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
               <Typography variant="caption" color="text.secondary" display="block" mb={0.75}>
                 {narratives.ai_used ? `Offline AI · ${narratives.ai_model}` : 'Rule-based D&C draft'}
               </Typography>
@@ -274,7 +274,7 @@ export function ReportHeaderSections({
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.75, bgcolor: 'background.paper' }}>
+    <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.75, bgcolor: 'background.paper' }}>
       <Typography fontWeight={800} fontSize={13} mb={1.25}>
         {title}
       </Typography>

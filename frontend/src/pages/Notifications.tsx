@@ -24,11 +24,11 @@ const SEVERITY_LABEL: Record<string, string> = { info: 'Information', success: '
 const emptyAnnouncement = { title: '', message: '', severity: 'info', action_path: '', audience: 'all' as 'all' | 'roles' | 'users' }
 
 function StatCard({ label, value, hint, tone = 'info' }: { label: string; value: number | undefined; hint: string; tone?: Tone }) {
-  return <Paper className="stat-card" variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+  return <Paper className="stat-card" variant="outlined" sx={{ p: 2, borderRadius: 1.5 }}>
     <Typography color="text.secondary" fontSize={11} fontWeight={800} letterSpacing={.8} textTransform="uppercase">{label}</Typography>
     <Typography className="stat-value" sx={{ fontSize: 26, my: .8 }}>{value === undefined ? '…' : value}</Typography>
     <Typography color="text.secondary" fontSize={11.5}>{hint}</Typography>
-    <Box sx={{ mt: 1, height: 3, borderRadius: 2, bgcolor: `var(--wcp-tone-${tone}-border)` }}/>
+    <Box sx={{ mt: 1, height: 3, borderRadius: 1.5, bgcolor: `var(--wcp-tone-${tone}-border)` }}/>
   </Paper>
 }
 
@@ -278,7 +278,7 @@ export default function Notifications() {
       <StatCard label="Announcements" value={overview?.announcements_sent} hint="Sent across this workspace" tone="info"/>
     </Box>
 
-    <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
+    <Paper variant="outlined" sx={{ borderRadius: 1.5, overflow: 'hidden' }}>
       {canManage && <Tabs value={tab} onChange={(_, value) => setTab(value)} sx={{ px: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
         <Tab value="inbox" label="Inbox"/>
         <Tab value="sent" label="Sent announcements"/>

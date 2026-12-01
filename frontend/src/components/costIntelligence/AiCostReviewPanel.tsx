@@ -298,7 +298,7 @@ export function AiCostReviewPanel({
           )}
 
           {running && (
-            <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, display: 'flex', alignItems: 'center', gap: 1.4 }}>
+            <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, display: 'flex', alignItems: 'center', gap: 1.4 }}>
               <CircularProgress size={18}/>
               <Box>
                 <Typography fontSize={12.8} fontWeight={700}>
@@ -330,7 +330,7 @@ export function AiCostReviewPanel({
                 </Typography>
               </Box>
 
-              <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+              <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5 }}>
                 <Typography className="eyebrow" sx={{ mb: 0.6 }}>Executive analytic summary</Typography>
                 <Typography fontSize={13} lineHeight={1.65} sx={{ whiteSpace: 'pre-line' }}>
                   {review.executive_summary}
@@ -342,7 +342,7 @@ export function AiCostReviewPanel({
                   <Typography className="eyebrow" sx={{ mb: 0.7 }}>
                     AI-flagged anomalies, potential mistakes & cost risks ({review.findings.length})
                   </Typography>
-                  <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+                  <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
                     <Table size="small">
                       <TableHead>
                         <TableRow>
@@ -394,7 +394,7 @@ export function AiCostReviewPanel({
                   <Typography className="eyebrow" sx={{ mb: 0.7 }}>
                     Unreviewed daily-sheet entry checks inspected ({review.entry_signals.length}{review.entry_signals_count > review.entry_signals.length ? ` of ${review.entry_signals_count}` : ''})
                   </Typography>
-                  <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+                  <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
                     <Table size="small">
                       <TableHead>
                         <TableRow>
@@ -443,7 +443,7 @@ export function AiCostReviewPanel({
               {(review.recommendations.length > 0 || review.data_quality_notes.length > 0) && (
                 <Box display="grid" gap={2} sx={{ gridTemplateColumns: { xs: '1fr', md: review.recommendations.length > 0 && review.data_quality_notes.length > 0 ? '1fr 1fr' : '1fr' } }}>
                   {review.recommendations.length > 0 && (
-                    <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+                    <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5 }}>
                       <Typography className="eyebrow" sx={{ mb: 0.8 }}>Recommended cost-control actions</Typography>
                       <Box component="ol" sx={{ m: 0, pl: 2.2, display: 'grid', gap: 0.6 }}>
                         {review.recommendations.map((rec, idx) => (
@@ -453,7 +453,7 @@ export function AiCostReviewPanel({
                     </Paper>
                   )}
                   {review.data_quality_notes.length > 0 && (
-                    <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+                    <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5 }}>
                       <Typography className="eyebrow" sx={{ mb: 0.8 }}>Data quality & audit notes</Typography>
                       <Box component="ul" sx={{ m: 0, pl: 2.2, display: 'grid', gap: 0.6 }}>
                         {review.data_quality_notes.map((note, idx) => (

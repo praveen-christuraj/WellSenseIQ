@@ -515,7 +515,7 @@ export default function Wells() {
         </Tabs>
       </Box>
       <Box role="tabpanel" id={`wells-panel-${active}`} aria-labelledby={`wells-tab-${active}`}>
-        <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2.2 }, mb: 1.8, borderRadius: 2 }}>
+        <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2.2 }, mb: 1.8, borderRadius: 1.5 }}>
           <Box display="flex" justifyContent="space-between" alignItems="center" gap={2} flexWrap="wrap">
             <Box>
               <Typography fontWeight={800} fontSize={15}>{activeTab.label} well scopes</Typography>
@@ -558,6 +558,7 @@ export default function Wells() {
           onExport={onExport}
           selectable={can('rig-well:delete')}
           onSelectionChange={setSelectedRows}
+          emptyAction={can('rig-well:create') ? <Button variant="contained" size="small" startIcon={<AddRounded/>} onClick={openCreate} disabled={!rigs.length || !blocks.length}>Add the first well</Button> : undefined}
         />}
       </Box>
 

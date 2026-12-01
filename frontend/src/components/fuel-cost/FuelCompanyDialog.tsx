@@ -170,7 +170,7 @@ export function FuelCompanyDialog({
         {error ? <Alert severity="error">{error}</Alert> : null}
 
         {canCreate && !showDeleted ? (
-          <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+          <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 1.5 }}>
             <Stack
               direction={{ xs: 'column', sm: 'row' }}
               spacing={1}

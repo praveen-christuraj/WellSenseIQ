@@ -17,7 +17,7 @@ import FiltersCard from './UsageReportFilters'
 import MatrixTable from './UsageMatrix'
 
 function Stat({ label, value, note }: { label: string; value: string; note: string }) {
-  return <Paper variant="outlined" sx={{ p: 1.7, borderRadius: 2, minWidth: 0 }}>
+  return <Paper variant="outlined" sx={{ p: 1.7, borderRadius: 1.5, minWidth: 0 }}>
     <Typography color="text.secondary" fontSize={10.5} fontWeight={800} letterSpacing={.7} textTransform="uppercase">{label}</Typography>
     <Typography fontSize={22} fontWeight={800} my={.6} className="tnum">{value}</Typography>
     <Typography color="text.secondary" fontSize={11.2}>{note}</Typography>
@@ -216,7 +216,7 @@ export default function UsageReportShell({
       </Alert>
     ) : null}
     {loading && !report ? (
-      <Paper variant="outlined" sx={{ minHeight: 220, display: 'grid', placeItems: 'center', borderRadius: 2 }}>
+      <Paper variant="outlined" sx={{ minHeight: 220, display: 'grid', placeItems: 'center', borderRadius: 1.5 }}>
         <CircularProgress size={28} />
       </Paper>
     ) : report ? <>

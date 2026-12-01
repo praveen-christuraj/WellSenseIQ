@@ -55,7 +55,7 @@ function MemoryRow({ entry, canManage, onEdit, onDelete }: {
   onDelete: (entry: AssistantMemoryEntry) => void
 }) {
   const [open, setOpen] = useState(false)
-  return <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
+  return <Paper variant="outlined" sx={{ borderRadius: 1.5, overflow: 'hidden' }}>
     <Box
       role="button" tabIndex={0} aria-expanded={open}
       onClick={() => setOpen(value => !value)}
@@ -345,7 +345,7 @@ export default function Assistant() {
 
     {tab === 'ask' && <Box display="grid" gap={2.2} gridTemplateColumns={{ xs: '1fr', lg: 'minmax(0, 1.85fr) minmax(0, 1fr)' }}>
       <Box display="grid" gap={2} alignContent="start">
-        <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+        <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5 }}>
           <Box display="flex" alignItems="center" justifyContent="space-between" gap={1.2} flexWrap="wrap" mb={1.4} pb={1.2} sx={{ borderBottom: '1px solid', borderColor: 'divider' }}>
             <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
               <PsychologyOutlined sx={{ fontSize: 19, color: useAi ? 'primary.main' : 'text.secondary' }}/>
@@ -422,7 +422,7 @@ export default function Assistant() {
 
         {error && <ErrorMessage message={error}/>}
 
-        {asking && <Paper variant="outlined" sx={{ p: 3, borderRadius: 2, display: 'flex', alignItems: 'center', gap: 1.4 }}>
+        {asking && <Paper variant="outlined" sx={{ p: 3, borderRadius: 1.5, display: 'flex', alignItems: 'center', gap: 1.4 }}>
           <CircularProgress size={18}/>
           <Box>
             <Typography fontSize={12.8} fontWeight={700}>{asked}</Typography>
@@ -449,7 +449,7 @@ export default function Assistant() {
 
         {!asking && !answer && !error && <GuideIntro prompts={quickPrompts} onAsk={next => void ask(next)}/>}
 
-        {history.length > 0 && <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 2 }}>
+        {history.length > 0 && <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 1.5 }}>
           <Typography className="eyebrow" sx={{ mb: .8 }}>Your recent questions</Typography>
           <Box display="flex" gap={.7} flexWrap="wrap">
             {history.slice(0, 8).map((entry, index) => <Chip
@@ -465,7 +465,7 @@ export default function Assistant() {
       </Box>
 
       <Box display="grid" gap={2} alignContent="start">
-        <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+        <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5 }}>
           <Box display="flex" alignItems="center" justifyContent="space-between" mb={.6}>
             <Typography fontSize={13} fontWeight={800}>What is missing in this workspace</Typography>
             {overview && <Tag tone={overview.outstanding_checks ? 'warning' : 'success'}>
@@ -491,7 +491,7 @@ export default function Assistant() {
           </Box>)}
         </Paper>
 
-        <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+        <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5 }}>
           <Box display="flex" alignItems="center" gap={.8} mb={.8}>
             <MenuBookOutlined sx={{ fontSize: 17, color: 'primary.main' }}/>
             <Typography fontSize={13} fontWeight={800}>Memory</Typography>
@@ -507,7 +507,7 @@ export default function Assistant() {
     </Box>}
 
     {tab === 'memory' && <Box display="grid" gap={2}>
-      <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 2 }}>
+      <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 1.5 }}>
         <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
           <TextField
             value={search} onChange={event => setSearch(event.target.value)} size="small" placeholder="Search memory…"
@@ -529,7 +529,7 @@ export default function Assistant() {
 
       {memoryError && <ErrorMessage message={memoryError}/>}
 
-      {memoryLoading && memory.length === 0 && <Paper variant="outlined" sx={{ p: 3, borderRadius: 2, display: 'flex', alignItems: 'center', gap: 1.2 }}>
+      {memoryLoading && memory.length === 0 && <Paper variant="outlined" sx={{ p: 3, borderRadius: 1.5, display: 'flex', alignItems: 'center', gap: 1.2 }}>
         <CircularProgress size={16}/><Typography fontSize={12.4}>Reading memory…</Typography>
       </Paper>}
 
@@ -540,7 +540,7 @@ export default function Assistant() {
         />)}
       </Box>
 
-      {!memoryLoading && filtered.length === 0 && <Paper variant="outlined" sx={{ p: 3, borderRadius: 2 }}>
+      {!memoryLoading && filtered.length === 0 && <Paper variant="outlined" sx={{ p: 3, borderRadius: 1.5 }}>
         <Typography fontSize={12.6}>No memory entry matches that search.</Typography>
         {canManage && <Box mt={1.2}>
           <Button size="small" variant="outlined" startIcon={<AddRounded/>} onClick={openCreate}>Write the rule this workspace needs</Button>

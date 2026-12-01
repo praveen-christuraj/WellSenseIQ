@@ -144,7 +144,7 @@ export default function Roles() {
     },
   ], [can])
 
-  const templatePanel = <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 2, bgcolor: 'background.default' }}>
+  const templatePanel = <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 2, bgcolor: 'background.default' }}>
     <Typography fontWeight={800} fontSize={12} mb={.5}>Start from a template</Typography>
     <Typography fontSize={11.5} color="text.secondary" mb={1.25}>
       A template sets the whole capability set for a job. Replace overwrites what the role holds; Add keeps it and appends. Individual capabilities can still be edited below.
@@ -179,7 +179,7 @@ export default function Roles() {
   </Box>
 
   const capabilityGroups = groups.length
-    ? groups.map(([group, items]) => <Box key={group} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 2 }}>
+    ? groups.map(([group, items]) => <Box key={group} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 2 }}>
       <Typography textTransform="capitalize" fontWeight={800} fontSize={12} mb={1}>{group}</Typography>
       <Box display="grid" gridTemplateColumns="repeat(2,minmax(0,1fr))">
         {items.map(p => <FormControlLabel

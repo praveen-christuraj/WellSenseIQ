@@ -44,7 +44,7 @@ export default function UsageReportFilters({
   const patch = (next: Partial<UsageReportFilters>) => onChange(next)
 
   return (
-    <Paper variant="outlined" sx={{ p: 1.7, borderRadius: 2, mb: 1.7 }}>
+    <Paper variant="outlined" sx={{ p: 1.7, borderRadius: 1.5, mb: 1.7 }}>
       <Box display="grid" gap={1.3} sx={{ gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
         <TextField
           select size="small" label="Block" value={filters.blockId} disabled={disabled}

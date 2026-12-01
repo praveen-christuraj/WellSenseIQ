@@ -416,7 +416,7 @@ export function RowInspector({
           </Box>
 
           {/* --------------------------------------- 7. the programme section */}
-          <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.25 }}>
+          <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.25 }}>
             <Typography sx={label}>PROGRAMME</Typography>
             <Stack spacing={0.75}>
               <TextField
@@ -797,7 +797,7 @@ function SkipPanel({
         onChange={(e) => setDisposition(e.target.value as OpsSkipDisposition)}
       >
         {(Object.keys(DISPOSITION_LABELS) as OpsSkipDisposition[]).map((key) => (
-          <Box key={key} sx={{ border: '1px solid', borderColor: disposition === key ? 'primary.main' : 'divider', borderRadius: 2, p: 1, mb: 0.75 }}>
+          <Box key={key} sx={{ border: '1px solid', borderColor: disposition === key ? 'primary.main' : 'divider', borderRadius: 1.5, p: 1, mb: 0.75 }}>
             <FormControlLabel
               value={key}
               control={<Radio size="small" />}
@@ -846,7 +846,7 @@ function SkipPanel({
               sx={{
                 border: '1px solid',
                 borderColor: credit === option.value ? 'primary.main' : 'divider',
-                borderRadius: 2,
+                borderRadius: 1.5,
                 p: 1,
                 mb: 0.75,
                 cursor: 'pointer',
@@ -885,7 +885,7 @@ function SkipPanel({
         </TextField>
       )}
       {disposition !== 'not_needed' && codedLines.length > 0 && (
-        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1 }}>
+        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1 }}>
           <Typography variant="caption" fontWeight={700} display="block" mb={0.5}>
             Lines that {disposition === 'completed_elsewhere' ? 'move to the receiving sequence' : 'become unplanned'}
           </Typography>

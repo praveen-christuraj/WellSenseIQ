@@ -50,7 +50,7 @@ function ReportCard({ path, title, description, icon: Icon }: {
   path: string; title: string; description: string; icon: SvgIconComponent
 }) {
   return <Box sx={{
-    p: 2, borderRadius: 2, border: '1px solid', borderColor: 'divider', bgcolor: 'background.paper', height: '100%',
+    p: 2, borderRadius: 1.5, border: '1px solid', borderColor: 'divider', bgcolor: 'background.paper', height: '100%',
     display: 'flex', flexDirection: 'column', transition: 'border-color 120ms, box-shadow 120ms',
     '&:hover': { borderColor: 'text.disabled', boxShadow: 1 },
   }}>

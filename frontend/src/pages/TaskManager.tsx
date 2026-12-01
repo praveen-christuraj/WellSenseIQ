@@ -23,11 +23,11 @@ const STATUS_LABEL: Record<TaskStatus, string> = { open: 'Open', in_progress: 'I
 const emptyTask = { title: '', description: '', priority: 'normal' as TaskPriority, assignee_user_id: '', due_at: '', action_path: '' }
 
 function StatCard({ label, value, hint, tone = 'info' }: { label: string; value: number | undefined; hint: string; tone?: Tone }) {
-  return <Paper className="stat-card" variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+  return <Paper className="stat-card" variant="outlined" sx={{ p: 2, borderRadius: 1.5 }}>
     <Typography color="text.secondary" fontSize={11} fontWeight={800} letterSpacing={.8} textTransform="uppercase">{label}</Typography>
     <Typography className="stat-value" sx={{ fontSize: 26, my: .8 }}>{value === undefined ? '…' : value}</Typography>
     <Typography color="text.secondary" fontSize={11.5}>{hint}</Typography>
-    <Box sx={{ mt: 1, height: 3, borderRadius: 2, bgcolor: `var(--wcp-tone-${tone}-border)` }}/>
+    <Box sx={{ mt: 1, height: 3, borderRadius: 1.5, bgcolor: `var(--wcp-tone-${tone}-border)` }}/>
   </Paper>
 }
 
@@ -265,7 +265,7 @@ export default function TaskManager() {
       <StatCard label="My open work" value={overview?.mine} hint={`${overview?.completed_7d ?? 0} completed in 7 days`} tone="info"/>
     </Box>
 
-    <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
+    <Paper variant="outlined" sx={{ borderRadius: 1.5, overflow: 'hidden' }}>
       <Box sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
         <Box display="flex" alignItems="center" gap={1} mb={1.4}><FilterListRounded sx={{ fontSize: 17, color: 'text.secondary' }}/><Typography fontWeight={800} fontSize={12} textTransform="uppercase" letterSpacing={0.8}>Filters</Typography></Box>
         <Box display="flex" gap={1.5} flexWrap="wrap" alignItems="center">

@@ -45,7 +45,7 @@ export function DoglegIntervals({
   const s = surface(mode)
   const [hover, setHover] = useState<number | null>(null)
   const accent = mode === 'dark' ? brand[300] : brand[700]
-  const brass = mode === 'dark' ? '#F2C14E' : '#A9782B'
+  const brass = mode === 'dark' ? '#D3AC6A' : '#A87B2D'
 
   const visible = useMemo(() => intervals.filter(row =>
     (window?.from == null || row.to_md_m > window.from) && (window?.to == null || row.from_md_m < window.to),

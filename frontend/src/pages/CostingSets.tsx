@@ -342,7 +342,7 @@ export default function CostingSets() {
       <StatCard label="Catalogue sets" value={groupCounts.tangibles + groupCounts.consumables} hint="Tangibles and consumables"/>
     </Box>
 
-    <Paper variant="outlined" sx={{ borderRadius: 2, borderColor: 'divider', overflow: 'hidden' }}>
+    <Paper variant="outlined" sx={{ borderRadius: 1.5, borderColor: 'divider', overflow: 'hidden' }}>
       <Box sx={{ p: { xs: 1.5, sm: 2.5 } }}>
         <Box display="flex" justifyContent="space-between" alignItems="center" gap={2} flexWrap="wrap" mb={1.5}>
           <Box>

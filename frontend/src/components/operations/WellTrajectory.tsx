@@ -62,7 +62,7 @@ export function WellPlanSectionViews({
     () => mdTicks(windowRange.from, windowRange.to).map((md) => ({ md, point: interpolateAt(curve, md) })).filter((row): row is { md: number; point: NonNullable<ReturnType<typeof interpolateAt>> } => row.point !== null),
     [curve, windowRange.from, windowRange.to],
   )
-  const brass = mode === 'dark' ? '#F2C14E' : '#B87503'
+  const brass = mode === 'dark' ? '#D3AC6A' : '#A87B2D'
 
   const axisText = colors.axis
   const base = {

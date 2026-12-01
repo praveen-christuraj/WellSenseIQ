@@ -777,7 +777,7 @@ export default function CostIntelligence() {
               />
             </Box>
             {detail.breakdown.cost_groups.length > 0 && <Box display="grid" gap={2} sx={{ gridTemplateColumns: { xs: '1fr', lg: 'repeat(2, minmax(0, 1fr))' } }}>
-              <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+              <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
                 <Table size="small">
                   <TableHead><TableRow>
                     <TableCell>Cost group</TableCell>
@@ -797,7 +797,7 @@ export default function CostIntelligence() {
                   </TableRow>)}</TableBody>
                 </Table>
               </TableContainer>
-              {detail.breakdown.activities.length > 0 && <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+              {detail.breakdown.activities.length > 0 && <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
                 <Table size="small">
                   <TableHead><TableRow>
                     <TableCell>Top cost-driving activities</TableCell>

@@ -33,7 +33,7 @@ export default function Brand({ light = false, compact = false }: { light?: bool
           display: 'block',
           color: tone.textMuted,
           letterSpacing: '.1px',
-          fontSize: compact ? 11.5 : { xs: 10, sm: 11, md: 12 },
+          fontSize: compact ? 11.5 : { xs: 11, sm: 11.5, md: 12 },
           fontWeight: 600,
           lineHeight: 1.2,
           mt: .4,

@@ -43,7 +43,7 @@ export default function PasswordChangeGate() {
   }
 
   return <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', bgcolor: 'background.default', px: 2, py: 6 }}>
-    <Paper component="main" variant="outlined" sx={{ width: 'min(520px, 100%)', p: { xs: 3, sm: 4 }, borderRadius: 2 }}>
+    <Paper component="main" variant="outlined" sx={{ width: 'min(520px, 100%)', p: { xs: 3, sm: 4 }, borderRadius: 1.5 }}>
       <Box display="flex" alignItems="center" gap={1.5} mb={2.5}>
         <Box className="stat-icon" sx={{ color: 'warning.main', bgcolor: 'var(--wcp-tone-warning-bg)' }}><LockResetRounded sx={{ fontSize: 21 }}/></Box>
         <Box>

@@ -19,6 +19,8 @@ export function ThemeModeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.dataset.theme = mode
     localStorage.setItem(STORAGE_KEY, mode)
+    // The browser's own chrome (mobile address bar, PWA title bar) follows the canvas.
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', mode === 'dark' ? '#071210' : '#F2F5F4')
   }, [mode])
   const toggle = useCallback(() => setMode(m => (m === 'light' ? 'dark' : 'light')), [])
   const value = useMemo(() => ({ mode, toggle }), [mode, toggle])

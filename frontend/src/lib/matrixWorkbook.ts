@@ -41,7 +41,7 @@ type Cell = {
 }
 
 const INK = '#16283F'
-const PETROL = '#15515B'
+const PETROL = '#0F5C64'
 const WHITE = '#FFFFFF'
 const BAND = '#EDF3F4'
 const HAIRLINE = '#D6DEE2'

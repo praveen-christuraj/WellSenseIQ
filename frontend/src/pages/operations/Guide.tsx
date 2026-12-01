@@ -309,7 +309,7 @@ export default function OperationsGuide() {
                     {group.entries.map((entry) => (
                       <Box
                         key={entry.key}
-                        sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.6 }}
+                        sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.6 }}
                       >
                         <Typography fontWeight={800} fontSize={13.5}>
                           {entry.title}

@@ -12,7 +12,7 @@ import { numberComparator, yesNo, type CatalogueItem, type TableCatalogue } from
 type CatalogueRow = CatalogueItem & { key_text: string; timestamped: string }
 
 function StatCard({ label, value, hint, icon }: { label: string; value: number | undefined; hint: string; icon: ReactNode }) {
-  return <Paper className="stat-card" variant="outlined" sx={{ p: 2.2, borderRadius: 2 }}>
+  return <Paper className="stat-card" variant="outlined" sx={{ p: 2.2, borderRadius: 1.5 }}>
     <Box display="flex" alignItems="center" justifyContent="space-between" gap={1}>
       <Typography color="text.secondary" fontSize={11} fontWeight={800} letterSpacing={.8} textTransform="uppercase">{label}</Typography>
       <Box className="table-icon" sx={{ bgcolor: 'primary.light', color: 'text.secondary' }}>{icon}</Box>
@@ -86,7 +86,7 @@ export default function DatabaseBrowser() {
         <StatCard label="Columns" value={catalogue?.items.reduce((sum, item) => sum + item.column_count, 0)} hint="Columns visible in the browser" icon={<TableChartOutlined sx={{ fontSize: 18 }}/>}/>
         <StatCard label="Protected columns" value={catalogue?.hidden_columns} hint="Credentials and session secrets, never shown" icon={<VpnKeyOutlined sx={{ fontSize: 18 }}/>}/>
       </Box>
-      <Paper variant="outlined" sx={{ p: 2, mb: 2, borderRadius: 2, borderColor: 'divider' }}>
+      <Paper variant="outlined" sx={{ p: 2, mb: 2, borderRadius: 1.5, borderColor: 'divider' }}>
         <Typography fontSize={12.5} color="text.secondary" lineHeight={1.6}>
           Open a table to see its rows (newest first, up to 5,000 on screen) and its structure. Use <b>Download full table</b> on a table page to export every row as CSV for Power BI.
           {catalogue && catalogue.excluded_tables > 0 ? ` ${catalogue.excluded_tables} internal table${catalogue.excluded_tables === 1 ? ' is' : 's are'} hidden (migration bookkeeping and session storage).` : ''}

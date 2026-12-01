@@ -79,7 +79,7 @@ export function CostCriteriaPivot({ rows, currency }: { rows: DailyCostCriteriaR
   }, [rows, rowDimension, columnDimension, metric])
 
   if (!rows.length) {
-    return <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+    return <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5 }}>
       <Typography fontSize={12.5} color="text.secondary">
         No cost lines in this filter, so there is nothing to cross-tabulate yet.
       </Typography>
@@ -87,7 +87,7 @@ export function CostCriteriaPivot({ rows, currency }: { rows: DailyCostCriteriaR
   }
 
   const sameDimension = rowDimension === columnDimension
-  return <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, minWidth: 0 }}>
+  return <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, minWidth: 0 }}>
     <Typography fontWeight={800} fontSize={15}>Cost by criteria</Typography>
     <Typography color="text.secondary" fontSize={11.5} mt={.25} mb={1.2}>
       Every daily line carries its hole section, phase, activity and classification, so the same

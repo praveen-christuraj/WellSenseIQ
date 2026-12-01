@@ -161,7 +161,7 @@ export default function Rigs() {
       </Box>}
     />
 
-    <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2.2 }, mb: 2, borderRadius: 2 }}>
+    <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2.2 }, mb: 2, borderRadius: 1.5 }}>
       <Box display="flex" justifyContent="space-between" alignItems="center" gap={2} flexWrap="wrap">
         <Box><Typography fontWeight={800} fontSize={15}>Rig register</Typography><Typography color="text.secondary" fontSize={12} mt={.35}>{rows.length} active {rows.length === 1 ? 'rig' : 'rigs'} in this workspace.</Typography></Box>
         <Box display="flex" gap={1} flexWrap="wrap">
@@ -184,6 +184,7 @@ export default function Rigs() {
       onExport={onExport}
       selectable={can('rig-well:delete')}
       onSelectionChange={setSelectedRows}
+      emptyAction={can('rig-well:create') ? <Button variant="contained" size="small" startIcon={<AddRounded/>} onClick={openCreate}>Add the first rig</Button> : undefined}
     />}
 
     <FormDialog

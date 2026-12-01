@@ -432,7 +432,7 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
           ? <Box py={4} display="grid" sx={{ placeItems: 'center' }}><CircularProgress size={26}/></Box>
           : <>
             {!estimateReady && <Alert severity="warning">Save the estimate with all conversion rates before recording an adjustment — the original totals must be convertible.</Alert>}
-            {canAdjust && estimateReady && <Box sx={{ p: 1.8, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+            {canAdjust && estimateReady && <Box sx={{ p: 1.8, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
               <Typography fontWeight={800} fontSize={14} mb={.3}>{editingId ? 'Edit draft revision' : 'New adjustment draft'}</Typography>
               <Typography color="text.secondary" fontSize={12} mb={1.5}>
                 {editingId
@@ -585,7 +585,7 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
             </Box>}
             {adjustments.length === 0
               ? <Typography color="text.secondary" fontSize={13}>No adjustments recorded yet.</Typography>
-              : adjustments.map(adjustment => <Box key={adjustment.id} sx={{ p: 1.8, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+              : adjustments.map(adjustment => <Box key={adjustment.id} sx={{ p: 1.8, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
                 <Box display="flex" justifyContent="space-between" alignItems="center" gap={1.5} flexWrap="wrap">
                   <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
                     <Typography fontWeight={800} fontSize={14}>Revision {adjustment.revision_number}</Typography>

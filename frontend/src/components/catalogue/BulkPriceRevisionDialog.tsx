@@ -185,7 +185,7 @@ export function BulkPriceRevisionDialog({ open, onClose, config, current, onRevi
     subtitle="Download the current price list, change only the prices that moved, then upload the same file. Nothing else on the record changes."
   >
     <Box display="grid" gap={2} pt={.5}>
-      <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 2 }}>
+      <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 1.5 }}>
         <Box display="flex" gap={1} flexWrap="wrap" alignItems="center">
           <Typography fontSize={11} fontWeight={800} letterSpacing=".09em" textTransform="uppercase" color="text.secondary" sx={{ flexBasis: '100%' }}>
             Step 1 · Get the current price list
@@ -204,7 +204,7 @@ export function BulkPriceRevisionDialog({ open, onClose, config, current, onRevi
         </Box>
       </Paper>
 
-      <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 2 }}>
+      <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 1.5 }}>
         <Typography fontSize={11} fontWeight={800} letterSpacing=".09em" textTransform="uppercase" color="text.secondary" mb={1}>
           Step 2 · Upload the edited file
         </Typography>
@@ -245,7 +245,7 @@ export function BulkPriceRevisionDialog({ open, onClose, config, current, onRevi
         </Box>
       </Paper>
 
-      {uploaded.length > 0 && <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
+      {uploaded.length > 0 && <Paper variant="outlined" sx={{ borderRadius: 1.5, overflow: 'hidden' }}>
         <Box display="flex" alignItems="center" gap={1} flexWrap="wrap" px={1.6} py={1} sx={{ bgcolor: 'background.default', borderBottom: '1px solid', borderColor: 'divider' }}>
           <PriceChangeOutlined sx={{ fontSize: 17, color: 'text.secondary' }}/>
           <Typography fontSize={12} fontWeight={800}>

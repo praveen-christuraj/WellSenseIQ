@@ -206,14 +206,6 @@ digraph WellSenseIQ {
   "docs/reviews/well-operations-console-figures/_fig7_ledger.py";
   "docs/reviews/well-operations-console-figures/_generate_console_mockups.py";
   "docs/reviews/well-operations-figures/_generate_mockups.py";
-  "frontend/.probe/fonttest.ts";
-  "frontend/.probe/fonttest2.ts";
-  "frontend/.probe/fonttest3.ts";
-  "frontend/.probe/pdfcheck.ts";
-  "frontend/.probe/permcheck.ts";
-  "frontend/.probe/probe.ts";
-  "frontend/.probe/repro.ts";
-  "frontend/.probe/repro2.ts";
   "frontend/src/App.tsx";
   "frontend/src/components/AdvancedItemSelector.tsx";
   "frontend/src/components/Brand.tsx";
@@ -1138,12 +1130,6 @@ digraph WellSenseIQ {
   "backend/app/services/well_lifecycle.py" -> "backend/app/models/__init__.py";
   "backend/app/services/well_lifecycle.py" -> "backend/app/models/rig_well.py";
   "backend/app/services/workflow.py" -> "backend/app/models/__init__.py";
-  "frontend/.probe/fonttest2.ts" -> "frontend/src/lib/printText.ts";
-  "frontend/.probe/fonttest3.ts" -> "frontend/src/lib/printText.ts";
-  "frontend/.probe/pdfcheck.ts" -> "frontend/src/lib/printText.ts";
-  "frontend/.probe/pdfcheck.ts" -> "frontend/src/lib/reportPdf.ts";
-  "frontend/.probe/permcheck.ts" -> "frontend/src/lib/moduleAccess.ts";
-  "frontend/.probe/repro2.ts" -> "frontend/src/lib/printText.ts";
   "frontend/src/App.tsx" -> "frontend/src/components/Layout.tsx";
   "frontend/src/App.tsx" -> "frontend/src/components/PasswordChangeGate.tsx";
   "frontend/src/App.tsx" -> "frontend/src/context/AuthContext.tsx";
@@ -1236,6 +1222,7 @@ digraph WellSenseIQ {
   "frontend/src/components/Brand.tsx" -> "frontend/src/lib/appInfo.ts";
   "frontend/src/components/CostingSetPickerDialog.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/components/CostingSetPickerDialog.tsx" -> "frontend/src/lib/costingSets.ts";
+  "frontend/src/components/DataTable.tsx" -> "frontend/src/components/ui/DatasetState.tsx";
   "frontend/src/components/DataTable.tsx" -> "frontend/src/context/ThemeContext.tsx";
   "frontend/src/components/DataTable.tsx" -> "frontend/src/designSystem.ts";
   "frontend/src/components/DataTable.tsx" -> "frontend/src/lib/export.ts";
@@ -1979,6 +1966,7 @@ digraph WellSenseIQ {
   "frontend/src/pages/DailyCostSheet.tsx" -> "frontend/src/components/daily-cost/WellProgressPanel.tsx";
   "frontend/src/pages/DailyCostSheet.tsx" -> "frontend/src/components/templates/TemplatePickerDialog.tsx";
   "frontend/src/pages/DailyCostSheet.tsx" -> "frontend/src/components/ui/Caution.tsx";
+  "frontend/src/pages/DailyCostSheet.tsx" -> "frontend/src/components/ui/ContextBar.tsx";
   "frontend/src/pages/DailyCostSheet.tsx" -> "frontend/src/components/ui/ReportViewDialog.tsx";
   "frontend/src/pages/DailyCostSheet.tsx" -> "frontend/src/context/AuthContext.tsx";
   "frontend/src/pages/DailyCostSheet.tsx" -> "frontend/src/lib/activeScope.ts";

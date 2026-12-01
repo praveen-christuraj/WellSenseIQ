@@ -8,7 +8,7 @@
  *     clones the option, enforces paper-white print colours (so dark mode never
  *     produces pale text on white paper), adds readable non-overlapping data
  *     labels (since PDFs have no hover tooltips), renders cleanly offscreen at
- *     exact print dimensions (unaffected by `#root { zoom: 0.875 }`) using
+ *     exact print dimensions (unaffected by any host CSS zoom) using
  *     ECharts' SVG renderer, and rasterises to high-DPI PNG.
  *  2. **Live SVG fallback**: If a figure holds a custom SVG without a registered
  *     option, `snapshotChart` clones the SVG, normalises dark-mode light inks to

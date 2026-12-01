@@ -315,7 +315,7 @@ export default function PoSoOrders() {
 
     <VendorPoKpis active="orders"/>
 
-    <Paper variant="outlined" sx={{ borderRadius: 2, borderColor: 'divider', overflow: 'hidden' }}>
+    <Paper variant="outlined" sx={{ borderRadius: 1.5, borderColor: 'divider', overflow: 'hidden' }}>
       <MasterDataTabs active="po-so-orders"/>
       <Box sx={{ p: { xs: 1.5, sm: 2.5 } }}>
         <Box display="flex" gap={1.2} flexWrap="wrap" alignItems="center" mb={1.5}>

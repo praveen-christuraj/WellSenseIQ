@@ -41,7 +41,7 @@ function StatCard({ label, value, hint, icon, tone = 'default' }: {
   label: string; value: string; hint: string; icon: ReactNode; tone?: 'default' | 'warning' | 'good'
 }) {
   const toneColor = tone === 'warning' ? 'warning.main' : tone === 'good' ? 'success.main' : 'text.primary'
-  return <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 2, minWidth: 0 }}>
+  return <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 1.5, minWidth: 0 }}>
     <Box display="flex" alignItems="center" justifyContent="space-between" gap={1}>
       <Typography color="text.secondary" fontSize={10.5} fontWeight={800} letterSpacing={.75} textTransform="uppercase">{label}</Typography>
       <Box className="table-icon">{icon}</Box>
@@ -509,7 +509,7 @@ export default function DailyCostAnalysis() {
     />
     <ErrorMessage message={loadError}/>
 
-    <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 2, mb: 1.8 }}>
+    <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 1.5, mb: 1.8 }}>
       <Box display="grid" gap={1.4} sx={{ gridTemplateColumns: { xs: '1fr', md: '1.4fr 1fr 1fr auto' } }} alignItems="center">
         <TextField select label="Well" value={selectedWell} onChange={event => {
           setSelectedWell(event.target.value)
@@ -537,7 +537,7 @@ export default function DailyCostAnalysis() {
 
     {loading && !summary && <Box py={6} display="grid" sx={{ placeItems: 'center' }}><CircularProgress size={26}/></Box>}
 
-    {!loading && !summary && !loadError && <Paper variant="outlined" sx={{ p: 3, borderRadius: 2, textAlign: 'center' }}>
+    {!loading && !summary && !loadError && <Paper variant="outlined" sx={{ p: 3, borderRadius: 1.5, textAlign: 'center' }}>
       <Typography fontWeight={800} fontSize={15}>{wells.length ? 'Select a well to view its costs' : 'No daily costs are tracked yet'}</Typography>
       <Typography color="text.secondary" fontSize={12.5} mt={.6} mb={1.8}>
         {wells.length ? 'Choose one well above. Costs and AFE budgets are never combined across wells.' : 'Start a daily cost sheet from the Daily Cost register for a configured well and a saved AFE estimate.'}
@@ -577,7 +577,7 @@ export default function DailyCostAnalysis() {
 
       <Box display="grid" gap={1.6} mb={1.8} sx={{ gridTemplateColumns: { xs: '1fr', lg: '1.15fr .85fr' } }}>
         <Paper
-          variant="outlined" sx={{ p: 2, borderRadius: 2, minWidth: 0 }}
+          variant="outlined" sx={{ p: 2, borderRadius: 1.5, minWidth: 0 }}
           data-chart-figure="1" data-chart-key="well-daily-afe"
           data-chart-title="Daily actuals against the AFE"
           data-chart-caption="Running total from the first recorded day, with the straight-line AFE plan for the same period."
@@ -591,7 +591,7 @@ export default function DailyCostAnalysis() {
             : <Typography color="text.secondary" fontSize={12.5} py={6} textAlign="center">No daily sheets match this filter.</Typography>}
         </Paper>
         <Paper
-          variant="outlined" sx={{ p: 2, borderRadius: 2, minWidth: 0 }}
+          variant="outlined" sx={{ p: 2, borderRadius: 1.5, minWidth: 0 }}
           data-chart-figure="1" data-chart-key="well-cost-group-day"
           data-chart-title="Cost group by day"
           data-chart-caption="Services, consumables, tangibles and other expenses stacked per well-day, with NPT overlaid."
@@ -604,7 +604,7 @@ export default function DailyCostAnalysis() {
         </Paper>
       </Box>
 
-      <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, mb: 1.8 }}>
+      <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, mb: 1.8 }}>
         <Box display="flex" justifyContent="space-between" alignItems="center" gap={1} flexWrap="wrap" mb={1}>
           <Typography fontWeight={800} fontSize={15}>AFE position on this well</Typography>
           <Typography color="text.secondary" fontSize={11.5}>
@@ -645,7 +645,7 @@ export default function DailyCostAnalysis() {
         </Box>
       </Paper>
 
-      {summary.forecast && <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, mb: 1.8 }}>
+      {summary.forecast && <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, mb: 1.8 }}>
         <Box display="flex" justifyContent="space-between" alignItems="flex-start" gap={1} flexWrap="wrap" mb={1.2}>
           <Box>
             <Typography fontWeight={800} fontSize={15}>Forecast and out-of-scope cost</Typography>
@@ -714,7 +714,7 @@ export default function DailyCostAnalysis() {
         </Box>}
       </Paper>}
 
-      {mud && <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, mb: 1.8 }}>
+      {mud && <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, mb: 1.8 }}>
         <Box display="flex" justifyContent="space-between" alignItems="flex-start" gap={1} flexWrap="wrap" mb={1}>
           <Box>
             <Typography fontWeight={800} fontSize={15}>Mud cost reconciliation</Typography>
@@ -758,7 +758,7 @@ export default function DailyCostAnalysis() {
         </Box>
       </Paper>}
 
-      {lih && <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, mb: 1.8 }}>
+      {lih && <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, mb: 1.8 }}>
         <Box display="flex" justifyContent="space-between" alignItems="flex-start" gap={1} flexWrap="wrap" mb={1}>
           <Box>
             <Typography fontWeight={800} fontSize={15}>LIH cost · Lost In Hole register</Typography>
@@ -819,7 +819,7 @@ export default function DailyCostAnalysis() {
         />
       </Box>
 
-      <Paper variant="outlined" sx={{ borderRadius: 2, mb: 1.8, overflow: 'hidden' }}>
+      <Paper variant="outlined" sx={{ borderRadius: 1.5, mb: 1.8, overflow: 'hidden' }}>
         <Box sx={{ px: 2, pt: 1.6, borderBottom: '1px solid', borderColor: 'divider' }}>
           <Typography fontWeight={800} fontSize={15}>Cost factors</Typography>
           <Typography color="text.secondary" fontSize={11.5} mt={.25} mb={.8}>

@@ -23,7 +23,7 @@ export function PriceHistoryDialog({ config, record, onClose }: { config: TypeCo
   return <PanelDialog open title={`Price history: ${code}`} subtitle={`${name} · ${rows?.length ?? 0} revisions. Records are never edited; each change keeps the rate it replaced.`} onClose={onClose} maxWidth="lg">
     {!rows && !error && <Box py={5} display="grid" sx={{ placeItems: 'center' }}><CircularProgress size={24}/></Box>}
     <ErrorMessage message={error}/>
-    {rows && <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'auto', maxHeight: 420 }}>
+    {rows && <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, overflow: 'auto', maxHeight: 420 }}>
       <Table size="small" stickyHeader>
         <TableHead>
           <TableRow>

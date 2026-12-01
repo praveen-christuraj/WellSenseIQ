@@ -91,6 +91,20 @@ Portfolio Overview but has no rail entry back to it.
 Rule 5 is the upgrade guarantee: a workspace that grants no dashboard capability
 sees exactly the home page it saw before 0.28.0.
 
+The rail does not show a group for the generic `/dashboard`; it keeps a **Home
+overview** entry only for an account that may open none of the three dashboards,
+so rule 5's landing page is never unreachable from the rail. Everyone else reaches
+`/dashboard` from `⌘K`.
+
+### 2.5 The Costing Dashboard's scope is in the URL
+
+`BusinessDashboard.tsx` reads and writes the applied scope as
+`?from&to&rig&well&afe&afe_type&status&currency&draft` (`draft=0` means submitted
+only). With no parameters it opens on the current year; `?all=1` is the all-time
+view the *Reset* action produces. Applying a filter is a history entry, so Back
+undoes it, and a pasted link restores the same dashboard for a colleague. The
+exported file name and the audit entry are unchanged.
+
 ## 3. Page-level RBAC
 
 ### 3.1 The capability model did not tighten

@@ -19,8 +19,11 @@ export function PageHeading({ eyebrow, title, subtitle, action, meta }: {
     <Box display="flex" justifyContent="space-between" alignItems="flex-end" gap={2.5} rowGap={1.5} flexWrap="wrap">
       <Box minWidth={0} sx={{ flex: '1 1 420px' }}>
         <Typography className="eyebrow">{eyebrow}</Typography>
-        <Typography variant="h4" sx={{ fontSize: { xs: 25, sm: 29 }, letterSpacing: '-1.1px', mt: .7, color: 'text.primary' }}>{title}</Typography>
-        <Typography color="text.secondary" fontSize={13} sx={{ mt: .9, maxWidth: 820, lineHeight: 1.55 }}>{subtitle}</Typography>
+        <Typography
+          variant="h4"
+          sx={{ fontSize: 'clamp(22px, 1.6vw, 25px)', fontWeight: 700, letterSpacing: '-0.032em', lineHeight: 1.2, mt: .75, color: 'text.primary' }}
+        >{title}</Typography>
+        <Typography color="text.secondary" fontSize={13.5} sx={{ mt: .9, maxWidth: 800, lineHeight: 1.5 }}>{subtitle}</Typography>
       </Box>
       {action ? <Box display="flex" alignItems="center" gap={1} flexWrap="wrap" sx={{ pb: .4, justifyContent: { xs: 'flex-start', sm: 'flex-end' } }}>{action}</Box> : null}
     </Box>
@@ -40,12 +43,14 @@ export function Tag({ children, tone = 'neutral' }: { children: ReactNode; tone?
     color: `var(--wcp-tone-${tone}-fg)`,
     border: '1px solid',
     borderColor: `var(--wcp-tone-${tone}-border)`,
-    height: 22,
-    borderRadius: '5px',
-    fontSize: 10.5,
+    height: 24,
+    borderRadius: '6px',
+    fontSize: 11.5,
     fontWeight: 700,
     letterSpacing: '.01em',
-    '& .MuiChip-label': { px: .9, lineHeight: 1.4 },
+    // Status is a dot + a word: colour is the second channel, never the only one.
+    '&::before': { content: '""', width: 5, height: 5, borderRadius: '50%', bgcolor: 'currentColor', ml: 1, flex: 'none', opacity: .95 },
+    '& .MuiChip-label': { px: .9, pl: .7, lineHeight: 1.4 },
   }}/>
 }
 

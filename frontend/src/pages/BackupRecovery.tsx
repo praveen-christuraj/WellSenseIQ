@@ -28,7 +28,7 @@ const SETTINGS_BLANK: Omit<BackupSettings, 'id' | 'last_run_at' | 'next_run_at' 
 }
 
 function StatCard({ label, value, note, icon }: { label: string; value: string | number | undefined; note: string; icon: React.ReactNode }) {
-  return <Paper className="stat-card" variant="outlined" sx={{ p: 2, borderRadius: 2, minWidth: 0 }}>
+  return <Paper className="stat-card" variant="outlined" sx={{ p: 2, borderRadius: 1.5, minWidth: 0 }}>
     <Box display="flex" alignItems="center" justifyContent="space-between" gap={1}>
       <Typography color="text.secondary" fontSize={10.5} fontWeight={800} letterSpacing={.8} textTransform="uppercase">{label}</Typography>
       <Box className="table-icon">{icon}</Box>
@@ -494,7 +494,7 @@ export default function BackupRecovery() {
           note={overview?.next_run_at ? stamp(overview.next_run_at) : 'Turn the schedule on in Settings'} icon={<ScheduleRounded sx={{ fontSize: 17 }}/>}/>
       </Box>
 
-      <Paper variant="outlined" sx={{ p: 2, mb: 2.5, borderRadius: 2, display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'center' }}>
+      <Paper variant="outlined" sx={{ p: 2, mb: 2.5, borderRadius: 1.5, display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'center' }}>
         <Box display="flex" alignItems="center" gap={1}>
           <ShieldOutlined sx={{ fontSize: 17, color: overview?.readiness.directory_writable ? 'success.main' : 'error.main' }}/>
           <Typography fontSize={12.5}>
@@ -806,7 +806,7 @@ export default function BackupRecovery() {
         <Divider/>
         <Typography fontWeight={800} fontSize={13}>Validation runs</Typography>
         {historyDialog.items.length === 0 ? <Typography color="text.secondary" fontSize={12.5}>The restore has not been validated yet.</Typography>
-          : historyDialog.items.map(item => <Paper key={item.id} variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+          : historyDialog.items.map(item => <Paper key={item.id} variant="outlined" sx={{ p: 1.5, borderRadius: 1.5 }}>
             <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} flexWrap="wrap">
               <Typography fontFamily="monospace" fontSize={12.5}>{item.validation_number}</Typography>
               <Tag tone={item.status === 'passed' ? 'success' : item.status === 'passed_with_warnings' ? 'warning' : item.status === 'running' ? 'info' : 'error'}>{item.status.replaceAll('_', ' ')}</Tag>

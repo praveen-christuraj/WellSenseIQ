@@ -113,7 +113,7 @@ function BalanceTile({
       sx={{
         px: 1,
         py: 0.65,
-        borderRadius: 1.25,
+        borderRadius: 1,
         border: '1px solid',
         borderColor,
         bgcolor: emphasize ? 'action.hover' : 'background.paper',
@@ -917,7 +917,7 @@ export function FuelConsumptionDialog({
               </Collapse>
 
               {/* Live Compact Material Balance Ribbon (Pinned above inputs so zero scrolling is needed) */}
-              <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
+              <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 1.5 }}>
                 <Stack
                   direction={{ xs: 'column', sm: 'row' }}
                   spacing={0.75}
@@ -1006,7 +1006,7 @@ export function FuelConsumptionDialog({
               </Paper>
 
               {/* Unified Compact Core Inputs Band: Stock, Receipts, Rig Engines & Rig Saving (Litres) */}
-              <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+              <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 1.5 }}>
                 <Stack
                   direction={{ xs: 'column', sm: 'row' }}
                   spacing={0.5}
@@ -1202,7 +1202,7 @@ export function FuelConsumptionDialog({
               </Paper>
 
               {/* Fast, Compact Company Consumption Section (Bounded height + Worksheet & 3-Column Quick-Fill Grid) */}
-              <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+              <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 1.5 }}>
                 <Stack
                   direction={{ xs: 'column', lg: 'row' }}
                   spacing={1}
@@ -1228,7 +1228,7 @@ export function FuelConsumptionDialog({
                       spacing={0.25}
                       sx={{
                         p: 0.25,
-                        borderRadius: 1.25,
+                        borderRadius: 1,
                         border: '1px solid',
                         borderColor: 'divider',
                       }}
@@ -1741,7 +1741,7 @@ export function FuelConsumptionDialog({
                               sx={{
                                 px: 1,
                                 py: 0.75,
-                                borderRadius: 1.25,
+                                borderRadius: 1,
                                 border: '1px solid',
                                 borderColor: lineError
                                   ? 'error.main'

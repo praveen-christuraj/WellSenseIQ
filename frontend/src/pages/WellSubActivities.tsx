@@ -370,7 +370,7 @@ export default function WellSubActivities() {
       </Box>}
     />
 
-    <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2.2 }, borderRadius: 2, mb: 2 }}>
+    <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2.2 }, borderRadius: 1.5, mb: 2 }}>
       <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: '1fr 1.25fr 0.95fr auto' }} gap={1.5} alignItems="end">
         <TextField select label="Rig" value={selectedRigId} disabled={loadingLookups} onChange={event => onRigChange(event.target.value)}>
           <MenuItem value="">Select a rig</MenuItem>

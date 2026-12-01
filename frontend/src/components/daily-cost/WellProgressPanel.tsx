@@ -129,7 +129,7 @@ export function WellProgressPanel({ wellId, scopes, canEdit, onSaved, asOfLabel,
   }
   useEffect(() => { if (saveRef) saveRef.current = save })
 
-  return <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 2, mb: 1.6 }}>
+  return <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 1.5, mb: 1.6 }}>
     <Box display="flex" justifyContent="space-between" alignItems="center" gap={1.5} flexWrap="wrap">
       <Box>
         <Typography fontWeight={800} fontSize={14}>Well progress — spud to completion</Typography>

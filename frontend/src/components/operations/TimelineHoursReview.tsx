@@ -373,7 +373,7 @@ export function TimelineHoursReview({
           ].map(([label, value, hint]) => (
             <Box
               key={label}
-              sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.4, bgcolor: 'background.paper' }}
+              sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.4, bgcolor: 'background.paper' }}
             >
               <Typography variant="caption" color="text.secondary">
                 {label}
@@ -386,7 +386,7 @@ export function TimelineHoursReview({
               </Typography>
             </Box>
           ))}
-          <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.4, bgcolor: 'background.paper' }}>
+          <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.4, bgcolor: 'background.paper' }}>
             <TextField
               select
               size="small"
@@ -404,7 +404,7 @@ export function TimelineHoursReview({
           </Box>
         </Box>
 
-        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'hidden' }}>
+        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, overflow: 'hidden' }}>
           <Box
             display={{ xs: 'none', md: 'grid' }}
             gridTemplateColumns={gridColumns}
@@ -622,7 +622,7 @@ export function TimelineHoursReview({
 
         {/* Where the lag came from. The buckets label the lag; none is a second
             subtraction, and the SP figure is the engineer's own allocation. */}
-        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.25 }}>
+        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.25 }}>
           <Typography variant="caption" fontWeight={800} display="block" mb={0.5}>
             If this outcome is a lag, what made it one
           </Typography>

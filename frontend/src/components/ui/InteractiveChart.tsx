@@ -16,8 +16,10 @@ echarts.use([
 ])
 
 /**
- * The application shell renders `#root` at 87.5% CSS zoom for its desktop
- * density. CSS zoom scales rendering *and* the pointer coordinates the browser
+ * The application now draws at 1:1, but the shared chart host still measures and
+ * cancels any CSS zoom on its host: a zoom scales rendering *and* pointer coordinates, and
+ * the same defect returns the moment a density zoom is reintroduced. CSS zoom scales
+ * rendering *and* the pointer coordinates the browser
  * reports (offsetX/offsetY, and therefore zrender's hit test) towards the
  * origin, so a pointer over a pie slice resolves to a point a few pixels
  * up-and-left of the cursor: the value appears only once the cursor drifts far
@@ -56,7 +58,7 @@ export function measureAppZoom(): number {
   return width > 0 ? width / 100 : 1
 }
 
-/** Wrapper zoom that cancels the shell zoom, e.g. 0.875 → 1.142857… */
+/** Wrapper zoom that cancels a host zoom, e.g. 0.875 → 1.142857… */
 export function inverseZoom(scale: number): number {
   return scale > 0 && Number.isFinite(scale) ? 1 / scale : 1
 }

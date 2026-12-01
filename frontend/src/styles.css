@@ -2,59 +2,69 @@
    Plain CSS can't read the MUI theme, so the same numbers live here as custom
    properties. Light values first, dark overrides on [data-theme='dark'].
 
-   Direction: deep petrol instrument panel. An ink navigation rail, paper working
-   surfaces, one petrol action colour and brass used only for measured emphasis. */
+   Direction: Petrol & Porcelain — an ink navigation frame around lit paper
+   surfaces, one petrol action colour and brass for measured emphasis. The app
+   draws at 1:1: these are real CSS pixels, not pre-zoom values. Every text pair
+   clears WCAG AA against the surface it is drawn on; `make ui-check` recomputes
+   the ratios. */
 :root {
   color-scheme: light;
   --wcp-font-ui: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
   --wcp-font-display: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
   --wcp-font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
 
-  --wcp-canvas: #F3F6F6;
+  --wcp-canvas: #F2F5F4;
   --wcp-paper: #FFFFFF;
   --wcp-raised: #FFFFFF;
-  --wcp-hover: #F0F5F5;
-  --wcp-selected: #E2EEEF;
-  --wcp-line: #DFE7E8;
-  --wcp-line-strong: #C2CFD1;
-  --wcp-text: #0D1B22;
-  --wcp-text-muted: #52666D;
-  --wcp-text-disabled: #84969D;
-  --wcp-primary: #15515B;
-  --wcp-primary-strong: #103F47;
-  --wcp-focus: #15515B;
-  --wcp-focus-soft: rgba(21, 81, 91, 0.16);
-  --wcp-accent-surface: #E7F2F3;
-  --wcp-accent-border: #BFDBDE;
-  --wcp-accent-fg: #15515B;
-  --wcp-muted: #F3F6F6;
-  --wcp-brass: #A9782B;
+  --wcp-hover: #F4F8F7;
+  --wcp-selected: #E3EEEC;
+  --wcp-line: #E1E8E7;
+  --wcp-line-strong: #C3D0CE;
+  --wcp-text: #0C1820;
+  --wcp-text-muted: #4F616B;
+  --wcp-text-disabled: #5F7079;
+  --wcp-primary: #0F5C64;
+  --wcp-primary-strong: #0A474E;
+  --wcp-focus: #0F5C64;
+  --wcp-focus-soft: rgba(15, 92, 100, 0.16);
+  --wcp-accent-surface: #E7F2F2;
+  --wcp-accent-border: #BFDCDC;
+  --wcp-accent-fg: #0F5C64;
+  --wcp-muted: #F7FAF9;
+  --wcp-brass: #8E6522;          /* brass as *text* — 5.20:1 on white */
+  --wcp-brass-fill: #A87B2D;     /* brass as a fill or chart series only */
+  --wcp-surface-2: #F7FAF9;
+  --wcp-surface-3: #EEF3F2;
+  --wcp-ink: #0C1820;
+  --wcp-ink-2: #4F616B;
+  --wcp-ink-3: #5F7079;
 
   /* Ink navigation rail. Dark in both themes: it is the app's fixed frame. */
-  --wcp-rail: #0A1A21;
-  --wcp-rail-raised: #0E2229;
-  --wcp-rail-text: #DCE9EC;
-  --wcp-rail-muted: #8399A0;
+  --wcp-rail: #0A171D;
+  --wcp-rail-raised: #0F2128;
+  --wcp-rail-text: #DDE7EC;
+  --wcp-rail-muted: #8398A0;
   --wcp-rail-line: rgba(255, 255, 255, 0.09);
   --wcp-rail-hover: rgba(255, 255, 255, 0.06);
-  --wcp-rail-active: rgba(121, 185, 193, 0.15);
-  --wcp-rail-active-text: #C6EAEE;
-  --wcp-rail-accent: #79B9C1;
+  --wcp-rail-active: rgba(111, 179, 186, 0.16);
+  --wcp-rail-active-text: #C8E9ED;
+  --wcp-rail-accent: #6FB3BA;
 
   /* Status colours (fg on bg clears WCAG AA for chip label text). */
-  --wcp-tone-neutral-bg: #EEF3F4;   --wcp-tone-neutral-fg: #45585F;   --wcp-tone-neutral-border: #DDE6E8;
-  --wcp-tone-info-bg: #E7F1F3;      --wcp-tone-info-fg: #10454F;      --wcp-tone-info-border: #C2DBDF;
-  --wcp-tone-success-bg: #E8F3EC;   --wcp-tone-success-fg: #1B5E3F;   --wcp-tone-success-border: #C4DFCF;
-  --wcp-tone-warning-bg: #FAF3E4;   --wcp-tone-warning-fg: #76500E;   --wcp-tone-warning-border: #EAD7B1;
-  --wcp-tone-error-bg: #FBECEB;     --wcp-tone-error-fg: #94261F;     --wcp-tone-error-border: #F0CBC7;
+  --wcp-tone-neutral-bg: #EEF3F2;   --wcp-tone-neutral-fg: #4F616B;   --wcp-tone-neutral-border: #DCE5E3;
+  --wcp-tone-info-bg: #E7F0F7;      --wcp-tone-info-fg: #1F5C86;      --wcp-tone-info-border: #C3D8E8;
+  --wcp-tone-success-bg: #E6F3EC;   --wcp-tone-success-fg: #1E7A4C;   --wcp-tone-success-border: #C3DFCF;
+  --wcp-tone-warning-bg: #FBF3E2;   --wcp-tone-warning-fg: #8A5A10;   --wcp-tone-warning-border: #EBD8B2;
+  --wcp-tone-error-bg: #FBEBE9;     --wcp-tone-error-fg: #A62A22;     --wcp-tone-error-border: #F0CBC7;
 
-  /* The app renders at 87.5% zoom on #root, so a full-height surface must ask for
-     100vh / 0.875 CSS pixels to cover the viewport exactly (no canvas band). */
-  --wcp-screen-h: calc(100vh / 0.875);
+  /* The app draws at 1:1; a full-height surface is exactly the viewport. */
+  --wcp-screen-h: 100vh;
 
+  --wcp-radius-xs: 4px;
   --wcp-radius-sm: 6px;
   --wcp-radius-md: 8px;
-  --wcp-radius-lg: 10px;
+  --wcp-radius-lg: 12px;
+  --wcp-radius-xl: 16px;
 
   /* Operations console (module-only layer under /operations/*, plan §5). */
   --wcp-ops-rail-width: 214px;
@@ -68,18 +78,23 @@
   --wcp-ops-eyebrow: 8.8px;
   --wcp-ops-title: 21px;
   --wcp-ops-fact: 9.8px;
-  --wcp-ops-spend-track: rgba(13, 27, 34, 0.10);
-  --wcp-ops-spend-logged: #A9782B;
-  --wcp-ops-spend-line: #1E636E;
-  --wcp-ops-spend-over: #A3211A;
-  --wcp-ops-hatch: repeating-linear-gradient(-45deg, transparent 0 3px, rgba(13, 27, 34, 0.28) 3px 4px);
+  --wcp-ops-spend-track: rgba(12, 24, 32, 0.10);
+  --wcp-ops-spend-logged: #A87B2D;
+  --wcp-ops-spend-line: #0F5C64;
+  --wcp-ops-spend-over: #A62A22;
+  --wcp-ops-hatch: repeating-linear-gradient(-45deg, transparent 0 3px, rgba(12, 24, 32, 0.28) 3px 4px);
   --wcp-ops-npt: #3E4C54;
 
+  --wcp-motion-instant: 80ms;
   --wcp-motion-fast: 120ms;
-  --wcp-motion-base: 160ms;
+  --wcp-motion-base: 170ms;
+  --wcp-motion-enter: 260ms;
   --wcp-ease: cubic-bezier(0.2, 0, 0, 1);
+  --wcp-ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
 
-  --wcp-shadow-subtle: 0 1px 2px rgba(13, 27, 34, 0.045), 0 1px 3px rgba(13, 27, 34, 0.035);
+  --wcp-shadow-subtle: 0 1px 2px rgba(12, 24, 32, 0.045);
+  --wcp-shadow-hover: 0 6px 18px -6px rgba(12, 24, 32, 0.14);
+  --wcp-shadow-overlay: 0 22px 48px -16px rgba(8, 20, 26, 0.28);
 
   /* Legacy names kept as aliases of the tokens above. */
   font-synthesis: none;
@@ -87,65 +102,72 @@
   --surface-accent-fg: var(--wcp-accent-fg);
   --surface-muted: var(--wcp-muted);
   --line-soft: var(--wcp-line);
-  --login-panel: #0A1A21;
-  --login-panel-fg: #E7EFF1;
-  --login-panel-muted: #9FB3BA;
+  --login-panel: #0A171D;
+  --login-panel-fg: #E7EFEE;
+  --login-panel-muted: #9EB1B2;
 }
 html[data-theme='dark'] {
   color-scheme: dark;
-  --wcp-canvas: #08111A;
-  --wcp-paper: #0F1B22;
-  --wcp-raised: #15252C;
-  --wcp-hover: #182B33;
-  --wcp-selected: #1E343D;
-  --wcp-line: #22343C;
-  --wcp-line-strong: #334A53;
-  --wcp-text: #E7EFF1;
-  --wcp-text-muted: #9FB3BA;
-  --wcp-text-disabled: #768B93;
-  --wcp-primary: #79B9C1;
-  --wcp-primary-strong: #AAD5DA;
-  --wcp-focus: #79B9C1;
-  --wcp-focus-soft: rgba(121, 185, 193, 0.26);
-  --wcp-accent-surface: #123039;
-  --wcp-accent-border: #2A4A53;
-  --wcp-accent-fg: #8ACBD4;
-  --wcp-muted: #15232A;
-  --wcp-brass: #D6B271;
-  --wcp-rail: #060D12;
-  --wcp-rail-raised: #0B161C;
-  --wcp-rail-text: #DCE9EC;
-  --wcp-rail-muted: #7E959D;
+  --wcp-canvas: #071210;
+  --wcp-paper: #0D1A1C;
+  --wcp-raised: #132225;
+  --wcp-hover: #142629;
+  --wcp-selected: #1A2F32;
+  --wcp-line: #213537;
+  --wcp-line-strong: #324A4D;
+  --wcp-text: #E7EFEE;
+  --wcp-text-muted: #9EB1B2;
+  --wcp-text-disabled: #7A8F94;
+  --wcp-primary: #5FB4BB;
+  --wcp-primary-strong: #7FC9CF;
+  --wcp-focus: #5FB4BB;
+  --wcp-focus-soft: rgba(95, 180, 187, 0.26);
+  --wcp-accent-surface: #102E30;
+  --wcp-accent-border: #2A4A4D;
+  --wcp-accent-fg: #7FC9CF;
+  --wcp-muted: #102022;
+  --wcp-brass: #D3AC6A;
+  --wcp-brass-fill: #D3AC6A;
+  --wcp-surface-2: #102022;
+  --wcp-surface-3: #16282A;
+  --wcp-ink: #E7EFEE;
+  --wcp-ink-2: #9EB1B2;
+  --wcp-ink-3: #7A8F94;
+  --wcp-rail: #060F11;
+  --wcp-rail-raised: #0A171A;
+  --wcp-rail-text: #DDE7EC;
+  --wcp-rail-muted: #80959A;
   --wcp-rail-line: rgba(255, 255, 255, 0.08);
   --wcp-rail-hover: rgba(255, 255, 255, 0.055);
-  --wcp-rail-active: rgba(121, 185, 193, 0.16);
-  --wcp-rail-active-text: #BFE8ED;
-  --wcp-rail-accent: #79B9C1;
+  --wcp-rail-active: rgba(95, 180, 187, 0.16);
+  --wcp-rail-active-text: #C8E9ED;
+  --wcp-rail-accent: #5FB4BB;
 
-  --wcp-ops-spend-track: rgba(231, 239, 241, 0.14);
-  --wcp-ops-spend-logged: #D6B271;
-  --wcp-ops-spend-line: #79B9C1;
-  --wcp-ops-spend-over: #E79C97;
-  --wcp-ops-hatch: repeating-linear-gradient(-45deg, transparent 0 3px, rgba(231, 239, 241, 0.34) 3px 4px);
+  --wcp-ops-spend-track: rgba(231, 239, 238, 0.14);
+  --wcp-ops-spend-logged: #D3AC6A;
+  --wcp-ops-spend-line: #5FB4BB;
+  --wcp-ops-spend-over: #EE918A;
+  --wcp-ops-hatch: repeating-linear-gradient(-45deg, transparent 0 3px, rgba(231, 239, 238, 0.34) 3px 4px);
   --wcp-ops-npt: #A8B6BC;
 
-  --wcp-tone-neutral-bg: #1A2B32;   --wcp-tone-neutral-fg: #A9BEC5;   --wcp-tone-neutral-border: #263B43;
-  --wcp-tone-info-bg: #0C2D34;      --wcp-tone-info-fg: #8CCAD4;      --wcp-tone-info-border: #2A4C54;
-  --wcp-tone-success-bg: #122C21;   --wcp-tone-success-fg: #8AC9A6;   --wcp-tone-success-border: #27503B;
-  --wcp-tone-warning-bg: #302717;   --wcp-tone-warning-fg: #E8C583;   --wcp-tone-warning-border: #4E412A;
-  --wcp-tone-error-bg: #331E1D;     --wcp-tone-error-fg: #F0B7B3;     --wcp-tone-error-border: #573431;
+  --wcp-tone-neutral-bg: #1A2B2C;   --wcp-tone-neutral-fg: #A9BEBF;   --wcp-tone-neutral-border: #263B3D;
+  --wcp-tone-info-bg: #122430;      --wcp-tone-info-fg: #8DBFE3;      --wcp-tone-info-border: #2A4A60;
+  --wcp-tone-success-bg: #12271D;   --wcp-tone-success-fg: #6FC59A;   --wcp-tone-success-border: #275036;
+  --wcp-tone-warning-bg: #2C2416;   --wcp-tone-warning-fg: #E0B36C;   --wcp-tone-warning-border: #4E412A;
+  --wcp-tone-error-bg: #2E1B1A;     --wcp-tone-error-fg: #EE918A;     --wcp-tone-error-border: #573431;
   --wcp-shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.34);
-  --login-panel: #060D12;
-  --login-panel-fg: #E7EFF1;
-  --login-panel-muted: #9FB3BA;
+  --wcp-shadow-hover: 0 6px 18px -6px rgba(0, 0, 0, 0.62);
+  --wcp-shadow-overlay: 0 22px 48px -16px rgba(0, 0, 0, 0.72);
+  --login-panel: #060F11;
+  --login-panel-fg: #E7EFEE;
+  --login-panel-muted: #9EB1B2;
 }
-/* Keep the fitted application density, but never zoom the document/portal host.
-   MUI measures anchors in viewport pixels; zooming html also zooms those portal
-   coordinates and displaces every Menu/Select/Popover and fixed dialog.
-   Body-level portals stay in the same unscaled coordinate space as the viewport. */
-#root { zoom: 0.875; width: auto; max-width: none; margin: 0; }
+/* The application draws at 1:1. Never zoom `html`, `body` or `#root`: MUI and
+   AG Grid measure anchors in viewport pixels, and a zoomed host displaces every
+   popover. Density is carried by the type scale and row heights instead. */
+#root { width: auto; max-width: none; margin: 0; }
 .app-shell, .login-shell { width: 100%; max-width: none; min-width: 0; min-height: var(--wcp-screen-h); }
-@supports (height: 100dvh) { :root { --wcp-screen-h: calc(100dvh / 0.875); } }
+@supports (height: 100dvh) { :root { --wcp-screen-h: 100dvh; } }
 /* Safety net: nothing may push the page sideways; wide content scrolls inside
    its own table/grid container instead. */
 html, body { overflow-x: clip; }
@@ -194,20 +216,20 @@ body {
    The rail is ink in both themes and never inherits the page canvas: it is the
    fixed frame that makes the working surface read as paper. */
 .app-rail { background: var(--wcp-rail); color: var(--wcp-rail-text); }
-.app-rail ::selection { background: rgba(121, 185, 193, 0.32); color: #FFFFFF; }
+.app-rail ::selection { background: rgba(111, 179, 186, 0.32); color: #FFFFFF; }
 .rail-scroll { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
 .rail-scroll::-webkit-scrollbar { width: 8px; }
 .rail-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); background-clip: padding-box; border: 2px solid transparent; }
 .rail-brand { padding: 18px 16px 14px; }
-.rail-brand .brand-mark { background: var(--wcp-rail-raised); box-shadow: inset 0 0 0 1px rgba(121, 185, 193, 0.32); }
+.rail-brand .brand-mark { background: var(--wcp-rail-raised); box-shadow: inset 0 0 0 1px rgba(111, 179, 186, 0.32); }
 .rail-workspace {
   margin: 0 12px 10px; padding: 9px 12px; border: 1px solid var(--wcp-rail-line);
-  border-radius: 9px; background: var(--wcp-rail-raised);
+  border-radius: 8px; background: var(--wcp-rail-raised);
 }
-.rail-workspace__label { font-size: 9px; letter-spacing: 0.15em; text-transform: uppercase; font-weight: 750; color: var(--wcp-rail-muted); }
+.rail-workspace__label { font-size: 10px; letter-spacing: 0.15em; text-transform: uppercase; font-weight: 750; color: var(--wcp-rail-muted); }
 .rail-workspace__name { font-size: 12.5px; font-weight: 650; color: var(--wcp-rail-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
 .rail-nav { padding: 2px 10px 12px; }
-.rail-section-label { padding: 14px 10px 6px; font-size: 9px; font-weight: 750; letter-spacing: 0.16em; text-transform: uppercase; color: var(--wcp-rail-muted); }
+.rail-section-label { padding: 14px 10px 6px; font-size: 10px; font-weight: 750; letter-spacing: 0.16em; text-transform: uppercase; color: var(--wcp-rail-muted); }
 .rail-item {
   position: relative; display: flex; align-items: center; gap: 10px; width: 100%;
   min-height: 40px; padding: 7px 10px; border: 0; border-radius: 8px;
@@ -229,7 +251,7 @@ body {
 .rail-children { margin: 2px 0 8px 18px; padding-left: 11px; border-left: 1px solid var(--wcp-rail-line); display: grid; gap: 1px; }
 .rail-child {
   position: relative; display: flex; align-items: center; gap: 8px; min-height: 33px;
-  padding: 6px 9px; border-radius: 7px; color: var(--wcp-rail-muted);
+  padding: 6px 9px; border-radius: 6px; color: var(--wcp-rail-muted);
   font: 550 12px var(--wcp-font-ui); text-decoration: none;
   transition: background-color var(--wcp-motion-fast) var(--wcp-ease), color var(--wcp-motion-fast) var(--wcp-ease);
 }
@@ -275,8 +297,8 @@ html[data-theme='dark'] .app-topbar--scrolled { box-shadow: 0 4px 16px rgba(0, 0
 /* ---- Page furniture ------------------------------------------------------ */
 .eyebrow {
   display: flex; align-items: center; gap: 8px; width: fit-content;
-  color: var(--wcp-text-muted) !important; font-size: 10px !important; font-weight: 750 !important;
-  letter-spacing: 1.5px !important; text-transform: uppercase;
+  color: var(--wcp-brass) !important; font-size: 9.75px !important; font-weight: 700 !important;
+  letter-spacing: 0.16em !important; text-transform: uppercase;
 }
 .eyebrow::before { content: ''; width: 16px; height: 2px; border-radius: 1px; background: var(--wcp-brass); flex: none; }
 .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -289,8 +311,8 @@ html[data-theme='dark'] .app-topbar--scrolled { box-shadow: 0 4px 16px rgba(0, 0
   transition: border-color var(--wcp-motion-base) var(--wcp-ease), box-shadow var(--wcp-motion-base) var(--wcp-ease);
 }
 .stat-card:hover { border-color: var(--wcp-line-strong) !important; box-shadow: var(--wcp-shadow-subtle); }
-.stat-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 9px; background: var(--wcp-accent-surface); color: var(--wcp-accent-fg); flex: none; }
-.stat-value { font: 700 28px var(--wcp-font-display) !important; letter-spacing: -0.9px !important; margin: 12px 0 2px !important; font-variant-numeric: tabular-nums; }
+.stat-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 8px; background: var(--wcp-accent-surface); color: var(--wcp-accent-fg); flex: none; }
+.stat-value { font: 690 25px/1.15 var(--wcp-font-display) !important; letter-spacing: -0.8px !important; margin: 12px 0 2px !important; font-variant-numeric: tabular-nums; }
 .stat-hint { color: var(--wcp-text-muted); font-size: 11.5px !important; line-height: 1.45 !important; }
 .overview-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; margin-top: 18px; }
 .content-card {
@@ -299,12 +321,12 @@ html[data-theme='dark'] .app-topbar--scrolled { box-shadow: 0 4px 16px rgba(0, 0
 }
 .content-card:hover { border-color: var(--wcp-line-strong) !important; }
 .welcome-strip { display: flex; align-items: center; gap: 18px; padding: 18px 22px; margin-top: 18px; border-color: var(--wcp-line) !important; border-radius: 12px !important; }
-.welcome-symbol { flex: none; color: var(--surface-accent-fg); width: 42px; height: 42px; background: var(--surface-accent); border-radius: 10px; display: grid; place-items: center; }
+.welcome-symbol { flex: none; color: var(--surface-accent-fg); width: 42px; height: 42px; background: var(--surface-accent); border-radius: 12px; display: grid; place-items: center; }
 .table-icon { width: 30px; height: 30px; display: grid; place-items: center; background: var(--surface-accent); color: var(--surface-accent-fg); border-radius: 8px; flex: none; }
 .metric-strip { display: grid; gap: 12px; }
 
 .login-shell { min-height: var(--wcp-screen-h, 100vh); display: grid; grid-template-columns: minmax(430px, 46%) 1fr; background: var(--wcp-paper); }
-html[data-theme='dark'] .login-shell { background: #0B141A; }
+html[data-theme='dark'] .login-shell { background: var(--wcp-paper); }
 .login-story {
   position: relative; overflow: hidden; display: flex; flex-direction: column;
   padding: 38px clamp(30px, 4.4vw, 72px) 28px;
@@ -317,25 +339,25 @@ html[data-theme='dark'] .login-shell { background: #0B141A; }
 .story-main { position: relative; z-index: 1; margin: auto 0; padding: 44px 0 34px; max-width: 560px; }
 .story-eyebrow { display: flex; align-items: center; gap: 10px; font-size: 10px; letter-spacing: .2em; font-weight: 750; color: var(--wcp-rail-accent); }
 .story-eyebrow::before { content: ''; width: 22px; height: 2px; border-radius: 1px; background: var(--wcp-rail-accent); }
-.story-headline { font-size: clamp(38px, 4.2vw, 58px) !important; line-height: 1.06 !important; letter-spacing: -2.6px !important; margin: 20px 0 0 !important; font-weight: 650 !important; color: #F2F8F9; }
-.story-headline em { font-style: normal; color: #D6B271; }
+.story-headline { font-size: clamp(38px, 4.2vw, 58px) !important; line-height: 1.06 !important; letter-spacing: -2.6px !important; margin: 20px 0 0 !important; font-weight: 650 !important; color: var(--wcp-rail-text); }
+.story-headline em { font-style: normal; color: var(--wcp-brass); }
 .story-copy { max-width: 430px; color: var(--wcp-rail-muted); font-size: 13.5px !important; line-height: 1.7 !important; margin-top: 18px !important; }
 .story-points { margin-top: 30px; padding-top: 22px; border-top: 1px solid var(--wcp-rail-line); display: grid; gap: 15px; max-width: 470px; }
 .story-point { display: flex; gap: 12px; align-items: flex-start; }
 .story-point__icon {
   width: 30px; height: 30px; border-radius: 8px; flex: none; display: grid; place-items: center;
-  color: var(--wcp-rail-accent); background: rgba(121, 185, 193, 0.10);
-  border: 1px solid rgba(121, 185, 193, 0.18);
+  color: var(--wcp-rail-accent); background: rgba(111, 179, 186, 0.10);
+  border: 1px solid rgba(111, 179, 186, 0.18);
 }
-.story-point__title { font-size: 12.5px; font-weight: 650; color: #E8F2F4; line-height: 1.3; }
+.story-point__title { font-size: 12.5px; font-weight: 650; color: var(--wcp-rail-text); line-height: 1.3; }
 .story-point__detail { font-size: 11.5px; color: var(--wcp-rail-muted); line-height: 1.5; margin-top: 2px; }
 
 .login-form-side { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 52px 32px; background: var(--wcp-paper); }
 .login-form-wrap { width: min(100%, 396px); }
-.login-icon { width: 44px; height: 44px; border-radius: 11px; background: var(--surface-accent); color: var(--surface-accent-fg); display: grid; place-items: center; }
-.field-label { color: var(--wcp-text-muted); font-size: 9.5px !important; font-weight: 750 !important; letter-spacing: .12em !important; margin-bottom: 7px !important; display: block; cursor: pointer; }
-.login-trust { display: flex; gap: 10px; align-items: flex-start; background: var(--surface-muted); border: 1px solid var(--line-soft); padding: 12px 14px; border-radius: 9px; margin-top: 34px; }
-.login-help { position: absolute; bottom: 24px; color: var(--wcp-text-disabled); font-size: 11px !important; text-align: center; }
+.login-icon { width: 44px; height: 44px; border-radius: 12px; background: var(--surface-accent); color: var(--surface-accent-fg); display: grid; place-items: center; }
+.field-label { color: var(--wcp-text-muted); font-size: 11.5px !important; font-weight: 700 !important; letter-spacing: .08em !important; margin-bottom: 7px !important; display: block; cursor: pointer; }
+.login-trust { display: flex; gap: 10px; align-items: flex-start; background: var(--surface-muted); border: 1px solid var(--line-soft); padding: 12px 14px; border-radius: 8px; margin-top: 34px; }
+.login-help { position: absolute; bottom: 24px; color: var(--wcp-text-disabled); font-size: 11.5px !important; text-align: center; }
 .login-mobile-brand { display: none; }
 @media (max-width: 1180px) { .story-points { display: none; } }
 @media (max-width: 1000px) {
@@ -350,7 +372,7 @@ html[data-theme='dark'] .login-shell { background: #0B141A; }
 @media (max-width: 520px) {
   .stat-grid { gap: 10px; }
   .stat-card { padding: 14px 14px 12px; }
-  .stat-value { font-size: 22px !important; letter-spacing: -.5px !important; }
+  .stat-value { font-size: 21px !important; letter-spacing: -.5px !important; }
   .content-card { padding: 16px; }
 }
 
@@ -946,20 +968,11 @@ html[data-theme='dark'] .login-shell { background: #0B141A; }
 
 }
 
-/* AG Grid empty state (DataTable sets this as the no-rows overlay). */
-.grid-empty {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
-  padding: 34px 24px; text-align: center; color: var(--wcp-text-muted);
-  font: 500 12px var(--wcp-font-ui);
-}
-.grid-empty strong { color: var(--wcp-text); font-size: 13px; font-weight: 700; }
-.grid-empty span { max-width: 380px; line-height: 1.5; }
-
 /* AG Grid: header reads as a label row, rows are separated by hairlines only
    (no vertical rules), and the selected row keeps the petrol accent instead of
    a generic grey. */
 .ag-theme-quartz .ag-header { border-bottom: 1px solid var(--wcp-line) !important; }
-.ag-theme-quartz .ag-header-cell { text-transform: uppercase; letter-spacing: .055em; font-size: 10.5px; }
+.ag-theme-quartz .ag-header-cell { text-transform: uppercase; letter-spacing: .055em; font-size: 11px; }
 .ag-theme-quartz .ag-row { border-color: var(--wcp-line); }
 .ag-theme-quartz .ag-cell { line-height: var(--ag-row-height); }
 .ag-theme-quartz .ag-paging-panel { border-top: 1px solid var(--wcp-line); color: var(--wcp-text-muted); font-size: 11.5px; }
@@ -1121,7 +1134,7 @@ thead .sticky-action-cell { z-index: 2; }
 .ops-console .ops-tinted {
   background: var(--wcp-selected);
   border: 1px solid var(--wcp-line);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 12px 14px;
 }
 .ops-console .ops-tinted-title {

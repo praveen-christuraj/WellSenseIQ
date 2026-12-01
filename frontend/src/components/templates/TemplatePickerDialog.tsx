@@ -148,7 +148,7 @@ export function TemplatePickerDialog({ open, kind, wellId = '', onClose, onApply
 
       {previewing && !lines.length && <Box display="flex" alignItems="center" gap={1}><CircularProgress size={18}/><Typography fontSize={12.5}>Checking what this template adds…</Typography></Box>}
 
-      {lines.length > 0 && <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
+      {lines.length > 0 && <Paper variant="outlined" sx={{ borderRadius: 1.5, overflow: 'hidden' }}>
         <Box display="flex" alignItems="center" gap={1} px={1.5} py={1} sx={{ bgcolor: 'background.default', borderBottom: '1px solid', borderColor: 'divider', flexWrap: 'wrap' }}>
           <CheckCircleOutlineRounded sx={{ fontSize: 17, color: 'text.secondary' }}/>
           <Typography fontSize={12} fontWeight={800}>{availableCount} of {lines.length} lines ready to use</Typography>

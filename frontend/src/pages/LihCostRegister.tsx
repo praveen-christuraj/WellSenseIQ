@@ -518,7 +518,7 @@ export default function LihCostRegister() {
     <ErrorMessage message={referenceError}/>
     {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
 
-    {!showDeleted && <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 2, mb: 1.6 }}>
+    {!showDeleted && <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 1.5, mb: 1.6 }}>
       <Box display="flex" justifyContent="space-between" alignItems="center" gap={1} flexWrap="wrap" mb={1.3}>
         <Box>
           <Typography fontWeight={800} fontSize={15}>Select the LIH day</Typography>
@@ -656,7 +656,7 @@ export default function LihCostRegister() {
         onRows={runImport}
       />}
 
-    <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 2, mb: 1.8 }}>
+    <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 1.5, mb: 1.8 }}>
       <Box display="flex" justifyContent="space-between" alignItems="center" gap={1} flexWrap="wrap" mb={1.2}>
         <Box>
           <Typography fontWeight={800} fontSize={15}>{showDeleted ? 'Deleted LIH register entries' : 'LIH register'}</Typography>
@@ -690,7 +690,7 @@ export default function LihCostRegister() {
       {dateFrom && dateTo && dateFrom > dateTo && <Alert severity="error" sx={{ mt: 1.2 }}>The start date is after the end date.</Alert>}
     </Paper>
 
-    {selected.length > 0 && <Paper variant="outlined" sx={{ p: 1.4, borderRadius: 2, mb: 1.5, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+    {selected.length > 0 && <Paper variant="outlined" sx={{ p: 1.4, borderRadius: 1.5, mb: 1.5, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
       <Typography fontSize={12} fontWeight={700} mr="auto">{selected.length} LIH day{selected.length === 1 ? '' : 's'} selected</Typography>
       {showDeleted ? <>
         {can('daily-cost:restore') && <Button size="small" startIcon={<RestoreRounded/>} onClick={() => { setActionError(''); setPending({ kind: 'restore', rows: selected }) }}>Restore selected</Button>}
