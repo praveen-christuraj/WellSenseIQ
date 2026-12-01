@@ -13,6 +13,7 @@ from app.api.deps import Current, Db, require
 from app.models import (
     Activity,
     AuditLog,
+    CasingCompletionPolicy,
     Currency,
     HoleSection,
     Phase,
@@ -84,6 +85,27 @@ MODULES: dict[str, dict[str, Any]] = {
         "name_max": 150,
         "symbol_max": 0,
     },
+    # Casing (Drilling) and completion (Completion) policies, beside Hole Sections.
+    # Codes are unique per scope (D1); a live well blocks soft delete.
+    "casing-policies": {
+        "model": CasingCompletionPolicy,
+        "label": "Casing & Completion Policies",
+        "code_field": "policy_code",
+        "name_field": "policy_name",
+        "symbol_field": None,
+        "code_max": 50,
+        "name_max": 150,
+        "symbol_max": 0,
+        "type_field": "policy_scope",
+        "type_key": "policy_scope",
+        "type_label": "Scope",
+        "type_values": ("Drilling", "Completion"),
+        "type_default": "Drilling",
+        # A policy must name its scope; it is never silently filed under Drilling.
+        "type_required": True,
+        "type_unique": True,
+        "soft_delete_guard": "casing_policy",
+    },
     "activities": {
         "model": Activity,
         "label": "Activities",
@@ -139,6 +161,34 @@ class MasterDataAction:
     PERMANENT_DELETE = "permanent_delete"
 
 
+def _type_key(config: dict[str, Any]) -> str:
+    """The payload and output key of a module's type field (``activity_type`` or ``policy_scope``)."""
+    return config.get("type_key", "activity_type")
+
+
+def _scope_filters(config: dict[str, Any], payload: dict[str, Any], record: Any | None = None) -> list[Any]:
+    """Code uniqueness is per type for scope-unique modules (D1): match the scope as well as the code."""
+    if not config.get("type_unique"):
+        return []
+    value = payload.get(_type_key(config)) or (
+        getattr(record, config["type_field"]) if record is not None else config["type_default"]
+    )
+    return [getattr(config["model"], config["type_field"]) == value]
+
+
+def _guard_soft_delete(db: Session, config: dict[str, Any], record: Any) -> None:
+    """Refuse soft delete while live wells still use the record (policies: never silently detached)."""
+    if config.get("soft_delete_guard") == "casing_policy":
+        from app.services.casing_policies import live_well_count
+
+        live = live_well_count(db, record)
+        if live:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{record.policy_code} is used by {live} live well record(s). Change those wells' policy first, then delete it.",
+            )
+
+
 def _config(module: str) -> dict[str, Any]:
     config = MODULES.get(module)
     if config is None:
@@ -176,17 +226,20 @@ def _normalize_payload(config: dict[str, Any], payload: dict[str, Any], *, parti
         if config["symbol_field"] is not None and len(symbol) > config["symbol_max"]:
             raise ValueError(f"Symbol must be {config['symbol_max']} characters or fewer")
         result["symbol"] = symbol or None
-    if config.get("type_field") and "activity_type" in result:
-        value = result["activity_type"]
+    tk = _type_key(config)
+    if config.get("type_field") and tk in result:
+        value = result[tk]
         allowed = config["type_values"]
         canonical = {item.casefold(): item for item in allowed}
         if value is None or not isinstance(value, str) or not value.strip():
-            result["activity_type"] = config["type_default"]
+            if config.get("type_required"):
+                raise ValueError(f"{config.get('type_label', 'Type')} must be one of {', '.join(allowed)}")
+            result[tk] = config["type_default"]
         elif value.strip().casefold() not in canonical:
-            raise ValueError(f"Activity type must be one of {', '.join(allowed)}")
+            raise ValueError(f"{config.get('type_label', 'Activity type')} must be one of {', '.join(allowed)}")
         else:
-            # Stored as Planned / UPA / NPT whatever case the caller used.
-            result["activity_type"] = canonical[value.strip().casefold()]
+            # Stored as Planned / UPA / NPT (or Drilling / Completion) whatever case the caller used.
+            result[tk] = canonical[value.strip().casefold()]
     if "is_default" in result:
         if result["is_default"] is None:
             # Absent and null are the same: no default was requested.
@@ -207,7 +260,7 @@ def _model_values(config: dict[str, Any], payload: dict[str, Any]) -> dict[str, 
     if config["symbol_field"]:
         values[config["symbol_field"]] = payload.get("symbol") or payload["code"]
     if config.get("type_field"):
-        values[config["type_field"]] = payload.get("activity_type") or config["type_default"]
+        values[config["type_field"]] = payload.get(_type_key(config)) or config["type_default"]
     return values
 
 
@@ -222,7 +275,10 @@ def _output(config: dict[str, Any], record: Any) -> MasterDataRecordOut:
         description=record.description or "",
         is_default=bool(getattr(record, default_field)) if default_field else None,
         activity_type=(
-            getattr(record, config["type_field"]) if config.get("type_field") else None
+            getattr(record, config["type_field"]) if config.get("type_field") == "activity_type" else None
+        ),
+        policy_scope=(
+            getattr(record, config["type_field"]) if config.get("type_field") == "policy_scope" else None
         ),
         is_deleted=record.is_deleted,
         deleted_at=record.deleted_at,
@@ -419,10 +475,9 @@ def _import_row(config: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
     if config["symbol_field"]:
         canonical["symbol"] = normalized.get("symbol", normalized.get(config["symbol_field"]))
     if config.get("type_field"):
-        # Accept "activity type", "activity_type" or the model's own column name.
-        canonical["activity_type"] = normalized.get(
-            "activity_type", normalized.get(config["type_field"])
-        )
+        # Accept "activity type", "activity_type", the model's own column name or "scope".
+        tk = _type_key(config)
+        canonical[tk] = normalized.get(tk, normalized.get(config["type_field"], normalized.get("scope")))
     return canonical
 
 
@@ -637,6 +692,7 @@ def create_record(module: str, data: MasterDataCreate, request: Request, db: Db,
         select(model).where(
             model.organization_id == user.organization_id,
             getattr(model, code_field) == payload["code"],
+            *_scope_filters(config, payload),
         )
     )
     if existing:
@@ -698,6 +754,7 @@ def update_record(
                 model.organization_id == user.organization_id,
                 getattr(model, code_field) == new_code,
                 model.id != record.id,
+                *_scope_filters(config, payload, record),
             )
         )
         if duplicate:
@@ -721,11 +778,11 @@ def update_record(
         if record.description != value:
             record.description = value
             changed_fields.append("description")
-    if config.get("type_field") and "activity_type" in payload:
-        value = payload["activity_type"] or config["type_default"]
+    if config.get("type_field") and _type_key(config) in payload:
+        value = payload[_type_key(config)] or config["type_default"]
         if getattr(record, config["type_field"]) != value:
             setattr(record, config["type_field"], value)
-            changed_fields.append("activity type")
+            changed_fields.append(config.get("type_label", "Activity type").lower())
 
     default_note = ""
     if _default_supported(config) and payload.get("is_default") is not None:
@@ -758,6 +815,7 @@ def update_record(
 def soft_delete_record(module: str, record_id: str, request: Request, db: Db, user: Current) -> MasterDataRecordOut:
     config = _config(module)
     record = _record_for_user(db, config=config, record_id=record_id, organization_id=user.organization_id, include_deleted=False)
+    _guard_soft_delete(db, config, record)
     record.is_deleted = True
     record.deleted_at = datetime.now(timezone.utc)
     _clear_default_flag(record, config)
@@ -832,6 +890,7 @@ def bulk_soft_delete(module: str, data: MasterDataIDs, request: Request, db: Db,
     records = _records_for_ids(db, config=config, ids=data.ids, organization_id=user.organization_id, deleted=False)
     deleted_at = datetime.now(timezone.utc)
     for record in records:
+        _guard_soft_delete(db, config, record)
         record.is_deleted = True
         record.deleted_at = deleted_at
         _clear_default_flag(record, config)
@@ -921,14 +980,17 @@ def import_records(
             continue
 
         code = payload["code"]
-        if code in seen_codes:
+        # Scope-unique modules (policies) may repeat a code across scopes within one file.
+        seen_key = (payload.get(_type_key(config)), code) if config.get("type_unique") else code
+        if seen_key in seen_codes:
             errors.append(f"Row {row_number} ({code}): duplicate code in this import file")
             continue
-        seen_codes.add(code)
+        seen_codes.add(seen_key)
         record = db.scalar(
             select(model).where(
                 model.organization_id == user.organization_id,
                 getattr(model, code_field) == code,
+                *_scope_filters(config, payload),
             )
         )
         if record is None:

@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time as dt_time, timedelta, timezone
 from decimal import Decimal, DecimalException, ROUND_HALF_UP
 from typing import Any, Iterable, Sequence
+from types import SimpleNamespace
 from uuid import uuid4
 
 from fastapi import HTTPException, Request
@@ -44,11 +45,15 @@ from app.models import (
     DailyCostWellRateBaseline, DrillBit, FuelType, HoleSection, LihCostEntry, MudChemical, MudCostEntry, Phase, Rig,
     Service, Tangible, Vendor, Well, WellPhase, WellSection, WellSubActivity,
 )
-from app.models.daily_cost import OTHER_EXPENSE_TYPE_LABELS
+from app.models.daily_cost import OTHER_EXPENSE_TYPE_LABELS, DailyCostUnplannedSection, DailyCostUnplannedSectionPhase
 from app.models.entities import User
 from app.models.rig_well import WELL_CLOSED_STATUSES, now as _model_now, uid
 from app.schemas.afe import AfeEstimateOut
 from app.schemas.daily_cost import (
+    DailyCostUnplannedPhaseOut,
+    DailyCostUnplannedSectionIn,
+    DailyCostUnplannedSectionOut,
+    DailyCostUnplannedSectionUpdate,
     ALL_COST_GROUPS, OTHER_EXPENSE_MIN_REMARKS, TRACKED_COST_GROUPS,
     DailyCostAfeOption, DailyCostAfePosition, DailyCostBaselineBudgetOut, DailyCostBaselineOut,
     DailyCostBudgetComparison, DailyCostCatalogueOption, DailyCostComparison,
@@ -1502,12 +1507,16 @@ def _base_fields(
     # Classification (Planned / UPA / NPT) comes from the Master Data Activity,
     # which already serves that job; nothing is entered on the daily line.
     classification = classify_activity(activity)
-    section, phase = _validate_scope(
-        entry.baseline,
-        hole_section_id=data.hole_section_id,
-        phase_id=data.phase_id,
-        require_section=require_section,
-    )
+    unplanned = _unplanned_for_line_or_none(db, entry, data, label=label)
+    if unplanned is not None:
+        section, phase = _unplanned_scope(db, entry.organization_id, unplanned, data, label=label)
+    else:
+        section, phase = _validate_scope(
+            entry.baseline,
+            hole_section_id=data.hole_section_id,
+            phase_id=data.phase_id,
+            require_section=require_section,
+        )
     entry_scope = (
         entry.afe.configuration_scope
         if entry.afe is not None and entry.afe.configuration_scope in ("drilling", "completion")
@@ -1568,6 +1577,7 @@ def _base_fields(
             "sub_activity_party_snapshot": sub_activity.responsible_party if sub_activity else "",
             "hole_section_id": section.hole_section_id if section else None,
             "phase_id": phase.phase_id if phase else None,
+            "unplanned_section_id": unplanned.id if unplanned is not None else None,
             "classification": classification,
             "vendor_id": vendor.id if vendor else None,
             "vendor_code_snapshot": vendor.vendor_code if vendor else "",
@@ -1692,15 +1702,16 @@ def _service_rate_or_422(
     classification: str,
 ) -> DailyCostBaselineServiceRate | None:
     baseline = entry.baseline
+    unplanned = bool(getattr(line, "unplanned_section_id", None))
     if line.baseline_service_rate_id:
         rate = next((row for row in baseline.service_rates if row.id == line.baseline_service_rate_id), None)
         if rate is None or rate.service_id != service.id:
             raise HTTPException(status_code=422, detail=f"Service {service.service_code}: choose a rate from this AFE's locked estimate")
         if line.charging_basis and line.charging_basis != rate.charging_basis:
             raise HTTPException(status_code=422, detail=f"Service {service.service_code}: charging basis must match the saved AFE rate")
-        if rate.hole_section_id and line.hole_section_id != rate.hole_section_id:
+        if not unplanned and rate.hole_section_id and line.hole_section_id != rate.hole_section_id:
             raise HTTPException(status_code=422, detail=f"Service {service.service_code}: the AFE rate applies to a different hole section")
-        if rate.phase_id and line.phase_id != rate.phase_id:
+        if not unplanned and rate.phase_id and line.phase_id != rate.phase_id:
             raise HTTPException(status_code=422, detail=f"Service {service.service_code}: the AFE rate applies to a different phase")
         if rate.rate_kind == "day_rate" and line.charge_category != rate.charge_category:
             raise HTTPException(status_code=422, detail=f"Service {service.service_code}: charge category must match the selected Day Rate")
@@ -1713,17 +1724,20 @@ def _service_rate_or_422(
             row for row in baseline.service_rates
             if row.service_id == service.id and row.is_current
         ]
+        if unplanned:
+            # Price reference only: prefer the rate on the same section, else any AFE rate.
+            candidates.sort(key=lambda row: row.hole_section_id != line.hole_section_id)
         for candidate in candidates:
-            if candidate.hole_section_id and candidate.hole_section_id != line.hole_section_id:
+            if not unplanned and candidate.hole_section_id and candidate.hole_section_id != line.hole_section_id:
                 continue
-            if candidate.phase_id and candidate.phase_id != line.phase_id:
+            if not unplanned and candidate.phase_id and candidate.phase_id != line.phase_id:
                 continue
             if line.charge_category and candidate.rate_kind == "day_rate" and candidate.charge_category != line.charge_category:
                 continue
             if line.charging_basis and candidate.charging_basis != line.charging_basis:
                 continue
             return candidate
-    if classification == "Planned":
+    if classification == "Planned" and not unplanned:
         raise HTTPException(
             status_code=422,
             detail=f"Service {service.service_code}: select its saved AFE rate, or record the service under a UPA/NPT Master Data Activity with a justified rate.",
@@ -1856,7 +1870,7 @@ def _normalise_service(
                 if scoped_budget is not None:
                     budget = scoped_budget
                     budget_key = f"service:{budget.item_key}"
-            if component_line.hole_section_id:
+            if component_line.hole_section_id and not base["unplanned_section_id"]:
                 _validate_scope(entry.baseline, hole_section_id=component_line.hole_section_id, phase_id=component_line.phase_id, require_section=True)
         else:
             base_rate = Decimal("0")
@@ -1892,6 +1906,11 @@ def _normalise_service(
                 audit_changes.append((old_override, Decimal(component_line.override_rate), reason, currency, _label(service.service_code, service.service_name)))
         elif old and index == 0 and old.override_rate is not None:
             audit_changes.append((Decimal(old.override_rate), None, old.override_reason, currency, _label(service.service_code, service.service_name)))
+        if base["unplanned_section_id"]:
+            # An unplanned section never draws down an AFE allowance, even where its
+            # price comes from the AFE rate of another section.
+            budget = None
+            budget_key = _unplanned_budget_key(base["unplanned_section_id"], f"service:{service.id}")
         component_fields.append({
             "baseline_service_rate_id": component_rate_id,
             "charge_category": component_line.charge_category,
@@ -2076,8 +2095,12 @@ def _normalise_catalogue_line(
             "rate_source": source,
             "rate_revision_number": snapshot.revision_number if snapshot else None,
             "rate_effective_date": snapshot.effective_date if snapshot else None,
-            "baseline_budget_line_id": budget.id if budget else None,
-            "budget_key": item_key if budget else f"unplanned:{item_key}",
+            "baseline_budget_line_id": None if base["unplanned_section_id"] else (budget.id if budget else None),
+            "budget_key": (
+                _unplanned_budget_key(base["unplanned_section_id"], item_key)
+                if base["unplanned_section_id"]
+                else (item_key if budget else f"unplanned:{item_key}")
+            ),
             "override_reason": line.override_reason,
             "remarks": line.remarks,
             "quantity": quantity,
@@ -2545,6 +2568,10 @@ def _upsert_lines(
     # Other expenses are totalled on their own so the AFE reconciliation can show
     # the deduction, then they join the day's actual cost like any other group.
     entry.other_expenses_total = _sum_group(entry.other_expense_lines)
+    # Highlighted sub-totals: the same cost already sits in services_total and
+    # consumables_total, so these only say how much of it is unplanned.
+    entry.unplanned_services_total = _sum_group([row for row in entry.service_lines if row.unplanned_section_id])
+    entry.unplanned_consumables_total = _sum_group([row for row in entry.consumable_lines if row.unplanned_section_id])
     entry.total_cost = _money(
         entry.services_total + entry.consumables_total + entry.tangibles_total + entry.other_expenses_total
     )
@@ -2601,6 +2628,7 @@ def _line_budget_name(line: Any, labels: dict[str, DailyCostBaselineBudgetLine])
 def _daily_line_common(line: Any, labels: dict[str, DailyCostBaselineBudgetLine]) -> dict[str, Any]:
     return {
         "id": line.id,
+        "unplanned_section_id": getattr(line, "unplanned_section_id", None),
         "activity_id": line.activity_id,
         "activity_code": line.activity_code_snapshot,
         "activity_name": line.activity_name_snapshot,
@@ -2871,6 +2899,8 @@ def _entry_out(
 ) -> DailyCostEntryOut:
     return DailyCostEntryOut(
         id=entry.id,
+        unplanned_services_total=entry.unplanned_services_total or Decimal("0"),
+        unplanned_consumables_total=entry.unplanned_consumables_total or Decimal("0"),
         daily_cost_code=entry.daily_cost_code,
         rig_id=entry.rig_id,
         rig_code=entry.rig_code_snapshot,
@@ -3134,6 +3164,9 @@ class _ResolvedMudReconciliation:
     afe_adjustment: dict[str, Decimal]
     factor_mud_rows: list[dict[str, Any]]
     warnings: list[DailyCostWarnings]
+    # Mud Chemicals recorded on unplanned sections. Already inside actual_mud_chemicals
+    # (and so inside comparison_mud_cost); reported so it is visible, never reconciled.
+    unplanned_mud_actual: Decimal = Decimal("0.00")
 
 
 def _resolve_well_mud_reconciliation(
@@ -3204,6 +3237,7 @@ def _resolve_well_mud_reconciliation(
             DailyCostConsumableLine.vendor_code_snapshot,
             DailyCostConsumableLine.vendor_name_snapshot,
             DailyCostConsumableLine.party_name,
+            DailyCostConsumableLine.unplanned_section_id,
         )
         .join(DailyCostEntry, DailyCostEntry.id == DailyCostConsumableLine.entry_id)
         .outerjoin(Afe, Afe.id == DailyCostEntry.afe_id)
@@ -3225,8 +3259,10 @@ def _resolve_well_mud_reconciliation(
 
     raw_rows = db.execute(raw_stmt).all()
     actual_mud_chemicals = _money(sum((Decimal(r[5] or 0) for r in raw_rows), Decimal("0")))
+    unplanned_mud_actual = _money(sum((Decimal(r[5] or 0) for r in raw_rows if r[17]), Decimal("0")))
     empty.actual_mud_chemicals = actual_mud_chemicals
     empty.comparison_mud_cost = actual_mud_chemicals
+    empty.unplanned_mud_actual = unplanned_mud_actual
 
     warnings: list[DailyCostWarnings] = []
     try:
@@ -3326,8 +3362,11 @@ def _resolve_well_mud_reconciliation(
     for (
         afe_id, afe_scope, cost_date, _usd_fx, hole_sec_id, std_amt, usd_amt,
         ph_code, ph_name, act_code, act_name, sub_code, sub_name, sub_party, v_code, v_name, p_name,
+        unplanned_sec_id,
     ) in raw_rows:
-        if not hole_sec_id:
+        # Unplanned-section mud is never reconciled into a planned section, even one
+        # that shares its hole section (Phase C; plan §3.3).
+        if not hole_sec_id or unplanned_sec_id:
             continue
         sec_key = (str(afe_scope or "drilling").lower(), str(hole_sec_id))
         if sec_key not in reconciled_section_keys:
@@ -3486,6 +3525,7 @@ def _resolve_well_mud_reconciliation(
         afe_adjustment=afe_adjustment,
         factor_mud_rows=factor_mud_rows,
         warnings=warnings,
+        unplanned_mud_actual=unplanned_mud_actual,
     )
 
 
@@ -3586,7 +3626,8 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
                 on_report_date = entry_dates.get(row.entry_id) == as_of
                 if isinstance(row, DailyCostConsumableLine) and row.category == "Mud Chemicals":
                     raw_mud_for_afe += amount
-                    if row.hole_section_id and str(row.hole_section_id) in reconciled_hole_ids:
+                    # Unplanned-section mud is never covered by a planned section's reconciliation.
+                    if row.hole_section_id and not row.unplanned_section_id and str(row.hole_section_id) in reconciled_hole_ids:
                         covered_raw_mud_for_afe += amount
                         continue
                 actual_by_group[group] += amount
@@ -3643,25 +3684,19 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
             reconciled_mud_for_afe = _money(mud_resolved.reconciled_mud_cost)
             reconciled_mud_today_for_afe = _money(mud_resolved.day_reconciled_cost.get(as_of, Decimal("0")))
         planned_mud_pair = ("Consumables", "consumable_category:Mud Chemicals")
+        # Reconciled mud lands on the planned Mud Chemicals row when one exists. Otherwise it gets its own
+        # synthetic row, so it never merges with the unplanned Mud Chemicals row, which is shown separately.
         mud_reconciled_key = (
             planned_mud_pair
             if planned_mud_pair in planned_keys
-            else ("Consumables", "unplanned:consumable_category:Mud Chemicals")
+            else ("Consumables", "mud_reconciliation:consumable_category:Mud Chemicals")
         )
         if mud_reconciled_key not in planned_keys:
             unplanned_meta[mud_reconciled_key] = ("BULK-MUD-CHEMICALS", "Mud Chemicals", "")
-        # Fold any unreconciled mud actuals recorded under unplanned into the single mud row.
-        if (
-            mud_reconciled_key == planned_mud_pair
-            and ("Consumables", "unplanned:consumable_category:Mud Chemicals") in actual_by_key
-        ):
-            extra_unplanned_key = ("Consumables", "unplanned:consumable_category:Mud Chemicals")
-            actual_by_key[mud_reconciled_key] += actual_by_key.pop(extra_unplanned_key)
-            actual_by_key_today[mud_reconciled_key] += actual_by_key_today.pop(extra_unplanned_key, Decimal("0"))
-            for cls_name in ("Planned", "UPA", "NPT"):
-                actual_by_class[(mud_reconciled_key[0], mud_reconciled_key[1], cls_name)] += actual_by_class.pop(
-                    (extra_unplanned_key[0], extra_unplanned_key[1], cls_name), Decimal("0")
-                )
+        unplanned_mud_key = ("Consumables", "unplanned:consumable_category:Mud Chemicals")
+        if unplanned_mud_key in unplanned_meta:
+            code_u, name_u, group_u = unplanned_meta[unplanned_mud_key]
+            unplanned_meta[unplanned_mud_key] = (code_u, f"{name_u} (unplanned)", group_u)
         actual_by_group["Consumables"] += reconciled_mud_for_afe
         actual_by_group_class[("Consumables", "Planned")] += reconciled_mud_for_afe
         actual_by_group_today["Consumables"] += reconciled_mud_today_for_afe
@@ -6644,23 +6679,11 @@ def well_cost_summary(
         summary_mud_key = (
             "consumable_category:Mud Chemicals"
             if "consumable_category:Mud Chemicals" in planned_by_key
-            else "unplanned:consumable_category:Mud Chemicals"
+            else "mud_reconciliation:consumable_category:Mud Chemicals"
         )
-        if (
-            summary_mud_key == "consumable_category:Mud Chemicals"
-            and "unplanned:consumable_category:Mud Chemicals" in actual_by_key
-        ):
-            extra_unplanned_mud = "unplanned:consumable_category:Mud Chemicals"
-            actual_by_key[summary_mud_key] = actual_by_key.get(summary_mud_key, Decimal("0")) + actual_by_key.pop(
-                extra_unplanned_mud
-            )
-            actual_today_by_key[summary_mud_key] = _money(
-                actual_today_by_key.get(summary_mud_key, Decimal("0"))
-                + actual_today_by_key.pop(extra_unplanned_mud, Decimal("0"))
-            )
-            ex_p, ex_u, ex_n = class_by_key.pop(extra_unplanned_mud, (Decimal("0"),) * 3)
-            cur_p, cur_u, cur_n = class_by_key.get(summary_mud_key, (Decimal("0"),) * 3)
-            class_by_key[summary_mud_key] = (cur_p + ex_p, cur_u + ex_u, cur_n + ex_n)
+        unplanned_mud_group_key = ("Consumables", "unplanned:consumable_category:Mud Chemicals")
+        if unplanned_mud_group_key in unplanned_names:
+            unplanned_names[unplanned_mud_group_key] = f"{unplanned_names[unplanned_mud_group_key]} (unplanned)"
         actual_by_key[summary_mud_key] = actual_by_key.get(summary_mud_key, Decimal("0")) + reconciled_mud_cost
         today_mud_val = (
             mud_resolved.day_reconciled_cost.get(report_day, Decimal("0")) if report_day is not None else Decimal("0")
@@ -6950,8 +6973,13 @@ def well_cost_summary(
     # which never carry an allowance. LIH is reported separately because it is
     # deducted from the AFE rather than spent against a line.
     unbudgeted = Decimal("0")
+    unplanned_section_amount = Decimal("0")
     out_lines: list[DailyCostOutOfScopeLine] = []
     for row in budget_lines:
+        if row.budget_key.startswith(UNPLANNED_SECTION_KEY_PREFIX):
+            # Reported in its own category, never as out-of-scope spend.
+            unplanned_section_amount += row.actual_to_date
+            continue
         if row.planned > 0 or row.actual_to_date <= 0:
             continue
         unbudgeted += row.actual_to_date
@@ -6979,6 +7007,7 @@ def well_cost_summary(
         planned_amount=Decimal("0.00"),
         other_expenses=_money(other_expenses),
         unbudgeted=_money(unbudgeted),
+        unplanned_section_amount=_money(unplanned_section_amount),
         lines=out_lines[:50],
     )
 
@@ -7492,6 +7521,7 @@ def mud_reconciliation_overview(
             well_id=well_obj.id,
             currency=w_cur,
             has_mud_reconciliation=True,
+            unplanned_mud_chemicals=resolved.unplanned_mud_actual,
             actual_mud_chemicals=resolved.actual_mud_chemicals,
             reconciled_mud_cost=resolved.reconciled_mud_cost,
             comparison_mud_cost=resolved.comparison_mud_cost,
@@ -7500,3 +7530,302 @@ def mud_reconciliation_overview(
         ))
     return out
 
+
+
+# ---------------------------------------------------------------------------
+# Unplanned sections: hole sections drilled without an AFE / SOW allowance.
+# ---------------------------------------------------------------------------
+
+UNPLANNED_SECTION_KEY_PREFIX = "unplanned:section:"
+
+
+def _unplanned_budget_key(section_id: str, suffix: str) -> str:
+    return f"{UNPLANNED_SECTION_KEY_PREFIX}{section_id}:{suffix}"
+
+
+@dataclass(frozen=True)
+class _UnplannedSectionScope:
+    """Section facts for a line priced against an unplanned section (same shape as a baseline section)."""
+
+    hole_section_id: str
+    section_code_snapshot: str
+    section_name_snapshot: str
+
+
+def _entry_scope_name(entry: DailyCostEntry) -> str:
+    if entry.afe is not None and entry.afe.configuration_scope in ("drilling", "completion"):
+        return entry.afe.configuration_scope
+    return ""
+
+
+def _unplanned_for_line_or_none(db: Session, entry: DailyCostEntry, data: Any, *, label: str) -> DailyCostUnplannedSection | None:
+    section_id = getattr(data, "unplanned_section_id", None)
+    if not section_id:
+        return None
+    row = db.scalar(select(DailyCostUnplannedSection).where(
+        DailyCostUnplannedSection.id == section_id,
+        DailyCostUnplannedSection.organization_id == entry.organization_id,
+    ))
+    if row is None:
+        raise HTTPException(status_code=422, detail=f"{label}: select an unplanned section from this workspace")
+    if row.is_deleted:
+        raise HTTPException(status_code=422, detail=f"{label}: this unplanned section is in Deleted Entries; restore it first")
+    if row.well_id != entry.well_id or row.scope != _entry_scope_name(entry):
+        raise HTTPException(status_code=422, detail=f"{label}: this unplanned section belongs to another well or scope")
+    if not (data.remarks or "").strip():
+        raise HTTPException(status_code=422, detail=f"{label}: remarks are required for cost against an unplanned section")
+    return row
+
+
+def _unplanned_scope(
+    db: Session, organization_id: str, row: DailyCostUnplannedSection, data: Any, *, label: str,
+) -> tuple[_UnplannedSectionScope, Any | None]:
+    if data.hole_section_id and data.hole_section_id != row.hole_section_id:
+        raise HTTPException(status_code=422, detail=f"{label}: the hole section does not match the selected unplanned section")
+    section = _UnplannedSectionScope(
+        hole_section_id=row.hole_section_id,
+        section_code_snapshot=row.section_code_snapshot,
+        section_name_snapshot=row.section_name_snapshot,
+    )
+    if not data.phase_id:
+        return section, None
+    declared = {phase.phase_id: phase for phase in row.phases}
+    if declared:
+        phase = declared.get(data.phase_id)
+        if phase is None:
+            raise HTTPException(status_code=422, detail=f"{label}: that phase is not declared for this unplanned section")
+        return section, phase
+    master = _active_master(db, Phase, data.phase_id, organization_id, "Phase")
+    return section, SimpleNamespace(
+        phase_id=master.id, phase_code_snapshot=master.phase_code, phase_name_snapshot=master.phase_name,
+    )
+
+
+def _unplanned_cost_map(
+    db: Session, organization_id: str, section_ids: Sequence[str],
+) -> dict[str, dict[str, Decimal | int]]:
+    """Live cost and line count per unplanned section, read from non-deleted daily sheets."""
+    result: dict[str, dict[str, Decimal | int]] = {
+        section_id: {"services": Decimal("0"), "consumables": Decimal("0"), "lines": 0} for section_id in section_ids
+    }
+    if not section_ids:
+        return result
+    for model, bucket in ((DailyCostServiceLine, "services"), (DailyCostConsumableLine, "consumables")):
+        rows = db.execute(
+            select(model.unplanned_section_id, func.sum(model.standard_amount), func.count(model.id))
+            .join(DailyCostEntry, DailyCostEntry.id == model.entry_id)
+            .where(
+                DailyCostEntry.organization_id == organization_id,
+                DailyCostEntry.is_deleted.is_(False),
+                model.unplanned_section_id.in_(list(section_ids)),
+            )
+            .group_by(model.unplanned_section_id)
+        ).all()
+        for section_id, amount, count in rows:
+            result[section_id][bucket] = _money(Decimal(str(amount or 0)))
+            result[section_id]["lines"] = int(result[section_id]["lines"]) + int(count or 0)
+    return result
+
+
+def _unplanned_out(row: DailyCostUnplannedSection, cost: dict[str, Decimal | int]) -> DailyCostUnplannedSectionOut:
+    services = Decimal(cost["services"])
+    consumables = Decimal(cost["consumables"])
+    return DailyCostUnplannedSectionOut(
+        id=row.id,
+        well_id=row.well_id,
+        scope=row.scope,
+        hole_section_id=row.hole_section_id,
+        section_code=row.section_code_snapshot,
+        section_name=row.section_name_snapshot,
+        phases=[
+            DailyCostUnplannedPhaseOut(phase_id=phase.phase_id, phase_code=phase.phase_code_snapshot, phase_name=phase.phase_name_snapshot)
+            for phase in row.phases
+        ],
+        from_depth=row.from_depth,
+        to_depth=row.to_depth,
+        reason=row.reason,
+        is_deleted=row.is_deleted,
+        deleted_at=row.deleted_at,
+        created_by=row.created_by,
+        created_at=row.created_at,
+        services_cost=_money(services),
+        consumables_cost=_money(consumables),
+        total_cost=_money(services + consumables),
+        line_count=int(cost["lines"]),
+    )
+
+
+def _unplanned_or_404(db: Session, organization_id: str, section_id: str) -> DailyCostUnplannedSection:
+    row = db.scalar(select(DailyCostUnplannedSection).where(
+        DailyCostUnplannedSection.id == section_id,
+        DailyCostUnplannedSection.organization_id == organization_id,
+    ))
+    if row is None:
+        raise HTTPException(status_code=404, detail="Unplanned section not found")
+    return row
+
+
+def _plan_section_ids(well: Well, scope: str) -> set[str]:
+    sections = well.completion_sections if scope == "completion" else well.sections
+    return {row.hole_section_id for row in sections}
+
+
+def _unplanned_phase_rows(
+    db: Session, organization_id: str, phase_ids: Sequence[str], section_id: str,
+) -> list[DailyCostUnplannedSectionPhase]:
+    rows: list[DailyCostUnplannedSectionPhase] = []
+    for index, phase_id in enumerate(dict.fromkeys(phase_ids)):
+        phase = _active_master(db, Phase, phase_id, organization_id, "Phase")
+        rows.append(DailyCostUnplannedSectionPhase(
+            id=uid(), organization_id=organization_id, unplanned_section_id=section_id,
+            phase_id=phase.id, phase_code_snapshot=phase.phase_code,
+            phase_name_snapshot=phase.phase_name, sort_order=index,
+        ))
+    return rows
+
+
+def _check_unplanned_depths(from_depth: Decimal | None, to_depth: Decimal | None) -> None:
+    if from_depth is not None and to_depth is not None and to_depth < from_depth:
+        raise HTTPException(status_code=422, detail="To depth cannot be shallower than from depth")
+
+
+def unplanned_sections(
+    db: Session, organization_id: str, well_id: str, scope: str, *, include_deleted: bool = False,
+) -> list[DailyCostUnplannedSectionOut]:
+    well = db.scalar(select(Well).where(Well.id == well_id, Well.organization_id == organization_id))
+    if well is None:
+        raise HTTPException(status_code=422, detail="Select a well from this workspace")
+    query = select(DailyCostUnplannedSection).where(
+        DailyCostUnplannedSection.organization_id == organization_id,
+        DailyCostUnplannedSection.well_id == well_id,
+        DailyCostUnplannedSection.scope == scope,
+    ).order_by(DailyCostUnplannedSection.created_at, DailyCostUnplannedSection.id)
+    if not include_deleted:
+        query = query.where(DailyCostUnplannedSection.is_deleted.is_(False))
+    rows = list(db.scalars(query).all())
+    cost = _unplanned_cost_map(db, organization_id, [row.id for row in rows])
+    return [_unplanned_out(row, cost[row.id]) for row in rows]
+
+
+def create_unplanned_section(
+    db: Session, organization_id: str, data: DailyCostUnplannedSectionIn, user: User, request: Request | None,
+) -> DailyCostUnplannedSectionOut:
+    _check_unplanned_depths(data.from_depth, data.to_depth)
+    with _WRITE_LOCK:
+        # The lifecycle gate applies: a scope in final review or completed takes no new costs.
+        well = _well_or_422(db, organization_id, data.well_id, data.scope)
+        section = _active_master(db, HoleSection, data.hole_section_id, organization_id, "Hole section")
+        if section.id in _plan_section_ids(well, data.scope):
+            raise HTTPException(
+                status_code=422,
+                detail=f"{section.section_code} is already in this well's {data.scope} plan; record its costs against the AFE section",
+            )
+        live = db.scalar(select(DailyCostUnplannedSection.id).where(
+            DailyCostUnplannedSection.organization_id == organization_id,
+            DailyCostUnplannedSection.well_id == well.id,
+            DailyCostUnplannedSection.scope == data.scope,
+            DailyCostUnplannedSection.hole_section_id == section.id,
+            DailyCostUnplannedSection.is_deleted.is_(False),
+        ))
+        if live:
+            raise HTTPException(status_code=409, detail=f"{section.section_code} already has a live unplanned section for this scope")
+        row = DailyCostUnplannedSection(
+            id=uid(), organization_id=organization_id, well_id=well.id, scope=data.scope,
+            hole_section_id=section.id, section_code_snapshot=section.section_code,
+            section_name_snapshot=section.section_name, from_depth=data.from_depth, to_depth=data.to_depth,
+            reason=data.reason.strip(), is_deleted=False, created_by=_actor_name(user),
+        )
+        db.add(row)
+        row.phases = _unplanned_phase_rows(db, organization_id, data.phase_ids, row.id)
+        _flush(db, operation="saving unplanned section")
+        _audit(
+            db, user=user, action="create", entity_type="daily_cost_unplanned_section", entity_id=row.id,
+            label=f"{section.section_code} ({data.scope})",
+            summary=f"Added unplanned section {section.section_code} for {data.scope}: {row.reason}",
+            request=request,
+        )
+        _commit(db)
+        db.refresh(row)
+        return _unplanned_out(row, _unplanned_cost_map(db, organization_id, [row.id])[row.id])
+
+
+def update_unplanned_section(
+    db: Session, organization_id: str, section_id: str, data: DailyCostUnplannedSectionUpdate,
+    user: User, request: Request | None,
+) -> DailyCostUnplannedSectionOut:
+    _check_unplanned_depths(data.from_depth, data.to_depth)
+    with _WRITE_LOCK:
+        row = _unplanned_or_404(db, organization_id, section_id)
+        if row.is_deleted:
+            raise HTTPException(status_code=409, detail="Restore this unplanned section before editing it")
+        _well_or_422(db, organization_id, row.well_id, row.scope)
+        before = (row.from_depth, row.to_depth, row.reason, [phase.phase_id for phase in row.phases])
+        row.from_depth = data.from_depth
+        row.to_depth = data.to_depth
+        row.reason = data.reason.strip()
+        keep = set(data.phase_ids)
+        row.phases = [phase for phase in row.phases if phase.phase_id in keep]
+        present = {phase.phase_id for phase in row.phases}
+        new_ids = [pid for pid in data.phase_ids if pid not in present]
+        row.phases.extend(_unplanned_phase_rows(db, organization_id, new_ids, row.id))
+        for index, phase in enumerate(row.phases):
+            phase.sort_order = index
+        _flush(db, operation="saving unplanned section")
+        after = (row.from_depth, row.to_depth, row.reason, [phase.phase_id for phase in row.phases])
+        if before != after:
+            _audit(
+                db, user=user, action="update", entity_type="daily_cost_unplanned_section", entity_id=row.id,
+                label=f"{row.section_code_snapshot} ({row.scope})",
+                summary=f"Edited unplanned section {row.section_code_snapshot}: {row.reason}",
+                request=request,
+            )
+        _commit(db)
+        db.refresh(row)
+        return _unplanned_out(row, _unplanned_cost_map(db, organization_id, [row.id])[row.id])
+
+
+def _set_unplanned_deleted(
+    db: Session, organization_id: str, section_id: str, user: User, request: Request | None, *, deleted: bool,
+) -> DailyCostUnplannedSectionOut:
+    with _WRITE_LOCK:
+        row = _unplanned_or_404(db, organization_id, section_id)
+        if row.is_deleted == deleted:
+            raise HTTPException(status_code=409, detail="Unplanned section is already " + ("deleted" if deleted else "live"))
+        if deleted:
+            cost = _unplanned_cost_map(db, organization_id, [row.id])[row.id]
+            if int(cost["lines"]) > 0:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"{row.section_code_snapshot} has {cost['lines']} cost line(s) recorded; delete those lines first",
+                )
+        else:
+            clash = db.scalar(select(DailyCostUnplannedSection.id).where(
+                DailyCostUnplannedSection.organization_id == organization_id,
+                DailyCostUnplannedSection.well_id == row.well_id,
+                DailyCostUnplannedSection.scope == row.scope,
+                DailyCostUnplannedSection.hole_section_id == row.hole_section_id,
+                DailyCostUnplannedSection.is_deleted.is_(False),
+                DailyCostUnplannedSection.id != row.id,
+            ))
+            if clash:
+                raise HTTPException(status_code=409, detail=f"{row.section_code_snapshot} already has a live unplanned section for this scope")
+            _well_or_422(db, organization_id, row.well_id, row.scope)
+        row.is_deleted = deleted
+        row.deleted_at = _now() if deleted else None
+        _audit(
+            db, user=user, action="delete" if deleted else "restore", entity_type="daily_cost_unplanned_section",
+            entity_id=row.id, label=f"{row.section_code_snapshot} ({row.scope})",
+            summary=f"{'Deleted' if deleted else 'Restored'} unplanned section {row.section_code_snapshot}",
+            request=request,
+        )
+        _commit(db)
+        db.refresh(row)
+        return _unplanned_out(row, _unplanned_cost_map(db, organization_id, [row.id])[row.id])
+
+
+def delete_unplanned_section(db: Session, organization_id: str, section_id: str, user: User, request: Request | None) -> DailyCostUnplannedSectionOut:
+    return _set_unplanned_deleted(db, organization_id, section_id, user, request, deleted=True)
+
+
+def restore_unplanned_section(db: Session, organization_id: str, section_id: str, user: User, request: Request | None) -> DailyCostUnplannedSectionOut:
+    return _set_unplanned_deleted(db, organization_id, section_id, user, request, deleted=False)

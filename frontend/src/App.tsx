@@ -44,6 +44,7 @@ const AfeEstimate = lazy(() => import('./pages/AfeEstimate'))
 const DailyCostManagement = lazy(() => import('./pages/DailyCostManagement'))
 const DailyCostSheet = lazy(() => import('./pages/DailyCostSheet'))
 const DailyCostAnalysis = lazy(() => import('./pages/DailyCostAnalysis'))
+const DailyCostElapsedHours = lazy(() => import('./pages/DailyCostElapsedHours'))
 const LihCostRegister = lazy(() => import('./pages/LihCostRegister'))
 const FuelCostRegister = lazy(() => import('./pages/FuelCostRegister'))
 const MudCostAnalysis = lazy(() => import('./pages/MudCostAnalysis'))
@@ -62,6 +63,7 @@ const CustomReports = lazy(() => import('./pages/CustomReports'))
 const CustomReportViewer = lazy(() => import('./pages/CustomReportViewer'))
 const BackupRecovery = lazy(() => import('./pages/BackupRecovery'))
 const WellCostComparisonReport = lazy(() => import('./pages/WellCostComparisonReport'))
+const CasingPolicyComparisonReport = lazy(() => import('./pages/reports/CasingPolicyComparisonReport'))
 const ConsumptionLossesReport = lazy(() => import('./pages/ConsumptionLossesReport'))
 const MudChemicalsUsageReport = lazy(() => import('./pages/reports/MudChemicalsUsageReport'))
 const DrillBitsUsageReport = lazy(() => import('./pages/reports/DrillBitsUsageReport'))
@@ -74,6 +76,7 @@ const CommandCentre = lazy(() => import('./pages/operations/CommandCentre'))
 const OperationsDocuments = lazy(() => import('./pages/operations/Documents'))
 const OperationsReports = lazy(() => import('./pages/operations/Reports'))
 const OperationsSummary = lazy(() => import('./pages/operations/Summary'))
+const OperationsElapsedDays = lazy(() => import('./pages/operations/ElapsedDays'))
 const OperationsGuide = lazy(() => import('./pages/operations/Guide'))
 const OperationsAnalytics = lazy(() => import('./pages/operations/Analytics'))
 const OperationsLibrary = lazy(() => import('./pages/operations/Library'))
@@ -184,6 +187,7 @@ export default function App() {
           <Route path="daily-cost/lih-register" element={<Guard permission="daily-cost:read"><LihCostRegister/></Guard>}/>
           <Route path="daily-cost/fuel-cost-register" element={<Guard permission="daily-cost:read"><FuelCostRegister/></Guard>}/>
           <Route path="daily-cost/ndt-inspections" element={<Guard permission="daily-cost:read"><NdtInspectionRegister/></Guard>}/>
+          <Route path="daily-cost/elapsed-hours" element={<Guard permission="daily-cost:read"><DailyCostElapsedHours/></Guard>}/>
           <Route path="daily-cost/analysis" element={<Guard permission="daily-cost:read"><DailyCostAnalysis/></Guard>}/>
           <Route path="daily-cost/analysis/:wellId" element={<Guard permission="daily-cost:read"><DailyCostAnalysis/></Guard>}/>
           <Route path="invoice-processing" element={<Guard permission="invoice-processing:read"><InvoiceProcessingDashboard/></Guard>}/>
@@ -200,6 +204,7 @@ export default function App() {
           <Route path="reports/custom/:reportId" element={<Guard permission="custom-reports:read"><CustomReportViewer/></Guard>}/>
           <Route path="reports/custom-report/:reportId" element={<Guard permission="custom-reports:read"><CustomReportViewer/></Guard>}/>
           <Route path="reports/well-cost-comparison" element={<Guard permission="rig-well:read"><GuardAny permissions={['afe:read', 'daily-cost:read']}><WellCostComparisonReport/></GuardAny></Guard>}/>
+          <Route path="reports/casing-policy-comparison" element={<Guard permission="rig-well:read"><GuardAny permissions={['afe:read', 'daily-cost:read']}><CasingPolicyComparisonReport/></GuardAny></Guard>}/>
           <Route path="reports/consumption-losses" element={<Guard permission="daily-cost:read"><ConsumptionLossesReport/></Guard>}/>
           <Route path="reports/mud-chemicals-usage" element={<Guard permission="daily-cost:read"><MudChemicalsUsageReport/></Guard>}/>
           <Route path="reports/drill-bits-usage" element={<Guard permission="daily-cost:read"><DrillBitsUsageReport/></Guard>}/>
@@ -214,6 +219,7 @@ export default function App() {
           <Route path="operations/reports/:id/reopen" element={<Guard permission="ops-report:reopen"><ReportReopenPage/></Guard>}/>
           <Route path="operations/reports/:id/review" element={<Guard permission="ops-report:read"><ExtractionReviewPage/></Guard>}/>
           <Route path="operations/reports/:id" element={<Guard permission="ops-report:read"><OperationsReportPage/></Guard>}/>
+          <Route path="operations/elapsed-days" element={<Guard permission="ops-report:read"><OperationsElapsedDays/></Guard>}/>
           <Route path="operations/summary" element={<Guard permission="ops-report:read"><OperationsSummary/></Guard>}/>
           <Route path="operations/guide" element={<GuardAny permissions={['ops-report:read', 'ops-plan:read', 'ops-doc:read', 'ops-master:read']}><OperationsGuide/></GuardAny>}/>
           <Route path="operations/analytics" element={<Guard permission="ops-analytics:read"><OperationsAnalytics/></Guard>}/>

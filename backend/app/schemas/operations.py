@@ -2114,3 +2114,51 @@ class OpsExportAudit(_Strict):
     format: Literal["csv", "xlsx", "pdf"] = "csv"
     record_count: int = Field(ge=0)
     include_deleted: bool = False
+
+
+# ---------------------------------------------------------------------------
+# Elapsed days by phase and activity (Operations). Days only (D6); no cost.
+# ---------------------------------------------------------------------------
+class OpsElapsedRowOut(_Strict):
+    hole_section_label: str = ""
+    phase_label: str = ""
+    sub_phase_label: str = ""
+    activity_label: str = ""
+    activity_type: str = ""
+    entries: int
+    reports: int
+    elapsed_days: float
+    share_pct: float
+    pt_days: float
+    upa_days: float
+    npt_days: float
+
+
+class OpsElapsedKpiOut(_Strict):
+    total_days: float
+    entries: int
+    reports: int
+    days_with_logs: int
+    phases: int
+    activities: int
+    pt_share_pct: float
+    upa_share_pct: float
+    npt_share_pct: float
+    first_date: date | None = None
+    last_date: date | None = None
+
+
+class OpsElapsedDaysOut(_Strict):
+    generated_at: datetime
+    timezone: str = "Africa/Lagos"
+    timezone_label: str = "WAT (UTC+1:00)"
+    well_id: str
+    well_code: str
+    well_name: str
+    rig_code: str = ""
+    scope: str = ""
+    date_from: date | None = None
+    date_to: date | None = None
+    include_drafts: bool = True
+    kpis: OpsElapsedKpiOut
+    rows: list[OpsElapsedRowOut]

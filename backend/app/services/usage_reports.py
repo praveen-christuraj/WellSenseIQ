@@ -87,6 +87,8 @@ REPORT_LABELS = {
     "npt-upa": "NPT/UPA report",
 }
 COST_ONLY_REPORTS = {"services", "vendors"}
+# Reports that show cost booked against unplanned sections (outside the AFE) as a column and filter.
+UNPLANNED_REPORTS = {"services", "mud-chemicals", "drill-bits"}
 CLASSIFICATIONS = ("Planned", "UPA", "NPT")
 
 _LINE_MODELS: tuple[tuple[type[Any], str], ...] = (
@@ -310,6 +312,12 @@ def _line_union(
             item_name_col = model.expense_type_label
             uom_col = literal("")
             category_col = literal("")
+        # Services and consumables can be costed against an unplanned section; the others never are.
+        unplanned_col = (
+            model.unplanned_section_id.is_not(None)
+            if model in (DailyCostServiceLine, DailyCostConsumableLine)
+            else literal(False)
+        )
         amount_col = model.usd_amount if use_usd else model.standard_amount
         statement = (
             select(
@@ -340,6 +348,7 @@ def _line_union(
                 (model.charging_basis if model is DailyCostServiceLine else literal("")).label("charging_basis"),
                 (model.charge_category if model is DailyCostServiceLine else literal("")).label("charge_category"),
                 amount_col.label("amount"),
+                unplanned_col.label("unplanned"),
             )
             .select_from(model)
             .join(DailyCostEntry, model.entry_id == DailyCostEntry.id)
@@ -793,6 +802,7 @@ def matrix_report(
     date_from: date | None = None,
     date_to: date | None = None,
     include_draft: bool = True,
+    unplanned: str = "all",
 ) -> UsageMatrixOut:
     if report not in _IDENTITY_BUILDERS:
         raise HTTPException(status_code=422, detail=f"Unknown usage report '{report}'")
@@ -815,6 +825,7 @@ def matrix_report(
         report, currency=selected_currency, date_from=date_from, date_to=date_to,
         include_draft=include_draft, entry_count=entry_count, excluded_entry_count=excluded,
     )
+    result.unplanned_supported = report in UNPLANNED_REPORTS
     if not selected_well_ids:
         return result
 
@@ -834,6 +845,12 @@ def matrix_report(
         facts = [row for row in all_facts if row.cost_group == "Services"]
     else:
         facts = list(all_facts)
+    # "only" keeps unplanned-section cost, "afe" keeps the AFE-costed lines; "all" keeps both.
+    if unplanned == "only":
+        facts = [row for row in facts if row.unplanned]
+    elif unplanned == "afe":
+        facts = [row for row in facts if not row.unplanned]
+    unplanned_by_item: dict[str, Decimal] = defaultdict(lambda: ZERO)
 
     registries = _section_registries(db, organization_id, selected_well_ids)
     section_order: dict[str, list[dict[str, str]]] = defaultdict(list)
@@ -854,6 +871,8 @@ def matrix_report(
         else:
             item_id = _item_key(fact)
         facts_by_item[item_id].append(fact)
+        if fact.unplanned:
+            unplanned_by_item[item_id] += Decimal(str(fact.amount or 0))
         section = _section_for_fact(registries, fact.well_id, fact)
         section_key = section["section_key"]
         marker = (fact.well_id, section_key)
@@ -889,6 +908,7 @@ def matrix_report(
 
     grand_qty = ZERO
     grand_amount = ZERO
+    grand_unplanned = ZERO
     well_totals: dict[str, list[Decimal]] = {well_id: [ZERO, ZERO] for well_id in column_well_ids}
     detail_rows: list[UsageDetailRowOut] = []
     item_rows: list[UsageItemRowOut] = []
@@ -947,7 +967,9 @@ def matrix_report(
             cells=cells,
             quantity_total=ZERO if cost_only else _qty(item_qty),
             amount_total=_money(item_amount),
+            unplanned_amount_total=_money(unplanned_by_item.get(item_id, ZERO)),
         ))
+        grand_unplanned += unplanned_by_item.get(item_id, ZERO)
         grand_qty += item_qty
         grand_amount += item_amount
 
@@ -999,6 +1021,7 @@ def matrix_report(
     ]
     result.grand_quantity = ZERO if cost_only else _qty(grand_qty)
     result.grand_amount = _money(grand_amount)
+    result.grand_unplanned_amount = _money(grand_unplanned)
     return result
 
 

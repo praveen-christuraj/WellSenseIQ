@@ -9,6 +9,7 @@ import { Caution, RestoreCautions } from '../components/ui/Caution'
 import { ImportDialog } from '../components/ImportDialog'
 import { PlanAdjustmentDialog } from '../components/PlanAdjustmentDialog'
 import { WellConfigurationDialog } from '../components/WellConfigurationDialog'
+import { CasingPolicyAssignDialog, type PolicyAssignTarget } from '../components/CasingPolicyAssignDialog'
 import { PlanStatusTag, WellStatusTag, WellTransitionDialog } from '../components/WellLifecycle'
 import { useAuth } from '../context/AuthContext'
 import { api, body } from '../lib/api'
@@ -23,6 +24,7 @@ import {
   WELL_IMPORT_HEADERS,
   WELL_IMPORT_OPTIONAL_HEADERS,
   type BlockOption,
+  type CasingPolicyOption,
   type ImportResult,
   type RigOption,
   type Well,
@@ -59,6 +61,26 @@ const TABS: { key: WellTab; label: string; hint: string }[] = [
 ]
 
 type ScopeRow = { well: Well; scope: WellConfigurationScope }
+
+// The casing (Drilling) or completion (Completion) policy a scope is tracked against.
+function scopePolicyId(well: Well, scope: WellConfigurationScope): string | null {
+  return (scope === 'completion' ? well.completion_casing_policy_id : well.drilling_casing_policy_id) ?? null
+}
+
+// Filter value for live scopes that have no policy yet (the bulk-assignment worklist).
+const MISSING_POLICY = '__missing__'
+
+function PolicyCell({ well, scope }: { well: Well; scope: WellConfigurationScope }) {
+  const code = scope === 'completion' ? well.completion_casing_policy_code : well.drilling_casing_policy_code
+  const name = scope === 'completion' ? well.completion_casing_policy_name : well.drilling_casing_policy_name
+  if (!code) return <Box display="flex" alignItems="center" height="100%"><Tag tone="warning">No policy</Tag></Box>
+  return (
+    <Box display="flex" flexDirection="column" justifyContent="center" height="100%" lineHeight={1.25} minWidth={0}>
+      <Typography fontSize={12.5} fontWeight={700}>{code}</Typography>
+      <Typography fontSize={11} color="text.secondary" noWrap>{name}</Typography>
+    </Box>
+  )
+}
 
 function scopeState(well: Well, scope: WellConfigurationScope) {
   return scope === 'completion'
@@ -223,20 +245,26 @@ export default function Wells() {
   const [adjustTarget, setAdjustTarget] = useState<ScopeRow | null>(null)
   const [transitionTarget, setTransitionTarget] = useState<ScopeRow | null>(null)
   const [transitionOption, setTransitionOption] = useState<WellTransitionOption | null>(null)
+  const [policies, setPolicies] = useState<CasingPolicyOption[]>([])
+  const [policyFilter, setPolicyFilter] = useState('')
+  const [assignOpen, setAssignOpen] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
       const query = blockFilter ? `?block_id=${encodeURIComponent(blockFilter)}` : ''
-      const [wellRows, rigOptions, blockOptions] = await Promise.all([
+      const [wellRows, rigOptions, blockOptions, policyOptions] = await Promise.all([
         api<Well[]>(`/rig-well/wells${query}`),
         api<RigOption[]>('/rig-well/rigs/dropdown'),
         api<BlockOption[]>('/rig-well/blocks/dropdown'),
+        // Policies are Master Data; a viewer without master-data:read still sees the register.
+        api<CasingPolicyOption[]>('/master-data/casing-policies?include_deleted=false').catch(() => [] as CasingPolicyOption[]),
       ])
       setRows(wellRows)
       setRigs(rigOptions)
       setBlocks(blockOptions)
+      setPolicies(policyOptions)
       setSelectedRows([])
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Wells could not be loaded')
@@ -273,6 +301,26 @@ export default function Wells() {
     return tally
   }, [scopeRows])
 
+  // Rows after the policy filter; the tab still decides which scopes are listed.
+  const visibleRows = useMemo<ScopeRow[]>(() => {
+    if (!policyFilter) return tabRows
+    if (policyFilter === MISSING_POLICY) return tabRows.filter(row => !scopePolicyId(row.well, row.scope))
+    return tabRows.filter(row => scopePolicyId(row.well, row.scope) === policyFilter)
+  }, [tabRows, policyFilter])
+  const missingPolicyCount = useMemo(
+    () => scopeRows.filter(row => !scopePolicyId(row.well, row.scope)).length,
+    [scopeRows],
+  )
+  const assignTargets = useMemo<PolicyAssignTarget[]>(
+    () => selectedRows.map(row => ({ well_id: row.well.id, well_code: row.well.well_code, scope: row.scope })),
+    [selectedRows],
+  )
+  // Which policy fields the form shows: only scopes that are live on the well.
+  const formPolicyScopes = {
+    drilling: formRecord ? !formRecord.drilling_is_deleted : form.scopes.includes('drilling'),
+    completion: formRecord ? !formRecord.completion_is_deleted : form.scopes.includes('completion'),
+  }
+
   const openCreate = () => {
     setFormRecord(null)
     setForm(emptyWellForm())
@@ -290,6 +338,8 @@ export default function Wells() {
       objective: well.objective,
       remarks: well.remarks,
       scopes: ['drilling', 'completion'],
+      drilling_casing_policy_id: well.drilling_casing_policy_id ?? null,
+      completion_casing_policy_id: well.completion_casing_policy_id ?? null,
     })
     setFormError('')
     setFormOpen(true)
@@ -320,12 +370,26 @@ export default function Wells() {
     }
     try {
       if (formRecord) {
-        await api(`/rig-well/wells/${formRecord.id}`, { method: 'PATCH', body: body(basePayload) })
+        // Only changed policies are sent: an unchanged policy is never re-sent, so a
+        // started scope's policy cannot be cleared by accident (D2).
+        const policyPayload: Partial<Pick<WellPayload, 'drilling_casing_policy_id' | 'completion_casing_policy_id'>> = {}
+        if (form.drilling_casing_policy_id !== (formRecord.drilling_casing_policy_id ?? null)) {
+          policyPayload.drilling_casing_policy_id = form.drilling_casing_policy_id
+        }
+        if (form.completion_casing_policy_id !== (formRecord.completion_casing_policy_id ?? null)) {
+          policyPayload.completion_casing_policy_id = form.completion_casing_policy_id
+        }
+        await api(`/rig-well/wells/${formRecord.id}`, { method: 'PATCH', body: body({ ...basePayload, ...policyPayload }) })
         setNotice(`${formRecord.well_code} was updated.`)
       } else {
         const created = await api<Well>('/rig-well/wells', {
           method: 'POST',
-          body: body({ ...basePayload, scopes: form.scopes }),
+          body: body({
+            ...basePayload,
+            scopes: form.scopes,
+            drilling_casing_policy_id: form.scopes.includes('drilling') ? form.drilling_casing_policy_id : null,
+            completion_casing_policy_id: form.scopes.includes('completion') ? form.completion_casing_policy_id : null,
+          }),
         })
         setNotice(`${created.well_code} was created under ${created.rig_code} in block ${created.block_code}.`)
       }
@@ -417,6 +481,15 @@ export default function Wells() {
     { headerName: 'WELL NAME', field: 'well.well_name', minWidth: 180, flex: 1.1 },
     { headerName: 'RIG', field: 'well.rig_display', minWidth: 170, flex: 1 },
     { headerName: 'BLOCK', field: 'well.block_code', minWidth: 190, flex: 1, valueFormatter: params => params.data ? `${params.data.well.block_code} \u2014 ${params.data.well.block_name}` : '' },
+    {
+      headerName: 'POLICY', minWidth: 190, flex: 1,
+      headerTooltip: 'Casing policy (Drilling) or completion policy (Completion) this scope is tracked against',
+      valueGetter: params => {
+        if (!params.data) return ''
+        return (params.data.scope === 'completion' ? params.data.well.completion_casing_policy_code : params.data.well.drilling_casing_policy_code) ?? ''
+      },
+      cellRenderer: ({ data }: { data: ScopeRow }) => data && <PolicyCell well={data.well} scope={data.scope} />,
+    },
     { headerName: 'SCOPE', field: 'scope', minWidth: 115, maxWidth: 130, cellRenderer: ({ data }: { data: ScopeRow }) => <Box display="flex" alignItems="center" height="100%"><Tag tone="info">{scopeName(data.scope)}</Tag></Box> },
     {
       headerName: 'WELL STATUS', minWidth: 135, maxWidth: 155,
@@ -506,6 +579,15 @@ export default function Wells() {
       >
         Create at least one active block before adding wells. Every well takes its block from the Block register, and the well register is segregated by block.
       </Caution>}
+      {missingPolicyCount > 0 && <Caution
+        cautionKey="casing-policy-missing"
+        page={CAUTION_PAGE}
+        signature={[missingPolicyCount]}
+        sx={{ mb: 1.8 }}
+        action={<Button size="small" color="inherit" onClick={() => setPolicyFilter(MISSING_POLICY)}>Show them</Button>}
+      >
+        {missingPolicyCount} well scope{missingPolicyCount === 1 ? ' has' : 's have'} no casing or completion policy. A scope cannot become Active until its policy is set, including Active wells loaded before policies existed. Filter to them, select them and use Assign policy.
+      </Caution>}
       {notice && <Alert severity="success" onClose={() => setNotice('')} sx={{ mb: 1.5 }}>{notice}</Alert>}
       <ErrorMessage message={error} />
 
@@ -530,6 +612,20 @@ export default function Wells() {
               <TextField
                 select
                 size="small"
+                label="Casing policy"
+                value={policyFilter}
+                onChange={event => setPolicyFilter(event.target.value)}
+                sx={{ minWidth: 220 }}
+              >
+                <MenuItem value="">All policies</MenuItem>
+                <MenuItem value={MISSING_POLICY}>No policy yet ({missingPolicyCount})</MenuItem>
+                {policies.filter(policy => !policy.is_deleted).map(policy => (
+                  <MenuItem key={policy.id} value={policy.id}>{policy.policy_scope} · {policy.code} — {policy.name}</MenuItem>
+                ))}
+              </TextField>
+              <TextField
+                select
+                size="small"
                 label="Segregate by block"
                 value={blockFilter}
                 onChange={event => setBlockFilter(event.target.value)}
@@ -539,6 +635,9 @@ export default function Wells() {
                 {blocks.map(block => <MenuItem key={block.id} value={block.id}>{block.display_name} ({block.well_count})</MenuItem>)}
               </TextField>
               {blockFilter && <Button size="small" variant="outlined" onClick={() => setBlockFilter('')}>Clear</Button>}
+              {can('rig-well:update') && <Button variant="outlined" size="small" disabled={!selectedRows.length} onClick={() => setAssignOpen(true)}>
+                Assign policy{selectedRows.length ? ` (${selectedRows.length})` : ''}
+              </Button>}
               {can('rig-well:delete') && <Button color="error" variant="outlined" size="small" startIcon={<DeleteOutlineRounded/>} disabled={!selectedRows.length} onClick={() => openDelete()}>Move {selectedRows.length || ''} to Deleted Entries</Button>}
             </Box>
           </Box>
@@ -548,7 +647,7 @@ export default function Wells() {
         </Paper>
         {loading ? <Box py={8} display="grid" sx={{ placeItems: 'center' }}><CircularProgress size={26} /></Box> : <DataTable
           fillHeight
-          rows={tabRows}
+          rows={visibleRows}
           columns={columns}
           rowKey={row => `${row.well.id}|${row.scope}`}
           searchPlaceholder="Search wells by code, rig, block, location, objective..."
@@ -556,7 +655,7 @@ export default function Wells() {
           onImport={can('rig-well:import') ? () => setImportOpen(true) : undefined}
           canExport={can('rig-well:export')}
           onExport={onExport}
-          selectable={can('rig-well:delete')}
+          selectable={can('rig-well:delete') || can('rig-well:update')}
           onSelectionChange={setSelectedRows}
           emptyAction={can('rig-well:create') ? <Button variant="contained" size="small" startIcon={<AddRounded/>} onClick={openCreate} disabled={!rigs.length || !blocks.length}>Add the first well</Button> : undefined}
         />}
@@ -603,6 +702,36 @@ export default function Wells() {
               {SCOPE_PRESETS.map(item => <MenuItem key={item.value} value={item.value}>{item.label}</MenuItem>)}
             </TextField>
           )}
+          {(formPolicyScopes.drilling || formPolicyScopes.completion) && (
+            <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: '1fr 1fr' }} gap={1.5}>
+              {formPolicyScopes.drilling && <TextField
+                select
+                label="Drilling casing policy"
+                fullWidth
+                value={form.drilling_casing_policy_id ?? ''}
+                onChange={event => setForm({ ...form, drilling_casing_policy_id: event.target.value || null })}
+                helperText="Required before the Drilling scope can become Active. Optional now."
+              >
+                <MenuItem value="">Not yet chosen</MenuItem>
+                {policies.filter(policy => !policy.is_deleted && policy.policy_scope === 'Drilling').map(policy => (
+                  <MenuItem key={policy.id} value={policy.id}>{policy.code} — {policy.name}</MenuItem>
+                ))}
+              </TextField>}
+              {formPolicyScopes.completion && <TextField
+                select
+                label="Completion policy"
+                fullWidth
+                value={form.completion_casing_policy_id ?? ''}
+                onChange={event => setForm({ ...form, completion_casing_policy_id: event.target.value || null })}
+                helperText="Required before the Completion scope can become Active. Optional now."
+              >
+                <MenuItem value="">Not yet chosen</MenuItem>
+                {policies.filter(policy => !policy.is_deleted && policy.policy_scope === 'Completion').map(policy => (
+                  <MenuItem key={policy.id} value={policy.id}>{policy.code} — {policy.name}</MenuItem>
+                ))}
+              </TextField>}
+            </Box>
+          )}
           <TextField label="Objective" required fullWidth multiline minRows={2} value={form.objective} onChange={event => setForm({ ...form, objective: event.target.value })} inputProps={{ maxLength: 500 }} />
           <TextField label="Remarks" fullWidth multiline minRows={2} value={form.remarks} onChange={event => setForm({ ...form, remarks: event.target.value })} inputProps={{ maxLength: 1000 }} />
           <ErrorMessage message={formError} />
@@ -638,6 +767,22 @@ export default function Wells() {
         sample={{ rig_code: 'RIG-001', block_code: 'BLOCK-A', well_code: 'WELL-001', well_name: 'North appraisal well', well_location: 'North field', objective: 'Appraisal', remarks: 'Sample row' }}
         templateName="well-register-template.csv"
         onRows={importRows}
+      />
+
+      <CasingPolicyAssignDialog
+        open={assignOpen}
+        targets={assignTargets}
+        policies={policies}
+        onClose={() => setAssignOpen(false)}
+        onDone={(result, scope) => {
+          setAssignOpen(false)
+          setSelectedRows([])
+          setNotice(
+            `${result.updated_count} ${scopeName(scope)} scope${result.updated_count === 1 ? '' : 's'} assigned a policy.`
+            + (result.skipped_count ? ` ${result.skipped_count} skipped: ${result.skipped_reason}` : ''),
+          )
+          void load()
+        }}
       />
 
       <WellConfigurationDialog

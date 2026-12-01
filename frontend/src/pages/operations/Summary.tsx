@@ -57,6 +57,7 @@ import {
   SequenceBudgetGauge,
 } from '../../components/operations/v2'
 import { AmountFigure, Figure, Hairline } from '../../components/operations/console'
+import { OperationsLogKpis } from '../../components/operations/summary/OperationsLogKpis'
 import { SectionCard } from '../../components/ui/SectionCard'
 import { useAuth } from '../../context/AuthContext'
 import {
@@ -1246,6 +1247,7 @@ export default function OperationsSummary() {
                   <Tab value="surveys" label={`Directional Surveys (${summary.surveys.length})`} />
                 </Tabs>
 
+                {tab === 'activities' && <OperationsLogKpis rows={summary.activities} />}
                 {tab === 'activities' && (
                   <DataTable
                     rows={summary.activities}

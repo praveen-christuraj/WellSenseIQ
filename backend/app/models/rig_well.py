@@ -45,7 +45,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.precision import DECIMAL_PLACES
 from app.core.database import Base
-from app.models.master_data import HoleSection, Phase
+from app.models.master_data import CasingCompletionPolicy, HoleSection, Phase
 
 
 # Per-scope well status. Order matters: it is the lifecycle sequence.
@@ -204,6 +204,22 @@ class Well(RigWellRecord):
     completion_status: Mapped[str] = mapped_column(String(20), default="upcoming", server_default="upcoming", nullable=False)
     completion_config_status: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft", nullable=False)
     completion_depth_unit: Mapped[str] = mapped_column(String(10), default="m", server_default="m", nullable=False)
+
+    # Casing (Drilling) and completion (Completion) policy per scope. Typed FKs; the
+    # service layer checks each points at a policy of the matching scope. Required
+    # before that scope can become Active (see well_lifecycle.policy_blocker).
+    drilling_casing_policy_id: Mapped[str | None] = mapped_column(
+        ForeignKey("casing_completion_policies.id", ondelete="RESTRICT"), nullable=True, index=True,
+    )
+    completion_casing_policy_id: Mapped[str | None] = mapped_column(
+        ForeignKey("casing_completion_policies.id", ondelete="RESTRICT"), nullable=True, index=True,
+    )
+    drilling_casing_policy: Mapped["CasingCompletionPolicy | None"] = relationship(
+        foreign_keys=[drilling_casing_policy_id], lazy="select",
+    )
+    completion_casing_policy: Mapped["CasingCompletionPolicy | None"] = relationship(
+        foreign_keys=[completion_casing_policy_id], lazy="select",
+    )
 
     # Independent per-scope soft-delete and permanent-purge flags so an unused scope
     # (for example Completion when only Drilling is planned) can be deleted on its own.

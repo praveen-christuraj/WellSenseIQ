@@ -6,7 +6,7 @@ import {
   DownloadOutlined, EditOutlined, LockOutlined, PlaylistAddRounded, RefreshRounded, SaveOutlined, SendRounded, UndoRounded, VisibilityOutlined,
 } from '@mui/icons-material'
 import {
-  Alert, Box, Button, CircularProgress, LinearProgress, MenuItem, Paper, Table, TableBody, TableCell,
+  Alert, Box, Button, Chip, CircularProgress, LinearProgress, MenuItem, Paper, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material'
 import type { ColDef, ICellRendererParams } from 'ag-grid-community'
@@ -37,6 +37,7 @@ import {
   type AnyDailyCostLine, type DailyCostImportResult, type DailyCostPreview, type DailyCostReference,
   type DailyCostSavePayload, type DailyCostServiceInput, type WellProgressScope,
   type ConsumableCategory, type ConsumableKind, type ConsumableScopeAssignment, type DailyCostWellSummary, type DailyLeadLagKind,
+  type DailyCostUnplannedSection,
 } from '../lib/dailyCost'
 import {
   ENTRY_CHECK_GROUP_LABEL, applyEntryCheck, entryCheckCounts, entryCheckSummary, fetchEntryChecks, reopenEntryChecks,
@@ -65,6 +66,8 @@ const KIND_OF_GROUP: Record<EntryCheckGroup, DailyCostLineKind> = {
 
 type GridLine = {
   id: string; lineIndex: number; item: string; costItems: string; activity: string; section: string; actualDepth: string; subActivity: string
+  /** Costed against an unplanned section (outside the AFE): highlighted in the grid. */
+  unplanned: boolean
   vendor: string; quantity: string; quantityUnit: string; rate: string; currency: string
   amount: string; standardAmount: string; usdAmount: string; source: string; budget: string; overrideReason: string; remarks: string
 }
@@ -100,6 +103,7 @@ export default function DailyCostSheet() {
   const { can } = useAuth()
   const canReadCostingSets = can('costing-sets:read')
   const [day, setDay] = useState<DailyCostDay | null>(null)
+  const [unplannedSections, setUnplannedSections] = useState<DailyCostUnplannedSection[]>([])
   // Well progress milestones (spud / progress completion) for this sheet's AFE scope.
   const [progress, setProgress] = useState<WellProgressScope | null>(null)
   const [progressDirty, setProgressDirty] = useState(false)
@@ -294,6 +298,15 @@ export default function DailyCostSheet() {
     return { activity_id: preferredActivityId, sub_activity_id: subActivity?.id ?? null, hole_section_id: sectionId, phase_id: phaseId }
   }, [day, baseline, reference, payload.consumables, payload.services])
   const originalPayload = useMemo(() => day ? saveFromDay(day) : null, [day])
+  // Live unplanned sections of this sheet's well and scope: the Hole section choice offers them.
+  const sheetWellId = day?.entry.well_id ?? ''
+  const sheetScopeKey: 'drilling' | 'completion' = reference?.afes.find(item => item.id === day?.entry.afe_id)?.configuration_scope ?? 'drilling'
+  useEffect(() => {
+    if (!sheetWellId) { setUnplannedSections([]); return }
+    void api<DailyCostUnplannedSection[]>(`/daily-cost/unplanned-sections?well_id=${encodeURIComponent(sheetWellId)}&scope=${sheetScopeKey}`)
+      .then(rows => setUnplannedSections(rows.filter(row => !row.is_deleted)))
+      .catch(() => setUnplannedSections([]))
+  }, [sheetWellId, sheetScopeKey])
   const dirty = Boolean(originalPayload && JSON.stringify(payload) !== JSON.stringify(originalPayload))
   const editable = Boolean(day && day.entry.status === 'draft' && can('daily-cost:update'))
   // Lead / lag is saved with the sheet, so it is validated with it.
@@ -932,6 +945,7 @@ export default function DailyCostSheet() {
       additions.push({
         id: null, activity_id: activity.id, sub_activity_id: subActivity.id,
         hole_section_id: assignment.section === 'keep' ? null : assignment.section,
+        unplanned_section_id: null,
         phase_id: assignment.phase === 'keep' ? null : assignment.phase,
         actual_depth: assignment.depth === 'keep' ? null : assignment.depth?.value ?? null,
         actual_depth_unit: assignment.depth && assignment.depth !== 'keep' ? assignment.depth.unit : 'm',
@@ -972,6 +986,8 @@ export default function DailyCostSheet() {
           activity_id: assignment.activity_id,
           sub_activity_id: assignment.sub_activity_id,
           hole_section_id: keepSection ? line.hole_section_id : assignment.section,
+          // Moving a line to an AFE section (or any section) leaves its unplanned section behind.
+          unplanned_section_id: keepSection ? line.unplanned_section_id : null,
           phase_id: keepSection ? line.phase_id : assignment.phase,
           actual_depth: assignment.depth === 'keep' ? line.actual_depth : assignment.depth?.value ?? null,
           actual_depth_unit: assignment.depth && assignment.depth !== 'keep' ? assignment.depth.unit : line.actual_depth_unit,
@@ -1062,6 +1078,12 @@ export default function DailyCostSheet() {
     ? [...new Set(otherItems.map(line => line.expense_type_label))].join(', ')
     : [...new Set(day.other_expenses.map(line => line.expense_type_label))].join(', ')
 
+  const unplannedLabel = (sectionId: string, phaseId: string | null) => {
+    const item = unplannedSections.find(row => row.id === sectionId)
+    if (!item) return 'Unplanned section'
+    const phase = item.phases.find(row => row.phase_id === phaseId)
+    return `${item.section_code}${phase ? ` · ${phase.phase_code}` : ''}`
+  }
   const scopeName = (sectionId: string | null, phaseId: string | null) => {
     if (!sectionId) return 'No hole section'
     const section = baseline.sections.find(item => item.hole_section_id === sectionId)
@@ -1161,7 +1183,8 @@ export default function DailyCostSheet() {
         : formatDepthMeters(line.actual_depth, line.actual_depth_unit ?? 'm')
       return {
         id: line.id || `${kind}-${index}`, lineIndex: index, item, costItems, activity,
-        section: scopeName(line.hole_section_id, line.phase_id),
+        section: line.unplanned_section_id ? unplannedLabel(line.unplanned_section_id, line.phase_id) : scopeName(line.hole_section_id, line.phase_id),
+        unplanned: Boolean(line.unplanned_section_id),
         actualDepth: resolvedDepth,
         subActivity: sub,
         vendor, quantity: line.quantity, quantityUnit: 'quantity_unit' in line ? line.quantity_unit : '',
@@ -1184,7 +1207,15 @@ export default function DailyCostSheet() {
       ...(kind === 'service' ? [{ headerName: 'COST ITEMS', field: 'costItems' as const, minWidth: 190, flex: 1 }] : []),
       { headerName: 'ACTIVITY', field: 'activity', minWidth: 140 },
       { headerName: 'SUB ACTIVITY', field: 'subActivity', minWidth: 140 },
-      { headerName: 'SECTION / PHASE', field: 'section', minWidth: 140 },
+      {
+        headerName: 'SECTION / PHASE', field: 'section', minWidth: 140,
+        cellRenderer: (params: ICellRendererParams<GridLine>) => params.data?.unplanned
+          ? <Box display="flex" alignItems="center" height="100%" gap={.6} sx={{ minWidth: 0 }}>
+            <Chip size="small" label="Unplanned" color="warning" variant="outlined" sx={{ height: 20, fontSize: 10.5 }}/>
+            <span>{params.value}</span>
+          </Box>
+          : params.value,
+      },
       { headerName: 'ACTUAL DEPTH (m)', field: 'actualDepth', minWidth: 135 },
       { headerName: 'RESPONSIBLE PARTY', field: 'vendor', minWidth: 150 },
       { headerName: 'QUANTITY', field: 'quantity', minWidth: 115, valueGetter: params => params.data ? `${params.data.quantity} ${params.data.quantityUnit}`.trim() : '' },
@@ -1214,6 +1245,13 @@ export default function DailyCostSheet() {
     const lines = hasPreviewForEdits ? preview?.[group] : day[group]
     if (!lines) return 'Preview pending'
     return dailyMoney(lines.reduce((sum, line) => sum + Number(line.standard_amount), 0), standard)
+  }
+  // Unplanned-section cost inside a group: already part of the group total, shown as its own sub-total row.
+  const unplannedGroupTotal = (group: 'services' | 'consumables') => {
+    const lines = hasPreviewForEdits ? preview?.[group] : day[group]
+    if (!lines) return undefined
+    const amount = lines.reduce((sum, line) => sum + (line.unplanned_section_id ? Number(line.standard_amount) : 0), 0)
+    return amount > 0 ? dailyMoney(amount, standard) : undefined
   }
   const lineCount = payload.services.length + payload.consumables.length + payload.tangibles.length
     + payload.other_expenses.length
@@ -1698,6 +1736,11 @@ export default function DailyCostSheet() {
       </Box>
     </Paper>
 
+    {(Number(day.entry.unplanned_services_total ?? 0) > 0 || Number(day.entry.unplanned_consumables_total ?? 0) > 0) && (
+      <Alert severity="warning" data-testid="daily-cost-unplanned-banner" sx={{ mb: 1.5 }}>
+        Unplanned sections on this sheet, outside the AFE and included in the totals: Services {dailyMoney(day.entry.unplanned_services_total ?? '0', day.entry.standard_currency)} · Consumables {dailyMoney(day.entry.unplanned_consumables_total ?? '0', day.entry.standard_currency)}.
+      </Alert>
+    )}
     <Box display="grid" gap={1.8}>
       <LineGroup
         title="Services" subtitle="AFE Day Rate, Per Service Rate and Per Section Rate charges. Hours convert to a portion of the locked day rate."
@@ -1709,6 +1752,7 @@ export default function DailyCostSheet() {
         onBulkDelete={() => setLineDelete({ kind: 'service', indices: selectedServiceIndices, label: `${selectedServiceIndices.length} selected services` })}
         onAddFromSet={canReadCostingSets ? () => setSetPickerGroup('services') : undefined}
         total={tableTotal('services')}
+        unplannedTotal={unplannedGroupTotal('services')}
       />
       <LineGroup
         title="Consumables" subtitle="Itemized chemical, additive, fuel and drill-bit usage, reconciled to either item or category-level AFE allowances."
@@ -1720,6 +1764,7 @@ export default function DailyCostSheet() {
         onBulkDelete={() => setLineDelete({ kind: 'consumable', indices: selectedConsumableIndices, label: `${selectedConsumableIndices.length} selected consumables` })}
         onAddFromSet={canReadCostingSets ? () => setSetPickerGroup('consumables') : undefined}
         total={tableTotal('consumables')}
+        unplannedTotal={unplannedGroupTotal('consumables')}
       />
       <LineGroup
         title="Tangibles" subtitle="Actual tangible usage priced from the locked catalogue or a justified daily override."
@@ -1917,6 +1962,7 @@ export default function DailyCostSheet() {
       lineIndex={lineEditor?.kind === 'service' ? lineEditor.index : null}
       baseline={baseline} reference={reference} wellId={entry.well_id}
       scope={reference.afes.find(item => item.id === entry.afe_id)?.configuration_scope ?? 'drilling'}
+      unplannedSections={unplannedSections}
       onClose={() => { setLineEditor(null); setSeedServiceIds(undefined) }} onSave={addOrEditLine}
     />
 
@@ -1990,7 +2036,7 @@ export default function DailyCostSheet() {
 function LineGroup({
   title, subtitle, count, rows, columns, editable, canExport, onExport, onAdd, onImport, addLabel,
   onAddFromSet, selectable = false, selectedCount = 0, onSelectionChange, onBulkEdit, bulkEditLabel, onBulkDelete,
-  selectionResetKey, total,
+  selectionResetKey, total, unplannedTotal,
 }: {
   title: string; subtitle: string; count: number; rows: GridLine[]; columns: ColDef<GridLine>[]; editable: boolean
   canExport: boolean; onExport: (format: 'csv' | 'xlsx' | 'pdf', count: number) => Promise<void>
@@ -1999,6 +2045,8 @@ function LineGroup({
   onBulkEdit?: () => void; bulkEditLabel?: string; selectionResetKey?: number
   onBulkDelete?: () => void
   total?: string
+  /** Formatted cost booked against unplanned sections (outside the AFE) inside this group. */
+  unplannedTotal?: string
 }) {
   return <Paper variant="outlined" sx={{ borderRadius: 1.5, overflow: 'hidden' }}>
     <Box display="flex" justifyContent="space-between" alignItems="center" gap={1.5} flexWrap="wrap" p={1.8}>
@@ -2017,6 +2065,11 @@ function LineGroup({
       exportName={`daily-cost-${title.toLowerCase()}`} canExport={canExport} onExport={canExport ? onExport : undefined}
       selectable={editable && selectable} onSelectionChange={onSelectionChange} selectionResetKey={selectionResetKey}
     />
+    {total && unplannedTotal && <Box display="flex" justifyContent="flex-end" alignItems="center" gap={1} sx={{ px: 2, py: .8, borderTop: '1px dashed', borderColor: 'divider' }} data-testid="daily-cost-group-unplanned-subtotal">
+      <Tag tone="warning">Unplanned sections (outside AFE)</Tag>
+      <Typography fontSize={11.5} color="text.secondary">of which</Typography>
+      <Typography fontSize={12.5} fontWeight={700} className="tnum">{unplannedTotal}</Typography>
+    </Box>}
     {total && <Box display="flex" justifyContent="flex-end" alignItems="center" gap={1} sx={{ px: 2, py: 1.1, borderTop: '1px solid', borderColor: 'divider', bgcolor: 'action.hover' }}><Typography fontSize={11.5} color="text.secondary">Table total</Typography><Typography fontSize={13} fontWeight={800} className="tnum">{total}</Typography></Box>}
     {count === 0 && <Typography color="text.secondary" fontSize={11.5} textAlign="center" py={1.2}>No {title.toLowerCase()} recorded for this day yet.</Typography>}
   </Paper>

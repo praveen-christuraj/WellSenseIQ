@@ -129,6 +129,16 @@ export type Well = {
   completion_is_deleted: boolean
   completion_deleted_at: string | null
   completion_purged: boolean
+  // Casing (Drilling) and completion (Completion) policy per scope. ``*_policy_missing`` is
+  // true for a live scope with no policy yet: it cannot become Active until one is set.
+  drilling_casing_policy_id?: string | null
+  drilling_casing_policy_code?: string | null
+  drilling_casing_policy_name?: string | null
+  drilling_policy_missing?: boolean
+  completion_casing_policy_id?: string | null
+  completion_casing_policy_code?: string | null
+  completion_casing_policy_name?: string | null
+  completion_policy_missing?: boolean
   is_deleted: boolean
   deleted_at: string | null
   created_at: string
@@ -323,6 +333,17 @@ export type WellPayload = {
   objective: string
   remarks: string
   scopes: WellConfigurationScope[]
+  drilling_casing_policy_id: string | null
+  completion_casing_policy_id: string | null
+}
+
+// A Casing & Completion Policy from Master Data (policy_scope is Drilling or Completion).
+export type CasingPolicyOption = {
+  id: string
+  code: string
+  name: string
+  policy_scope: string
+  is_deleted: boolean
 }
 export type SubActivityPayload = {
   well_id: string
@@ -343,7 +364,7 @@ export const RIG_IMPORT_OPTIONAL_HEADERS = ['remarks']
 export const WELL_IMPORT_HEADERS = [
   'rig_code', 'block_code', 'well_code', 'well_name', 'well_location', 'objective',
 ]
-export const WELL_IMPORT_OPTIONAL_HEADERS = ['remarks']
+export const WELL_IMPORT_OPTIONAL_HEADERS = ['remarks', 'drilling_policy_code', 'completion_policy_code']
 export const SUB_ACTIVITY_IMPORT_HEADERS = [
   'sub_activity_code', 'sub_activity_name', 'activity', 'responsible_party', 'description',
 ]
@@ -361,6 +382,8 @@ export const emptyWellForm = (): WellPayload => ({
   objective: '',
   remarks: '',
   scopes: ['drilling', 'completion'],
+  drilling_casing_policy_id: null,
+  completion_casing_policy_id: null,
 })
 export const emptySubActivityForm = (wellId = '', scope: WellConfigurationScope = 'drilling'): SubActivityPayload => ({
   well_id: wellId,

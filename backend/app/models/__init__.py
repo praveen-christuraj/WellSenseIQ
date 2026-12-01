@@ -1,6 +1,6 @@
 from app.models.entities import Organization, User, Role, Permission, RefreshSession, AuditLog, user_roles, role_permissions
 from app.models.cost_intelligence import FindingReadState
-from app.models.master_data import Activity, Currency, HoleSection, Phase, UnitOfMeasurement
+from app.models.master_data import Activity, CasingCompletionPolicy, Currency, HoleSection, Phase, UnitOfMeasurement
 from app.models.vendor_master import (
     OrderDocument,
     PurchaseOrder,
@@ -37,6 +37,8 @@ from app.models.daily_cost import (
     DailyCostServiceLine,
     DailyCostServiceRateItem,
     DailyCostTangibleLine,
+    DailyCostUnplannedSection,
+    DailyCostUnplannedSectionPhase,
     DailyCostWellRateBaseline,
 )
 from app.models.catalogue import (
@@ -157,3 +159,4 @@ from app.models.operations import (  # noqa: F401
     OpsSurvey,
     OpsUnaccountedTime,
 )
+

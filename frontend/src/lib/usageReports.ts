@@ -21,7 +21,14 @@ export interface UsageReportFilters {
   dateFrom: string
   dateTo: string
   includeDraft: boolean
+  unplanned: UnplannedFilter
 }
+
+// Cost booked against unplanned sections (outside the AFE): all, only, or the AFE-costed lines.
+export type UnplannedFilter = 'all' | 'only' | 'afe'
+
+// Reports that show the unplanned-section column and filter (services and consumables).
+export const UNPLANNED_REPORT_KEYS: ReadonlySet<string> = new Set(['services', 'mud-chemicals', 'drill-bits'])
 
 export const EMPTY_FILTERS: UsageReportFilters = {
   blockId: '',
@@ -33,6 +40,7 @@ export const EMPTY_FILTERS: UsageReportFilters = {
   dateFrom: '',
   dateTo: '',
   includeDraft: true,
+  unplanned: 'all',
 }
 
 export interface UsageBlockOption { id: string; block_code: string; block_name: string }
@@ -98,6 +106,8 @@ export interface UsageItemRow {
   cells: UsageWellCell[]
   quantity_total: string
   amount_total: string
+  /** Cost booked against unplanned sections (outside the AFE) within this item. */
+  unplanned_amount_total: string
 }
 export interface UsageDetailRow {
   row_id: string
@@ -137,6 +147,8 @@ export interface UsageMatrix {
   well_totals: UsageWellCell[]
   grand_quantity: string
   grand_amount: string
+  grand_unplanned_amount: string
+  unplanned_supported: boolean
   entry_count: number
   excluded_entry_count: number
 }
@@ -274,6 +286,7 @@ export function buildQuery(filters: UsageReportFilters): string {
   if (filters.dateFrom) params.set('from', filters.dateFrom)
   if (filters.dateTo) params.set('to', filters.dateTo)
   if (!filters.includeDraft) params.set('include_draft', 'false')
+  if (filters.unplanned && filters.unplanned !== 'all') params.set('unplanned', filters.unplanned)
   const query = params.toString()
   return query ? `?${query}` : ''
 }

@@ -210,6 +210,7 @@ class DailyCostServiceLineIn(DailyCostLineInput):
     rate_items: list[DailyCostServiceRateItemIn] = Field(default_factory=list, max_length=100)
     service_id: str = Field(min_length=1, max_length=36)
     baseline_service_rate_id: str | None = Field(default=None, max_length=36)
+    unplanned_section_id: str | None = Field(default=None, max_length=36)
     charging_basis: ChargingBasis | None = None
     charge_category: ChargeCategory = "Operation"
     quantity_unit: QuantityUnit = "days"
@@ -231,6 +232,7 @@ class DailyCostConsumableLineIn(DailyCostLineInput):
     category: ConsumableCategory
     item_kind: ConsumableKind
     item_id: str = Field(min_length=1, max_length=36)
+    unplanned_section_id: str | None = Field(default=None, max_length=36)
 
     @model_validator(mode="after")
     def category_matches_item(self):
@@ -365,7 +367,7 @@ class DailyCostImportResponse(BaseModel):
 
 
 class DailyCostExportAudit(_Strict):
-    module: Literal["entries", "deleted", "day-sheet", "budget-comparison", "well-cost-sheet"]
+    module: Literal["entries", "deleted", "day-sheet", "budget-comparison", "well-cost-sheet", "elapsed-hours"]
     format: Literal["csv", "xlsx", "pdf"]
     record_count: int = Field(ge=0, le=1_000_000)
     include_deleted: bool = False
@@ -584,6 +586,7 @@ class DailyCostBaselineOut(BaseModel):
 
 class DailyCostLineOut(BaseModel):
     id: str
+    unplanned_section_id: str | None = None
     activity_id: str
     activity_code: str
     activity_name: str
@@ -811,6 +814,8 @@ class DailyCostSectionDepthOut(BaseModel):
 
 class DailyCostEntryOut(BaseModel):
     id: str
+    unplanned_services_total: Decimal = Decimal("0")
+    unplanned_consumables_total: Decimal = Decimal("0")
     daily_cost_code: str
     rig_id: str
     rig_code: str
@@ -1370,6 +1375,8 @@ class DailyCostOutOfScope(BaseModel):
     """Spend the AFE estimate did not anticipate: out-of-scope by definition."""
 
     available: bool
+    # Costs booked against unplanned sections. Shown beside out-of-scope, never inside it (D8).
+    unplanned_section_amount: Decimal = Decimal("0")
     currency: str = ""
     amount: Decimal = Decimal("0")
     line_count: int = 0
@@ -1444,7 +1451,105 @@ class DailyCostWellMudOverviewItem(BaseModel):
     comparison_mud_cost: Decimal = Decimal("0")
     mud_cost_adjustment: Decimal = Decimal("0")
     mud_cost_adjustment_usd: Decimal = Decimal("0")
+    # Mud Chemicals on unplanned sections, already inside actual_mud_chemicals.
+    unplanned_mud_chemicals: Decimal = Decimal("0")
 
 
 DailyCostDayOut.model_rebuild()
 DailyCostPreviewOut.model_rebuild()
+
+
+class DailyCostUnplannedPhaseOut(BaseModel):
+    phase_id: str
+    phase_code: str
+    phase_name: str
+
+
+class DailyCostUnplannedSectionIn(_Strict):
+    """A hole section drilled without an AFE / SOW allowance, recorded on one well and scope."""
+
+    well_id: str = Field(min_length=1, max_length=36)
+    scope: Literal["drilling", "completion"]
+    hole_section_id: str = Field(min_length=1, max_length=36)
+    phase_ids: list[str] = Field(default_factory=list, max_length=50)
+    from_depth: Decimal | None = Field(default=None, ge=0)
+    to_depth: Decimal | None = Field(default=None, ge=0)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class DailyCostUnplannedSectionUpdate(_Strict):
+    """Editable fields. The hole section and scope are fixed once declared."""
+
+    phase_ids: list[str] = Field(default_factory=list, max_length=50)
+    from_depth: Decimal | None = Field(default=None, ge=0)
+    to_depth: Decimal | None = Field(default=None, ge=0)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class DailyCostUnplannedSectionOut(BaseModel):
+    id: str
+    well_id: str
+    scope: Literal["drilling", "completion"]
+    hole_section_id: str
+    section_code: str
+    section_name: str
+    phases: list[DailyCostUnplannedPhaseOut] = Field(default_factory=list)
+    from_depth: Decimal | None = None
+    to_depth: Decimal | None = None
+    reason: str
+    is_deleted: bool = False
+    deleted_at: datetime | None = None
+    created_by: str = ""
+    created_at: datetime
+    services_cost: Decimal = Decimal("0")
+    consumables_cost: Decimal = Decimal("0")
+    total_cost: Decimal = Decimal("0")
+    line_count: int = 0
+
+
+# ---------------------------------------------------------------------------
+# Elapsed Hours (Costing): elapsed days by date, hole section, phase and activity.
+# Days only (D6). Reads daily_cost_* only; never ops_* (decoupling record).
+# ---------------------------------------------------------------------------
+class DailyCostElapsedRowOut(_Strict):
+    date: date
+    depth_m: float | None = None
+    hole_section_label: str = ""
+    phase_label: str = ""
+    activity_label: str = ""
+    sub_activity_label: str = ""
+    activity_sub_label: str = ""
+    no_activity: bool = False
+    elapsed_days: float
+
+
+class DailyCostElapsedKpiOut(_Strict):
+    total_days: float
+    days_with_allocation: int
+    avg_days_per_allocated_day: float
+    planned_days: float
+    upa_days: float
+    npt_days: float
+    sections: int
+    phases: int
+    activities: int
+    partial_days: int
+    no_activity_days: int
+    first_date: date | None = None
+    last_date: date | None = None
+
+
+class DailyCostElapsedOut(_Strict):
+    generated_at: datetime
+    timezone: str = "Africa/Lagos"
+    timezone_label: str = "WAT (UTC+1:00)"
+    well_id: str
+    well_code: str
+    well_name: str
+    rig_code: str = ""
+    scope: str = ""
+    date_from: date | None = None
+    date_to: date | None = None
+    include_draft: bool = True
+    kpis: DailyCostElapsedKpiOut
+    rows: list[DailyCostElapsedRowOut]

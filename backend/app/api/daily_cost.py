@@ -6,6 +6,8 @@ from typing import Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
 
 from app.api.deps import Current, Db, granted, owner, require
+from app.schemas.daily_cost import DailyCostElapsedOut
+from app.services import daily_cost_elapsed as elapsed_svc
 from app.schemas.daily_cost import (
     DailyCostBaselineOut,
     DailyCostDateUpdate,
@@ -22,6 +24,9 @@ from app.schemas.daily_cost import (
     DailyCostRigLatestOut,
     DailyCostReopenIn,
     DailyCostSaveIn,
+    DailyCostUnplannedSectionIn,
+    DailyCostUnplannedSectionOut,
+    DailyCostUnplannedSectionUpdate,
     DailyCostStatusIn,
     DailyCostWellOption,
     DailyCostWellMudOverviewItem,
@@ -227,6 +232,54 @@ def list_entries(
     )
 
 
+@router.get(
+    "/unplanned-sections", response_model=list[DailyCostUnplannedSectionOut],
+    dependencies=[Depends(require("daily-cost:read"))],
+)
+def list_unplanned_sections(
+    db: Db, user: Current, well_id: str, scope: Literal["drilling", "completion"],
+    include_deleted: bool = False,
+) -> list[DailyCostUnplannedSectionOut]:
+    """Unplanned sections for one well and scope, shown in the register's dialog and the sheet's section list."""
+    return service.unplanned_sections(db, user.organization_id, well_id, scope, include_deleted=include_deleted)
+
+
+@router.post(
+    "/unplanned-sections", response_model=DailyCostUnplannedSectionOut, status_code=201,
+    dependencies=[Depends(require("daily-cost:update"))],
+)
+def create_unplanned_section(
+    data: DailyCostUnplannedSectionIn, request: Request, db: Db, user: Current,
+) -> DailyCostUnplannedSectionOut:
+    return service.create_unplanned_section(db, user.organization_id, data, user, request)
+
+
+@router.put(
+    "/unplanned-sections/{section_id}", response_model=DailyCostUnplannedSectionOut,
+    dependencies=[Depends(require("daily-cost:update"))],
+)
+def update_unplanned_section(
+    section_id: str, data: DailyCostUnplannedSectionUpdate, request: Request, db: Db, user: Current,
+) -> DailyCostUnplannedSectionOut:
+    return service.update_unplanned_section(db, user.organization_id, section_id, data, user, request)
+
+
+@router.post(
+    "/unplanned-sections/{section_id}/delete", response_model=DailyCostUnplannedSectionOut,
+    dependencies=[Depends(require("daily-cost:update"))],
+)
+def delete_unplanned_section(section_id: str, request: Request, db: Db, user: Current) -> DailyCostUnplannedSectionOut:
+    return service.delete_unplanned_section(db, user.organization_id, section_id, user, request)
+
+
+@router.post(
+    "/unplanned-sections/{section_id}/restore", response_model=DailyCostUnplannedSectionOut,
+    dependencies=[Depends(require("daily-cost:update"))],
+)
+def restore_unplanned_section(section_id: str, request: Request, db: Db, user: Current) -> DailyCostUnplannedSectionOut:
+    return service.restore_unplanned_section(db, user.organization_id, section_id, user, request)
+
+
 @router.post("/entries", response_model=DailyCostDayOut, status_code=201, dependencies=[Depends(require("daily-cost:create"))])
 def create_entry(data: DailyCostEntryCreate, request: Request, db: Db, user: Current) -> DailyCostDayOut:
     return service.create_entry(db, user.organization_id, data, user, request)
@@ -339,6 +392,28 @@ def restore_entry(entry_id: str, request: Request, db: Db, user: Current) -> Dai
 def permanently_delete_entry(entry_id: str, request: Request, db: Db, user: Current) -> Response:
     service.permanently_delete(db, user.organization_id, [entry_id], user, request)
     return Response(status_code=204)
+
+
+@router.get("/elapsed-hours", response_model=DailyCostElapsedOut, dependencies=[Depends(require("daily-cost:read"))])
+def elapsed_hours(
+    db: Db,
+    user: Current,
+    well_id: str = Query(min_length=1, max_length=36),
+    scope: Literal["", "drilling", "completion"] = "",
+    date_from: date | None = Query(default=None, alias="from"),
+    date_to: date | None = Query(default=None, alias="to"),
+    include_draft: bool = True,
+) -> DailyCostElapsedOut:
+    """Elapsed days (Costing) by date, hole section, phase and activity. Days only (D6); reads daily_cost_* only."""
+    return elapsed_svc.elapsed_hours_summary(
+        db,
+        user.organization_id,
+        well_id,
+        scope=scope or None,
+        date_from=date_from,
+        date_to=date_to,
+        include_draft=include_draft,
+    )
 
 
 @router.post("/export-audit", status_code=204, dependencies=[Depends(require("daily-cost:export"))])

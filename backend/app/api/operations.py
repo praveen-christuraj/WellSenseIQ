@@ -114,10 +114,12 @@ from app.schemas.operations import (
     OpsWellSummaryOut,
 )
 from app.services.audit import record as audit_record
+from app.schemas.operations import OpsElapsedDaysOut
 from app.services.operations.report_labels import report_labels
 from app.services.operations import analytics as analytics_svc
 from app.services.operations import bulk_assign as bulk_svc
 from app.services.operations import correlations as correlation_svc
+from app.services.operations import elapsed as elapsed_svc
 from app.services.operations import documents as docs_svc
 from app.services.operations import extraction as extract_svc
 from app.services.operations import guide as guide_svc
@@ -1753,6 +1755,52 @@ def summary_export_audit(data: OpsExportAudit, request: Request, db: Db, user: C
         entity_id=None,
         entity_label=data.format,
         summary=f"Exported Well Operation Summary ({data.record_count} rows) as {data.format.upper()}",
+        request=request,
+    )
+    db.commit()
+
+
+@router.get(
+    "/elapsed-days",
+    response_model=OpsElapsedDaysOut,
+    dependencies=[Depends(require("ops-report:read"))],
+)
+def elapsed_days(
+    db: Db,
+    user: Current,
+    well_id: Annotated[str, Query(min_length=1, max_length=36)],
+    scope: Literal["", "drilling", "completion"] = "",
+    date_from: Annotated[date | None, Query(alias="from")] = None,
+    date_to: Annotated[date | None, Query(alias="to")] = None,
+    include_drafts: bool = True,
+):
+    """Elapsed days by hole section, phase, sub-phase and activity. Operations data only (D5/D6)."""
+    return elapsed_svc.elapsed_days_summary(
+        db,
+        user.organization_id,
+        well_id,
+        scope=scope or None,
+        date_from=date_from,
+        date_to=date_to,
+        include_drafts=include_drafts,
+    )
+
+
+@router.post(
+    "/elapsed-days/export-audit",
+    status_code=204,
+    dependencies=[Depends(require_any("ops-report:export", "ops-analytics:export"))],
+)
+def elapsed_days_export_audit(data: OpsExportAudit, request: Request, db: Db, user: Current):
+    audit_record(
+        db,
+        organization_id=user.organization_id,
+        actor=user,
+        action="export",
+        entity_type="ops_elapsed_days",
+        entity_id=None,
+        entity_label=data.format,
+        summary=f"Exported Elapsed days ({data.record_count} rows) as {data.format.upper()}",
         request=request,
     )
     db.commit()

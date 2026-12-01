@@ -169,6 +169,10 @@ class WellCreate(BaseModel):
     scopes: list[Literal["drilling", "completion"]] = Field(
         default_factory=lambda: ["drilling", "completion"], min_length=1, max_length=2
     )
+    # Casing (Drilling) and completion (Completion) policies, optional at creation.
+    # A scope needs its policy before it can become Active (see casing_policies).
+    drilling_casing_policy_id: str | None = Field(default=None, min_length=1, max_length=36)
+    completion_casing_policy_id: str | None = Field(default=None, min_length=1, max_length=36)
     # Tracking status applied to every scope created here. A well is `upcoming`
     # unless the register is told the operations have already started (importing a
     # well that is currently drilling). A scope can never be created `completed`.
@@ -202,6 +206,9 @@ class WellCreate(BaseModel):
 
 
 class WellUpdate(BaseModel):
+    # Explicit null clears a policy, which is refused once that scope has started (D2).
+    drilling_casing_policy_id: str | None = Field(default=None, min_length=1, max_length=36)
+    completion_casing_policy_id: str | None = Field(default=None, min_length=1, max_length=36)
     rig_id: str | None = Field(default=None, min_length=1, max_length=36)
     block_id: str | None = Field(default=None, min_length=1, max_length=36)
     well_code: str | None = Field(default=None, min_length=1, max_length=50)
@@ -303,6 +310,16 @@ class WellOut(BaseModel):
     completion_is_deleted: bool = False
     completion_deleted_at: datetime | None = None
     completion_purged: bool = False
+    # Casing (Drilling) and completion (Completion) policy per scope. ``*_policy_missing``
+    # is True for a live scope with no policy: the register cautions and offers bulk assignment.
+    drilling_casing_policy_id: str | None = None
+    drilling_casing_policy_code: str | None = None
+    drilling_casing_policy_name: str | None = None
+    drilling_policy_missing: bool = False
+    completion_casing_policy_id: str | None = None
+    completion_casing_policy_code: str | None = None
+    completion_casing_policy_name: str | None = None
+    completion_policy_missing: bool = False
     is_deleted: bool
     deleted_at: datetime | None = None
     created_at: datetime
@@ -314,6 +331,30 @@ class WellOut(BaseModel):
     plan_revision: int | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ScopeActivateIn(BaseModel):
+    """Optional body for enabling a scope: the policy it is tracked against."""
+
+    casing_policy_id: str | None = Field(default=None, min_length=1, max_length=36)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class CasingPolicyAssignIn(BaseModel):
+    """Bulk assignment of one policy to a set of wells, for one scope (D4)."""
+
+    scope: Literal["drilling", "completion"]
+    policy_id: str = Field(min_length=1, max_length=36)
+    well_ids: list[str] = Field(min_length=1, max_length=500)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class CasingPolicyAssignOut(BaseModel):
+    updated_count: int
+    skipped_count: int
+    skipped_reason: str = ""
 
 
 class ConfigurationPhaseIn(BaseModel):

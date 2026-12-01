@@ -17,7 +17,7 @@ const moduleFor = (key: string | null): MasterDataModule =>
   MASTER_DATA_MODULES.find(module => module.key === key) ?? MASTER_DATA_MODULES[0]
 
 const isCurrencyModule = (module: MasterDataModule) => module.key === 'currencies'
-const emptyForm = () => ({ code: '', name: '', symbol: '', description: '', isDefault: false, activityType: 'Planned' })
+const emptyForm = () => ({ code: '', name: '', symbol: '', description: '', isDefault: false, activityType: 'Planned', policyScope: 'Drilling' })
 
 export default function MasterDataRecords() {
   const { can } = useAuth()
@@ -73,6 +73,7 @@ export default function MasterDataRecords() {
       code: record.code, name: record.name, symbol: record.symbol ?? '',
       description: record.description ?? '', isDefault: isCurrencyModule(currentModule) && Boolean(record.is_default),
       activityType: record.activity_type || 'Planned',
+      policyScope: record.policy_scope || 'Drilling',
     }
     setFormRecord(record)
     setForm(initial)
@@ -95,6 +96,8 @@ export default function MasterDataRecords() {
       // The Activity type is what Well Operations reads as a block's Activity;
       // it is set here once, on the Master Data record, never per report.
       ...(currentModule.hasActivityType ? { activity_type: form.activityType } : {}),
+      // Casing (Drilling) and completion (Completion) policies: codes are unique within a scope.
+      ...(currentModule.hasPolicyScope ? { policy_scope: form.policyScope } : {}),
     }
     try {
       if (formMode === 'create') {
@@ -183,6 +186,12 @@ export default function MasterDataRecords() {
     { headerName: 'CODE', field: 'code', minWidth: 130, flex: .8 },
     { headerName: 'NAME', field: 'name', minWidth: 190, flex: 1.2 },
     ...(currentModule.hasSymbol ? [{ headerName: 'SYMBOL', field: 'symbol', minWidth: 100, flex: .6 } as ColDef<MasterDataRecord>] : []),
+    ...(currentModule.hasPolicyScope ? [{
+      headerName: 'SCOPE', field: 'policy_scope', minWidth: 120, flex: .5,
+      cellRenderer: ({ data }: { data: MasterDataRecord }) => data?.policy_scope
+        ? <Tag tone={data.policy_scope === 'Drilling' ? 'info' : 'success'}>{data.policy_scope}</Tag>
+        : null,
+    } as ColDef<MasterDataRecord>] : []),
     ...(currentModule.hasActivityType ? [{
       headerName: 'ACTIVITY TYPE', field: 'activity_type', minWidth: 130, flex: .6,
       cellRenderer: ({ data }: { data: MasterDataRecord }) => data?.activity_type
@@ -212,6 +221,7 @@ export default function MasterDataRecords() {
     'name',
     ...(currentModule.hasSymbol ? ['symbol'] : []),
     ...(currentModule.hasActivityType ? ['activity_type'] : []),
+    ...(currentModule.hasPolicyScope ? ['policy_scope'] : []),
     'description',
   ]
   const importSample: ImportRow = {
@@ -219,6 +229,7 @@ export default function MasterDataRecords() {
     name: currentModule.hasSymbol ? `Sample ${currentModule.label}` : 'Sample record',
     ...(currentModule.hasSymbol ? { symbol: 'SMP' } : {}),
     ...(currentModule.hasActivityType ? { activity_type: 'Planned' } : {}),
+    ...(currentModule.hasPolicyScope ? { policy_scope: 'Drilling' } : {}),
     description: 'Optional description',
   }
 
@@ -281,12 +292,17 @@ export default function MasterDataRecords() {
       submitLabel={formMode === 'create' ? 'Create record' : 'Save changes'}
     >
       <Box display="grid" gap={2} pt={.5}>
-        <TextField label="Code" required fullWidth value={form.code} onChange={event => setForm({ ...form, code: event.target.value })} inputProps={{ maxLength: currentModule.key === 'currencies' ? 10 : 50 }}/>
-        <TextField label="Name" required fullWidth value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} inputProps={{ maxLength: currentModule.key === 'currencies' ? 100 : 150 }}/>
+        <TextField label={currentModule.hasPolicyScope ? 'Policy code' : 'Code'} required fullWidth value={form.code} onChange={event => setForm({ ...form, code: event.target.value })} inputProps={{ maxLength: currentModule.key === 'currencies' ? 10 : 50 }}/>
+        <TextField label={currentModule.hasPolicyScope ? 'Policy name' : 'Name'} required fullWidth value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} inputProps={{ maxLength: currentModule.key === 'currencies' ? 100 : 150 }}/>
         {currentModule.hasActivityType && <TextField select label="Activity type" required fullWidth
           value={form.activityType} onChange={event => setForm({ ...form, activityType: event.target.value })}
           helperText="Well Operations reads this as the block's Activity: Planned, UPA (unplanned productive) or NPT (nonproductive time). Cause is only required for UPA and NPT.">
           {['Planned', 'UPA', 'NPT'].map(option => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+        </TextField>}
+        {currentModule.hasPolicyScope && <TextField select label="Scope" required fullWidth
+          value={form.policyScope} onChange={event => setForm({ ...form, policyScope: event.target.value })}
+          helperText="Drilling: casing policy for the Drilling scope. Completion: completion policy for the Completion scope. Codes are unique within a scope.">
+          {['Drilling', 'Completion'].map(option => <MenuItem key={option} value={option}>{option}</MenuItem>)}
         </TextField>}
         {currentModule.hasSymbol && <TextField label="Symbol" required fullWidth helperText="If left blank, the code is used as the symbol." value={form.symbol} onChange={event => setForm({ ...form, symbol: event.target.value })} inputProps={{ maxLength: currentModule.key === 'currencies' ? 20 : 50 }}/>}
         <TextField label="Description" fullWidth multiline minRows={2} value={form.description} onChange={event => setForm({ ...form, description: event.target.value })} inputProps={{ maxLength: 500 }}/>

@@ -685,6 +685,10 @@ export default function DailyCostAnalysis() {
             <Typography fontSize={10.8} color="text.secondary">
               {summary.out_of_scope?.line_count ?? 0} unbudgeted line(s) · {dailyMoney(summary.out_of_scope?.other_expenses ?? '0', currency)} other expenses
             </Typography>
+            {/* Unplanned sections are a separate category, never part of out-of-scope (D8). */}
+            <Typography fontSize={10.8} color="warning.main" fontWeight={700} data-testid="daily-cost-unplanned-amount">
+              Unplanned sections (outside AFE): {dailyMoney(summary.out_of_scope?.unplanned_section_amount ?? '0', currency)}
+            </Typography>
           </Box>
           <Box sx={{ p: 1.3, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
             <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} color="text.secondary">PLAN COMPARISON</Typography>

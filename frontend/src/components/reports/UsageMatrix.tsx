@@ -92,6 +92,12 @@ export default function UsageMatrix({ report, title, hint }: { report: Matrix; t
                   {costOnly ? report.currency : `QTY · COST (${report.currency})`}
                 </Typography>
               </th>
+              {report.unplanned_supported && <th className="sticky-total" rowSpan={2}>
+                Of which unplanned
+                <Typography component="span" display="block" color="text.secondary" fontSize={9.8} fontWeight={700}>
+                  Outside AFE · {report.currency}
+                </Typography>
+              </th>}
             </tr>
             <tr>
               {report.wells.map(well => (
@@ -166,6 +172,7 @@ export default function UsageMatrix({ report, title, hint }: { report: Matrix; t
                     ))}
                     {!costOnly && <td className="sticky-total" data-total>{formatQuantity(row.quantity_total)}</td>}
                     <td className="sticky-total" data-total>{formatMoney(row.amount_total, report.currency)}</td>
+                    {report.unplanned_supported && <td data-total>{formatMoney(row.unplanned_amount_total, report.currency)}</td>}
                   </tr>
                 </Fragment>
               )
@@ -184,6 +191,7 @@ export default function UsageMatrix({ report, title, hint }: { report: Matrix; t
               })}
               {!costOnly && <td className="sticky-total">{formatQuantity(report.grand_quantity)}</td>}
               <td className="sticky-total">{formatMoney(report.grand_amount, report.currency)}</td>
+              {report.unplanned_supported && <td>{formatMoney(report.grand_unplanned_amount, report.currency)}</td>}
             </tr>
           </tbody>
         </Box>

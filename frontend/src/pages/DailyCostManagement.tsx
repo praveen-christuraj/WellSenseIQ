@@ -18,6 +18,7 @@ import { Caution, RestoreCautions } from '../components/ui/Caution'
 import { isOpenWellStatus } from '../lib/rigWell'
 import { WellCostPrintDialog } from '../components/daily-cost/WellCostPrintDialog'
 import { BulkDailyCostPrintDialog } from '../components/daily-cost/BulkDailyCostPrintDialog'
+import { UnplannedSectionsDialog } from '../components/daily-cost/UnplannedSectionsDialog'
 import { useAuth } from '../context/AuthContext'
 import { api, body } from '../lib/api'
 import {
@@ -134,6 +135,9 @@ export default function DailyCostManagement() {
   const [actionBusy, setActionBusy] = useState(false)
   const [printOpen, setPrintOpen] = useState(false)
   const [bulkPrintOpen, setBulkPrintOpen] = useState(false)
+  // Unplanned sections dialog: opened from the toolbar (no preset) or a well-scope card (preset).
+  const [unplannedOpen, setUnplannedOpen] = useState(false)
+  const [unplannedTarget, setUnplannedTarget] = useState<{ wellId: string; scope: 'drilling' | 'completion' } | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState('')
@@ -617,6 +621,7 @@ export default function DailyCostManagement() {
           component={RouterLink}
           to={scopeWellId ? `/daily-cost/analysis/${scopeWellId}` : filterWell ? `/daily-cost/analysis/${filterWell}` : '/daily-cost/analysis'}
         >Well cost analysis</Button>}
+        {!deletedView && can('daily-cost:read') && <Button variant="outlined" startIcon={<AccountTreeOutlined/>} onClick={() => { setUnplannedTarget(null); setUnplannedOpen(true) }}>Unplanned sections</Button>}
         {!deletedView && can('daily-cost:export') && <Button variant="outlined" startIcon={<PrintOutlined/>} onClick={() => setPrintOpen(true)}>Print well costing sheet</Button>}
         <Button variant="outlined" startIcon={<RefreshRounded/>} onClick={() => void load()} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</Button>
         {deletedView
@@ -870,18 +875,31 @@ export default function DailyCostManagement() {
                                   <Typography fontSize={11} color="text.secondary" noWrap>
                                     {scope.latest.afe_code} · {scope.latest.daily_cost_code}
                                   </Typography>
-                                  <Button
-                                    size="small"
-                                    component={RouterLink}
-                                    to={`/daily-cost/entries/${scope.latest.id}`}
-                                    onClick={event => {
-                                      event.stopPropagation()
-                                      rememberRowScope(scope.latest)
-                                    }}
-                                    sx={{ minWidth: 'auto', px: .8, py: .15, fontSize: 11 }}
-                                  >
-                                    Open latest
-                                  </Button>
+                                  <Box display="flex" gap={.5}>
+                                    {can('daily-cost:read') && <Button
+                                      size="small"
+                                      onClick={event => {
+                                        event.stopPropagation()
+                                        setUnplannedTarget({ wellId: well.wellId, scope: scope.scope })
+                                        setUnplannedOpen(true)
+                                      }}
+                                      sx={{ minWidth: 'auto', px: .8, py: .15, fontSize: 11 }}
+                                    >
+                                      Unplanned sections
+                                    </Button>}
+                                    <Button
+                                      size="small"
+                                      component={RouterLink}
+                                      to={`/daily-cost/entries/${scope.latest.id}`}
+                                      onClick={event => {
+                                        event.stopPropagation()
+                                        rememberRowScope(scope.latest)
+                                      }}
+                                      sx={{ minWidth: 'auto', px: .8, py: .15, fontSize: 11 }}
+                                    >
+                                      Open latest
+                                    </Button>
+                                  </Box>
                                 </Box>
                               </Paper>
                             ))}
@@ -960,6 +978,11 @@ export default function DailyCostManagement() {
     <BulkDailyCostPrintDialog
       open={bulkPrintOpen} onClose={() => setBulkPrintOpen(false)}
       entries={selected} wells={reference?.wells ?? []}
+    />
+    <UnplannedSectionsDialog
+      open={unplannedOpen} onClose={() => setUnplannedOpen(false)} reference={reference}
+      wellId={unplannedTarget?.wellId} scope={unplannedTarget?.scope}
+      canEdit={can('daily-cost:update')} onChanged={() => void load()}
     />
 
     <FormDialog open={createOpen} title="Start a daily cost sheet" subtitle="The first sheet locks the AFE estimate, FX factors, well plan, service rates and Master Data catalogue prices for this well/AFE." onClose={() => setCreateOpen(false)} onSubmit={() => void createEntry()} busy={creating} submitLabel="Create daily sheet" submitDisabled={!selectedAfe || !selectedWell || !createDateValid || !usdRateValid || missingSubActivities}>

@@ -1,9 +1,10 @@
 export const MASTER_DATA_MODULES = [
-  { key: 'uom', label: 'UOM', title: 'Units of Measurement', hasSymbol: true, hasActivityType: false },
-  { key: 'currencies', label: 'Currency', title: 'Currencies', hasSymbol: true, hasActivityType: false },
-  { key: 'phases', label: 'Phases', title: 'Phases', hasSymbol: false, hasActivityType: false },
-  { key: 'hole-sections', label: 'Hole Sections', title: 'Hole Sections', hasSymbol: false, hasActivityType: false },
-  { key: 'activities', label: 'Activities', title: 'Activities', hasSymbol: false, hasActivityType: true },
+  { key: 'uom', label: 'UOM', title: 'Units of Measurement', hasSymbol: true, hasActivityType: false, hasPolicyScope: false },
+  { key: 'currencies', label: 'Currency', title: 'Currencies', hasSymbol: true, hasActivityType: false, hasPolicyScope: false },
+  { key: 'phases', label: 'Phases', title: 'Phases', hasSymbol: false, hasActivityType: false, hasPolicyScope: false },
+  { key: 'hole-sections', label: 'Hole Sections', title: 'Hole Sections', hasSymbol: false, hasActivityType: false, hasPolicyScope: false },
+  { key: 'casing-policies', label: 'Casing & Completion Policies', title: 'Casing & Completion Policies', hasSymbol: false, hasActivityType: false, hasPolicyScope: true },
+  { key: 'activities', label: 'Activities', title: 'Activities', hasSymbol: false, hasActivityType: true, hasPolicyScope: false },
 ] as const
 
 export type MasterDataModuleKey = (typeof MASTER_DATA_MODULES)[number]['key']
@@ -16,6 +17,8 @@ export type MasterDataRecord = {
   symbol: string | null
   /** Planned / UPA / NPT on an Activity; null for every other module. */
   activity_type?: string | null
+  /** Drilling / Completion on a casing or completion policy; null for every other module. */
+  policy_scope?: string | null
   description: string
   // True only for the workspace's default currency; null for modules without a default concept.
   is_default: boolean | null
