@@ -1451,6 +1451,8 @@ class DailyCostWellMudOverviewItem(BaseModel):
     comparison_mud_cost: Decimal = Decimal("0")
     mud_cost_adjustment: Decimal = Decimal("0")
     mud_cost_adjustment_usd: Decimal = Decimal("0")
+    # Mud Chemicals on unplanned sections, already inside actual_mud_chemicals.
+    unplanned_mud_chemicals: Decimal = Decimal("0")
 
 
 DailyCostDayOut.model_rebuild()

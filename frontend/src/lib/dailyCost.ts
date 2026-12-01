@@ -344,6 +344,8 @@ export type DailyCostWellMudOverviewItem = {
   has_mud_reconciliation: boolean
   actual_mud_chemicals: string; comparison_mud_cost: string
   mud_cost_adjustment: string; mud_cost_adjustment_usd: string
+  // Mud Chemicals on unplanned sections, already inside actual_mud_chemicals.
+  unplanned_mud_chemicals?: string
 }
 export type DailyCostDay = {
   entry: DailyCostEntry; services: DailyCostServiceLine[]; consumables: DailyCostConsumableLine[]

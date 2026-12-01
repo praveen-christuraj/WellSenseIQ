@@ -1527,6 +1527,41 @@ def upsert_section_setting(
     )
 
 
+def _mud_unplanned_actual_total(
+    db: Session,
+    organization_id: str,
+    well_id: str,
+    *,
+    date_to: date,
+    include_draft: bool,
+    scope: str | None = None,
+) -> Decimal:
+    """Mud Chemicals recorded on unplanned sections (Phase C), to ``date_to``.
+
+    Unplanned sections are cost-only (plan §3): they have no mud consumption
+    record, so the cost is carried at its recorded value. It is kept out of the
+    planned section reconciliation and reported separately.
+    """
+    statement = select(func.sum(DailyCostConsumableLine.standard_amount)).join(
+        DailyCostEntry, DailyCostEntry.id == DailyCostConsumableLine.entry_id,
+    ).outerjoin(
+        Afe, Afe.id == DailyCostEntry.afe_id,
+    ).where(
+        DailyCostConsumableLine.organization_id == organization_id,
+        DailyCostEntry.organization_id == organization_id,
+        DailyCostEntry.well_id == well_id,
+        DailyCostEntry.is_deleted.is_(False),
+        DailyCostConsumableLine.category == MUD_CHEMICAL_CATEGORY,
+        DailyCostConsumableLine.unplanned_section_id.is_not(None),
+        DailyCostEntry.cost_date <= date_to,
+    )
+    if scope in ("drilling", "completion"):
+        statement = statement.where(Afe.configuration_scope == scope)
+    if not include_draft:
+        statement = statement.where(DailyCostEntry.status == "submitted")
+    return _recon_amount(Decimal(str(db.scalar(statement) or 0)))
+
+
 def _mud_actual_cost_map(
     db: Session,
     organization_id: str,
@@ -1536,7 +1571,12 @@ def _mud_actual_cost_map(
     include_draft: bool,
     scope: str | None = None,
 ) -> dict[tuple[tuple[str, str], date], Decimal]:
-    """Mud Chemicals cost from the Daily Cost register, by (scope, hole section) and date."""
+    """Mud Chemicals cost from the Daily Cost register, by (scope, hole section) and date.
+
+    Planned sections only. Unplanned-section mud (Phase C) carries its own hole
+    section and must not be reconciled into a planned section that shares it, so
+    those lines are excluded here and reported by ``_mud_unplanned_actual_total``.
+    """
     statement = select(
         Afe.configuration_scope,
         DailyCostEntry.cost_date,
@@ -1552,6 +1592,7 @@ def _mud_actual_cost_map(
         DailyCostEntry.well_id == well_id,
         DailyCostEntry.is_deleted.is_(False),
         DailyCostConsumableLine.category == MUD_CHEMICAL_CATEGORY,
+        DailyCostConsumableLine.unplanned_section_id.is_(None),
         DailyCostEntry.cost_date <= date_to,
     )
     if scope in ("drilling", "completion"):
@@ -1916,10 +1957,14 @@ def reconcile_well(
         (row.reconciled_cost - row.actual_cost for row in reconciled_rows if row.reconciled_cost is not None),
         ZERO,
     )
+    unplanned_actual = _mud_unplanned_actual_total(
+        db, organization_id, well.id, date_to=effective_to, include_draft=include_draft, scope=normalized_scope,
+    )
     return MudCostReconciliationOut(
         from_date=date_from,
         to_date=effective_to,
         currency=currency,
+        unplanned_actual_cost=unplanned_actual,
         selected_section_count=len(section_rows),
         configured_section_count=sum(1 for row in section_rows if row.is_configured),
         unconfigured_section_count=sum(1 for row in section_rows if not row.is_configured),

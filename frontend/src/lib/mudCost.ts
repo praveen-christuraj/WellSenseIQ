@@ -265,6 +265,8 @@ export type MudCostReconciliation = {
   latest_cost_per_bbl: string | null; latest_cost_per_bbl_section: string
   latest_cost_per_bbl_date: string | null
   total_actual_cost: string; total_reconciled_cost: string
+  // Mud Chemicals on unplanned sections: outside every planned section, inside the well's mud chemicals total.
+  unplanned_actual_cost?: string
   total_adjustment: string; total_consumption_losses: string
   /* Whole-well AFE mud chemicals allowance, including sections with no activity yet. */
   total_planned_cost: string | null

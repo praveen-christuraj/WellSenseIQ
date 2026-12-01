@@ -3164,6 +3164,9 @@ class _ResolvedMudReconciliation:
     afe_adjustment: dict[str, Decimal]
     factor_mud_rows: list[dict[str, Any]]
     warnings: list[DailyCostWarnings]
+    # Mud Chemicals recorded on unplanned sections. Already inside actual_mud_chemicals
+    # (and so inside comparison_mud_cost); reported so it is visible, never reconciled.
+    unplanned_mud_actual: Decimal = Decimal("0.00")
 
 
 def _resolve_well_mud_reconciliation(
@@ -3234,6 +3237,7 @@ def _resolve_well_mud_reconciliation(
             DailyCostConsumableLine.vendor_code_snapshot,
             DailyCostConsumableLine.vendor_name_snapshot,
             DailyCostConsumableLine.party_name,
+            DailyCostConsumableLine.unplanned_section_id,
         )
         .join(DailyCostEntry, DailyCostEntry.id == DailyCostConsumableLine.entry_id)
         .outerjoin(Afe, Afe.id == DailyCostEntry.afe_id)
@@ -3255,8 +3259,10 @@ def _resolve_well_mud_reconciliation(
 
     raw_rows = db.execute(raw_stmt).all()
     actual_mud_chemicals = _money(sum((Decimal(r[5] or 0) for r in raw_rows), Decimal("0")))
+    unplanned_mud_actual = _money(sum((Decimal(r[5] or 0) for r in raw_rows if r[17]), Decimal("0")))
     empty.actual_mud_chemicals = actual_mud_chemicals
     empty.comparison_mud_cost = actual_mud_chemicals
+    empty.unplanned_mud_actual = unplanned_mud_actual
 
     warnings: list[DailyCostWarnings] = []
     try:
@@ -3356,8 +3362,11 @@ def _resolve_well_mud_reconciliation(
     for (
         afe_id, afe_scope, cost_date, _usd_fx, hole_sec_id, std_amt, usd_amt,
         ph_code, ph_name, act_code, act_name, sub_code, sub_name, sub_party, v_code, v_name, p_name,
+        unplanned_sec_id,
     ) in raw_rows:
-        if not hole_sec_id:
+        # Unplanned-section mud is never reconciled into a planned section, even one
+        # that shares its hole section (Phase C; plan §3.3).
+        if not hole_sec_id or unplanned_sec_id:
             continue
         sec_key = (str(afe_scope or "drilling").lower(), str(hole_sec_id))
         if sec_key not in reconciled_section_keys:
@@ -3516,6 +3525,7 @@ def _resolve_well_mud_reconciliation(
         afe_adjustment=afe_adjustment,
         factor_mud_rows=factor_mud_rows,
         warnings=warnings,
+        unplanned_mud_actual=unplanned_mud_actual,
     )
 
 
@@ -3616,7 +3626,8 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
                 on_report_date = entry_dates.get(row.entry_id) == as_of
                 if isinstance(row, DailyCostConsumableLine) and row.category == "Mud Chemicals":
                     raw_mud_for_afe += amount
-                    if row.hole_section_id and str(row.hole_section_id) in reconciled_hole_ids:
+                    # Unplanned-section mud is never covered by a planned section's reconciliation.
+                    if row.hole_section_id and not row.unplanned_section_id and str(row.hole_section_id) in reconciled_hole_ids:
                         covered_raw_mud_for_afe += amount
                         continue
                 actual_by_group[group] += amount
@@ -3673,25 +3684,19 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
             reconciled_mud_for_afe = _money(mud_resolved.reconciled_mud_cost)
             reconciled_mud_today_for_afe = _money(mud_resolved.day_reconciled_cost.get(as_of, Decimal("0")))
         planned_mud_pair = ("Consumables", "consumable_category:Mud Chemicals")
+        # Reconciled mud lands on the planned Mud Chemicals row when one exists. Otherwise it gets its own
+        # synthetic row, so it never merges with the unplanned Mud Chemicals row, which is shown separately.
         mud_reconciled_key = (
             planned_mud_pair
             if planned_mud_pair in planned_keys
-            else ("Consumables", "unplanned:consumable_category:Mud Chemicals")
+            else ("Consumables", "mud_reconciliation:consumable_category:Mud Chemicals")
         )
         if mud_reconciled_key not in planned_keys:
             unplanned_meta[mud_reconciled_key] = ("BULK-MUD-CHEMICALS", "Mud Chemicals", "")
-        # Fold any unreconciled mud actuals recorded under unplanned into the single mud row.
-        if (
-            mud_reconciled_key == planned_mud_pair
-            and ("Consumables", "unplanned:consumable_category:Mud Chemicals") in actual_by_key
-        ):
-            extra_unplanned_key = ("Consumables", "unplanned:consumable_category:Mud Chemicals")
-            actual_by_key[mud_reconciled_key] += actual_by_key.pop(extra_unplanned_key)
-            actual_by_key_today[mud_reconciled_key] += actual_by_key_today.pop(extra_unplanned_key, Decimal("0"))
-            for cls_name in ("Planned", "UPA", "NPT"):
-                actual_by_class[(mud_reconciled_key[0], mud_reconciled_key[1], cls_name)] += actual_by_class.pop(
-                    (extra_unplanned_key[0], extra_unplanned_key[1], cls_name), Decimal("0")
-                )
+        unplanned_mud_key = ("Consumables", "unplanned:consumable_category:Mud Chemicals")
+        if unplanned_mud_key in unplanned_meta:
+            code_u, name_u, group_u = unplanned_meta[unplanned_mud_key]
+            unplanned_meta[unplanned_mud_key] = (code_u, f"{name_u} (unplanned)", group_u)
         actual_by_group["Consumables"] += reconciled_mud_for_afe
         actual_by_group_class[("Consumables", "Planned")] += reconciled_mud_for_afe
         actual_by_group_today["Consumables"] += reconciled_mud_today_for_afe
@@ -6674,23 +6679,11 @@ def well_cost_summary(
         summary_mud_key = (
             "consumable_category:Mud Chemicals"
             if "consumable_category:Mud Chemicals" in planned_by_key
-            else "unplanned:consumable_category:Mud Chemicals"
+            else "mud_reconciliation:consumable_category:Mud Chemicals"
         )
-        if (
-            summary_mud_key == "consumable_category:Mud Chemicals"
-            and "unplanned:consumable_category:Mud Chemicals" in actual_by_key
-        ):
-            extra_unplanned_mud = "unplanned:consumable_category:Mud Chemicals"
-            actual_by_key[summary_mud_key] = actual_by_key.get(summary_mud_key, Decimal("0")) + actual_by_key.pop(
-                extra_unplanned_mud
-            )
-            actual_today_by_key[summary_mud_key] = _money(
-                actual_today_by_key.get(summary_mud_key, Decimal("0"))
-                + actual_today_by_key.pop(extra_unplanned_mud, Decimal("0"))
-            )
-            ex_p, ex_u, ex_n = class_by_key.pop(extra_unplanned_mud, (Decimal("0"),) * 3)
-            cur_p, cur_u, cur_n = class_by_key.get(summary_mud_key, (Decimal("0"),) * 3)
-            class_by_key[summary_mud_key] = (cur_p + ex_p, cur_u + ex_u, cur_n + ex_n)
+        unplanned_mud_group_key = ("Consumables", "unplanned:consumable_category:Mud Chemicals")
+        if unplanned_mud_group_key in unplanned_names:
+            unplanned_names[unplanned_mud_group_key] = f"{unplanned_names[unplanned_mud_group_key]} (unplanned)"
         actual_by_key[summary_mud_key] = actual_by_key.get(summary_mud_key, Decimal("0")) + reconciled_mud_cost
         today_mud_val = (
             mud_resolved.day_reconciled_cost.get(report_day, Decimal("0")) if report_day is not None else Decimal("0")
@@ -7528,6 +7521,7 @@ def mud_reconciliation_overview(
             well_id=well_obj.id,
             currency=w_cur,
             has_mud_reconciliation=True,
+            unplanned_mud_chemicals=resolved.unplanned_mud_actual,
             actual_mud_chemicals=resolved.actual_mud_chemicals,
             reconciled_mud_cost=resolved.reconciled_mud_cost,
             comparison_mud_cost=resolved.comparison_mud_cost,

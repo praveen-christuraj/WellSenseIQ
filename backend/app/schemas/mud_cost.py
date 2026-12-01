@@ -448,6 +448,9 @@ class MudCostReconciliationOut(BaseModel):
     latest_cost_per_bbl_section: str = ""
     latest_cost_per_bbl_date: date | None = None
     total_actual_cost: Decimal
+    # Mud Chemicals recorded on unplanned sections. Not part of any planned
+    # section's actual; the well's total mud chemicals are total_actual_cost plus this.
+    unplanned_actual_cost: Decimal = Decimal("0")
     total_reconciled_cost: Decimal
     total_adjustment: Decimal
     total_consumption_losses: Decimal
