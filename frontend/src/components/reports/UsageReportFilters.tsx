@@ -26,11 +26,14 @@ export default function UsageReportFilters({
   filters,
   onChange,
   disabled,
+  showUnplanned = false,
 }: {
   reference: UsageReference | null
   filters: UsageReportFilters
   onChange: (patch: Partial<UsageReportFilters>) => void
   disabled?: boolean
+  /** Services and consumables reports: the unplanned-section filter (outside the AFE). */
+  showUnplanned?: boolean
 }) {
   const eligibleWells = useMemo(
     () => (reference?.wells ?? []).filter(well => wellMatches(well, filters)),
@@ -102,6 +105,15 @@ export default function UsageReportFilters({
           ))}
           {eligibleWells.length === 0 && <MenuItem disabled>No wells match the current criteria</MenuItem>}
         </TextField>
+        {showUnplanned && <TextField
+          select size="small" label="Unplanned sections" value={filters.unplanned} disabled={disabled}
+          onChange={event => patch({ unplanned: event.target.value as UsageReportFilters['unplanned'] })}
+          helperText="Cost booked against sections drilled outside the AFE"
+        >
+          <MenuItem value="all">All cost</MenuItem>
+          <MenuItem value="only">Unplanned sections only</MenuItem>
+          <MenuItem value="afe">Exclude unplanned sections</MenuItem>
+        </TextField>}
         <TextField
           select size="small" label="Currency" value={filters.currency} disabled={disabled}
           onChange={event => patch({ currency: event.target.value })}

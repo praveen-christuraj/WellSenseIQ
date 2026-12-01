@@ -10,6 +10,7 @@ import { useAuth } from '../../context/AuthContext'
 import {
   auditExport, detailWorkbook, EMPTY_FILTERS, fetchMatrix, fetchReference, formatDateText, formatMoney, formatQuantity,
   matrixWorkbook,
+  UNPLANNED_REPORT_KEYS,
   type UsageDetailRow, type UsageMatrix as UsageMatrixData, type UsageReference,
   type UsageReportFilters, type UsageReportKey,
 } from '../../lib/usageReports'
@@ -205,7 +206,7 @@ export default function UsageReportShell({
         >{matrixBusy ? 'Writing matrix…' : 'Export matrix to Excel'}</Button>}
       </Box>}
     />
-    <FiltersCard reference={reference} filters={filters} onChange={patchFilters} disabled={!reference} />
+    <FiltersCard reference={reference} filters={filters} onChange={patchFilters} disabled={!reference} showUnplanned={UNPLANNED_REPORT_KEYS.has(reportKey)} />
     <ErrorMessage message={error} />
     <ErrorMessage message={matrixError} />
     {filters.dateFrom && filters.dateTo && filters.dateFrom > filters.dateTo && (

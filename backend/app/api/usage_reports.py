@@ -69,6 +69,7 @@ def matrix(
     date_from: date | None = Query(default=None, alias="from"),
     date_to: date | None = Query(default=None, alias="to"),
     include_draft: bool = Query(default=True),
+    unplanned: str = Query(default="all", pattern="^(all|only|afe)$"),
 ) -> UsageMatrixOut:
     if report not in _MATRIX_REPORTS:
         from fastapi import HTTPException
@@ -80,6 +81,7 @@ def matrix(
             block_id, rig_id, well_id, scope, lifecycle, currency,
             date_from, date_to, include_draft,
         ),
+        unplanned=unplanned,
     )
 
 

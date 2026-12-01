@@ -548,6 +548,29 @@ function incidentRows(days: DailyCostDay[], classification: 'NPT' | 'UPA'): Cove
   return [...grouped.values()].sort((left, right) => right.amount - left.amount)
 }
 
+type UnplannedCoverRow = { label: string; prior: number; today: number; total: number }
+
+/**
+ * Unplanned-section cost (outside the AFE) per Services / Consumables group: up to the
+ * previous day, on the report date, and cumulative. Only groups with cost get a sub-line.
+ */
+function unplannedCoverRows(days: DailyCostDay[], reportDate: string): UnplannedCoverRow[] {
+  const sums = { Services: { prior: 0, today: 0 }, Consumables: { prior: 0, today: 0 } }
+  for (const day of days) {
+    const date = String(day.entry.cost_date)
+    if (date > reportDate) continue
+    const bucket = date === reportDate ? 'today' : 'prior'
+    for (const line of day.services) if (line.unplanned_section_id) sums.Services[bucket] += asNumber(line.standard_amount)
+    for (const line of day.consumables) if (line.unplanned_section_id) sums.Consumables[bucket] += asNumber(line.standard_amount)
+  }
+  return (['Services', 'Consumables'] as const).flatMap(group => {
+    const { prior, today } = sums[group]
+    return prior + today > 0
+      ? [{ label: `of which unplanned sections (outside AFE) · ${group}`, prior, today, total: prior + today }]
+      : []
+  })
+}
+
 function ReportCover({ report }: { report: CostPrintReport }) {
   const detailDays = report.days
   const overviewDays = report.overviewDays?.length ? report.overviewDays : detailDays
@@ -717,11 +740,13 @@ function ReportCover({ report }: { report: CostPrintReport }) {
    * always reconciles to the AFE.
    */
   const priorDate = previousDate(String(reportDate))
-  const CostTable = ({ title, groups, totalLabel = 'Group total', costDensity = 1 }: {
+  const CostTable = ({ title, groups, totalLabel = 'Group total', costDensity = 1, unplanned = [] }: {
     title: string
     groups: DailyCoverCostGroup[]
     totalLabel?: string
     costDensity?: number
+    /** Unplanned-section sub-lines (outside the AFE), printed under the table total. */
+    unplanned?: UnplannedCoverRow[]
   }) => {
     const rows = groups.flatMap(group => group.rows)
     const totals = rows.reduce((sum, row) => {
@@ -783,7 +808,17 @@ function ReportCover({ report }: { report: CostPrintReport }) {
         <th className="num">{printMoney(totals.actual, currency)}</th>
         <th className="num">{printMoney(totals.afe - totals.actual, currency)}</th>
         <th className="num">{percent(totals.actual, totals.afe)}</th>
-      </tr></tfoot>
+      </tr>
+      {unplanned.map(row => <tr key={row.label} className="dcr-unplanned-row" style={{ fontStyle: 'italic' }}>
+        <th>{row.label}</th>
+        <td className="num"/>
+        <td className="num">{printMoney(row.prior, currency)}</td>
+        <td className="num">{printMoney(row.today, currency)}</td>
+        <td className="num"/><td className="num"/><td className="num"/>
+        <td className="num">{printMoney(row.total, currency)}</td>
+        <td className="num"/><td className="num"/>
+      </tr>)}
+      </tfoot>
       </table>
     </section>
   }
@@ -817,7 +852,8 @@ function ReportCover({ report }: { report: CostPrintReport }) {
           <section className="dcr-panel dcr-time"><h2>Time position</h2><dl><dt>Planned</dt><dd>{decimalText(plannedDays)} days</dd><dt>Actual</dt><dd>{decimalText(actualDays)} days</dd><dt>Actual against planned activities</dt><dd>{decimalText(plannedActivityDays)} days</dd><dt>NPT</dt><dd>{decimalText(nptDays)} days</dd><dt>UPA</dt><dd>{decimalText(upaDays)} days</dd></dl></section>
         </div>
         <CostTable title="Services and consumables cost · AFE vs last day, this day and cumulative" groups={coverCostGroups}
-          totalLabel="Services + consumables total" costDensity={costDensityStep}/>
+          totalLabel="Services + consumables total" costDensity={costDensityStep}
+          unplanned={unplannedCoverRows(coverDays, String(reportDate))}/>
       </div>
       <div className="dcr-mud-stack">
         <section className="dcr-panel dcr-mud-analysis"><h2>Mud cost analysis · section / mud type</h2><table><thead><tr><th>Measure</th>{mudSections.map(row => <th key={row.section_id}>{sectionNameOnly(row.section_label)}<span>{row.mud_type ?? 'Not configured'}</span></th>)}</tr></thead><tbody>

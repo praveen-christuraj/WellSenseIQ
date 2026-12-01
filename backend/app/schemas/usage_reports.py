@@ -125,6 +125,8 @@ class UsageItemRowOut(_Strict):
     cells: list[UsageWellCellOut] = Field(default_factory=list)
     quantity_total: Decimal = Decimal("0")
     amount_total: Decimal = Decimal("0")
+    # Cost booked against unplanned sections (outside the AFE) within this item.
+    unplanned_amount_total: Decimal = Decimal("0")
 
 
 class UsageDetailRowOut(_Strict):
@@ -168,6 +170,9 @@ class UsageMatrixOut(_Strict):
     well_totals: list[UsageWellCellOut] = Field(default_factory=list)
     grand_quantity: Decimal = Decimal("0")
     grand_amount: Decimal = Decimal("0")
+    grand_unplanned_amount: Decimal = Decimal("0")
+    # True for reports that show the unplanned-section column and filter.
+    unplanned_supported: bool = False
     entry_count: int = 0
     excluded_entry_count: int = 0
 

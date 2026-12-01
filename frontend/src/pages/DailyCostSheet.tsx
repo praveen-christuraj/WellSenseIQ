@@ -1246,6 +1246,13 @@ export default function DailyCostSheet() {
     if (!lines) return 'Preview pending'
     return dailyMoney(lines.reduce((sum, line) => sum + Number(line.standard_amount), 0), standard)
   }
+  // Unplanned-section cost inside a group: already part of the group total, shown as its own sub-total row.
+  const unplannedGroupTotal = (group: 'services' | 'consumables') => {
+    const lines = hasPreviewForEdits ? preview?.[group] : day[group]
+    if (!lines) return undefined
+    const amount = lines.reduce((sum, line) => sum + (line.unplanned_section_id ? Number(line.standard_amount) : 0), 0)
+    return amount > 0 ? dailyMoney(amount, standard) : undefined
+  }
   const lineCount = payload.services.length + payload.consumables.length + payload.tangibles.length
     + payload.other_expenses.length
 
@@ -1745,6 +1752,7 @@ export default function DailyCostSheet() {
         onBulkDelete={() => setLineDelete({ kind: 'service', indices: selectedServiceIndices, label: `${selectedServiceIndices.length} selected services` })}
         onAddFromSet={canReadCostingSets ? () => setSetPickerGroup('services') : undefined}
         total={tableTotal('services')}
+        unplannedTotal={unplannedGroupTotal('services')}
       />
       <LineGroup
         title="Consumables" subtitle="Itemized chemical, additive, fuel and drill-bit usage, reconciled to either item or category-level AFE allowances."
@@ -1756,6 +1764,7 @@ export default function DailyCostSheet() {
         onBulkDelete={() => setLineDelete({ kind: 'consumable', indices: selectedConsumableIndices, label: `${selectedConsumableIndices.length} selected consumables` })}
         onAddFromSet={canReadCostingSets ? () => setSetPickerGroup('consumables') : undefined}
         total={tableTotal('consumables')}
+        unplannedTotal={unplannedGroupTotal('consumables')}
       />
       <LineGroup
         title="Tangibles" subtitle="Actual tangible usage priced from the locked catalogue or a justified daily override."
@@ -2027,7 +2036,7 @@ export default function DailyCostSheet() {
 function LineGroup({
   title, subtitle, count, rows, columns, editable, canExport, onExport, onAdd, onImport, addLabel,
   onAddFromSet, selectable = false, selectedCount = 0, onSelectionChange, onBulkEdit, bulkEditLabel, onBulkDelete,
-  selectionResetKey, total,
+  selectionResetKey, total, unplannedTotal,
 }: {
   title: string; subtitle: string; count: number; rows: GridLine[]; columns: ColDef<GridLine>[]; editable: boolean
   canExport: boolean; onExport: (format: 'csv' | 'xlsx' | 'pdf', count: number) => Promise<void>
@@ -2036,6 +2045,8 @@ function LineGroup({
   onBulkEdit?: () => void; bulkEditLabel?: string; selectionResetKey?: number
   onBulkDelete?: () => void
   total?: string
+  /** Formatted cost booked against unplanned sections (outside the AFE) inside this group. */
+  unplannedTotal?: string
 }) {
   return <Paper variant="outlined" sx={{ borderRadius: 1.5, overflow: 'hidden' }}>
     <Box display="flex" justifyContent="space-between" alignItems="center" gap={1.5} flexWrap="wrap" p={1.8}>
@@ -2054,6 +2065,11 @@ function LineGroup({
       exportName={`daily-cost-${title.toLowerCase()}`} canExport={canExport} onExport={canExport ? onExport : undefined}
       selectable={editable && selectable} onSelectionChange={onSelectionChange} selectionResetKey={selectionResetKey}
     />
+    {total && unplannedTotal && <Box display="flex" justifyContent="flex-end" alignItems="center" gap={1} sx={{ px: 2, py: .8, borderTop: '1px dashed', borderColor: 'divider' }} data-testid="daily-cost-group-unplanned-subtotal">
+      <Tag tone="warning">Unplanned sections (outside AFE)</Tag>
+      <Typography fontSize={11.5} color="text.secondary">of which</Typography>
+      <Typography fontSize={12.5} fontWeight={700} className="tnum">{unplannedTotal}</Typography>
+    </Box>}
     {total && <Box display="flex" justifyContent="flex-end" alignItems="center" gap={1} sx={{ px: 2, py: 1.1, borderTop: '1px solid', borderColor: 'divider', bgcolor: 'action.hover' }}><Typography fontSize={11.5} color="text.secondary">Table total</Typography><Typography fontSize={13} fontWeight={800} className="tnum">{total}</Typography></Box>}
     {count === 0 && <Typography color="text.secondary" fontSize={11.5} textAlign="center" py={1.2}>No {title.toLowerCase()} recorded for this day yet.</Typography>}
   </Paper>
