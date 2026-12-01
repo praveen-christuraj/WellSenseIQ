@@ -101,6 +101,8 @@ MODULES: dict[str, dict[str, Any]] = {
         "type_label": "Scope",
         "type_values": ("Drilling", "Completion"),
         "type_default": "Drilling",
+        # A policy must name its scope; it is never silently filed under Drilling.
+        "type_required": True,
         "type_unique": True,
         "soft_delete_guard": "casing_policy",
     },
@@ -230,6 +232,8 @@ def _normalize_payload(config: dict[str, Any], payload: dict[str, Any], *, parti
         allowed = config["type_values"]
         canonical = {item.casefold(): item for item in allowed}
         if value is None or not isinstance(value, str) or not value.strip():
+            if config.get("type_required"):
+                raise ValueError(f"{config.get('type_label', 'Type')} must be one of {', '.join(allowed)}")
             result[tk] = config["type_default"]
         elif value.strip().casefold() not in canonical:
             raise ValueError(f"{config.get('type_label', 'Activity type')} must be one of {', '.join(allowed)}")
