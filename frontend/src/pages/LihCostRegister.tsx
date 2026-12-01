@@ -1,3 +1,4 @@
+import { KpiMoney } from '../components/ui/KpiMoney'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
@@ -597,7 +598,7 @@ export default function LihCostRegister() {
           <Box display="flex" gap={1} flexWrap="wrap" alignItems="center">
             <Box sx={{ px: 1.4, py: .7, border: '1px solid', borderColor: 'divider', borderRadius: 1.5, minWidth: 150 }}>
               <Typography fontSize={9.5} fontWeight={800} letterSpacing={.6} color="text.secondary">SAVED LIH TOTAL</Typography>
-              <Typography fontSize={17} fontWeight={800} mt={.2}>{dailyMoney(day?.entry.total_cost ?? '0', dayCurrency)}</Typography>
+              <Typography fontSize={17} fontWeight={800} mt={.2}>{<KpiMoney value={day?.entry.total_cost ?? '0'} currency={dayCurrency}/>}</Typography>
             </Box>
             <Box sx={{ px: 1.4, py: .7, border: '1px solid', borderColor: 'divider', borderRadius: 1.5, minWidth: 150 }}>
               <Typography fontSize={9.5} fontWeight={800} letterSpacing={.6} color="text.secondary">ACCOUNTING TREATMENT</Typography>

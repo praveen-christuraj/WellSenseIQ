@@ -4,6 +4,7 @@ import type { ColDef } from 'ag-grid-community'
 import { ArrowBackRounded, RefreshRounded, ScheduleRounded } from '@mui/icons-material'
 import { Alert, Box, Button, CircularProgress, Paper, Typography } from '@mui/material'
 import { DataTable } from '../DataTable'
+import { KpiMoney } from '../ui/KpiMoney'
 import { ErrorMessage, PageHeading } from '../Common'
 import { useAuth } from '../../context/AuthContext'
 import {
@@ -13,7 +14,7 @@ import {
 import FiltersCard from './UsageReportFilters'
 import NptUpaMatrix from './NptUpaMatrix'
 
-function Stat({ label, value, note }: { label: string; value: string; note: string }) {
+function Stat({ label, value, note }: { label: string; value: React.ReactNode; note: string }) {
   return <Paper variant="outlined" sx={{ p: 1.7, borderRadius: 1.5, minWidth: 0 }}>
     <Typography color="text.secondary" fontSize={10.5} fontWeight={800} letterSpacing={.7} textTransform="uppercase">{label}</Typography>
     <Typography fontSize={22} fontWeight={800} my={.6} className="tnum">{value}</Typography>
@@ -115,9 +116,9 @@ export default function NptUpaReportView() {
     ) : report ? <>
       <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' }} gap={1.4} mb={1.7}>
         <Stat label="NPT allocated days" value={formatQuantity(report.totals.npt_days)} note={`${formatQuantity(report.totals.npt_hours)} h · ${report.totals.npt_affected_dates} affected date${report.totals.npt_affected_dates === 1 ? '' : 's'}`} />
-        <Stat label={`NPT cost (${report.currency})`} value={formatMoney(report.totals.npt_amount)} note="Non-productive time lines" />
+        <Stat label="NPT cost" value={<KpiMoney value={report.totals.npt_amount} currency={report.currency}/>} note="Non-productive time lines" />
         <Stat label="UPA allocated days" value={formatQuantity(report.totals.upa_days)} note={`${formatQuantity(report.totals.upa_hours)} h · ${report.totals.upa_affected_dates} affected date${report.totals.upa_affected_dates === 1 ? '' : 's'}`} />
-        <Stat label={`UPA cost (${report.currency})`} value={formatMoney(report.totals.upa_amount)} note="Unplanned activity lines" />
+        <Stat label="UPA cost" value={<KpiMoney value={report.totals.upa_amount} currency={report.currency}/>} note="Unplanned activity lines" />
       </Box>
       <NptUpaMatrix report={report} currency={report.currency} />
       <DataTable

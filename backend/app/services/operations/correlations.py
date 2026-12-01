@@ -221,8 +221,8 @@ def _resolve_target(
 
 
 def _check_allocation_matrix(allocation: str, *, prefix: str = "") -> None:
-    if allocation and allocation not in ("PT", "UPA", "NPT", "SP"):
-        raise HTTPException(422, f"{prefix}Allocation must be PT, UPA, NPT or SP.")
+    if allocation and allocation not in ("PT", "UPA", "NPT"):
+        raise HTTPException(422, f"{prefix}Allocation must be PT, UPA or NPT. Record slow-progress hours on the line.")
 
 
 def _check_cause_matrix(db: Session, organization_id: str, activity_id: str | None, cause_id: str | None,
@@ -1320,12 +1320,14 @@ def _apply_activity(db: Session | None, block: OpsActivityBlock, activity_id: st
     row = db.get(Activity, activity_id) if db is not None else None
     if db is not None and (row is None or row.is_deleted):
         return False
+    if block.slow_progress_hours and row is not None and row.activity_type != "Planned":
+        return False
     changed = False
     if block.activity_id != activity_id:
         block.activity_id = activity_id
         changed = True
     activity_type = getattr(row, "activity_type", "") if row is not None else ""
-    if activity_type and block.classification_source != "source_mark" and block.classification != activity_type:
+    if activity_type and (not block.slow_progress_hours or activity_type == "Planned") and block.classification_source != "source_mark" and block.classification != activity_type:
         block.classification = activity_type
         block.is_productive = activity_type != "NPT"
         if activity_type != "NPT" and block.allocation == "NPT":
@@ -1344,7 +1346,7 @@ def _apply_single_rule(
     """Pre-select the criteria configured on a matched correlation."""
     changed = False
 
-    if rule.target_allocation and block.classification_source != "source_mark":
+    if rule.target_allocation in ("PT", "UPA", "NPT") and (not block.slow_progress_hours or rule.target_allocation == "PT") and block.classification_source != "source_mark":
         if block.allocation != rule.target_allocation:
             block.allocation = rule.target_allocation
             if rule.target_allocation == "NPT":
@@ -1551,7 +1553,7 @@ def apply_code_links_to_block(
         if block.activity_id != activity_id and _apply_activity(db, block, activity_id):
             applied_fields.append("activity")
     alloc_val = _unique("default_allocation")
-    if alloc_val and block.classification_source != "source_mark" and block.allocation != alloc_val:
+    if alloc_val in ("PT", "UPA", "NPT") and (not block.slow_progress_hours or alloc_val == "PT") and block.classification_source != "source_mark" and block.allocation != alloc_val:
         block.allocation = alloc_val
         if alloc_val == "NPT":
             block.is_productive = False

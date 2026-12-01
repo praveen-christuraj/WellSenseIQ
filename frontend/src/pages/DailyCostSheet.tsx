@@ -1,3 +1,4 @@
+import { KpiMoney } from '../components/ui/KpiMoney'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link as RouterLink, useParams } from 'react-router-dom'
 import {
@@ -70,7 +71,7 @@ type GridLine = {
 type StatusAction = 'submit' | 'reopen'
 type LineDelete = { kind: DailyCostLineKind; indices: number[]; label: string } | null
 
-function StatCard({ label, value, hint, tone }: { label: string; value: string; hint: string; tone?: 'good' | 'bad' }) {
+function StatCard({ label, value, hint, tone }: { label: string; value: React.ReactNode; hint: string; tone?: 'good' | 'bad' }) {
   return <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 1.5, minWidth: 0 }}>
     <Typography color="text.secondary" fontSize={10} fontWeight={800} letterSpacing={.7} textTransform="uppercase">{label}</Typography>
     <Typography fontWeight={800} fontSize={21} mt={.6} sx={{ color: tone === 'good' ? 'success.main' : tone === 'bad' ? 'error.main' : 'text.primary', overflowWrap: 'anywhere' }}>{value}</Typography>
@@ -1607,22 +1608,22 @@ export default function DailyCostSheet() {
     )}
 
     <Box display="grid" gap={1.2} mb={1.6} sx={{ gridTemplateColumns: { xs: '1fr 1fr', md: day.comparison.has_adjustment ? 'repeat(12, 1fr)' : 'repeat(10, 1fr)' } }}>
-      <StatCard label="AFE planned" value={dailyMoney(day.comparison.planned_total, standard)} hint="Locked standard-currency budget"/>
+      <StatCard label="AFE planned" value={<KpiMoney value={day.comparison.planned_total} currency={standard}/>} hint="Locked standard-currency budget"/>
       {day.comparison.has_adjustment && day.comparison.adjusted_planned_total != null && <>
-        <StatCard label="Adjusted AFE" value={dailyMoney(day.comparison.adjusted_planned_total, standard)} hint="Latest approved SOW revision"/>
+        <StatCard label="Adjusted AFE" value={<KpiMoney value={day.comparison.adjusted_planned_total} currency={standard}/>} hint="Latest approved SOW revision"/>
         <StatCard
           label="Adjusted balance"
-          value={dailyMoney(Number(day.comparison.adjusted_planned_total) - lihToDate - actualToDate, standard)}
+          value={<KpiMoney value={Number(day.comparison.adjusted_planned_total) - lihToDate - actualToDate} currency={standard}/>}
           hint={Number(day.comparison.adjusted_planned_total) - lihToDate - actualToDate < 0 ? 'Adjusted budget is exceeded' : 'Adjusted less LIH and actual to date'}
           tone={Number(day.comparison.adjusted_planned_total) - lihToDate - actualToDate < 0 ? 'bad' : 'good'}
         />
       </>}
       <StatCard
         label="Cost on this date"
-        value={dailyMoney(workingAmount, standard)}
+        value={<KpiMoney value={workingAmount} currency={standard}/>}
         hint={hasPreviewForEdits ? `Includes the unsaved preview · ${displayDate(entry.cost_date)}` : `Saved day total · ${displayDate(entry.cost_date)}`}
       />
-      <StatCard label="Cumulative cost to date" value={dailyMoney(actualToDate, standard)} hint={hasPreviewForEdits ? 'Includes the current unsaved preview' : 'All four cost groups through this day'}/>
+      <StatCard label="Cumulative cost to date" value={<KpiMoney value={actualToDate} currency={standard}/>} hint={hasPreviewForEdits ? 'Includes the current unsaved preview' : 'All four cost groups through this day'}/>
       <StatCard
         label="Actual / AFE %"
         value={(() => {
@@ -1642,16 +1643,16 @@ export default function DailyCostSheet() {
         value={formatDepthMeters(hasPreviewForEdits ? preview?.actual_depth : entry.actual_depth, 'm')}
         hint="Last entered depth (ft ÷ 3.281 → m)"
       />
-      <StatCard label="Other expenses deducted" value={dailyMoney(otherToDate, standard)} hint={otherItemSummary || 'LIH, hole problems and similar charges'} tone={otherToDate ? 'bad' : undefined}/>
+      <StatCard label="Other expenses deducted" value={<KpiMoney value={otherToDate} currency={standard}/>} hint={otherItemSummary || 'LIH, hole problems and similar charges'} tone={otherToDate ? 'bad' : undefined}/>
       <StatCard
         label="LIH cost (register)"
-        value={dailyMoney(lihToDate, standard)}
+        value={<KpiMoney value={lihToDate} currency={standard}/>}
         hint={lihToDate ? 'Deducted from the AFE, added to actual' : 'No LIH recorded against this AFE up to this day'}
         tone={lihToDate ? 'bad' : undefined}
       />
-      <StatCard label="Remaining balance" value={dailyMoney(remaining, standard)} hint={remaining < 0 ? 'AFE budget is exceeded' : 'Planned less LIH and actual, other expenses included'} tone={remaining < 0 ? 'bad' : 'good'}/>
-      <StatCard label="UPA to date" value={dailyMoney(upaToDate, standard)} hint="Unplanned Activity charges" tone={upaToDate ? 'bad' : undefined}/>
-      <StatCard label="NPT to date" value={dailyMoney(nptToDate, standard)} hint="Non-Productive Time charges" tone={nptToDate ? 'bad' : undefined}/>
+      <StatCard label="Remaining balance" value={<KpiMoney value={remaining} currency={standard}/>} hint={remaining < 0 ? 'AFE budget is exceeded' : 'Planned less LIH and actual, other expenses included'} tone={remaining < 0 ? 'bad' : 'good'}/>
+      <StatCard label="UPA to date" value={<KpiMoney value={upaToDate} currency={standard}/>} hint="Unplanned Activity charges" tone={upaToDate ? 'bad' : undefined}/>
+      <StatCard label="NPT to date" value={<KpiMoney value={nptToDate} currency={standard}/>} hint="Non-Productive Time charges" tone={nptToDate ? 'bad' : undefined}/>
     </Box>
     {amendments.length > 0 && <Caution
       cautionKey="amendments"
@@ -1753,7 +1754,7 @@ export default function DailyCostSheet() {
         <Typography fontSize={11.5} color="text.secondary">Total AFE {dailyMoney(day.comparison.planned_total, standard)}</Typography>
         <Typography fontSize={11.5} color="text.secondary">Less services, consumables &amp; tangibles {dailyMoney(trackedActualToDate, standard)}</Typography>
         <Typography fontSize={11.5} fontWeight={700} color={otherToDate ? 'error.main' : 'text.secondary'}>Less other expenses {dailyMoney(otherToDate, standard)}</Typography>
-        <Typography fontSize={11.5} fontWeight={700} color={lihToDate ? 'error.main' : 'text.secondary'}>Less LIH cost {dailyMoney(lihToDate, standard)}</Typography>
+        <Typography fontSize={11.5} fontWeight={700} color={lihToDate ? 'error.main' : 'text.secondary'}>Less LIH cost {<KpiMoney value={lihToDate} currency={standard}/>}</Typography>
         <Typography fontSize={12} fontWeight={800} color={remaining < 0 ? 'error.main' : 'success.main'}>AFE available {dailyMoney(remaining, standard)}</Typography>
       </Box>
       {Boolean(otherLineCount || day.other_expenses.length) && <Caution

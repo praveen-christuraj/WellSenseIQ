@@ -631,8 +631,8 @@ export function TimelineHoursReview({
             nothing has to be classified for it to count.
           </Typography>
           <Typography variant="caption" color="text.secondary" display="block">
-            Slow progress (SP) — the engineer’s SP allocation on those hours. It names the reason; it is already
-            inside the overrun and is never added again.
+            Slow progress (SP) — productive hours the engineer has flagged as slow progress. They remain part of the logged
+            hours and are never added again, whether or not the activity is over plan.
           </Typography>
           <Typography variant="caption" color="text.secondary" display="block">
             NPT / UPA — only ever what the engineer allocated, and only inside unplanned hours.

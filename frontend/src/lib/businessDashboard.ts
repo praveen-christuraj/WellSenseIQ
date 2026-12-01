@@ -1,6 +1,7 @@
 // Typed contract for the Business Dashboard. Every Decimal arrives as a string
 // (the API serialises money without losing precision), so formatting helpers
 // live here and every figure keeps the currency it was reported in.
+import { currencySymbol } from './currency'
 
 export type Money = string | null
 
@@ -325,7 +326,8 @@ export function money(value: Money | number | undefined, currency: string): stri
   if (!Number.isFinite(amount)) return '—'
   const formatted = Math.abs(amount).toLocaleString(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 })
   const sign = amount < 0 ? '−' : ''
-  return `${sign}${currency ? `${currency} ` : ''}${formatted}`
+  const symbol = currencySymbol(currency)
+  return `${sign}${symbol}${formatted}`
 }
 
 export function compactMoney(value: Money | number | undefined, currency: string): string {
@@ -337,7 +339,8 @@ export function compactMoney(value: Money | number | undefined, currency: string
     : abs >= 1_000_000 ? `${(abs / 1_000_000).toFixed(3)}M`
       : abs >= 1_000 ? `${(abs / 1_000).toFixed(1)}K`
         : abs.toLocaleString(undefined, { maximumFractionDigits: 0 })
-  return `${amount < 0 ? '−' : ''}${currency ? `${currency} ` : ''}${text}`
+  const symbol = currencySymbol(currency)
+  return `${amount < 0 ? '−' : ''}${symbol}${text}`
 }
 
 export function decimal(value: Money | number | undefined, digits = 0): string {

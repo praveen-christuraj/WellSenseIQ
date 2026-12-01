@@ -20,6 +20,7 @@ import {
   type DashboardFilters, type DashboardDaySheet, type DashboardWellDetail, type Money,
 } from '../../lib/businessDashboard'
 import { formatDepthMeters } from '../../lib/units'
+import { formatKpiMoney, formatKpiMoneyFull } from '../../lib/currency'
 import { watNowFormatted } from '../../lib/time'
 
 const SHEET_STATUS_LABELS: Record<string, string> = { draft: 'Draft', submitted: 'Submitted' }
@@ -30,10 +31,10 @@ function SheetStatus({ status }: { status: string }) {
   </Tag>
 }
 
-function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
+function Stat({ label, value, hint, title }: { label: string; value: string; hint?: string; title?: string }) {
   return <Box sx={{ minWidth: 0 }}>
     <Typography color="text.secondary" fontSize={10} fontWeight={800} letterSpacing={.6} textTransform="uppercase" noWrap>{label}</Typography>
-    <Typography fontSize={16} fontWeight={800} sx={{ mt: .35, overflowWrap: 'anywhere' }} noWrap title={value}>{value}</Typography>
+    <Typography fontSize={16} fontWeight={800} sx={{ mt: .35, overflowWrap: 'anywhere' }} noWrap title={title ?? value}>{value}</Typography>
     {hint && <Typography color="text.secondary" fontSize={10.5} noWrap title={hint}>{hint}</Typography>}
   </Box>
 }
@@ -324,15 +325,15 @@ export function DrillThroughPanel({ wellId, filters, onClose }: {
           <Stat label="Actual days" value={decimal(detail.well.actual_days, 3)} hint={`${displayDate(detail.well.first_cost_date)} → ${displayDate(detail.well.last_cost_date)} · ${detail.well.actual_days_basis === 'spud' ? 'from spud' : 'cost dates only'}`}/>
           <Stat label="Cost sheets" value={decimal(detail.well.sheets)} hint={`${decimal(detail.well.recorded_days)} recording days · ${decimal(detail.well.draft_sheets)} draft`}/>
           <Stat label="NPT / UPA days" value={`${decimal(detail.well.npt_days, 3)} / ${decimal(detail.well.upa_days, 3)}`} hint={`${money(detail.well.npt_amount, currency)} · ${money(detail.well.upa_amount, currency)}`}/>
-          <Stat label="AFE amount" value={money(detail.well.afe_amount, currency)} hint={detail.well.afe_count ? `${detail.well.afe_count} AFE${detail.well.afe_count === 1 ? '' : 's'}` : 'No active AFE'}/>
-          <Stat label="SOW adjusted" value={money(detail.well.sow_adjusted_amount, currency)} hint={`Effective ${money(detail.well.effective_afe_amount, currency)}`}/>
-          <Stat label="Actual cost" value={money(detail.well.actual_amount, currency)} hint={`${percent(detail.well.utilisation_percent)} of the effective AFE`}/>
+          <Stat label="AFE amount" value={formatKpiMoney(detail.well.afe_amount, currency)} title={formatKpiMoneyFull(detail.well.afe_amount, currency)} hint={detail.well.afe_count ? `${detail.well.afe_count} AFE${detail.well.afe_count === 1 ? '' : 's'}` : 'No active AFE'}/>
+          <Stat label="SOW adjusted" value={formatKpiMoney(detail.well.sow_adjusted_amount, currency)} title={formatKpiMoneyFull(detail.well.sow_adjusted_amount, currency)} hint={`Effective ${money(detail.well.effective_afe_amount, currency)}`}/>
+          <Stat label="Actual cost" value={formatKpiMoney(detail.well.actual_amount, currency)} title={formatKpiMoneyFull(detail.well.actual_amount, currency)} hint={`${percent(detail.well.utilisation_percent)} of the effective AFE`}/>
           <Stat label="Actual / AFE %" value={percent(detail.well.utilisation_percent)} hint="(Actual cost ÷ AFE) × 100"/>
-          <Stat label="AFE balance" value={money(detail.well.afe_balance, currency)} hint={detail.well.over_budget ? 'Over the effective AFE' : 'Remaining against the effective AFE'}/>
-          <Stat label="Services" value={money(detail.well.services_amount, currency)} hint="Recorded actual"/>
-          <Stat label="Consumables" value={money(detail.well.consumables_amount, currency)} hint="Recorded actual"/>
-          <Stat label="Tangibles" value={money(detail.well.tangibles_amount, currency)} hint="Recorded actual"/>
-          <Stat label="Other expenses" value={money(detail.well.other_expenses_amount, currency)} hint="Unbudgeted, deducted from the AFE"/>
+          <Stat label="AFE balance" value={formatKpiMoney(detail.well.afe_balance, currency)} title={formatKpiMoneyFull(detail.well.afe_balance, currency)} hint={detail.well.over_budget ? 'Over the effective AFE' : 'Remaining against the effective AFE'}/>
+          <Stat label="Services" value={formatKpiMoney(detail.well.services_amount, currency)} title={formatKpiMoneyFull(detail.well.services_amount, currency)} hint="Recorded actual"/>
+          <Stat label="Consumables" value={formatKpiMoney(detail.well.consumables_amount, currency)} title={formatKpiMoneyFull(detail.well.consumables_amount, currency)} hint="Recorded actual"/>
+          <Stat label="Tangibles" value={formatKpiMoney(detail.well.tangibles_amount, currency)} title={formatKpiMoneyFull(detail.well.tangibles_amount, currency)} hint="Recorded actual"/>
+          <Stat label="Other expenses" value={formatKpiMoney(detail.well.other_expenses_amount, currency)} title={formatKpiMoneyFull(detail.well.other_expenses_amount, currency)} hint="Unbudgeted, deducted from the AFE"/>
           <Stat label="Depth progress" value={percent(detail.well.depth_progress_percent)} hint={`${decimal(detail.well.actual_depth, 0)} of ${decimal(detail.well.planned_depth, 0)} m`}/>
           <Stat label="Planned sections" value={decimal(detail.well.section_count)} hint="Drilling configuration"/>
         </Box>

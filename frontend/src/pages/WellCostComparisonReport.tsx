@@ -241,7 +241,7 @@ export default function WellCostComparisonReport() {
         actual_including_lih: canReadDaily ? actualIncludingLih : 'Not available',
         actual_usd: canReadDaily
           ? entries.length > 0
-            ? `USD ${totalUsd.toLocaleString(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 })}`
+            ? `$${totalUsd.toLocaleString(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 })}`
             : '—'
           : 'Not available',
         afe_balance: canReadAfe && canReadDaily ? balance : 'Not available',

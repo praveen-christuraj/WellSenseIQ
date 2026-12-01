@@ -1463,7 +1463,7 @@ def refine_report_prefill(
         f"{DNC_CORE_PRIMER}\n"
         "Extract ONLY explicitly stated values from the provided report text (convert ft to m using *0.3048; ensure TVD <= MD). "
         "Leave unknown fields null. For each suggested activity block choose the activity_code from the Master Data list "
-        "(its type Planned/UPA/NPT becomes the block's Activity), allocation (PT, UPA, NPT, or SP), matching operation_code "
+        "(its type Planned/UPA/NPT becomes the block's Activity), allocation (PT, UPA, or NPT), matching operation_code "
         "(e.g. TP01/TP02/TR02/TR03/TR04/TD01/TW01/TW02), cause_code, responsible_agency (a Code Library label) and "
         "vendor_code (if an active vendor matches), plus bit_depth_m and a concise downtime/UPA reason.\n"
         "Return ONLY valid JSON with shape:\n"
@@ -1592,11 +1592,11 @@ def refine_report_prefill(
         changed = False
         cls_val = str(item.get("classification") or "").strip()
         alloc_val = str(item.get("allocation") or "").strip().upper()
-        if cls_val in ("Planned", "UPA", "NPT") and blk.classification_source == "keyword" and cls_val != blk.classification:
+        if cls_val in ("Planned", "UPA", "NPT") and (not blk.slow_progress_hours or cls_val == "Planned") and blk.classification_source == "keyword" and cls_val != blk.classification:
             blk.classification = cls_val
             blk.is_productive = cls_val != "NPT"
             changed = True
-        if alloc_val in ("PT", "UPA", "NPT", "SP") and blk.classification_source == "keyword" and alloc_val != blk.allocation:
+        if alloc_val in ("PT", "UPA", "NPT") and (not blk.slow_progress_hours or alloc_val == "PT") and blk.classification_source == "keyword" and alloc_val != blk.allocation:
             blk.allocation = alloc_val
             if alloc_val == "NPT":
                 blk.is_productive = False
@@ -1606,7 +1606,7 @@ def refine_report_prefill(
                 blk.operation_id, blk.operation_snapshot = match
                 changed = True
         if not blk.activity_id and item.get("activity_code"):
-            if aid := act_lookup.get(code_key(str(item["activity_code"]))):
+            if (aid := act_lookup.get(code_key(str(item["activity_code"])))) and (not blk.slow_progress_hours or aid[1] == "Planned"):
                 blk.activity_id = aid[0]
                 # The Master Data Activity's type is the block's Activity type.
                 if aid[1] and blk.classification_source == "keyword":

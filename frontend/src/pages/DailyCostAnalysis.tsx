@@ -12,6 +12,7 @@ import {
 } from '@mui/material'
 import type { ColDef, ICellRendererParams } from 'ag-grid-community'
 import { DataTable } from '../components/DataTable'
+import { KpiMoney } from '../components/ui/KpiMoney'
 import { InteractiveChart } from '../components/ui/InteractiveChart'
 import { ErrorMessage, PageHeading, Tag, useUnsavedChangesGuard } from '../components/Common'
 import { WellCostPrintDialog } from '../components/daily-cost/WellCostPrintDialog'
@@ -38,7 +39,7 @@ import { watNowFormatted } from '../lib/time'
 const CAUTION_PAGE = 'daily-cost-analysis'
 
 function StatCard({ label, value, hint, icon, tone = 'default' }: {
-  label: string; value: string; hint: string; icon: ReactNode; tone?: 'default' | 'warning' | 'good'
+  label: string; value: ReactNode; hint: string; icon: ReactNode; tone?: 'default' | 'warning' | 'good'
 }) {
   const toneColor = tone === 'warning' ? 'warning.main' : tone === 'good' ? 'success.main' : 'text.primary'
   return <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 1.5, minWidth: 0 }}>
@@ -562,17 +563,17 @@ export default function DailyCostAnalysis() {
       {selectedWell && <WellEntryChecksCard wellId={selectedWell} refreshKey={summary}/>}
 
       <Box display="grid" gap={1.3} mb={1.8} sx={{ gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)', lg: `repeat(${comparisonCardCount}, 1fr)` } }}>
-        <StatCard label="AFE planned" value={dailyMoney(summary.totals.planned, currency)} hint={`${summary.afes.length} AFE locked on this well`} icon={<AccountBalanceWalletOutlined fontSize="small"/>}/>
-        {hasAdjustment && summary.totals.adjusted_planned != null && <StatCard label="Adjusted AFE" value={dailyMoney(summary.totals.adjusted_planned, currency)} hint={`${summary.totals.adjusted_used_percent ?? '—'}% of the adjusted AFE spent`} icon={<AccountBalanceWalletOutlined fontSize="small"/>}/>}
-        <StatCard label="Actual to date" value={dailyMoney(summary.totals.actual, currency)} hint={hasMudReconciliation ? `${summary.totals.used_percent}% of locked AFE · includes reconciled mud` : `${summary.totals.used_percent}% of the locked AFE`} icon={<TrendingUpRounded fontSize="small"/>}/>
+        <StatCard label="AFE planned" value={<KpiMoney value={summary.totals.planned} currency={currency}/>} hint={`${summary.afes.length} AFE locked on this well`} icon={<AccountBalanceWalletOutlined fontSize="small"/>}/>
+        {hasAdjustment && summary.totals.adjusted_planned != null && <StatCard label="Adjusted AFE" value={<KpiMoney value={summary.totals.adjusted_planned} currency={currency}/>} hint={`${summary.totals.adjusted_used_percent ?? '—'}% of the adjusted AFE spent`} icon={<AccountBalanceWalletOutlined fontSize="small"/>}/>}
+        <StatCard label="Actual to date" value={<KpiMoney value={summary.totals.actual} currency={currency}/>} hint={hasMudReconciliation ? `${summary.totals.used_percent}% of locked AFE · includes reconciled mud` : `${summary.totals.used_percent}% of the locked AFE`} icon={<TrendingUpRounded fontSize="small"/>}/>
         <StatCard label="Actual / AFE %" value={`${Number(comparisonUsedPercent).toFixed(1)}%`} hint="(Actual cost ÷ AFE) × 100" tone={Number(comparisonUsedPercent) > 100 ? 'warning' : 'good'} icon={<CalculateOutlined fontSize="small"/>}/>
-        {hasMudReconciliation && <StatCard label="Mud reconciled" value={dailyMoney(summary.totals.comparison_mud_cost, currency)} hint={`Recorded mud ${dailyMoney(summary.totals.actual_mud_chemicals, currency)} · unadjusted total ${dailyMoney(summary.totals.raw_actual ?? summary.totals.actual, currency)}`} icon={<CalculateOutlined fontSize="small"/>}/>}
-        {lih && hasLih && <StatCard label="LIH cost (register)" value={dailyMoney(lih.total, lih.currency)} hint={`${lih.entry_count} register day${lih.entry_count === 1 ? '' : 's'} · deducted from the AFE, added to actual`} tone="warning" icon={<ReportProblemOutlined fontSize="small"/>}/>}
-        <StatCard label="Other expenses" value={dailyMoney(summary.totals.other_expenses, currency)} hint="LIH and similar charges deducted from the AFE" tone={Number(summary.totals.other_expenses) > 0 ? 'warning' : 'default'} icon={<ReportProblemOutlined fontSize="small"/>}/>
-        <StatCard label="Remaining balance" value={dailyMoney(comparisonBalance, currency)} hint={hasMudReconciliation ? 'Planned less the reconciled comparison total' : Number(comparisonBalance) < 0 ? 'Over the AFE budget' : 'Planned less actual to date'} tone={Number(comparisonBalance) < 0 ? 'warning' : 'good'} icon={<SavingsOutlined fontSize="small"/>}/>
-        <StatCard label="Average per day" value={dailyMoney(summary.totals.average_per_day, currency)} hint={`${summary.totals.recorded_days} recorded of ${summary.totals.elapsed_days} elapsed days`} icon={<TimelineOutlined fontSize="small"/>}/>
-        <StatCard label="UPA to date" value={dailyMoney(summary.totals.upa, currency)} hint="Unplanned activity charges" tone={Number(summary.totals.upa) > 0 ? 'warning' : 'default'} icon={<AnalyticsOutlined fontSize="small"/>}/>
-        <StatCard label="NPT to date" value={dailyMoney(summary.totals.npt, currency)} hint="Non-productive time charges" tone={Number(summary.totals.npt) > 0 ? 'warning' : 'default'} icon={<AnalyticsOutlined fontSize="small"/>}/>
+        {hasMudReconciliation && <StatCard label="Mud reconciled" value={<KpiMoney value={summary.totals.comparison_mud_cost} currency={currency}/>} hint={`Recorded mud ${dailyMoney(summary.totals.actual_mud_chemicals, currency)} · unadjusted total ${dailyMoney(summary.totals.raw_actual ?? summary.totals.actual, currency)}`} icon={<CalculateOutlined fontSize="small"/>}/>}
+        {lih && hasLih && <StatCard label="LIH cost (register)" value={<KpiMoney value={lih.total} currency={lih.currency}/>} hint={`${lih.entry_count} register day${lih.entry_count === 1 ? '' : 's'} · deducted from the AFE, added to actual`} tone="warning" icon={<ReportProblemOutlined fontSize="small"/>}/>}
+        <StatCard label="Other expenses" value={<KpiMoney value={summary.totals.other_expenses} currency={currency}/>} hint="LIH and similar charges deducted from the AFE" tone={Number(summary.totals.other_expenses) > 0 ? 'warning' : 'default'} icon={<ReportProblemOutlined fontSize="small"/>}/>
+        <StatCard label="Remaining balance" value={<KpiMoney value={comparisonBalance} currency={currency}/>} hint={hasMudReconciliation ? 'Planned less the reconciled comparison total' : Number(comparisonBalance) < 0 ? 'Over the AFE budget' : 'Planned less actual to date'} tone={Number(comparisonBalance) < 0 ? 'warning' : 'good'} icon={<SavingsOutlined fontSize="small"/>}/>
+        <StatCard label="Average per day" value={<KpiMoney value={summary.totals.average_per_day} currency={currency}/>} hint={`${summary.totals.recorded_days} recorded of ${summary.totals.elapsed_days} elapsed days`} icon={<TimelineOutlined fontSize="small"/>}/>
+        <StatCard label="UPA to date" value={<KpiMoney value={summary.totals.upa} currency={currency}/>} hint="Unplanned activity charges" tone={Number(summary.totals.upa) > 0 ? 'warning' : 'default'} icon={<AnalyticsOutlined fontSize="small"/>}/>
+        <StatCard label="NPT to date" value={<KpiMoney value={summary.totals.npt} currency={currency}/>} hint="Non-productive time charges" tone={Number(summary.totals.npt) > 0 ? 'warning' : 'default'} icon={<AnalyticsOutlined fontSize="small"/>}/>
       </Box>
 
       <Box display="grid" gap={1.6} mb={1.8} sx={{ gridTemplateColumns: { xs: '1fr', lg: '1.15fr .85fr' } }}>
@@ -662,7 +663,7 @@ export default function DailyCostAnalysis() {
           <Box sx={{ p: 1.3, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
             <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} color="text.secondary">FORECAST FINAL COST</Typography>
             <Typography fontSize={19} fontWeight={800} mt={.4} color={summary.forecast.forecast_over_budget ? 'error.main' : 'text.primary'}>
-              {dailyMoney(summary.forecast.forecast_final_cost, currency)}
+              {<KpiMoney value={summary.forecast.forecast_final_cost} currency={currency}/>}
             </Typography>
             <Typography fontSize={10.8} color="text.secondary">
               {summary.forecast.forecast_over_budget ? 'Over' : 'Within'} the plan by {dailyMoney(Math.abs(Number(summary.forecast.forecast_variance)), currency)}
@@ -670,7 +671,7 @@ export default function DailyCostAnalysis() {
           </Box>
           <Box sx={{ p: 1.3, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
             <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} color="text.secondary">RUN RATE</Typography>
-            <Typography fontSize={19} fontWeight={800} mt={.4}>{dailyMoney(summary.forecast.run_rate, currency)}</Typography>
+            <Typography fontSize={19} fontWeight={800} mt={.4}>{<KpiMoney value={summary.forecast.run_rate} currency={currency}/>}</Typography>
             <Typography fontSize={10.8} color="text.secondary">
               per {summary.forecast.basis === 'spud' ? 'elapsed day' : 'recorded day'} · {Number(summary.forecast.remaining_planned_days).toFixed(3)} planned days ahead
             </Typography>
@@ -678,7 +679,7 @@ export default function DailyCostAnalysis() {
           <Box sx={{ p: 1.3, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
             <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} color="text.secondary">OUT OF SCOPE</Typography>
             <Typography fontSize={19} fontWeight={800} mt={.4} color={Number(summary.out_of_scope?.amount ?? 0) > 0 ? 'warning.main' : 'text.primary'}>
-              {dailyMoney(summary.out_of_scope?.amount ?? '0', currency)}
+              {<KpiMoney value={summary.out_of_scope?.amount ?? '0'} currency={currency}/>}
             </Typography>
             <Typography fontSize={10.8} color="text.secondary">
               {summary.out_of_scope?.line_count ?? 0} unbudgeted line(s) · {dailyMoney(summary.out_of_scope?.other_expenses ?? '0', currency)} other expenses
@@ -686,7 +687,7 @@ export default function DailyCostAnalysis() {
           </Box>
           <Box sx={{ p: 1.3, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
             <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} color="text.secondary">PLAN COMPARISON</Typography>
-            <Typography fontSize={19} fontWeight={800} mt={.4}>{dailyMoney(summary.forecast.planned_final_cost, currency)}</Typography>
+            <Typography fontSize={19} fontWeight={800} mt={.4}>{<KpiMoney value={summary.forecast.planned_final_cost} currency={currency}/>}</Typography>
             <Typography fontSize={10.8} color="text.secondary">
               {summary.totals.days_to_budget ? `${summary.totals.days_to_budget} more days at this rate` : 'Effective plan (adjusted where approved)'}
             </Typography>
@@ -776,7 +777,7 @@ export default function DailyCostAnalysis() {
           <Box display="grid" gap={1.3} mb={1.4} sx={{ gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' } }}>
             <Box sx={{ p: 1.2, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
               <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} color="text.secondary">TOTAL LIH COST</Typography>
-              <Typography fontSize={19} fontWeight={800} mt={.4}>{dailyMoney(lih.total, lih.currency)}</Typography>
+              <Typography fontSize={19} fontWeight={800} mt={.4}>{<KpiMoney value={lih.total} currency={lih.currency}/>}</Typography>
             </Box>
             <Box sx={{ p: 1.2, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
               <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} color="text.secondary">ITEMS ON REGISTER</Typography>

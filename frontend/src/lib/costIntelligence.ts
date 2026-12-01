@@ -5,6 +5,7 @@
  */
 import { api, body } from './api'
 import type { AiConnectionStatus } from './ai'
+import { currencySymbol } from './currency'
 
 export type Severity = 'critical' | 'warning' | 'info'
 export type FindingCategory = 'budget' | 'trend' | 'anomaly' | 'schedule' | 'npt' | 'data-quality'
@@ -105,7 +106,8 @@ export const CATEGORY_LABEL: Record<FindingCategory, string> = {
 export function amount(value: number | null | undefined, currency = ''): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—'
   const text = Math.abs(value).toLocaleString(undefined, { maximumFractionDigits: 0 })
-  return `${value < 0 ? '−' : ''}${currency ? `${currency} ` : ''}${text}`
+  const symbol = currencySymbol(currency)
+  return `${value < 0 ? '−' : ''}${symbol}${text}`
 }
 
 export function signedPercent(value: number | null | undefined): string {

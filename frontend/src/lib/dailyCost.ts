@@ -1,3 +1,4 @@
+import { currencySymbol } from './currency'
 import { formatWatDate, watTodayIso } from './time'
 
 export type DailyCostStatus = 'draft' | 'submitted'
@@ -403,7 +404,8 @@ export function dailyMoney(value: string | number | null | undefined, currency =
   const amount = Number(value ?? 0)
   if (!Number.isFinite(amount)) return '—'
   const formatted = new Intl.NumberFormat(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(amount)
-  return currency ? `${currency} ${formatted}` : formatted
+  const symbol = currencySymbol(currency)
+  return symbol ? `${symbol}${formatted}` : formatted
 }
 
 /** A saved lead / lag is valid when a kind has a non-negative decimal value. */

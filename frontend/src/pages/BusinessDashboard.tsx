@@ -37,6 +37,7 @@ import {
   type BusinessDashboard as BusinessDashboardData, type DashboardAfeRow, type DashboardFilters,
   type DashboardRigRow, type DashboardWellRow, type Money,
 } from '../lib/businessDashboard'
+import { formatKpiMoney, formatKpiMoneyFull, isKpiCompacted } from '../lib/currency'
 
 /**
  * The dashboard's scope lives in the URL, so a colleague can be sent the exact
@@ -735,28 +736,28 @@ export default function BusinessDashboard() {
     caps.budget && {
       key: 'afe',
       label: 'AFE amount',
-      value: money(data!.kpis.afe_amount, currency),
+      value: formatKpiMoney(data!.kpis.afe_amount, currency),
       hint: `${count(data!.kpis.afes)} AFE${data!.kpis.afes === 1 ? '' : 's'}${data!.kpis.conversion_pending_afes ? ` · ${data!.kpis.conversion_pending_afes} pending conversion` : ''}`,
       icon: <DescriptionOutlined fontSize="small"/>,
       tone: 'info' as const,
-      title: 'Saved AFE estimate totals in the selected currency. Estimates with an incomplete conversion are excluded from this figure.',
+      title: `Saved AFE estimate totals in the selected currency. Estimates with an incomplete conversion are excluded from this figure.${isKpiCompacted(data!.kpis.afe_amount) ? ` Exact: ${formatKpiMoneyFull(data!.kpis.afe_amount, currency)}` : ''}`,
     },
     caps.budget && {
       key: 'sow',
       label: 'SOW adjusted',
-      value: money(data!.kpis.sow_adjusted_amount, currency),
+      value: formatKpiMoney(data!.kpis.sow_adjusted_amount, currency),
       hint: `Effective plan ${compactMoney(data!.kpis.effective_afe_amount, currency)}`,
       icon: <DownloadDoneRounded fontSize="small"/>,
-      title: 'Latest approved SOW adjustment. Where none exists, the saved AFE amount is the effective plan.',
+      title: `Latest approved SOW adjustment. Where none exists, the saved AFE amount is the effective plan.${isKpiCompacted(data!.kpis.sow_adjusted_amount) ? ` Exact: ${formatKpiMoneyFull(data!.kpis.sow_adjusted_amount, currency)}` : ''}`,
     },
     caps.actuals && {
       key: 'actual',
       label: 'Actual cost',
-      value: money(data!.kpis.actual_amount, currency),
+      value: formatKpiMoney(data!.kpis.actual_amount, currency),
       hint: `${count(data!.kpis.wells_with_actuals)} wells tracked · ${compactMoney(data!.kpis.other_expenses_amount, currency)} other`,
       icon: <AccountBalanceWalletOutlined fontSize="small"/>,
       tone: 'info' as const,
-      title: 'Recorded daily cost in the selected currency, including other expenses.',
+      title: `Recorded daily cost in the selected currency, including other expenses.${isKpiCompacted(data!.kpis.actual_amount) ? ` Exact: ${formatKpiMoneyFull(data!.kpis.actual_amount, currency)}` : ''}`,
     },
     caps.budget && caps.actuals && {
       key: 'actual-vs-afe',
@@ -770,11 +771,11 @@ export default function BusinessDashboard() {
     caps.budget && caps.actuals && {
       key: 'balance',
       label: 'AFE balance',
-      value: money(data!.kpis.afe_balance, currency),
+      value: formatKpiMoney(data!.kpis.afe_balance, currency),
       hint: `${percent(data!.kpis.utilisation_percent)} of the effective plan used`,
       icon: <TrendingUpRounded fontSize="small"/>,
       tone: (data!.kpis.afe_balance !== null && Number(data!.kpis.afe_balance) < 0 ? 'error' : 'positive') as 'error' | 'positive',
-      title: 'Effective AFE amount (SOW adjusted, otherwise the saved estimate) less recorded actual cost.',
+      title: `Effective AFE amount (SOW adjusted, otherwise the saved estimate) less recorded actual cost.${isKpiCompacted(data!.kpis.afe_balance) ? ` Exact: ${formatKpiMoneyFull(data!.kpis.afe_balance, currency)}` : ''}`,
       badge: <Box sx={{ mt: .25 }}>
         <LinearProgress variant="determinate" value={Math.min(100, Math.max(0, Number(data!.kpis.utilisation_percent ?? 0)))} aria-label={`${percent(data!.kpis.utilisation_percent)} of the effective plan used`}
           sx={{ height: 4, borderRadius: 1.5, bgcolor: 'divider', '& .MuiLinearProgress-bar': { transition: 'none', bgcolor: Number(data!.kpis.afe_balance ?? 0) < 0 ? 'error.main' : 'primary.main' } }}/>

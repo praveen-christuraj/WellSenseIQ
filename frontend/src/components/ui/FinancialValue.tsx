@@ -1,4 +1,5 @@
 import { Box, Typography } from '@mui/material'
+import { currencySymbol } from '../../lib/currency'
 import { DECIMAL_PLACES, formatBusinessDecimal } from '../../lib/precision'
 
 /**
@@ -15,7 +16,8 @@ export function moneyText(value: string | number | null | undefined, currency = 
   const amount = Number(value)
   if (!Number.isFinite(amount)) return '—'
   const formatted = formatBusinessDecimal(value, options.digits ?? DECIMAL_PLACES)
-  return `${formatted.startsWith('−') ? '−' : ''}${currency ? `${currency} ` : ''}${formatted.replace(/^−/, '')}`
+  const symbol = currencySymbol(currency)
+  return `${formatted.startsWith('−') ? '−' : ''}${symbol}${formatted.replace(/^−/, '')}`
 }
 
 export function FinancialValue({ value, currency = '', digits = DECIMAL_PLACES, size = 13, align = 'right', strong = false, mutedZero = false, title }: {

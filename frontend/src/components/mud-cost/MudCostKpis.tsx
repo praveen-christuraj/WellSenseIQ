@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Alert, Box, Paper, Typography } from '@mui/material'
 import { radius, space } from '../../designSystem'
-import { dailyMoney } from '../../lib/dailyCost'
+import { KpiMoney } from '../ui/KpiMoney'
 import {
   mudQuantity,
   type MudCostBalanceRow, type MudCostMaterialBalance, type MudCostReconciliation,
@@ -40,14 +40,14 @@ function KpiCard({ children, label }: { children: ReactNode; label: string }) {
   </Paper>
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
+function Metric({ label, value }: { label: string; value: ReactNode }) {
   return <Box component="div" sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 1 }}>
     <Typography component="dt" color="text.secondary" fontSize={12.5}>{label}</Typography>
     <Typography component="dd" fontSize={13} fontWeight={800} sx={{ m: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>{value}</Typography>
   </Box>
 }
 
-function SectionValue({ section, value }: { section: SectionLabel; value: string }) {
+function SectionValue({ section, value }: { section: SectionLabel; value: ReactNode }) {
   return <Box component="div" sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 1 }}>
     <Box component="dt" sx={{ minWidth: 0 }}>
       <Typography fontSize={12.5} fontWeight={700} sx={{ overflowWrap: 'anywhere' }}>{sectionName(section)}</Typography>
@@ -124,7 +124,7 @@ export function MudCostKpis({ sections, settings, snapshot, loading }: {
             <Metric label="Total mud (pricing)" value={amount(pricing?.total_mud)}/>
             <Metric label="Consumption / losses" value={amount(balance?.consumption_losses)}/>
             <Metric label="Others" value={amount(balance?.others)}/>
-            <Metric label="Reconciled cost" value={pricing?.reconciled_cost == null ? '—' : dailyMoney(pricing.reconciled_cost, pricing.currency || currency)}/>
+            <Metric label="Reconciled cost" value={pricing?.reconciled_cost == null ? '—' : <KpiMoney value={pricing.reconciled_cost} currency={pricing.currency || currency}/>}/>
           </Box>
           {!loading && balanceAvailable && !balance && <Typography color="text.secondary" fontSize={11.5} sx={{ mt: 1.5 }}>No active entries.</Typography>}
           {item.sharedRate && <Typography color="text.secondary" fontSize={11.5} sx={{ mt: 1.5 }}>Pricing totals are shared across section snapshots; see Reconciliation.</Typography>}
@@ -142,7 +142,7 @@ export function MudCostKpis({ sections, settings, snapshot, loading }: {
         <Typography component="h3" fontSize={14} fontWeight={800}>Latest Cost/BBL</Typography>
         <Typography color="text.secondary" fontSize={11.5} sx={{ mt: 0.5, mb: 1.5 }}>Latest cumulative rate for each section</Typography>
         <Box component="dl" sx={{ display: 'grid', gap: 1.25, m: 0 }}>
-          {items.map(item => <SectionValue key={item.section.id} section={item.section} value={item.reconciliation?.cost_per_bbl == null ? '—' : dailyMoney(item.reconciliation.cost_per_bbl, item.reconciliation.currency || currency)}/>)}
+          {items.map(item => <SectionValue key={item.section.id} section={item.section} value={item.reconciliation?.cost_per_bbl == null ? '—' : <KpiMoney value={item.reconciliation.cost_per_bbl} currency={item.reconciliation.currency || currency}/>}/>)}
         </Box>
         {!items.length && <Typography color="text.secondary" fontSize={12.5}>No sections available.</Typography>}
         {!loading && reconciliationAvailable && items.some(item => item.reconciliation?.cost_per_bbl == null) && <Typography color="text.secondary" fontSize={11.5} sx={{ mt: 1.5 }}>— means no derived rate is available.</Typography>}
@@ -165,7 +165,7 @@ export function MudCostReconciliationRateKpi({ reconciliation }: { reconciliatio
       {reconciliation.sections.map(row => <SectionValue key={row.section_id} section={{
         section_code: row.section_code, section_name: row.section_name, display_name: row.section_label,
         scope: row.section_scope, is_current: row.is_current,
-      }} value={row.cost_per_bbl == null ? '—' : dailyMoney(row.cost_per_bbl, row.currency || reconciliation.currency)}/>)}
+      }} value={row.cost_per_bbl == null ? '—' : <KpiMoney value={row.cost_per_bbl} currency={row.currency || reconciliation.currency}/>}/>)}
     </Box>
     {!reconciliation.sections.length && <Typography color="text.secondary" fontSize={12.5}>No section rates for this scope.</Typography>}
   </KpiCard>

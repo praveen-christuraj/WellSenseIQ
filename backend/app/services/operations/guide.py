@@ -40,7 +40,7 @@ TOPICS = (
           'ops-master:read', '/operations/library?tab=default-codes',
           'Default Codes is a read-only dictionary based on supported OpenWells layouts and the engineering code sheet, not an official vendor-wide list. Workspace codes are managed on separate tabs.',
           ('Workbook Activity 06 means Wiper trip and reaming. The same token is seen on several kinds of trips in OpenWells. A printed code does not by itself say what kind of activity the time was.',
-           'Every Master Data Activity carries an Activity Type: Planned, UPA (unplanned activity) or NPT (nonproductive time). Selecting the Activity on a daily-report block sets that block\'s Activity Type, so the editor asks for one value instead of a separate classification. PT, UPA, NPT and SP (slow progress) remain the separate Allocation column.',
+           'Every Master Data Activity carries an Activity Type: Planned, UPA (unplanned activity) or NPT (nonproductive time). Selecting the Activity on a daily-report block sets that block\'s Activity Type, so the editor asks for one value instead of a separate classification. PT, UPA and NPT remain the Allocation choices. Slow progress is entered as hours within productive PT on a sequence-coded line in the inspector.',
            'A workspace mark can override the Activity Type. Printed Excel allocations stay separate. An unknown code stays visible for review rather than being assigned a generic name.')),
     Topic('source-marks', 'When to use source mark rules', 'Do I need a source mark rule?',
           'source marks mark rules printed classification allocation defaults',

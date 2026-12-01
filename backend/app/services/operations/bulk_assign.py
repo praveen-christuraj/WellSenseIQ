@@ -174,6 +174,8 @@ def _resolve_values(db: Session, organization_id: str, data) -> tuple[dict, dict
         # Blocks store the printed cause token, not an id. The library row supplies it.
         values["cause_code"] = values.pop("cause_id").cause_code
         labels["cause_code"] = labels.pop("cause_id")
+    if getattr(data, "allocation", None) == "SP":
+        raise HTTPException(422, "Record slow-progress hours on each productive line in the inspector.")
     if getattr(data, "allocation", None):
         values["allocation"] = data.allocation
         labels["allocation"] = f"allocation {data.allocation}"
@@ -259,6 +261,11 @@ def _apply_to_block(block, values: dict) -> list[str]:
     if forbidden:
         notes.append(bulk_refusal(incoming_type, [(field, incoming[field]) for field in forbidden]))
 
+    if block.slow_progress_hours and (
+        (values.get("allocation") and values["allocation"] != "PT")
+        or (values.get("activity_id") and values["activity_id"].activity_type != "Planned")
+    ):
+        raise HTTPException(422, "Clear slow progress before changing the allocation or activity type.")
     if (activity := values.get("activity_id")) is not None:
         block.activity_id = activity.id
         # The Master Data Activity's own type is the block's Activity type.

@@ -4,6 +4,7 @@ import type { ColDef } from 'ag-grid-community'
 import { ArrowBackRounded, GridOnOutlined, Inventory2Outlined, RefreshRounded } from '@mui/icons-material'
 import { Alert, Box, Button, CircularProgress, Paper, Typography } from '@mui/material'
 import { DataTable } from '../DataTable'
+import { KpiMoney } from '../ui/KpiMoney'
 import { ErrorMessage, PageHeading } from '../Common'
 import { useAuth } from '../../context/AuthContext'
 import {
@@ -16,7 +17,7 @@ import { matrixSheet, writeWorkbook } from '../../lib/matrixWorkbook'
 import FiltersCard from './UsageReportFilters'
 import MatrixTable from './UsageMatrix'
 
-function Stat({ label, value, note }: { label: string; value: string; note: string }) {
+function Stat({ label, value, note }: { label: string; value: ReactNode; note: string }) {
   return <Paper variant="outlined" sx={{ p: 1.7, borderRadius: 1.5, minWidth: 0 }}>
     <Typography color="text.secondary" fontSize={10.5} fontWeight={800} letterSpacing={.7} textTransform="uppercase">{label}</Typography>
     <Typography fontSize={22} fontWeight={800} my={.6} className="tnum">{value}</Typography>
@@ -185,7 +186,7 @@ export default function UsageReportShell({
       <Stat label={costOnly ? 'Cost lines' : 'Items'} value={String(report.rows.length)} note={`Distinct ${costOnly ? 'records' : 'catalogue items'} in the matrix`} />
       <Stat label="Wells with figures" value={String(wellsWithUsage)} note={`of ${report.wells.length} selected well${report.wells.length === 1 ? '' : 's'}`} />
       {!costOnly && <Stat label="Total usage" value={formatQuantity(report.grand_quantity)} note="Summed per item unit of measure" />}
-      <Stat label={`Total cost (${report.currency})`} value={formatMoney(report.grand_amount)} note="Across every selected well and section" />
+      <Stat label="Total cost" value={<KpiMoney value={report.grand_amount} currency={report.currency}/>} note="Across every selected well and section" />
     </Box>
   ) : null
 

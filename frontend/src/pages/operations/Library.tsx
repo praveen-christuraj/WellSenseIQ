@@ -509,7 +509,7 @@ export default function OperationsLibrary() {
                       : k === 'default_classification'
                         ? ['Planned', 'UPA', 'NPT']
                         : k === 'default_allocation'
-                          ? ['PT', 'UPA', 'NPT', 'SP']
+                          ? ['PT', 'UPA', 'NPT']
                           : null
                   const label =
                     k === 'phase_id'
