@@ -454,8 +454,6 @@ class OpsReportCreate(_Strict):
     progress_m: Decimal3 | None = None
     rotating_hours: Decimal3 | None = None
     cum_rotating_hours: Decimal3 | None = None
-    spud_date: date | None = None
-    dfs_days: Decimal3 | None = None
     est_days: Decimal3 | None = None
     md_auth_m: Decimal3 | None = None
     last_casing_size_in: Decimal3 | None = None
@@ -513,8 +511,6 @@ class OpsReportUpdate(_Strict):
     progress_m: Decimal3 | None = None
     rotating_hours: Decimal3 | None = None
     cum_rotating_hours: Decimal3 | None = None
-    spud_date: date | None = None
-    dfs_days: Decimal3 | None = None
     est_days: Decimal3 | None = None
     md_auth_m: Decimal3 | None = None
     last_casing_size_in: Decimal3 | None = None
@@ -631,6 +627,39 @@ class OpsReportOut(_Strict):
     #: boundary (empty on a read). Never stored: the block's own ended_at carries
     #: the normalised instant and ``classification_evidence`` carries the stamp.
     clock_notes: list[str] = []
+    # Milestone origin (once per well+scope, on the 1st report) and the
+    # computed Actual Days / per-report lead-lag. ``origin_at`` is naive WAT
+    # wall time as stored; ``dfs_days``/``spud_date`` above mirror the
+    # computed values for legacy readers.
+    origin_at: datetime | None = None
+    origin_label: str = ""
+    is_first_report: bool = False
+    milestone_finding: str = ""
+    actual_days: Decimal | None = None
+    actual_hours: Decimal | None = None
+    lead_hours: Decimal | None = None
+    lead_days: Decimal | None = None
+    planned_considered_hours: Decimal | None = None
+    planned_adjusted_hours: Decimal | None = None
+    slow_progress_total_hours: Decimal | None = None
+    lead_comparison: str = "on"
+    lead_basis: str = ""
+    lead_provisional: bool = False
+    lead_codes: list[dict[str, Any]] = Field(default_factory=list)
+    lead_logged_hours: Decimal | None = None
+    lead_unaccounted_hours: Decimal | None = None
+    lead_unplanned_hours: Decimal | None = None
+    lead_planned_overrun_hours: Decimal | None = None
+    lead_legacy_realised_variance_hours: Decimal | None = None
+    scope_lead_hours: Decimal | None = None
+    scope_lead_days: Decimal | None = None
+    scope_actual_hours: Decimal | None = None
+    scope_actual_days: Decimal | None = None
+    scope_planned_considered_hours: Decimal | None = None
+    scope_slow_progress_hours: Decimal | None = None
+    scope_lead_comparison: str = "on"
+    scope_lead_basis: str = ""
+    scope_lead_as_of: datetime | None = None
     model_config = ConfigDict(from_attributes=True, extra="forbid")
 
 
@@ -728,6 +757,25 @@ class OpsReportSaveIn(_Strict):
     report: OpsReportUpdate
     blocks: list[OpsActivityBlockIn] | None = Field(default=None, max_length=2000)
     surveys: list[OpsSurveyIn] | None = Field(default=None, max_length=200)
+
+
+class OpsMilestoneIn(_Strict):
+    """Enter/edit the milestone origin for one well+scope (1st report banner).
+
+    ``origin_at`` is the milestone instant (browser sends WAT wall time as
+    ISO). Omitted means "keep the stored instant" (label-only edit).
+    """
+
+    scope: Scope = "drilling"
+    origin_at: datetime | None = None
+    origin_label: str | None = Field(default=None, max_length=80)
+
+
+class OpsMilestoneOut(_Strict):
+    well_id: str
+    scope: str
+    origin_at: datetime | None = None
+    origin_label: str = ""
 
 
 class OpsIDs(_Strict):
@@ -913,6 +961,7 @@ class OpsReportSequenceSummaryOut(_Strict):
     policy: OpsSequencePolicyOut | None = None
     schedule_position_days: Decimal | None = None
     schedule_position_basis: str = ""
+    lead_lag: dict[str, Any] | None = None
     message: str = ""
 
 
@@ -1216,6 +1265,7 @@ class OpsTimelineRollupOut(_Strict):
     #: Days ahead (+) or behind (−) the programme on the effective curve.
     schedule_position_days: Decimal | None = None
     schedule_position_basis: str = ""
+    lead_lag: dict[str, Any] | None = None
 
 
 class OpsTimelineHoursEdit(_Strict):
@@ -1474,6 +1524,27 @@ class OpsKpiOut(_Strict):
     lag_days: float | None
     schedule_position_basis: str = ""
     schedule_position_source: str = ""
+    lead_lag_hours: float | None = None
+    lead_lag_days: float | None = None
+    lead_lag_comparison: Literal["ahead", "behind", "on"] = "on"
+    lead_lag_basis: str = ""
+    lead_lag_provisional: bool = False
+    actual_days: float | None = None
+    actual_hours: float | None = None
+    planned_considered_hours: float | None = None
+    planned_adjusted_hours: float | None = None
+    slow_progress_hours: float | None = None
+    lead_logged_hours: float | None = None
+    lead_unaccounted_hours: float | None = None
+    lead_unplanned_hours: float | None = None
+    lead_planned_overrun_hours: float | None = None
+    lead_legacy_realised_variance_hours: float | None = None
+    scope_lead_hours: float | None = None
+    scope_lead_days: float | None = None
+    scope_actual_days: float | None = None
+    scope_slow_progress_hours: float | None = None
+    scope_lead_as_of: datetime | None = None
+    lead_lag_label: str = "per-report Actual Days lead/lag"
     #: Stable display meaning for ``lag_days`` (B6). Kept additive with the existing key.
     label: str = "schedule position"
     wells_covered: int
@@ -1520,6 +1591,7 @@ class OpsTimeDepthOut(_Strict):
     npt_bands: list[dict[str, Any]]
     milestones: list[dict[str, Any]]
     lag_series: list[dict[str, Any]]
+    lead_lag_series: list[dict[str, Any]] = Field(default_factory=list)
     projection: list[dict[str, Any]] = []
 
 
@@ -1968,7 +2040,7 @@ class OpsWellSummaryOut(_Strict):
     datum: str = ""
     scope_label: str = ""
     include_drafts: bool = True
-    spud_date: date | None = None
+    milestone_origins: list[dict[str, Any]] = Field(default_factory=list)
     first_report_date: date | None = None
     last_report_date: date | None = None
     latest_status: str = ""

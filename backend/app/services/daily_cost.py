@@ -5868,8 +5868,15 @@ def well_progress_report(
 def update_well_progress(
     db: Session, organization_id: str, well_id: str, data: DailyCostWellProgressUpdate,
     user: User, request: Request | None, *, as_of: date | None = None,
+    may_edit_milestone: bool | None = None,
 ) -> DailyCostWellProgressReport:
-    """Enter or edit the register's milestones; the spud date can only be edited, never cleared."""
+    """Enter or edit the register's milestones; the spud date can only be edited, never cleared.
+
+    ``may_edit_milestone`` is the API layer's RBAC verdict for
+    ``ops-report:milestone-edit`` (owner or capability). ``None`` skips the
+    check (internal callers / legacy tests); ``False`` forbids editing the
+    instant after first set. A label-only change never needs it.
+    """
     try:
         with _WRITE_LOCK:
             well = db.scalar(select(Well).where(
@@ -5899,6 +5906,11 @@ def update_well_progress(
                 new_spud = _progress_wat_naive(data.spud_at).replace(second=0, microsecond=0)
                 _reject_future_milestone(new_spud, "Well Spud Date & Time")
                 spud_changed = new_spud != current_spud
+                if spud_changed and current_spud is not None and may_edit_milestone is False:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Permission denied. Editing the milestone date & time after it is set needs ops-report:milestone-edit.",
+                    )
             elif current_spud is None and data.progress_completed_at is not None:
                 # The label can be saved before the spud date; a completion
                 # instant cannot, because there would be nothing to count from.
@@ -5936,6 +5948,14 @@ def update_well_progress(
             label_changed = False
             if data.milestone_label is not None:
                 new_label = data.milestone_label.strip()[:80]
+                label_changed = new_label != current_label
+            elif spud_changed and "(date-only legacy)" in current_label.lower():
+                # The timestamp has now been reviewed/corrected, so the migration
+                # marker no longer describes the origin. This is part of the
+                # permitted instant edit, not a separate label permission change.
+                new_label = re.sub(
+                    r"\s*\(date-only legacy\)", "", current_label, flags=re.IGNORECASE
+                ).strip()
                 label_changed = new_label != current_label
 
             if not spud_changed and not completed_changed and not label_changed:

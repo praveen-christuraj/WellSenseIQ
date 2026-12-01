@@ -137,9 +137,9 @@ def dashboard(db, organization_id, well_id=None, rig_id=None, date_from=None, da
     lag = None
     lag_basis = ""
     lag_source = ""
+    lead_lag = None
+    scope_lead_lag = None
     if well_id and scope:
-        # One basis for lead/lag across the product: whatever the report list
-        # shows for these reports, in date order, is what the dashboard reports.
         recorded = _recorded_lag_from_time_depth(
             db, organization_id, well_id, scope, [r.id for r in reports]
         )
@@ -147,6 +147,20 @@ def dashboard(db, organization_id, well_id=None, rig_id=None, date_from=None, da
         lag = ordered[0]["lag_days"] if ordered else None
         lag_basis = ordered[0].get("elapsed_basis", "") if ordered else ""
         lag_source = ordered[0].get("source", "") if ordered else ""
+        lead_rows = _recorded_lead_lag_from_time_depth(
+            db, organization_id, well_id, scope, [r.id for r in reports]
+        )
+        latest_report = next((r for r in reports if r.id in lead_rows), None)
+        lead_lag = lead_rows.get(latest_report.id) if latest_report is not None else None
+        if latest_report is not None:
+            from app.services.operations import reports as reports_svc
+
+            scope_reading, scope_as_of = reports_svc._scope_total_lead_lag(db, latest_report)
+            if scope_reading is not None:
+                scope_lead_lag = scope_reading.as_dict() | {
+                    "as_of": scope_as_of.isoformat() if scope_as_of is not None else None,
+                    "provisional": False,
+                }
     wells = db.scalars(well_q).all()
     # The well picture on the dashboard: current depth from the latest report,
     # casing seats and surveys exactly as the Well Path page reads them.
@@ -205,7 +219,28 @@ def dashboard(db, organization_id, well_id=None, rig_id=None, date_from=None, da
             "lag_days": lag,
             "schedule_position_basis": lag_basis,
             "schedule_position_source": lag_source,
-            # B6: the key stays for API stability; this names what the number is.
+            "lead_lag_hours": lead_lag.get("lead_hours") if lead_lag else None,
+            "lead_lag_days": lead_lag.get("lead_days") if lead_lag else None,
+            "lead_lag_comparison": lead_lag.get("comparison", "on") if lead_lag else "on",
+            "lead_lag_basis": lead_lag.get("basis", "") if lead_lag else "",
+            "lead_lag_provisional": bool(lead_lag.get("provisional", False)) if lead_lag else False,
+            "actual_days": lead_lag.get("actual_days") if lead_lag else None,
+            "actual_hours": lead_lag.get("actual_hours") if lead_lag else None,
+            "planned_considered_hours": lead_lag.get("planned_considered_hours") if lead_lag else None,
+            "planned_adjusted_hours": lead_lag.get("planned_adjusted_hours") if lead_lag else None,
+            "slow_progress_hours": lead_lag.get("slow_progress_hours") if lead_lag else None,
+            "lead_logged_hours": lead_lag.get("logged_hours") if lead_lag else None,
+            "lead_unaccounted_hours": lead_lag.get("unaccounted_hours") if lead_lag else None,
+            "lead_unplanned_hours": lead_lag.get("unplanned_hours") if lead_lag else None,
+            "lead_planned_overrun_hours": lead_lag.get("planned_overrun_hours") if lead_lag else None,
+            "lead_legacy_realised_variance_hours": lead_lag.get("legacy_realised_variance_hours") if lead_lag else None,
+            "scope_lead_hours": scope_lead_lag.get("lead_hours") if scope_lead_lag else None,
+            "scope_lead_days": scope_lead_lag.get("lead_days") if scope_lead_lag else None,
+            "scope_actual_days": scope_lead_lag.get("actual_days") if scope_lead_lag else None,
+            "scope_slow_progress_hours": scope_lead_lag.get("slow_progress_hours") if scope_lead_lag else None,
+            "scope_lead_as_of": scope_lead_lag.get("as_of") if scope_lead_lag else None,
+            "lead_lag_label": "per-report Actual Days lead/lag",
+            # Retain the existing display meaning of legacy ``lag_days``.
             "label": "schedule position",
             "wells_covered": len({r.well_id for r in reports}),
             "wells_total": sum(
@@ -254,14 +289,15 @@ def planned_at_depth(points, depth):
 
 
 def _recorded_lag_from_time_depth(db, organization_id, well_id, scope, report_ids):
-    """The lead/lag the engineer can see on the report list, one per report.
-
-    ``time_depth`` interpolates planned days at a measured depth, so it is the
-    only place that can compare a day against a programme that prints depth but
-    no confirmed checkpoint. The dashboard reuses it instead of computing a
-    second, differently-basis number.
-    """
+    """Schedule position per report, retained as a separately named secondary reading."""
     series = time_depth(db, organization_id, well_id, scope)["lag_series"]
+    included = set(report_ids)
+    return {row["report_id"]: row for row in series if row["report_id"] in included}
+
+
+def _recorded_lead_lag_from_time_depth(db, organization_id, well_id, scope, report_ids):
+    """Actual Days lead/lag per confirmed report, as-of each period end."""
+    series = time_depth(db, organization_id, well_id, scope).get("lead_lag_series", [])
     included = set(report_ids)
     return {row["report_id"]: row for row in series if row["report_id"] in included}
 
@@ -349,8 +385,12 @@ def time_depth(db, organization_id, well_id, scope="drilling"):
     projection = []
     blocks = _blocks(db, organization_id, reports)
     # Load each confirmed ledger once; a closed code beats a depth interpolation.
+    from app.domain.operations import milestone
     from app.services.operations import reports as reports_svc
     ledgers = {key: reports_svc._ledger(db, v) for key, v in versions.items()}
+    well = db.scalar(select(Well).where(Well.organization_id == organization_id, Well.id == well_id))
+    origin_at = getattr(well, f"{scope}_spud_at", None) if well is not None else None
+    lead_lag_series = []
     for r in reports:
         for b in blocks[r.id]:
             if b.allocation == "NPT":
@@ -361,15 +401,42 @@ def time_depth(db, organization_id, well_id, scope="drilling"):
                         "reason": b.reason or b.narrative[:100],
                     }
                 )
-        baseline = versions.get(r.baseline_plan_id)
+        baseline = versions.get(r.baseline_plan_id) or version
+        lead_ledger = (
+            reports_svc._ledger(
+                db,
+                baseline,
+                confirmed_only=True,
+                on_report_id=r.id,
+                as_of=r.period_end_at,
+                as_of_report_id=r.id,
+            )
+            if baseline is not None
+            else sequence.build_ledger([], [], sequence.Policy())
+        )
+        lead_reading = milestone.compute_lead_lag(
+            lead_ledger,
+            origin=origin_at,
+            period_end=r.period_end_at,
+        )
+        lead_data = lead_reading.as_dict()
+        lead_lag_series.append(
+            {
+                "report_id": r.id,
+                "report_date": str(r.report_date),
+                **lead_data,
+                "provisional": False,
+                "baseline": f"{baseline.label} v{baseline.version_no}" if baseline else "",
+            }
+        )
         # Campaign days are never the sum of the reported time blocks: one basis
-        # function owns the order (programme start → reported DFS → first period).
+        # function owns the order (milestone origin → programme start → first period).
         elapsed_days, basis = schedule.elapsed_from(
             planned_start_at=baseline.planned_start_at if baseline else None,
-            dfs_days=r.dfs_days,
             scope=r.scope,
             first_period_start=reports[0].period_start_at if reports else None,
             as_of=r.period_end_at,
+            origin_at=origin_at,
         )
         if elapsed_days is None:
             continue
@@ -471,5 +538,6 @@ def time_depth(db, organization_id, well_id, scope="drilling"):
         "npt_bands": npt,
         "milestones": [],
         "lag_series": lag,
+        "lead_lag_series": lead_lag_series,
         "projection": projection,
     }

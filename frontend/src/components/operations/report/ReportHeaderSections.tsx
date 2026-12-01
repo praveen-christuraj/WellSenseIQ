@@ -85,16 +85,6 @@ export function ReportHeaderSections({
             {num('md_auth_m', 'Authorized TD MD (m)')}
             {num('rotating_hours', 'Rotating hours (h)')}
             {num('cum_rotating_hours', 'Cum. rotating hours (h)')}
-            <TextField
-              size="small"
-              type="date"
-              label="Spud date"
-              slotProps={{ inputLabel: { shrink: true } }}
-              disabled={!editable}
-              value={h('spud_date') ?? ''}
-              onChange={(e) => onHeader({ spud_date: e.target.value || null })}
-            />
-            {num('dfs_days', 'Days from spud (DFS)')}
             {num('est_days', 'Authorized / est. days')}
             {num('day_number', 'Day number')}
             {text('datum', 'Depth datum (e.g. RKB/RT)')}

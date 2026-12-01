@@ -404,7 +404,7 @@ export default function OperationsAnalytics() {
           caption={
             ordinal
               ? `Completion operations plot elapsed days against whole-number programme activities (currently ${axes.yMin}–${axes.yMax} in steps of ${axes.yStep}; use Axis scale to customise X and Y bounds or intervals). Rate of penetration (ROP) is N/A for completion operations.`
-              : `Elapsed days from programme start, or reported drilling DFS for an undated drilling plan. Depth runs in ${axes.yStep} m steps (${axes.yMin.toLocaleString('en-US')}–${axes.yMax.toLocaleString('en-US')} m; default 300 m, adjustable via Axis scale); the dashed projection assumes continuous rotation at the latest measured ROP.`
+              : `Elapsed days from the scope milestone; if absent, programme start or first submitted period is used only for this secondary schedule chart. Printed DFS is validation-only. Depth runs in ${axes.yStep} m steps (${axes.yMin.toLocaleString('en-US')}–${axes.yMax.toLocaleString('en-US')} m; default 300 m, adjustable via Axis scale); the dashed projection assumes continuous rotation at the latest measured ROP.`
           }
           height={560}
           empty={progressEmpty}

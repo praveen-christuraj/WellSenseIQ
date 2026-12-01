@@ -335,7 +335,7 @@ export default function OperationsPlans() {
             slotProps={{ inputLabel: { shrink: true } }}
             value={start}
             onChange={(e) => setStart(e.target.value)}
-            helperText="Entered in West Africa Time (UTC+1:00). Without a start, drilling uses reported DFS; completion requires a start for lead/lag."
+            helperText="Entered in West Africa Time (UTC+1:00). Schedule position may use this when no scope origin is recorded. Actual Days and per-report lead/lag require the scope milestone; printed DFS is validation-only."
           />
           <TextField
             label="Programme notes"

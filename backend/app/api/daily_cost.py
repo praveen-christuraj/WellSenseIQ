@@ -5,7 +5,7 @@ from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
 
-from app.api.deps import Current, Db, require
+from app.api.deps import Current, Db, granted, owner, require
 from app.schemas.daily_cost import (
     DailyCostBaselineOut,
     DailyCostDateUpdate,
@@ -161,7 +161,10 @@ def update_well_progress(
     as_of: date | None = Query(default=None),
 ) -> DailyCostWellProgressReport:
     """Enter or edit the spud / progress completion milestones; the spud date can never be cleared."""
-    return service.update_well_progress(db, user.organization_id, well_id, data, user, request, as_of=as_of)
+    return service.update_well_progress(
+        db, user.organization_id, well_id, data, user, request, as_of=as_of,
+        may_edit_milestone=owner(user) or "ops-report:milestone-edit" in granted(user),
+    )
 
 
 @router.get(

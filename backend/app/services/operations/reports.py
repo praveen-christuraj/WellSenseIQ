@@ -37,10 +37,11 @@ from app.models.operations import (
     OpsSurvey,
     OpsUnaccountedTime,
 )
-from app.models.rig_well import HoleSection, Phase
+from app.core.time import WAT
+from app.domain.operations import milestone, sequence
+from app.models.rig_well import HoleSection, Phase, Well
 from app.models.vendor_master import Vendor
 from app.services.audit import record as audit_record
-from app.domain.operations import sequence
 from app.services.operations import scope
 from app.services.operations import sequence_policy
 from app.services.operations.report_labels import report_labels
@@ -83,6 +84,185 @@ def _workspace_zone(db: Session, organization_id: str) -> ZoneInfo:
     """The workspace operating zone the daily reports are printed in."""
     settings = _ops_settings(db, organization_id)
     return ZoneInfo(settings.operating_timezone if settings else WORKSPACE_ZONE)
+
+
+# ---------------------------------------------------------------------------
+# Milestone origin: one instant per (well, scope), entered once on the 1st report
+# ---------------------------------------------------------------------------
+# Stored on Well.{scope}_spud_at (naive WAT) + {scope}_milestone_label. The
+# label is display-only ("Spud date & time", "Side track date & time",
+# "Completion start date & time", …); the instant starts Actual Days and the
+# lead/lag clock. First entry uses ops-report:update; editing the instant
+# after it is set requires ops-report:milestone-edit (checked by the API
+# layer via ``may_edit_milestone``).
+
+def _origin_for_well(well: Well | None, scope: str) -> tuple[datetime | None, str]:
+    if well is None:
+        return None, ""
+    origin = getattr(well, f"{scope}_spud_at", None)
+    label = getattr(well, f"{scope}_milestone_label", "") or ""
+    return origin, label
+
+
+def _well_origin(
+    db: Session, organization_id: str, well_id: str, scope: str
+) -> tuple[datetime | None, str, Well | None]:
+    well = db.scalar(
+        select(Well).where(
+            Well.id == well_id,
+            Well.organization_id == organization_id,
+            Well.is_deleted.is_(False),
+        )
+    )
+    origin, label = _origin_for_well(well, scope)
+    return origin, label, well
+
+
+def _first_report_id(db: Session, organization_id: str, well_id: str, scope: str) -> str | None:
+    """Earliest non-deleted report for a well+scope.
+
+    Rank by ``period_start_at`` when present; when it is absent, use that
+    report's ``report_date`` at 00:00 WAT as its sortable fallback. Do not
+    filter superseded revisions: the criterion is the earliest non-deleted
+    report, not merely the currently visible revision.
+    """
+    rows = db.scalars(
+        select(OpsDailyReport).where(
+            OpsDailyReport.organization_id == organization_id,
+            OpsDailyReport.well_id == well_id,
+            OpsDailyReport.scope == scope,
+            OpsDailyReport.is_deleted.is_(False),
+        )
+    ).all()
+    if not rows:
+        return None
+
+    def _period_key(report: OpsDailyReport):
+        start = (
+            utc(report.period_start_at)
+            if report.period_start_at is not None
+            else datetime.combine(report.report_date, datetime.min.time(), tzinfo=WAT).astimezone(UTC)
+        )
+        return (start, report.report_date, report.created_at or start, report.id)
+
+    return min(rows, key=_period_key).id
+
+
+def _attach_milestone_context(
+    db: Session,
+    reports: list[OpsDailyReport],
+    *,
+    with_lead_lag: bool = False,
+    with_scope_total: bool = True,
+) -> None:
+    """Attach origin / Actual Days / first-report flags to report objects.
+
+    ``with_lead_lag`` builds the per-report as-of lead/lag. The optional
+    ``with_scope_total`` adds the latest confirmed scope reading used by report
+    detail; a register needs only each row's own as-of value.
+    """
+    if not reports:
+        return
+    org = reports[0].organization_id
+    well_ids = {r.well_id for r in reports}
+    wells = {
+        w.id: w
+        for w in db.scalars(
+            select(Well).where(Well.organization_id == org, Well.id.in_(well_ids))
+        ).all()
+    }
+    # Earliest report per (well, scope) in one query.
+    first_ids: set[str] = set()
+    for well_id in well_ids:
+        for scope in ("drilling", "completion"):
+            fid = _first_report_id(db, org, well_id, scope)
+            if fid:
+                first_ids.add(fid)
+    for report in reports:
+        origin, label = _origin_for_well(wells.get(report.well_id), report.scope)
+        report._origin_at = origin
+        report._origin_label = label or _default_milestone_label(report.scope)
+        report._is_first_report = report.id in first_ids
+        report._actual_days = milestone.actual_days(origin, report.period_end_at)
+        report._actual_hours = milestone.actual_hours(origin, report.period_end_at)
+        report._milestone_finding = _milestone_finding(origin, report.period_end_at, report.scope)
+        report._lead_lag = None
+        report._lead_lag_provisional = report.status not in CONFIRMED_STATUSES
+        report._scope_lead_lag = None
+        report._scope_lead_lag_as_of = None
+        if with_lead_lag:
+            report._lead_lag = _lead_lag_for_report(db, report)
+            if with_scope_total:
+                report._scope_lead_lag, report._scope_lead_lag_as_of = _scope_total_lead_lag(db, report)
+
+
+def _default_milestone_label(scope_name: str) -> str:
+    return "Completion start date & time" if scope_name == "completion" else "Spud date & time"
+
+
+def _milestone_finding(origin: datetime | None, period_end: datetime | None, scope_name: str) -> str:
+    if origin is None:
+        return (
+            f"Enter the {_default_milestone_label(scope_name)} on the first report to calculate Actual Days and lead/lag."
+        )
+    if period_end is not None and milestone.origin_to_utc(origin) > utc(period_end):
+        return "The milestone origin is after this report end; Actual Days and lead/lag are not available."
+    return ""
+
+
+def _lead_lag_for_report(db: Session, report: OpsDailyReport) -> milestone.LeadLagReading:
+    """Per-report as-of lead/lag; confirmed reports use confirmed blocks, drafts are provisional."""
+    origin, _label, _well = _well_origin(db, report.organization_id, report.well_id, report.scope)
+    baseline = _baseline_for(db, report)
+    confirmed = report.status in CONFIRMED_STATUSES
+    if baseline is None:
+        # No programme: Actual Days still compute; lead/lag has nothing to compare.
+        empty = sequence.build_ledger([], [], sequence.Policy())
+        return milestone.compute_lead_lag(empty, origin=origin, period_end=report.period_end_at)
+    ledger = _ledger(
+        db,
+        baseline,
+        confirmed_only=confirmed,
+        on_report_id=report.id,
+        as_of=report.period_end_at,
+        as_of_report_id=report.id,
+        provisional_report_id=report.id if not confirmed else None,
+    )
+    return milestone.compute_lead_lag(ledger, origin=origin, period_end=report.period_end_at)
+
+
+def _scope_total_lead_lag(
+    db: Session, report: OpsDailyReport
+) -> tuple[milestone.LeadLagReading | None, datetime | None]:
+    """Whole-scope confirmed reading at the latest submitted/approved report end."""
+    latest = db.scalar(
+        select(OpsDailyReport)
+        .where(
+            OpsDailyReport.organization_id == report.organization_id,
+            OpsDailyReport.well_id == report.well_id,
+            OpsDailyReport.scope == report.scope,
+            OpsDailyReport.is_deleted.is_(False),
+            OpsDailyReport.is_current.is_(True),
+            OpsDailyReport.status.in_(CONFIRMED_STATUSES),
+        )
+        .order_by(OpsDailyReport.period_end_at.desc(), OpsDailyReport.report_date.desc())
+        .limit(1)
+    )
+    if latest is None:
+        return None, None
+    origin, _label, _well = _well_origin(db, report.organization_id, report.well_id, report.scope)
+    baseline = _baseline_for(db, latest)
+    if baseline is None:
+        empty = sequence.build_ledger([], [], sequence.Policy())
+        return milestone.compute_lead_lag(empty, origin=origin, period_end=latest.period_end_at), latest.period_end_at
+    ledger = _ledger(
+        db,
+        baseline,
+        confirmed_only=True,
+        as_of=latest.period_end_at,
+        as_of_report_id=latest.id,
+    )
+    return milestone.compute_lead_lag(ledger, origin=origin, period_end=latest.period_end_at), latest.period_end_at
 
 
 def _normalise_printed_closes(
@@ -524,16 +704,75 @@ def _ledger(
     *,
     confirmed_only: bool = True,
     on_report_id: str | None = None,
+    as_of: datetime | None = None,
+    as_of_report_id: str | None = None,
+    provisional_report_id: str | None = None,
 ) -> sequence.Ledger:
     """The whole comparison for one baseline: rows, hours, policy, states.
 
     ``on_report_id`` names the report whose budget is being previewed, so each code
     also returns the hours *that report* already holds (``held_hours``). It changes no
     arithmetic: the sum is the same; only the split of it is reported.
+
+    ``as_of`` (a report end instant) makes the ledger as-of that report for the
+    per-report lead/lag headline: lines whose report ends after ``as_of`` are
+    excluded, and a code closed after ``as_of`` reads as still open (explicit
+    close only). A system-overrun close recorded on the as-of report itself
+    still counts on that report. ``None`` keeps the whole-scope ledger.
     """
     blocks = _scope_blocks(db, baseline)
     _attach_report_context(db, blocks)
+    if provisional_report_id is not None:
+        # A draft can appear in its own provisional reading, but other drafts
+        # cannot vote just because their blocks happen to end before this cut-off.
+        blocks = [
+            b for b in blocks
+            if getattr(b, "report_status", "") in CONFIRMED_STATUSES
+            or b.report_id == provisional_report_id
+        ]
+    if as_of is not None:
+        as_of_utc = utc(as_of)
+        # The headline is based on actual blocks that had ended by this report's
+        # period end, not merely reports whose header is dated before it. The
+        # report-status check in the ledger still decides confirmed vs provisional.
+        blocks = [b for b in blocks if b.ended_at is not None and utc(b.ended_at) <= as_of_utc]
     rows = _plan_rows(db, baseline)
+    if as_of is not None:
+        as_of_utc = utc(as_of)
+        adjusted: list[sequence.PlanRow] = []
+        for row in rows:
+            if row.closed_at is not None and utc(row.closed_at) > as_of_utc:
+                keep = (
+                    as_of_report_id is not None
+                    and row.close_source == sequence.CLOSE_SYSTEM_OVERRUN
+                    and f"(report {as_of_report_id})" in (row.close_note or "")
+                )
+                if not keep:
+                    row = sequence.PlanRow(
+                        item_id=row.item_id,
+                        sequence_no=row.sequence_no,
+                        description=row.description,
+                        planned_hours=row.planned_hours,
+                        target_depth_m=row.target_depth_m,
+                        saved_cum_days=row.saved_cum_days,
+                        hole_section_id=row.hole_section_id,
+                        phase_id=row.phase_id,
+                        skipped=row.skipped,
+                        skip_reason=row.skip_reason,
+                        skipped_by=row.skipped_by,
+                        skipped_at=row.skipped_at,
+                        closed_at=None,
+                        auto_close_suppressed=row.auto_close_suppressed,
+                        closed_by="",
+                        close_source="",
+                        close_note="",
+                        closed_actual_hours=row.closed_actual_hours,
+                        skip_disposition=row.skip_disposition,
+                        skip_relief_item_id=row.skip_relief_item_id,
+                        skip_credit=row.skip_credit,
+                    )
+            adjusted.append(row)
+        rows = adjusted
     contributions = _contributions(
         db,
         baseline,
@@ -563,6 +802,7 @@ def _attach_report_context(db: Session, blocks: list[OpsActivityBlock]) -> None:
         # the day in a finding. Both are read-only context, never stored here.
         block.report_status = report.status if report is not None else ""
         block.report_date = report.report_date if report is not None else ""
+        block.report_period_end = report.period_end_at if report is not None else None
 
 
 def _recompute_baseline(db: Session, baseline: OpsPlanVersion, basis: str) -> sequence.Ledger:
@@ -925,6 +1165,14 @@ def create_report(db: Session, organization_id: str, data, user: User, request=N
     _ref(db, organization_id, Phase, data.phase_id)
 
     baseline = active_plan(db, organization_id, data.well_id, data.scope)
+    # Actual Days are computed from the well+scope milestone origin, never
+    # typed. The legacy report columns mirror only the computed value when an
+    # origin exists; values submitted from an old client or extracted from a
+    # PDF are validation evidence, not persisted inputs.
+    _origin, _origin_label, _well_row = _well_origin(db, organization_id, data.well_id, data.scope)
+    _computed_days = milestone.actual_days(_origin, period_end)
+    _legacy_spud = _origin.date() if _origin is not None else None
+    _legacy_dfs = _computed_days
     report = OpsDailyReport(
         baseline_plan_id=baseline.id if baseline else None,
         organization_id=organization_id,
@@ -955,8 +1203,8 @@ def create_report(db: Session, organization_id: str, data, user: User, request=N
         progress_m=data.progress_m,
         rotating_hours=data.rotating_hours,
         cum_rotating_hours=data.cum_rotating_hours,
-        spud_date=data.spud_date,
-        dfs_days=data.dfs_days,
+        spud_date=_legacy_spud,
+        dfs_days=_legacy_dfs,
         est_days=data.est_days,
         md_auth_m=data.md_auth_m,
         last_casing_size_in=data.last_casing_size_in,
@@ -1087,6 +1335,7 @@ def get_report(
     ]
     report._sources = [{"id": j.id, "file_name": j.file_name} for j in jobs]
     report._clock_notes = list(clock_notes or [])
+    _attach_milestone_context(db, [report], with_lead_lag=True)
     return report
 
 
@@ -1135,6 +1384,12 @@ def list_reports(
         r._blocks = by_report.get(r.id, [])
         r._total_block_minutes = sum(b.duration_minutes for b in r._blocks)
         r._unaccounted_minutes = period_balance(r.report_type, r.period_minutes, r._total_block_minutes)
+    _attach_milestone_context(
+        db,
+        list(rows),
+        with_lead_lag=not include_deleted,
+        with_scope_total=False,
+    )
     return rows
 
 
@@ -1173,8 +1428,6 @@ def save_report(
         "progress_m",
         "rotating_hours",
         "cum_rotating_hours",
-        "spud_date",
-        "dfs_days",
         "est_days",
         "md_auth_m",
         "last_casing_size_in",
@@ -1211,8 +1464,6 @@ def save_report(
         "progress_m",
         "rotating_hours",
         "cum_rotating_hours",
-        "spud_date",
-        "dfs_days",
         "est_days",
         "md_auth_m",
         "last_casing_size_in",
@@ -1243,6 +1494,12 @@ def save_report(
         report.period_end_at = utc(upd.period_end_at)
     if report.period_start_at and report.period_end_at:
         report.period_minutes = int((utc(report.period_end_at) - utc(report.period_start_at)).total_seconds() / 60)
+    # Actual Days are computed, never typed. Once a milestone origin exists,
+    # the legacy columns mirror it for old readers; an origin after the report
+    # end leaves the computed day count null.
+    _origin_now, _label_now, _well_now = _well_origin(db, organization_id, report.well_id, report.scope)
+    report.spud_date = _origin_now.date() if _origin_now is not None else None
+    report.dfs_days = milestone.actual_days(_origin_now, report.period_end_at)
     report.updated_by = _actor(user)
     report.updated_at = datetime.now(UTC)
     if report.period_minutes <= 0 or report.period_minutes > 2880:
@@ -1742,19 +1999,24 @@ def _metric_state(db, report):
 
 
 def _refresh_schedule_metric(db: Session, report: OpsDailyReport) -> None:
-    """Record the verified schedule reading; never make this the summary's source.
+    """Record the verified per-report Actual Days lead/lag reading.
 
     The shared time/depth reader is computed *after* submission and the close policy,
     so a draft cannot vote and a just-closed code is already reflected. Reopening
-    and rejecting clear the record in ``_metric_state``.
+    and rejecting clear the record in ``_metric_state``. The legacy metric columns
+    store the new as-of lead/lag and Actual Days; schedule position remains a
+    separately labelled reader.
     """
     if report.status not in ("submitted", "approved"):
         return
     from app.services.operations import analytics
 
     db.flush()
-    rows = analytics.time_depth(db, report.organization_id, report.well_id, report.scope)["lag_series"]
+    readings = analytics.time_depth(db, report.organization_id, report.well_id, report.scope)
+    rows = readings.get("lead_lag_series", [])
     row = next((item for item in rows if item["report_id"] == report.id), None)
+    schedule_rows = readings.get("lag_series", [])
+    schedule_row = next((item for item in schedule_rows if item["report_id"] == report.id), None)
     metric = db.scalar(select(OpsDailyMetric).where(
         OpsDailyMetric.organization_id == report.organization_id,
         OpsDailyMetric.well_id == report.well_id,
@@ -1762,10 +2024,12 @@ def _refresh_schedule_metric(db: Session, report: OpsDailyReport) -> None:
         OpsDailyMetric.report_date == report.report_date,
     ))
     if metric:
-        metric.lag_days = _as_decimal(row["lag_days"]) if row else None
-        metric.lag_basis = (row["basis"] + (" · " + row["elapsed_basis"] if row.get("elapsed_basis") else ""))[:255] if row else ""
-        metric.cum_days_from_spud = _as_decimal(row.get("elapsed_days")) if row else None
-        metric.plan_cum_days_at_depth = _as_decimal(row.get("planned_days")) if row else None
+        metric.lag_days = _as_decimal(row.get("lead_days")) if row else None
+        metric.lag_basis = (
+            f"per-report Actual Days lead/lag · {row.get('basis', '')} · SP {row.get('slow_progress_hours')} h"
+        )[:255] if row else ""
+        metric.cum_days_from_spud = _as_decimal(row.get("actual_days")) if row else None
+        metric.plan_cum_days_at_depth = _as_decimal(schedule_row.get("planned_days")) if schedule_row else None
 
 
 @dataclass(frozen=True)

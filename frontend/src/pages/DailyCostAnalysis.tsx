@@ -531,6 +531,7 @@ export default function DailyCostAnalysis() {
 
     {progress.length > 0 && selectedWell && <WellProgressPanel
       wellId={selectedWell} scopes={progress} canEdit={can('daily-cost:update')}
+      canEditMilestone={can('ops-report:milestone-edit')}
       asOfLabel="each scope's last included cost sheet date"
       onSaved={() => void load()}
       onDirtyChange={setProgressDirty} saveRef={progressSaveRef}

@@ -13,6 +13,19 @@ const fmtNum = (v: string | number | null | undefined, suffix = ''): string => {
   return `${text}${suffix}`
 }
 
+const signedNum = (v: string | number | null | undefined, suffix = '') => {
+  if (v == null || v === '') return '—'
+  const n = Number(v)
+  return Number.isFinite(n) ? `${n > 0 ? '+' : ''}${fmtNum(n, suffix)}` : '—'
+}
+
+/** Milestone origins are stored as naive WAT wall times, unlike report instants. */
+function formatMilestoneWat(value: string | null | undefined): string {
+  if (!value) return 'Not recorded'
+  if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) return `${value.replace('T', ' ').slice(0, 16)} WAT`
+  return formatWatDateTime(value)
+}
+
 export async function printDailyReport(report: OpsReport, brief: string) {
   await api(`/operations/reports/${report.id}/print-audit${report.is_deleted ? '?include_deleted=true' : ''}`, {
     method: 'POST',
@@ -26,6 +39,10 @@ export async function printDailyReport(report: OpsReport, brief: string) {
     [
       'Period (WAT)',
       `${formatWatShort(report.period_start_at) || '—'} → ${formatWatShort(report.period_end_at) || '—'} (${report.period_minutes} min)`,
+    ],
+    [
+      'Milestone Origin',
+      `${report.origin_label || (report.scope === 'completion' ? 'Completion start date & time' : 'Spud date & time')}: ${formatMilestoneWat(report.origin_at)}`,
     ],
     [
       'Measured Depth (MD)',
@@ -44,8 +61,17 @@ export async function printDailyReport(report: OpsReport, brief: string) {
       `${Array.from(new Set(report.blocks.map((b) => b.hole_section_label).filter(Boolean))).join(', ') || (report.hole_size_in ? `${fmtNum(report.hole_size_in)}"` : '—')} · ${report.last_casing_size_in ? `${fmtNum(report.last_casing_size_in)}" @ ${fmtNum(report.last_casing_depth_m, ' m')}` : '—'}`,
     ],
     [
-      'Rotating Hrs / DFS / POB',
-      `${fmtNum(report.rotating_hours, ' h')} (Cum ${fmtNum(report.cum_rotating_hours, ' h')}) · DFS ${fmtNum(report.dfs_days, ' d')} · POB ${report.pob_count ?? '—'}`,
+      'Rotating Hrs / Actual Days / POB',
+      `${fmtNum(report.rotating_hours, ' h')} (Cum ${fmtNum(report.cum_rotating_hours, ' h')}) · Actual Days ${fmtNum(report.actual_days, ' d')} · POB ${report.pob_count ?? '—'}`,
+    ],
+    [
+      'Per-report as-of lead / lag',
+      `${signedNum(report.lead_hours, ' h')} · ${signedNum(report.lead_days, ' d')}${report.lead_provisional ? ' · provisional draft reading' : ''}${report.lead_basis ? ` · ${report.lead_basis}` : ''}`,
+    ],
+    ['SP deducted from planned side', fmtNum(report.slow_progress_total_hours, ' h')],
+    [
+      'Scope total · latest verified',
+      `${signedNum(report.scope_lead_hours, ' h')} · ${signedNum(report.scope_lead_days, ' d')}${report.scope_lead_as_of ? ` · as of ${formatWatDateTime(report.scope_lead_as_of)}` : ''}`,
     ],
     [
       'Mud Properties',
@@ -157,14 +183,26 @@ export function buildOperationSummaryDocument(
   summary: OpsWellSummary, { includeNarratives = true }: { includeNarratives?: boolean } = {},
 ): ReportDocument {
   const k = summary.kpis
+  const milestoneOriginText = summary.milestone_origins.length
+    ? summary.milestone_origins.map((origin) =>
+        `${origin.scope}: ${origin.label} · ${formatMilestoneWat(origin.origin_at)} · Actual Days ${fmtNum(origin.actual_days, ' d')}${origin.date_only_legacy ? ' · date-only legacy' : ''}${origin.finding ? ` · ${origin.finding}` : ''}`,
+      ).join(' | ')
+    : 'No milestone origin recorded.'
+  const leadReadingText = `${signedNum(k.lead_lag_hours, ' h')} · ${signedNum(k.lead_lag_days, ' d')}${k.lead_lag_provisional ? ' · provisional draft' : ''}${k.lead_lag_scope ? ` · ${k.lead_lag_scope}` : ''}${k.lead_lag_as_of ? ` · as of ${formatWatDateTime(k.lead_lag_as_of)}` : ''}`
+  const scopeLeadText = `${signedNum(k.scope_lead_hours, ' h')} · ${signedNum(k.scope_lead_days, ' d')}${k.scope_lead_scope ? ` · ${k.scope_lead_scope}` : ''}${k.scope_lead_as_of ? ` · as of ${formatWatDateTime(k.scope_lead_as_of)}` : ''}`
   const overviewRows: [string, string][] = [
     ['Well', `${summary.well_code} — ${summary.well_name}`],
     ['Rig / Block / Field', `${summary.rig_code || '—'} · ${summary.block_text || '—'} · ${summary.field_site || '—'}`],
     ['Operator / UWI / Datum', `${summary.customer || '—'} · UWI: ${summary.uwi || '—'} · Datum: ${summary.datum || '—'}`],
-    ['Scope & Window', `${summary.scope_label} · ${summary.first_report_date || '—'} to ${summary.last_report_date || '—'} (Spud: ${summary.spud_date || '—'})`],
+    ['Scope & Window', `${summary.scope_label} · ${summary.first_report_date || '—'} to ${summary.last_report_date || '—'}`],
+    ['Milestone origins', milestoneOriginText],
     ['Report Count', `${k.total_reports} total (${k.approved_reports} approved, ${k.submitted_reports} submitted, ${k.draft_reports} draft; ${k.drilling_reports} drilling, ${k.completion_reports} completion)`],
+    ['Per-report as-of lead / lag', leadReadingText],
+    ['Actual Days / cumulative Actual Hours', `${fmtNum(k.actual_days, ' d')} · ${fmtNum(k.actual_hours, ' h')}`],
+    ['SP deducted from planned side', fmtNum(k.slow_progress_hours, ' h')],
+    ['Scope total · latest verified (secondary)', scopeLeadText],
     ['Logged Time vs Baseline', `${fmtNum(k.total_logged_hours, ' h')} (${fmtNum(k.total_logged_days, ' d')}) · Baseline: ${fmtNum(k.planned_days, ' d')}`],
-    ['Schedule position', `${fmtNum(k.schedule_position_days, ' d')} (positive = lead) · ${k.schedule_position_basis || 'No elapsed basis'} · ${k.schedule_position_source || 'No checkpoint'}`],
+    ['Schedule position (secondary)', `${fmtNum(k.schedule_position_days, ' d')} (positive = lead) · ${k.schedule_position_basis || 'No elapsed basis'} · ${k.schedule_position_source || 'No checkpoint'}`],
     ['Sequence outcome', `${fmtNum(k.sequence_variance_days, ' d')} · Planned minus confirmed hours on finished codes ÷ 24`],
     ['Time Allocation', `PT ${fmtNum(k.pt_hours, ' h')} (${k.productive_pct}%) · UPA ${fmtNum(k.upa_hours, ' h')} (${k.upa_pct}%) · NPT ${fmtNum(k.npt_hours, ' h')} (${k.npt_pct}%) · SP ${fmtNum(k.sp_hours, ' h')} (${k.sp_pct}%)`],
     ['Measured Depth (MD)', `Start ${fmtNum(k.start_md_m, ' m')} · Current ${fmtNum(k.current_md_m, ' m')} · Max ${fmtNum(k.max_md_m, ' m')} · Auth TD ${fmtNum(k.authorized_md_m, ' m')}`],
@@ -195,15 +233,18 @@ export function buildOperationSummaryDocument(
         title: '2. The Daily Record, in Words',
         subtitle: 'One block per operating day: the window and the day\'s figures, then the four narratives as the engineer wrote them.',
         notes: summary.daily_rollup.flatMap((day) => {
-          const provisional = day.status === 'draft' || day.status === 'in_review'
+          const provisional = day.lead_provisional
           const header = [
             `Day ${day.day_number ?? '-'}`,
             `${day.report_type} ${day.report_no || '-'}`,
-            provisional ? 'PROVISIONAL' : day.status,
+            provisional ? 'PROVISIONAL AS-OF' : day.status,
             day.scope,
             `${formatWatShort(day.period_start_at) || '-'} to ${formatWatShort(day.period_end_at) || '-'}`,
           ].join(' | ')
           const figures = [
+            `Actual Days ${fmtNum(day.actual_days, ' d')} · Actual Hours ${fmtNum(day.actual_hours, ' h')}`,
+            `Per-report lead/lag ${signedNum(day.lead_hours, ' h')} · ${signedNum(day.lead_days, ' d')}`,
+            `Cumulative SP deducted ${fmtNum(day.slow_progress_hours, ' h')}`,
             `MD ${fmtNum(day.depth_start_m, ' m')} to ${fmtNum(day.depth_end_m, ' m')}`,
             `TVD ${fmtNum(day.tvd_m, ' m')}`,
             `Footage ${fmtNum(day.progress_m, ' m')}`,
@@ -230,6 +271,11 @@ export function buildOperationSummaryDocument(
               'Date',
               'Type / #',
               'Status',
+              'Actual Days',
+              'Actual Hrs',
+              'Lead / Lag (d)',
+              'Lead / Lag (h)',
+              'Cum SP (h)',
               'Section',
               'Start MD',
               'End MD',
@@ -245,7 +291,12 @@ export function buildOperationSummaryDocument(
             body: summary.daily_rollup.map((d) => [
               d.report_date,
               `${d.report_type} ${d.report_no || ''}`.trim(),
-              d.status,
+              `${d.status}${d.lead_provisional ? ' · provisional lead/lag' : ''}`,
+              fmtNum(d.actual_days),
+              fmtNum(d.actual_hours),
+              signedNum(d.lead_days),
+              signedNum(d.lead_hours),
+              fmtNum(d.slow_progress_hours),
               d.hole_section || '—',
               fmtNum(d.depth_start_m),
               fmtNum(d.depth_end_m),
@@ -258,7 +309,7 @@ export function buildOperationSummaryDocument(
               fmtNum(d.npt_hours),
               d.operation_summary || d.current_status || '—',
             ]),
-            wide: [13],
+            wide: [18],
           },
         ],
       },
@@ -372,6 +423,11 @@ export async function exportWellSummaryXlsx(summary: OpsWellSummary) {
   const rowCount = summary.activities.length || summary.daily_rollup.length
   await auditSummaryExport('xlsx', rowCount)
   const k = summary.kpis
+  const milestoneOrigins = summary.milestone_origins.map((origin) =>
+    `${origin.scope}: ${origin.label} · ${formatMilestoneWat(origin.origin_at)} · Actual Days ${fmtNum(origin.actual_days, ' d')}${origin.date_only_legacy ? ' · date-only legacy' : ''}`,
+  ).join(' | ')
+  const latestLead = `${signedNum(k.lead_lag_hours, ' h')} · ${signedNum(k.lead_lag_days, ' d')}${k.lead_lag_provisional ? ' · provisional draft' : ''}${k.lead_lag_scope ? ` · ${k.lead_lag_scope}` : ''}${k.lead_lag_as_of ? ` · as of ${formatWatDateTime(k.lead_lag_as_of)}` : ''}`
+  const scopeLead = `${signedNum(k.scope_lead_hours, ' h')} · ${signedNum(k.scope_lead_days, ' d')}${k.scope_lead_scope ? ` · ${k.scope_lead_scope}` : ''}${k.scope_lead_as_of ? ` · as of ${formatWatDateTime(k.scope_lead_as_of)}` : ''}`
   const overviewRecords = [
     { metric: 'Generated At (WAT)', value: formatWatDateTime(summary.generated_at) },
     { metric: 'Timezone', value: `${summary.timezone} — ${summary.timezone_label}` },
@@ -383,7 +439,12 @@ export async function exportWellSummaryXlsx(summary: OpsWellSummary) {
     { metric: 'UWI', value: summary.uwi },
     { metric: 'Depth Datum', value: summary.datum },
     { metric: 'Scope', value: summary.scope_label },
-    { metric: 'Spud Date', value: summary.spud_date || '' },
+    { metric: 'Milestone Origins', value: milestoneOrigins || 'No milestone origin recorded.' },
+    { metric: 'Per-report as-of lead / lag', value: latestLead },
+    { metric: 'Actual Days', value: k.actual_days != null ? String(k.actual_days) : '' },
+    { metric: 'Cumulative Actual Hours', value: k.actual_hours != null ? String(k.actual_hours) : '' },
+    { metric: 'SP deducted from planned side (h)', value: k.slow_progress_hours != null ? String(k.slow_progress_hours) : '' },
+    { metric: 'Scope total · latest verified (secondary)', value: scopeLead },
     { metric: 'First Report Date', value: summary.first_report_date || '' },
     { metric: 'Last Report Date', value: summary.last_report_date || '' },
     { metric: 'Total Daily Reports', value: String(k.total_reports) },
@@ -489,7 +550,14 @@ export async function exportWellSummaryXlsx(summary: OpsWellSummary) {
         { key: 'report_type', label: 'Type' },
         { key: 'report_no', label: 'Report #' },
         { key: 'day_number', label: 'Day #', numeric: true },
-        { key: 'dfs_days', label: 'DFS (d)', numeric: true },
+        { key: 'actual_days', label: 'Actual Days (d)', numeric: true },
+        { key: 'actual_hours', label: 'Cumulative Actual Hours', numeric: true },
+        { key: 'lead_days', label: 'Per-report as-of lead / lag (d)', numeric: true },
+        { key: 'lead_hours', label: 'Per-report as-of lead / lag (h)', numeric: true },
+        { key: 'slow_progress_hours', label: 'Cumulative SP deducted (h)', numeric: true },
+        { key: 'lead_provisional', label: 'Lead / lag provisional' },
+        { key: 'lead_basis', label: 'Lead / lag basis' },
+        { key: 'schedule_position_days', label: 'Schedule position (d)', numeric: true },
         { key: 'status', label: 'Status' },
         { key: 'hole_section', label: 'Hole Section' },
         { key: 'depth_start_m', label: 'Start MD (m)', numeric: true },
@@ -595,7 +663,14 @@ export async function exportWellSummaryCsv(summary: OpsWellSummary, tab: 'activi
       { header: 'Type', value: (r) => r.report_type },
       { header: 'Report #', value: (r) => r.report_no },
       { header: 'Day #', value: (r) => str(r.day_number) },
-      { header: 'DFS (d)', value: (r) => str(r.dfs_days) },
+      { header: 'Actual Days (d)', value: (r) => str(r.actual_days) },
+      { header: 'Cumulative Actual Hours', value: (r) => str(r.actual_hours) },
+      { header: 'Per-report as-of lead / lag (d)', value: (r) => signedNum(r.lead_days) },
+      { header: 'Per-report as-of lead / lag (h)', value: (r) => signedNum(r.lead_hours) },
+      { header: 'Cumulative SP deducted (h)', value: (r) => str(r.slow_progress_hours) },
+      { header: 'Lead / lag provisional', value: (r) => String(r.lead_provisional) },
+      { header: 'Lead / lag basis', value: (r) => r.lead_basis },
+      { header: 'Schedule position (d)', value: (r) => str(r.schedule_position_days) },
       { header: 'Status', value: (r) => r.status },
       { header: 'Hole Section', value: (r) => r.hole_section },
       { header: 'Start MD (m)', value: (r) => str(r.depth_start_m) },

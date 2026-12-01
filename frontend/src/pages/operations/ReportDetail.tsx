@@ -22,6 +22,7 @@ import { Caution, RestoreCautions } from '../../components/ui/Caution'
 import { BulkAssignDialog } from '../../components/operations/BulkAssignDialog'
 import { OpsShellV2, OpsStatusBadge, TourTimelineBar } from '../../components/operations/v2'
 import { ActivityGrid } from '../../components/operations/report/ActivityGrid'
+import { OpsMilestoneBanner } from '../../components/operations/report/OpsMilestoneBanner'
 import { ProgrammeRail } from '../../components/operations/report/ProgrammeRail'
 import { RowInspector, type InspectorMode } from '../../components/operations/report/RowInspector'
 import { SourceDialog } from '../../components/operations/SourceDialog'
@@ -856,6 +857,10 @@ export default function OperationsReportDetail({
             />
           )}
 
+        {!report.is_deleted && (
+          <OpsMilestoneBanner report={report} dirty={dirty} onSaved={load} />
+        )}
+
         {/* Collapsible bands: the grid stays the page; the rest is one disclosure away. */}
         <Box display="flex" gap={0.75} mb={1.25} flexWrap="wrap" role="group" aria-label="Report sections">
           <Button
@@ -899,16 +904,6 @@ export default function OperationsReportDetail({
                   {numField('md_auth_m', 'Authorized TD MD (m)')}
                   {numField('rotating_hours', 'Rotating hours (h)')}
                   {numField('cum_rotating_hours', 'Cum. rotating hours (h)')}
-                  <TextField
-                    size="small"
-                    type="date"
-                    label="Spud date"
-                    slotProps={{ inputLabel: { shrink: true } }}
-                    disabled={!editable}
-                    value={h('spud_date') ?? ''}
-                    onChange={(e) => updateHeader({ spud_date: e.target.value || null })}
-                  />
-                  {numField('dfs_days', 'Days from spud (DFS)')}
                   {numField('est_days', 'Authorized / est. days')}
                   {numField('day_number', 'Day number')}
                   {textField('datum', 'Depth datum (e.g. RKB/RT)')}
