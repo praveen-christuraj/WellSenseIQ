@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
-  AssessmentOutlined, ArrowForwardRounded, BuildOutlined, HistoryOutlined, Inventory2Outlined, InsightsOutlined,
+  AccountTreeOutlined, AssessmentOutlined, ArrowForwardRounded, BuildOutlined, HistoryOutlined, Inventory2Outlined, InsightsOutlined,
   PictureAsPdfOutlined, PrecisionManufacturingOutlined, QueryStatsOutlined, ScheduleRounded, ScienceOutlined,
   StorefrontOutlined, TuneRounded, WaterDropOutlined,
 } from '@mui/icons-material'
@@ -167,6 +167,22 @@ export default function Reports() {
           <Box display="flex" alignItems="center" gap={1} flexWrap="wrap" sx={{ mt: 1.75, pt: 1.5, borderTop: '1px solid', borderColor: 'divider' }}>
             <Typography fontSize={10.5} color="text.secondary" sx={{ flex: 1, minWidth: 0 }}>Requires well, AFE and daily cost read access.</Typography>
             <Button component={RouterLink} to="/reports/well-cost-comparison" size="small" variant="contained" endIcon={<ArrowForwardRounded sx={{ fontSize: 15 }}/>}>Open report</Button>
+          </Box>
+        </SectionCard>}
+        {canReadRig && (canReadAfe || canReadDaily) && <SectionCard
+          title="Casing & completion policies"
+          subtitle="Wells, planned and actual days, and planned and actual cost per casing or completion policy, with a drill-through to each policy's wells."
+          meta={<Tag tone="info">Policy · days · cost</Tag>}
+        >
+          <Box display="flex" alignItems="flex-start" gap={2}>
+            <Box className="table-icon" sx={{ width: 38, height: 38 }}><AccountTreeOutlined sx={{ fontSize: 19 }}/></Box>
+            <Typography color="text.secondary" fontSize={11.8} sx={{ flex: 1, lineHeight: 1.5 }}>
+              Compare how each policy performs across the wells that use it. Select a policy to see its rig, days and cost per well.
+            </Typography>
+          </Box>
+          <Box display="flex" alignItems="center" gap={1} flexWrap="wrap" sx={{ mt: 1.75, pt: 1.5, borderTop: '1px solid', borderColor: 'divider' }}>
+            <Typography fontSize={10.5} color="text.secondary" sx={{ flex: 1, minWidth: 0 }}>Requires well read access and AFE or daily cost read access.</Typography>
+            <Button component={RouterLink} to="/reports/casing-policy-comparison" size="small" variant="contained" endIcon={<ArrowForwardRounded sx={{ fontSize: 15 }}/>}>Open report</Button>
           </Box>
         </SectionCard>}
         {canReadDaily && <SectionCard

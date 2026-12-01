@@ -63,6 +63,7 @@ const CustomReports = lazy(() => import('./pages/CustomReports'))
 const CustomReportViewer = lazy(() => import('./pages/CustomReportViewer'))
 const BackupRecovery = lazy(() => import('./pages/BackupRecovery'))
 const WellCostComparisonReport = lazy(() => import('./pages/WellCostComparisonReport'))
+const CasingPolicyComparisonReport = lazy(() => import('./pages/reports/CasingPolicyComparisonReport'))
 const ConsumptionLossesReport = lazy(() => import('./pages/ConsumptionLossesReport'))
 const MudChemicalsUsageReport = lazy(() => import('./pages/reports/MudChemicalsUsageReport'))
 const DrillBitsUsageReport = lazy(() => import('./pages/reports/DrillBitsUsageReport'))
@@ -203,6 +204,7 @@ export default function App() {
           <Route path="reports/custom/:reportId" element={<Guard permission="custom-reports:read"><CustomReportViewer/></Guard>}/>
           <Route path="reports/custom-report/:reportId" element={<Guard permission="custom-reports:read"><CustomReportViewer/></Guard>}/>
           <Route path="reports/well-cost-comparison" element={<Guard permission="rig-well:read"><GuardAny permissions={['afe:read', 'daily-cost:read']}><WellCostComparisonReport/></GuardAny></Guard>}/>
+          <Route path="reports/casing-policy-comparison" element={<Guard permission="rig-well:read"><GuardAny permissions={['afe:read', 'daily-cost:read']}><CasingPolicyComparisonReport/></GuardAny></Guard>}/>
           <Route path="reports/consumption-losses" element={<Guard permission="daily-cost:read"><ConsumptionLossesReport/></Guard>}/>
           <Route path="reports/mud-chemicals-usage" element={<Guard permission="daily-cost:read"><MudChemicalsUsageReport/></Guard>}/>
           <Route path="reports/drill-bits-usage" element={<Guard permission="daily-cost:read"><DrillBitsUsageReport/></Guard>}/>
