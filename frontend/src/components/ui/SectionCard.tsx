@@ -23,7 +23,7 @@ export function SectionCard({ title, subtitle, action, meta, children, footer, b
   dataAttributes?: Record<string, string>
 }) {
   const hasHead = Boolean(title || subtitle || action || meta)
-  return <Paper variant="outlined" {...dataAttributes} sx={{ borderColor: 'divider', borderRadius: 2.5, overflow: 'hidden', bgcolor: 'background.paper', ...sx }}>
+  return <Paper variant="outlined" {...dataAttributes} sx={{ borderColor: 'divider', borderRadius: 1.5, overflow: 'hidden', bgcolor: 'background.paper', ...sx }}>
     {hasHead && <Box className="panel-head" sx={{ px: 2.25, pt: 1.9, pb: subtitle ? 1.4 : 1.75, borderBottom: '1px solid', borderColor: 'divider', alignItems: subtitle ? 'flex-start' : 'center' }}>
       <Box sx={{ minWidth: 0 }}>
         {title ? <Typography className="panel-title">{title}</Typography> : null}

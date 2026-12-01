@@ -438,7 +438,7 @@ export function detailWorkbook(report: UsageMatrix): import('./matrixWorkbook').
     name: 'Detail',
     rows: [
       columns.map(column => ({
-        value: column.label, type: String, fontWeight: 'bold' as const, backgroundColor: '#15515B', textColor: '#FFFFFF',
+        value: column.label, type: String, fontWeight: 'bold' as const, backgroundColor: '#0F5C64', textColor: '#FFFFFF',
         align: (column.numeric ? 'right' : 'left') as 'right' | 'left', borderStyle: 'thin' as const,
       })),
       ...report.detail.map(row => columns.map(column => {

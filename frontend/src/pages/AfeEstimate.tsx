@@ -97,7 +97,7 @@ function RowButtons({ canEdit, onEdit, onDelete, onBreakdown, disabledHint }: {
 }
 
 function Card({ title, subtitle, count, actions, children }: { title: string; subtitle: string; count: number; actions: ReactNode; children: ReactNode }) {
-  return <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, mb: 2, borderRadius: 2 }}>
+  return <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, mb: 2, borderRadius: 1.5 }}>
     <Box display="flex" justifyContent="space-between" alignItems="center" gap={2} flexWrap="wrap" mb={1.5}>
       <Box>
         <Typography fontWeight={800} fontSize={15}>{title} <Typography component="span" color="text.secondary" fontSize={13} fontWeight={600}>({count})</Typography></Typography>
@@ -923,7 +923,7 @@ export default function AfeEstimate() {
     </Caution>}
 
     {/* Well configuration: the only source of sections, phases, depths and planned days. */}
-    <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, mb: 2, borderRadius: 2 }}>
+    <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, mb: 2, borderRadius: 1.5 }}>
       <Box display="flex" justifyContent="space-between" alignItems="flex-start" gap={2} flexWrap="wrap" mb={1.2}>
         <Box>
           <Typography fontWeight={800} fontSize={15}>Well configuration · {afe.configuration_scope}</Typography>
@@ -974,11 +974,11 @@ export default function AfeEstimate() {
         { label: 'Services', value: shown?.summary.services_total ?? null },
         { label: 'Consumables', value: shown?.summary.consumables_total ?? null },
         { label: 'Tangibles', value: shown?.summary.tangibles_total ?? null },
-      ].map(item => <Paper key={item.label} variant="outlined" sx={{ p: 1.8, borderRadius: 2 }}>
+      ].map(item => <Paper key={item.label} variant="outlined" sx={{ p: 1.8, borderRadius: 1.5 }}>
         <Typography fontSize={11} fontWeight={800} color="text.secondary" textTransform="uppercase" letterSpacing={.7}>{item.label}</Typography>
         <Typography fontSize={18} fontWeight={800} mt={.4}>{hasLines && !currencyBlocked ? amountText(item.value, standardCode) : '—'}</Typography>
       </Paper>)}
-      <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 2, borderColor: 'primary.main', borderWidth: 1.5 }}>
+      <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 1.5, borderColor: 'primary.main', borderWidth: 1.5 }}>
         <Typography fontSize={11} fontWeight={800} color="primary.main" textTransform="uppercase" letterSpacing={.7}>Total estimate</Typography>
         <Typography fontSize={18} fontWeight={800} mt={.4}>
           {currencyBlocked ? 'Pending conversion' : hasLines ? amountText(shown?.summary.total ?? null, standardCode) : '—'}
@@ -990,7 +990,7 @@ export default function AfeEstimate() {
     </Box>
 
     {/* Currency panel. Shown only when the estimate mixes currencies. */}
-    {multiCurrency && <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, mb: 2, borderRadius: 2 }}>
+    {multiCurrency && <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, mb: 2, borderRadius: 1.5 }}>
       <Typography fontWeight={800} fontSize={15}>Currency and conversion</Typography>
       <Typography color="text.secondary" fontSize={12} mt={.3} mb={1.5}>
         This estimate mixes {detectedCurrencies.length} currencies. Choose the standard currency, then enter how many units of it one unit of each other currency is worth at today&apos;s rate. Totals are converted only when every rate is entered.
@@ -1037,7 +1037,7 @@ export default function AfeEstimate() {
     </Paper>}
 
     {/* By-section rollup. Daily-rate lines are split per section, never shown well-wide. */}
-    <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, mb: 2, borderRadius: 2 }}>
+    <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, mb: 2, borderRadius: 1.5 }}>
       <Typography fontWeight={800} fontSize={15}>By hole section and phase{standardCode ? ` · in ${standardCode}` : ''}</Typography>
       <Typography color="text.secondary" fontSize={12} mt={.3} mb={1.2}>Well-wide day rates are split by each section’s planned days. Lines not tied to a section appear under Well-level.</Typography>
       {rollup.length === 0

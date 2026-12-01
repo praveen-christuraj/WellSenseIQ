@@ -207,7 +207,7 @@ export default function CatalogueLists() {
     <MasterDataTabs active="catalogue-lists"/>
 
     <Box display="grid" gap={2.5} mt={2.5} sx={{ gridTemplateColumns: { xs: '1fr', md: '260px minmax(0, 1fr)' }, alignItems: 'start' }}>
-      <Paper variant="outlined" sx={{ p: 1, borderRadius: 2 }} component="nav" aria-label="Catalogue lists">
+      <Paper variant="outlined" sx={{ p: 1, borderRadius: 1.5 }} component="nav" aria-label="Catalogue lists">
         {summaries.map(item => <ButtonBase
           key={item.key}
           onClick={() => selectList(item.key)}
@@ -241,7 +241,7 @@ export default function CatalogueLists() {
           </Box>
         </Box>}
 
-        {!removedView && can('master-data:create') && <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, mb: 2 }}>
+        {!removedView && can('master-data:create') && <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, mb: 2 }}>
           <Box display="grid" gap={1.5} sx={{ gridTemplateColumns: { xs: '1fr', md: parentKey ? '240px 1fr' : '1fr' } }}>
             {parentKey && <TextField
               select

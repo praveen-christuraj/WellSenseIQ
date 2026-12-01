@@ -119,7 +119,7 @@ export function ExportReportDialog({ open, onClose, figures, buildDocument, onEx
         <MenuItem value="portrait">Portrait</MenuItem>
       </TextField>
 
-      {includeFigures && <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.2 }}>
+      {includeFigures && <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.2 }}>
         <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} mb={.6}>
           <Typography fontSize={12} fontWeight={800}>Figures in this export</Typography>
           <Typography fontSize={11} color="text.secondary">{selected.length} of {figures.length}</Typography>

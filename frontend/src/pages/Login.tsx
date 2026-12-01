@@ -94,7 +94,7 @@ export default function Login() {
       <Box className="login-mobile-brand"><Brand/></Box>
       <Box className="login-form-wrap">
         <Typography className="eyebrow" sx={{ mb: 2.5 }}>Workspace sign-in</Typography>
-        <Typography variant="h4" sx={{ fontSize: { xs: 28, sm: 32 }, letterSpacing: '-1.2px', lineHeight: 1.15 }}>Welcome back</Typography>
+        <Typography variant="h4" sx={{ fontSize: 25, letterSpacing: '-0.8px', lineHeight: 1.2 }}>Welcome back</Typography>
         <Typography color="text.secondary" fontSize={13.5} sx={{ mt: 1 }}>Sign in to continue.</Typography>
         <Box component="form" onSubmit={submit} sx={{ mt: 4 }}>
           <Typography component="label" htmlFor={orgField} className="field-label">WORKSPACE ID</Typography>

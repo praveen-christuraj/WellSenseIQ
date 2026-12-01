@@ -37,7 +37,7 @@ const MEASURES: Measure[] = [
 export default function NptUpaMatrix({ report, currency }: { report: NptUpaReport; currency: string }) {
   const wellById = new Map(report.wells.map(well => [well.well_id, well]))
   return (
-    <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, mb: 1.7, overflowX: 'auto' }}>
+    <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 1.5, mb: 1.7, overflowX: 'auto' }}>
       <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} mb={1.1}>
         <Box>
           <Typography fontWeight={800} fontSize={14}>NPT / UPA matrix</Typography>

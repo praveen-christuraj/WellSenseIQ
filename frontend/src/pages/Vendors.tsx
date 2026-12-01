@@ -190,7 +190,7 @@ export default function Vendors() {
 
     <VendorPoKpis active="vendors"/>
 
-    <Paper variant="outlined" sx={{ borderRadius: 2, borderColor: 'divider', overflow: 'hidden' }}>
+    <Paper variant="outlined" sx={{ borderRadius: 1.5, borderColor: 'divider', overflow: 'hidden' }}>
       <MasterDataTabs active="vendors"/>
       <Box sx={{ p: { xs: 1.5, sm: 2.5 } }}>
         <Box display="flex" justifyContent="space-between" alignItems="center" gap={2} flexWrap="wrap" mb={1.5}>

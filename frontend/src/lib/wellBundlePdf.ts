@@ -133,18 +133,18 @@ const SCOPE_LABELS: Record<BundleScope, string> = {
 
 // High-contrast print palette (harmonised with WellSenseIQ Petrol & slate tokens).
 const PRINT_COLORS = {
-  planned: '#15515B',
-  actual: '#2B6CB0',
+  planned: '#0F5C64',
+  actual: '#3B6E8F',
   tangibles: '#B7791F',
   cumulative: '#16283F',
-  services: '#15515B',
-  consumables: '#2B6CB0',
+  services: '#0F5C64',
+  consumables: '#3B6E8F',
   other: '#6B46C1',
   lih: '#C53030',
   productive: '#2F855A',
   upa: '#D69E2E',
   npt: '#C53030',
-  surfaceLoss: '#2B6CB0',
+  surfaceLoss: '#3B6E8F',
   otherLoss: '#B7791F',
 }
 

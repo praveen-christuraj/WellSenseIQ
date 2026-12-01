@@ -1,10 +1,11 @@
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Box, Button, Checkbox, Chip, Collapse, Divider, IconButton, InputAdornment, Menu, MenuItem, Paper, TextField, Typography } from '@mui/material'
-import { AddRounded, CloseRounded, DownloadRounded, FilterListRounded, SearchRounded, UploadRounded, ViewColumnOutlined } from '@mui/icons-material'
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Alert, Box, Button, Checkbox, Chip, Collapse, Divider, IconButton, InputAdornment, Menu, MenuItem, Paper, TextField, Tooltip, Typography } from '@mui/material'
+import { AddRounded, CloseRounded, DensityMediumRounded, DensitySmallRounded, DownloadRounded, FilterListRounded, SearchRounded, UploadRounded, ViewColumnOutlined } from '@mui/icons-material'
 import { AgGridReact } from 'ag-grid-react'
 import { AllCommunityModule, ModuleRegistry, themeQuartz, type ColDef, type GridApi } from 'ag-grid-community'
 import { useColorMode } from '../context/ThemeContext'
-import { control, gridThemeParams } from '../designSystem'
+import { control, gridThemeParams, motion } from '../designSystem'
+import { DatasetState, ResetFiltersAction } from './ui/DatasetState'
 import { exportColumns, exportCsv, exportPdf, exportXlsx } from '../lib/export'
 import { watTodayIso } from '../lib/time'
 ModuleRegistry.registerModules([AllCommunityModule])
@@ -60,7 +61,7 @@ function fieldDefs<T extends object>(columns: ColDef<T>[], rows: T[]): FieldDef[
     })
 }
 
-export function DataTable<T extends object>({ rows, columns, rowKey = 'id', searchPlaceholder = 'Search records...', exportName = 'export', onImport, canExport = true, selectable = false, onSelectionChange, onExport, selectionResetKey, exportSelected = false, fillHeight = false, fillReserve = 0, isRowSelectable, columnsControl = false, rowHeight, onRowClicked }: {
+export function DataTable<T extends object>({ rows, columns, rowKey = 'id', searchPlaceholder = 'Search records...', exportName = 'export', onImport, canExport = true, selectable = false, onSelectionChange, onExport, selectionResetKey, exportSelected = false, fillHeight = false, fillReserve = 0, isRowSelectable, columnsControl = false, rowHeight, onRowClicked, emptyAction }: {
   rows: T[]
   columns: ColDef<T>[]
   // Field that uniquely identifies a row, or a function that builds one from a row record.
@@ -98,6 +99,8 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
   rowHeight?: number
   /** Optional callback fired when a row is clicked. */
   onRowClicked?: (row: T) => void
+  /** Optional next step shown when the table has no rows at all (e.g. “New well”). */
+  emptyAction?: ReactNode
 }) {
   const { mode } = useColorMode()
   const gridApi = useRef<GridApi<T> | null>(null)
@@ -115,6 +118,16 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
   const [hiddenFields, setHiddenFields] = useState<ReadonlySet<string>>(() => new Set())
   const [exportError, setExportError] = useState('')
   const [pageSize, setPageSize] = useState(20)
+  // Row density is a per-browser preference, shared by every register: 42px
+  // comfortable or 34px compact. The grid header stays 36px in both.
+  const [density, setDensity] = useState<'comfortable' | 'compact'>(() => {
+    try { return localStorage.getItem('wcp-grid-density') === 'compact' ? 'compact' : 'comfortable' } catch { return 'comfortable' }
+  })
+  const changeDensity = (next: 'comfortable' | 'compact') => {
+    setDensity(next)
+    try { localStorage.setItem('wcp-grid-density', next) } catch { /* storage may be unavailable */ }
+  }
+  const effectiveRowHeight = rowHeight ?? (density === 'compact' ? control.gridRowCompact : control.gridRow)
 
   useEffect(() => {
     if (selectable && selectionResetKey !== undefined) gridApi.current?.deselectAll()
@@ -122,10 +135,9 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
 
   // Full-page height: size the grid so its bottom edge (in document space)
   // lands at the bottom of the first screenful, leaving FILL_BOTTOM_GAP +
-  // fillReserve free. The app root is zoomed (`#root { zoom: 0.875 }`), so
-  // viewport measurements (getBoundingClientRect / innerHeight) are converted
-  // back to layout pixels with the element's own effective zoom — measured,
-  // not hardcoded, so this stays correct if the density zoom ever changes.
+  // fillReserve free. The app now draws at 1:1, but the element's effective zoom
+  // is still measured rather than assumed, so viewport measurements are converted
+  // back to layout pixels correctly if a density zoom is ever reintroduced.
   // Re-measures on window resize, after the filters panel finishes collapsing,
   // and whenever the page grows or shrinks above the grid (notices, banners).
   useLayoutEffect(() => {
@@ -147,7 +159,7 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
       frame = requestAnimationFrame(measure)
     }
     schedule()
-    // The filters Collapse animates for ~300ms; measure again once it settles.
+    // The filters Collapse animates for 260ms; measure again once it settles.
     const settle = window.setTimeout(schedule, 350)
     window.addEventListener('resize', schedule)
     const observer = typeof ResizeObserver !== 'undefined' && document.body ? new ResizeObserver(schedule) : null
@@ -274,7 +286,7 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
   // rows, so a content-sized grid needs room for both (the pagination bar is
   // ~44px at the shared grid spacing) on top of the rows it can show.
   const gridChrome = control.gridHeader + 44
-  const contentHeight = Math.min(720, Math.max(260, gridChrome + Math.min(visible.length, pageSize) * control.gridRow))
+  const contentHeight = Math.min(720, Math.max(260, gridChrome + Math.min(visible.length, pageSize) * effectiveRowHeight))
   const gridHeight = fillHeight ? fillPx ?? contentHeight : contentHeight
 
   // The Columns control hides grid columns only; pinning and exports are untouched.
@@ -345,7 +357,7 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
       onDelete: () => { setDateField(''); setDateFrom(''); setDateTo('') },
     }] : []),
   ]
-  return <Paper variant="outlined" sx={{ borderColor: 'divider', overflow: 'hidden', borderRadius: 2.5, bgcolor: 'background.paper' }}>
+  return <Paper variant="outlined" sx={{ borderColor: 'divider', overflow: 'hidden', borderRadius: 1.5, bgcolor: 'background.paper' }}>
     <Box sx={{ px: 1.75, py: 1.4, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.default' }}>
       <Box display="flex" justifyContent="space-between" alignItems="center" gap={1.5} flexWrap="wrap">
         <Box display="flex" alignItems="center" gap={1} flexWrap="wrap" sx={{ flex: 1, minWidth: 0 }}>
@@ -359,6 +371,18 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
             }}
           />
           <Button size="small" startIcon={<FilterListRounded sx={{ fontSize: 18 }}/>} onClick={() => setFiltersOpen(o => !o)} color={activeFilters ? 'primary' : 'inherit'} variant={activeFilters ? 'outlined' : 'text'} aria-expanded={filtersOpen} sx={{ fontWeight: 650 }}>Filters{activeFilters ? ` · ${activeFilters}` : ''}</Button>
+          <Box sx={{ display: 'flex', alignItems: 'center', border: '1px solid', borderColor: 'divider', borderRadius: 1, p: .15, bgcolor: 'background.paper' }}>
+            <Tooltip title="Comfortable rows (42 px)">
+              <IconButton size="small" aria-label="Comfortable row density" aria-pressed={density === 'comfortable'} onClick={() => changeDensity('comfortable')} sx={{ color: density === 'comfortable' ? 'primary.main' : 'text.secondary', bgcolor: density === 'comfortable' ? 'action.selected' : 'transparent', borderRadius: .75 }}>
+                <DensityMediumRounded sx={{ fontSize: 18 }}/>
+              </IconButton>
+            </Tooltip>
+            <Tooltip title="Compact rows (34 px)">
+              <IconButton size="small" aria-label="Compact row density" aria-pressed={density === 'compact'} onClick={() => changeDensity('compact')} sx={{ color: density === 'compact' ? 'primary.main' : 'text.secondary', bgcolor: density === 'compact' ? 'action.selected' : 'transparent', borderRadius: .75 }}>
+                <DensitySmallRounded sx={{ fontSize: 18 }}/>
+              </IconButton>
+            </Tooltip>
+          </Box>
           {columnsControl && <Button size="small" startIcon={<ViewColumnOutlined sx={{ fontSize: 18 }}/>} onClick={e => setColumnsAnchor(e.currentTarget)} color="inherit" aria-haspopup="menu" aria-expanded={!!columnsAnchor} sx={{ fontWeight: 650 }}>Columns{hiddenFields.size ? ` · ${hiddenFields.size} hidden` : ''}</Button>}
           {columnsControl && <Menu anchorEl={columnsAnchor} open={!!columnsAnchor} onClose={() => setColumnsAnchor(null)} PaperProps={{ sx: { maxHeight: 420, width: 320 } }}>
             <Box px={2} py={1} display="flex" justifyContent="space-between" alignItems="center" gap={1}>
@@ -399,9 +423,9 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
       </Box>}
     </Box>
     {exportError && <Alert severity="error" onClose={() => setExportError('')} sx={{ mx: 1.75, mt: 1.25 }}>{exportError}</Alert>}
-    <Collapse in={filtersOpen} unmountOnExit>
+    <Collapse in={filtersOpen} unmountOnExit timeout={Number.parseInt(motion.enterDuration, 10)}>
       <Box sx={{ px: 1.75, py: 1.75, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.default' }}>
-        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 2, bgcolor: 'background.paper' }}>
+        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 2, bgcolor: 'background.paper' }}>
           <Box display="flex" justifyContent="space-between" alignItems="center" mb={1.5}>
             <Typography fontWeight={700} fontSize={11} textTransform="uppercase" letterSpacing={0.8} color="text.secondary">Filter conditions</Typography>
             <Box display="flex" gap={1}>
@@ -491,14 +515,26 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
       </Box>
     </Collapse>
     <Box ref={gridWrapRef} sx={{ height: gridHeight, width: '100%' }}>
-      {/* AG Grid positions popups from viewport measurements, so keep them outside the zoomed root. */}
+      {visible.length === 0 ? <Box sx={{ height: '100%', display: 'grid', placeItems: 'center', px: 2, py: 3 }}>
+        <DatasetState
+          kind="empty"
+          title={rows.length === 0 ? 'No records to show yet' : 'No records match this view'}
+          message={rows.length === 0
+            ? 'Records appear here once they exist in this workspace. Nothing has been filtered out.'
+            : 'Remove a search term or condition to broaden the result. The active filters are listed above.'}
+          action={rows.length === 0
+            ? emptyAction
+            : <ResetFiltersAction onReset={() => { setSearch(''); clearFilters() }}/>}
+        />
+      </Box> : <>
+      {/* AG Grid positions popups from viewport measurements; body keeps them out of the application root's coordinate space. */}
       <AgGridReact<T>
         theme={gridTheme}
         onGridReady={event => { gridApi.current = event.api }}
         rowData={visible}
         columnDefs={gridColumns}
         defaultColDef={{ sortable: true, resizable: true, flex: 1, minWidth: 120 }}
-        rowHeight={rowHeight ?? control.gridRow}
+        rowHeight={effectiveRowHeight}
         headerHeight={control.gridHeader}
         onRowClicked={onRowClicked ? (e => { if (e.data) onRowClicked(e.data as T) }) : undefined}
         pagination
@@ -514,11 +550,9 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
           const value = typeof rowKey === 'function' ? (rowKey as (row: T) => string)(p.data as T) : data[rowKey]
           return String(value ?? '')
         }}
-        overlayNoRowsTemplate={rows.length === 0
-          ? '<div class="grid-empty"><strong>No records to show yet</strong><span>Records will appear here when they are available to your workspace.</span></div>'
-          : '<div class="grid-empty"><strong>No records match this view</strong><span>Remove a search term or filter to broaden your results.</span></div>'}
         suppressCellFocus
       />
+      </>}
     </Box>
   </Paper>
 }

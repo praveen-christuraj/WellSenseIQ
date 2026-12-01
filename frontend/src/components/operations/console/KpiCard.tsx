@@ -37,7 +37,7 @@ function Sparkline({ points, tone }: { points: number[]; tone: KpiTone }) {
   const stroke =
     tone === 'success' ? 'var(--wcp-success, #1B6B46)'
     : tone === 'error' ? 'var(--wcp-error, #A3211A)'
-    : 'var(--wcp-primary, #15515B)'
+    : 'var(--wcp-primary, #0F5C64)'
   return (
     <Box component="svg" viewBox={`0 0 ${width} ${height}`} width={width} height={height} aria-hidden="true" sx={{ flexShrink: 0, opacity: 0.9 }}>
       <polyline points={coords} fill="none" stroke={stroke} strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />

@@ -31,17 +31,7 @@ type NavItem = { label: string; path: string; icon: typeof DashboardOutlined; pe
 type NavModule = { label: string; icon: typeof DashboardOutlined; items: NavItem[] }
 
 const modules: NavModule[] = [
-  { label: 'User Management', icon: PeopleOutline, items: [
-    { label: 'Dashboard', path: '/dashboard', icon: DashboardOutlined },
-    { label: 'Users', path: '/users', icon: PeopleOutline, permission: 'users:read' },
-    { label: 'Roles', path: '/roles', icon: AdminPanelSettingsOutlined, permission: 'roles:read' },
-    { label: 'Permissions', path: '/permissions', icon: VpnKeyOutlined, permission: 'permissions:read' },
-    { label: 'Assignments', path: '/assignments', icon: AccountTreeOutlined, permission: 'assignments:write', requires: ['users:read', 'roles:read', 'permissions:read'] },
-    // The reset queue is readable with security:password-reset alone, so a reviewer
-    // reaches the page without needing the wider register capability.
-    { label: 'Security centre', path: '/security', icon: SecurityRounded, anyOf: ['security:read', 'security:password-reset', 'security:unlock'] },
-  ] },
-  { label: 'Master Data Management', icon: DataObjectOutlined, items: [
+  { label: 'Master data', icon: DataObjectOutlined, items: [
     { label: 'Overview', path: '/master-data', icon: DataObjectOutlined, permission: 'master-data:read' },
     { label: 'Master data', path: '/master-data/records', icon: TableChartOutlined, permission: 'master-data:read' },
     { label: 'Services', path: '/master-data/services', icon: BuildOutlined, permission: 'master-data:read' },
@@ -52,14 +42,14 @@ const modules: NavModule[] = [
     { label: 'Catalogue lists', path: '/master-data/catalogue-lists', icon: ListAltOutlined, permission: 'master-data:read' },
     { label: 'Deleted entries', path: '/master-data/deleted', icon: DeleteOutlineRounded, permission: 'master-data:read' },
   ] },
-  { label: 'Invoice Processing', icon: ReceiptLongOutlined, items: [
+  { label: 'Invoices', icon: ReceiptLongOutlined, items: [
     { label: 'Dashboard', path: '/invoice-processing', icon: DashboardOutlined, permission: 'invoice-processing:read' },
     { label: 'New IDVS', path: '/invoice-processing/idvs/new', icon: PostAddOutlined, permission: 'invoice-processing:create' },
     { label: 'Saved IDVS & Tracking', path: '/invoice-processing/register', icon: ReceiptLongOutlined, permission: 'invoice-processing:read' },
     { label: 'Deleted Entries', path: '/invoice-processing/deleted', icon: DeleteOutlineRounded, permission: 'invoice-processing:read' },
     { label: 'Invoice Configuration', path: '/invoice-processing/configuration', icon: TuneRounded, permission: 'invoice-processing:configure' },
   ] },
-  { label: 'Rig & Well Management', icon: BusinessOutlined, items: [
+  { label: 'Rigs & wells', icon: BusinessOutlined, items: [
     { label: 'Overview', path: '/rig-well', icon: BusinessOutlined, permission: 'rig-well:read' },
     { label: 'Blocks', path: '/rig-well/blocks', icon: GridViewOutlined, permission: 'rig-well:read' },
     { label: 'Rigs', path: '/rig-well/rigs', icon: BusinessOutlined, permission: 'rig-well:read' },
@@ -67,13 +57,13 @@ const modules: NavModule[] = [
     { label: 'Well sub activities', path: '/rig-well/sub-activities', icon: TaskAltOutlined, permission: 'rig-well:read' },
     { label: 'Deleted entries', path: '/rig-well/deleted', icon: DeleteOutlineRounded, permission: 'rig-well:read' },
   ] },
-  { label: 'AFE Management', icon: DescriptionOutlined, items: [
+  { label: 'AFE & cost', icon: DescriptionOutlined, items: [
     { label: 'Overview', path: '/afe', icon: DashboardOutlined, permission: 'afe:read' },
     { label: 'AFE & cost estimation', path: '/afe/register', icon: DescriptionOutlined, permission: 'afe:read' },
     { label: 'Reusable costing sets', path: '/costing-sets', icon: PlaylistAddCheckRounded, permission: 'costing-sets:read' },
     { label: 'Reusable templates', path: '/record-templates', icon: ContentCopyOutlined, permission: 'template:read' },
   ] },
-  { label: 'Daily Cost Management', icon: RequestQuoteOutlined, items: [
+  { label: 'Daily cost', icon: RequestQuoteOutlined, items: [
     { label: 'Daily cost register', path: '/daily-cost', icon: RequestQuoteOutlined, permission: 'daily-cost:read' },
     { label: 'Mud Cost Analysis', path: '/daily-cost/mud-cost-analysis', icon: WaterDropOutlined, permission: 'daily-cost:read' },
     { label: 'LIH Cost Register', path: '/daily-cost/lih-register', icon: PlaylistAddCheckRounded, permission: 'daily-cost:read' },
@@ -81,7 +71,7 @@ const modules: NavModule[] = [
     { label: 'NDT Inspection Register', path: '/daily-cost/ndt-inspections', icon: FactCheckOutlined, permission: 'daily-cost:read' },
     { label: 'Well Cost Analysis', path: '/daily-cost/analysis', icon: InsightsOutlined, permission: 'daily-cost:read' },
   ] },
-  { label: 'Well Operations', icon: InsightsOutlined, items: [
+  { label: 'Well operations', icon: InsightsOutlined, items: [
     { label: 'Command centre', path: '/operations', icon: DashboardOutlined, permission: 'ops-dashboard:read' },
     { label: 'Plans & timeline', path: '/operations/plans', icon: AssessmentOutlined, permission: 'ops-plan:read' },
     { label: 'Daily reports', path: '/operations/reports', icon: ScheduleRounded, permission: 'ops-report:read' },
@@ -107,18 +97,25 @@ const modules: NavModule[] = [
     { label: 'Vendor/company-wise cost', path: '/reports/vendor-wise-cost', icon: StorefrontOutlined, permission: 'daily-cost:read' },
     { label: 'NPT/UPA report', path: '/reports/npt-upa', icon: ScheduleRounded, permission: 'daily-cost:read' },
   ] },
-  { label: 'Other Managements', icon: SettingsOutlined, items: [
+  // One Workspace group instead of three one-screen rail groups (User Management,
+  // Other Managements, Help & Guide). Every route stays; `⌘K` also reaches each
+  // page directly, and the breadcrumb names the page, not the group.
+  { label: 'Workspace', icon: SettingsOutlined, items: [
     { label: 'Overview', path: '/other-management', icon: DashboardOutlined, anyOf: ['audit:read', 'database-browser:read', 'tasks:read', 'backup:read'] },
+    { label: 'Users', path: '/users', icon: PeopleOutline, permission: 'users:read' },
+    { label: 'Roles', path: '/roles', icon: AdminPanelSettingsOutlined, permission: 'roles:read' },
+    { label: 'Permissions', path: '/permissions', icon: VpnKeyOutlined, permission: 'permissions:read' },
+    { label: 'Assignments', path: '/assignments', icon: AccountTreeOutlined, permission: 'assignments:write', requires: ['users:read', 'roles:read', 'permissions:read'] },
+    // The reset queue is readable with security:password-reset alone, so a reviewer
+    // reaches the page without needing the wider register capability.
+    { label: 'Security centre', path: '/security', icon: SecurityRounded, anyOf: ['security:read', 'security:password-reset', 'security:unlock'] },
+    { label: 'Audit Log', path: '/other-management/audit', icon: HistoryOutlined, permission: 'audit:read' },
     { label: 'Task Manager', path: '/other-management/tasks', icon: TaskAltOutlined, permission: 'tasks:read' },
     { label: 'Notifications', path: '/other-management/notifications', icon: NotificationsOutlined },
-    { label: 'Audit Log', path: '/other-management/audit', icon: HistoryOutlined, permission: 'audit:read' },
     { label: 'Database Browser', path: '/other-management/database', icon: StorageOutlined, permission: 'database-browser:read' },
     // Backup & Recovery opens for anybody who can do any of its actions; each
     // button inside is separately gated by its own capability.
     { label: 'Backup & Recovery', path: '/other-management/backup', icon: BackupOutlined, anyOf: ['backup:read', 'backup:create', 'backup:delete', 'backup:settings', 'backup:restore-request', 'backup:restore-approve', 'backup:restore-execute'] },
-  ] },
-  // The guide sits in its own sidebar module so the breadcrumb names it cleanly.
-  { label: 'Help & Guide', icon: SupportAgentOutlined, items: [
     { label: 'Ask the guide', path: '/assistant', icon: SupportAgentOutlined, permission: 'assistant:read' },
   ] },
 ]
@@ -190,6 +187,10 @@ export default function Layout() {
     { key: 'costing', label: 'Costing Dashboard', path: '/business-dashboard', icon: HomeOutlined, show: dashboards.costing },
     { key: 'operations', label: 'Operations Dashboard', path: '/operations-dashboard', icon: SpaceDashboardOutlined, show: dashboards.operations },
     { key: 'combined', label: 'Portfolio Overview', path: '/combined-dashboard', icon: HubOutlined, show: dashboards.combined },
+    // The generic overview is not a rail group, but it is still the landing page
+    // for an account that may open no dashboard at all; such an account keeps a
+    // Home entry so the rail is never a dead end. Everyone else reaches it from ⌘K.
+    { key: 'home', label: 'Home overview', path: '/dashboard', icon: HomeOutlined, show: !dashboards.costing && !dashboards.operations && !dashboards.combined },
   ]
   const activeDashboard = dashboardEntries.find(entry => location.pathname.startsWith(entry.path))?.key ?? ''
   const modulesForUser = useMemo(
@@ -197,8 +198,13 @@ export default function Layout() {
     [user], // eslint-disable-line react-hooks/exhaustive-deps
   )
   const searchableDestinations = useMemo(() => [
-    ...dashboardEntries.filter(entry => entry.show).map(entry => ({ label: entry.label, path: entry.path, group: 'Workspace' })),
+    ...dashboardEntries.filter(entry => entry.show).map(entry => ({ label: entry.label, path: entry.path, group: 'Command' })),
     ...modulesForUser.flatMap(module => module.items.map(item => ({ label: item.label, path: item.path, group: module.label }))),
+    // The generic overview is a fallback home, not a rail group: reachable from ⌘K
+    // when the rail already carries a real dashboard (otherwise it is the Home entry).
+    ...(dashboards.costing || dashboards.operations || dashboards.combined
+      ? [{ label: 'Home overview', path: '/dashboard', group: 'Workspace' }]
+      : []),
   ], [modulesForUser, dashboards.costing, dashboards.operations, dashboards.combined])
   const currentModule = modulesForUser.find(module => module.items.some(item => location.pathname === item.path || location.pathname.startsWith(`${item.path}/`)))
   const currentItem = modulesForUser.flatMap(module => module.items)
@@ -278,7 +284,7 @@ export default function Layout() {
 
       <Box className="rail-scroll" sx={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', py: .5 }}>
         <Box className="rail-nav">
-          {showText && <Typography component="div" className="rail-section-label">Workspace</Typography>}
+          {showText && <Typography component="div" className="rail-section-label">Command</Typography>}
           {dashboardEntries.filter(entry => entry.show).map(entry => {
             const Icon = entry.icon
             const active = activeDashboard === entry.key
@@ -290,7 +296,7 @@ export default function Layout() {
             </Tooltip>
           })}
 
-          {showText && <Typography component="div" className="rail-section-label">Modules</Typography>}
+          {showText && <Typography component="div" className="rail-section-label">Work</Typography>}
           {modulesForUser.map(module => {
             const ModuleIcon = module.icon
             const active = currentModule?.label === module.label
@@ -347,8 +353,8 @@ export default function Layout() {
 
   return <Box className="app-shell" display="flex" sx={{ bgcolor: 'background.default' }}>
     <a className="skip-link" href="#main-content">Skip to main content</a>
-    {desktop ? <Box component="aside" sx={{ width: navWidth, flex: '0 0 auto', transition: 'width 160ms cubic-bezier(0.2, 0, 0, 1)' }}>
-      <Box sx={{ position: 'fixed', inset: '0 auto 0 0', width: navWidth, zIndex: 1200, transition: 'width 160ms cubic-bezier(0.2, 0, 0, 1)' }}>{navigation()}</Box>
+    {desktop ? <Box component="aside" sx={{ width: navWidth, flex: '0 0 auto', transition: 'width 170ms cubic-bezier(0.2, 0, 0, 1)' }}>
+      <Box sx={{ position: 'fixed', inset: '0 auto 0 0', width: navWidth, zIndex: 1200, transition: 'width 170ms cubic-bezier(0.2, 0, 0, 1)' }}>{navigation()}</Box>
     </Box> : <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} ModalProps={{ keepMounted: true }} PaperProps={{ sx: { width: 292, border: 0 } }}>{navigation(true)}</Drawer>}
 
     <Box display="flex" flexDirection="column" minWidth={0} flex={1}>

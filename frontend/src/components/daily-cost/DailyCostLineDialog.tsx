@@ -1063,7 +1063,7 @@ export function DailyCostLineDialog({
         }}/>}
         {kind === 'service' && <ActivityAllocationEditor value={allocations} onChange={setAllocations} baseline={baseline} reference={reference} wellId={wellId} scope={scope} timeBased={timeBased}/>}
         {/* COMMON CRITERIA SECTION */}
-        {!allocations.length && <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, bgcolor: 'background.paper' }}>
+        {!allocations.length && <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, bgcolor: 'background.paper' }}>
           <Box display="flex" justifyContent="space-between" alignItems="center" mb={1.2}>
             <Typography fontSize={11} fontWeight={800} letterSpacing={0.6} color="text.secondary" textTransform="uppercase">
               Common Activity &amp; Operational Criteria
@@ -1554,7 +1554,7 @@ export function DailyCostLineDialog({
 
         {/* NON-SERVICE LINE EDITOR */}
         {kind !== 'service' && nonServiceForm && (
-          <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+          <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5 }}>
             {kind === 'other' && isOther(nonServiceForm) && (
               <Box display="grid" gap={1.5} sx={{ gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
                 <TextField

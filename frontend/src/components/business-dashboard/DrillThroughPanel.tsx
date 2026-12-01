@@ -318,7 +318,7 @@ export function DrillThroughPanel({ wellId, filters, onClose }: {
         {detail.well.over_budget && <Tag tone="error">Over AFE</Tag>}
       </Box>
 
-      <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+      <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5 }}>
         <Box display="grid" gap={1.6} sx={{ gridTemplateColumns: { xs: 'repeat(2, minmax(0,1fr))', sm: 'repeat(4, minmax(0,1fr))', lg: 'repeat(6, minmax(0,1fr))' } }}>
           <Stat label="Planned days" value={decimal(detail.well.planned_days, 2)} hint={`Drilling ${decimal(detail.well.drilling_planned_days, 2)}${detail.well.completion_planned_days ? ` · Completion ${decimal(detail.well.completion_planned_days, 2)}` : ''}`}/>
           <Stat label="Actual days" value={decimal(detail.well.actual_days, 3)} hint={`${displayDate(detail.well.first_cost_date)} → ${displayDate(detail.well.last_cost_date)} · ${detail.well.actual_days_basis === 'spud' ? 'from spud' : 'cost dates only'}`}/>
@@ -340,7 +340,7 @@ export function DrillThroughPanel({ wellId, filters, onClose }: {
 
       <Box display="grid" gap={2} mt={2} sx={{ gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1.6fr) minmax(0, 1fr)' } }}>
         <Paper
-          variant="outlined" sx={{ p: 2, borderRadius: 2 }}
+          variant="outlined" sx={{ p: 2, borderRadius: 1.5 }}
           data-chart-figure="1" data-chart-key="drill-daily"
           data-chart-title="Daily actual and cumulative cost"
           data-chart-caption={`Every saved sheet in the current date range, in ${currency || 'the selected currency'}.`}
@@ -352,7 +352,7 @@ export function DrillThroughPanel({ wellId, filters, onClose }: {
             : <Typography color="text.secondary" fontSize={12.5} py={6} textAlign="center">No cost sheets in this range.</Typography>}
         </Paper>
         <Paper
-          variant="outlined" sx={{ p: 2, borderRadius: 2 }}
+          variant="outlined" sx={{ p: 2, borderRadius: 1.5 }}
           data-chart-figure="1" data-chart-key="drill-time"
           data-chart-title="Recorded time split"
           data-chart-caption="Classified operational hours ÷ 24 by classification."
@@ -367,7 +367,7 @@ export function DrillThroughPanel({ wellId, filters, onClose }: {
 
       {detail.afes.length > 0 && <>
         <Typography fontWeight={800} fontSize={13.5} mt={2.5} mb={1}>AFE positions</Typography>
-        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, overflowX: 'auto' }}>
+        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, overflowX: 'auto' }}>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -419,7 +419,7 @@ export function DrillThroughPanel({ wellId, filters, onClose }: {
             {can('daily-cost:read') ? ' · open a sheet to see its lines' : ''}
           </Typography>
         </Box>
-        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'auto', maxHeight: 300 }}>
+        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, overflow: 'auto', maxHeight: 300 }}>
           <Table size="small" stickyHeader>
             <TableHead>
               <TableRow>
@@ -459,7 +459,7 @@ export function DrillThroughPanel({ wellId, filters, onClose }: {
       <Box display="grid" gap={2} mt={2} sx={{ gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1.15fr) minmax(0, 1fr)' } }}>
         <Box>
           <Typography fontWeight={800} fontSize={13.5} mb={1}>Hole sections and depth</Typography>
-          <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, overflowX: 'auto' }}>
+          <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, overflowX: 'auto' }}>
             <Table size="small">
               <TableHead>
                 <TableRow>
@@ -492,7 +492,7 @@ export function DrillThroughPanel({ wellId, filters, onClose }: {
         </Box>
         <Box>
           <Typography fontWeight={800} fontSize={13.5} mb={1}>Activities recorded</Typography>
-          <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, overflowX: 'auto', maxHeight: 320 }}>
+          <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, overflowX: 'auto', maxHeight: 320 }}>
             <Table size="small" stickyHeader>
               <TableHead>
                 <TableRow>
@@ -524,7 +524,7 @@ export function DrillThroughPanel({ wellId, filters, onClose }: {
       <Box display="grid" gap={2} mt={2} sx={{ gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) minmax(0, 1fr)' } }}>
         <Box>
           <Typography fontWeight={800} fontSize={13.5} mb={1}>Cost group reconciliation</Typography>
-          <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+          <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
             <Table size="small">
               <TableHead>
                 <TableRow>
@@ -547,7 +547,7 @@ export function DrillThroughPanel({ wellId, filters, onClose }: {
         </Box>
         <Box>
           <Typography fontWeight={800} fontSize={13.5} mb={1}>How this drill-through is calculated</Typography>
-          <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 2 }}>
+          <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 1.5 }}>
             {detail.notes.map(note => <Box key={note} display="flex" gap={1} mb={1}>
               <Divider orientation="vertical" flexItem sx={{ borderColor: 'primary.main', borderWidth: 1 }}/>
               <Typography color="text.secondary" fontSize={11.5} lineHeight={1.5}>{note}</Typography>

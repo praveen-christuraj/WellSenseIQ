@@ -242,7 +242,7 @@ export default function Services() {
       <StatCard label="Third Party Services" value={providerCount('Third Party Services')} hint="Linked to workspace vendors"/>
     </Box>}
 
-    {overview && <Paper variant="outlined" sx={{ borderRadius: 2, borderColor: 'divider', overflow: 'hidden', mb: 2.5 }}>
+    {overview && <Paper variant="outlined" sx={{ borderRadius: 1.5, borderColor: 'divider', overflow: 'hidden', mb: 2.5 }}>
       <Box display="flex" justifyContent="space-between" alignItems="center" gap={2} flexWrap="wrap" sx={{ px: 2, py: 1.4, borderBottom: 1, borderColor: 'divider' }}>
         <Box>
           <Typography fontWeight={800} fontSize={13}>Service groups</Typography>
@@ -274,7 +274,7 @@ export default function Services() {
       </Box>
     </Paper>}
 
-    <Paper variant="outlined" sx={{ borderRadius: 2, borderColor: 'divider', overflow: 'hidden' }}>
+    <Paper variant="outlined" sx={{ borderRadius: 1.5, borderColor: 'divider', overflow: 'hidden' }}>
       <MasterDataTabs active="services"/>
       <Box sx={{ p: { xs: 1.5, sm: 2.5 } }}>
         <Box display="flex" justifyContent="space-between" alignItems="center" gap={2} flexWrap="wrap" mb={1.5}>

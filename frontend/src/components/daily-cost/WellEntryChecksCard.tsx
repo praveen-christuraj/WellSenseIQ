@@ -41,7 +41,7 @@ export function WellEntryChecksCard({ wellId, refreshKey }: {
   }, [wellId, refreshKey, retry])
 
   if (error) {
-    return <Paper component="section" variant="outlined" aria-labelledby={headingId} sx={{ p: 1.6, borderRadius: 2, mb: 1.4 }}>
+    return <Paper component="section" variant="outlined" aria-labelledby={headingId} sx={{ p: 1.6, borderRadius: 1.5, mb: 1.4 }}>
       <Typography id={headingId} component="h2" fontWeight={800} fontSize={13.5}>Entry checks</Typography>
       <Box display="flex" alignItems="center" flexWrap="wrap" gap={1}>
         <ErrorMessage message={`Entry checks could not be loaded. ${error}`}/>
@@ -76,7 +76,7 @@ export function WellEntryChecksCard({ wellId, refreshKey }: {
     </Box>
   }
 
-  return <Paper component="section" variant="outlined" aria-labelledby={headingId} sx={{ p: 1.6, borderRadius: 2, mb: 1.4 }}>
+  return <Paper component="section" variant="outlined" aria-labelledby={headingId} sx={{ p: 1.6, borderRadius: 1.5, mb: 1.4 }}>
     <Box display="flex" alignItems="center" flexWrap="wrap" gap={1}>
       <Typography id={headingId} component="h2" fontWeight={800} fontSize={13.5}>Entry checks</Typography>
       {data.open_warnings > 0 && <Tag tone="warning">{data.open_warnings} to check</Tag>}

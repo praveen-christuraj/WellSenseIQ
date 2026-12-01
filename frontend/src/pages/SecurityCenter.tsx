@@ -339,7 +339,7 @@ export default function SecurityCenter() {
       <SharedStatCard label="Forced changes" value={value(overview?.must_change_password)} hint="Must set a new password first" icon={<PasswordOutlined fontSize="small"/>} tone={overview?.must_change_password ? 'error' : 'default'}/>
     </Box>
 
-    <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
+    <Paper variant="outlined" sx={{ borderRadius: 1.5, overflow: 'hidden' }}>
       <Tabs value={tab} onChange={(_, value) => setTab(value)} sx={{ px: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
         <Tab value="requests" label={`Reset requests${pendingCount ? ` (${pendingCount})` : ''}`} disabled={!canSeeQueue}/>
         <Tab value="accounts" label="Accounts" disabled={!canReadRegisters}/>
@@ -539,7 +539,7 @@ export default function SecurityCenter() {
               { icon: <LockRounded sx={{ fontSize: 18 }}/>, title: 'Forced password change', body: 'Flags the account so only the password screen is reachable, revokes all sessions, and clears the flag once a compliant password is set.' },
               { icon: <LogoutRounded sx={{ fontSize: 18 }}/>, title: 'Session revocation', body: 'Deletes every refresh session and invalidates existing access tokens, so a suspected device loses access immediately.' },
               { icon: <ManageAccountsRounded sx={{ fontSize: 18 }}/>, title: 'Account lock', body: 'Blocks sign-in until an administrator releases it. Locking also revokes sessions; repeated failed sign-ins lock automatically for 15 minutes.' },
-            ].map(item => <Paper key={item.title} variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+            ].map(item => <Paper key={item.title} variant="outlined" sx={{ p: 2, borderRadius: 1.5 }}>
               <Box display="flex" alignItems="center" gap={1} mb={.6}>
                 <Box className="stat-icon" sx={{ color: 'primary.main', bgcolor: 'primary.light', width: 30, height: 30 }}>{item.icon}</Box>
                 <Typography fontWeight={750} fontSize={13}>{item.title}</Typography>
@@ -547,7 +547,7 @@ export default function SecurityCenter() {
               <Typography color="text.secondary" fontSize={12} sx={{ lineHeight: 1.55 }}>{item.body}</Typography>
             </Paper>)}
           </Box>
-          <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, bgcolor: 'background.default' }}>
+          <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, bgcolor: 'background.default' }}>
             <Box display="flex" alignItems="center" gap={1} mb={.8}><SecurityRounded sx={{ fontSize: 18, color: 'text.secondary' }}/><Typography fontWeight={800} fontSize={13}>Password standard</Typography></Box>
             <Typography color="text.secondary" fontSize={12.5} sx={{ lineHeight: 1.7 }}>
               12–128 characters · at least three of lowercase, uppercase, number and symbol · must not contain the account's

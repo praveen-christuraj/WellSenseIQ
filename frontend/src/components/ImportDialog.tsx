@@ -71,7 +71,7 @@ export function ImportDialog({ open, onClose, title, subtitle, headers, optional
         <Button color="inherit" startIcon={<GetAppRounded sx={{ fontSize: 18 }}/>} onClick={() => downloadTemplate(templateName, displayHeaders, sample)} disabled={busy}>Download template</Button>
       </Box>
       {fileName && <Box display="flex" alignItems="center" gap={1}><DescriptionOutlined sx={{ fontSize: 17, color: 'text.secondary' }}/><Typography fontSize={12.5} fontWeight={700}>{fileName}</Typography><Typography fontSize={12} color="text.secondary">· {rows.length} rows detected</Typography></Box>}
-      {rows.length > 0 && <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, maxHeight: 260, overflow: 'auto' }}>
+      {rows.length > 0 && <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, maxHeight: 260, overflow: 'auto' }}>
         <Table size="small" stickyHeader>
           <TableHead><TableRow>{displayHeaders.map(h => <TableCell key={h} sx={{ fontWeight: 800, fontSize: 11, bgcolor: 'background.paper' }}>{h}{optionalHeaders.includes(h) ? ' (optional)' : ''}</TableCell>)}</TableRow></TableHead>
           <TableBody>{rows.slice(0, 50).map((row, i) => <TableRow key={i}>{displayHeaders.map(h => <TableCell key={h} sx={{ fontSize: 12, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{row[h] || '—'}</TableCell>)}</TableRow>)}</TableBody>

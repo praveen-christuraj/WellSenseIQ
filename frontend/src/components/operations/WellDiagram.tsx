@@ -153,7 +153,7 @@ export function WellDiagram({
   const muted = s.textMuted
   const line = s.divider
   const accent = mode === 'dark' ? brand[300] : brand[700]
-  const brass = mode === 'dark' ? '#F2C14E' : '#B87503'
+  const brass = mode === 'dark' ? '#D3AC6A' : '#A87B2D'
   const deepest = path.sections.length ? path.sections[path.sections.length - 1] : null
   const lastStation = curve.length ? curve[curve.length - 1] : null
   const unsurveyedToHole = Boolean(lastStation && holeDepth !== null && holeDepth > lastStation.md_m + 0.5)

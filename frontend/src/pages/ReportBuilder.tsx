@@ -174,7 +174,7 @@ export default function ReportBuilder() {
     <ErrorMessage message={error}/>
     {notice && <Alert severity="success" onClose={() => setNotice('')} sx={{ mb: 2 }}>{notice}</Alert>}
 
-    <Paper variant="outlined" sx={{ p: 1.5, mb: 2, borderRadius: 2, display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+    <Paper variant="outlined" sx={{ p: 1.5, mb: 2, borderRadius: 1.5, display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
       <Typography color="text.secondary" fontSize={12}>Show</Typography>
       <Box display="flex" gap={.5} flexWrap="wrap">
         {([['all', `All (${counts.all ?? 0})`], ['mine', `Mine (${counts.mine ?? 0})`], ['shared', `Shared with me (${counts.shared ?? 0})`]] as const).map(([value, label]) =>
@@ -200,7 +200,7 @@ export default function ReportBuilder() {
       </Typography>
     </Box>
     <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' } }}>
-      {starters.map(starter => <Paper key={starter.key} variant="outlined" sx={{ p: 2, borderRadius: 2, display: 'flex', flexDirection: 'column' }}>
+      {starters.map(starter => <Paper key={starter.key} variant="outlined" sx={{ p: 2, borderRadius: 1.5, display: 'flex', flexDirection: 'column' }}>
         <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} mb={.8}>
           <Typography fontWeight={800} fontSize={13.5}>{starter.name}</Typography>
           <Tag tone="info">{reportTypeLabel(starter.report_type)}</Tag>
@@ -226,7 +226,7 @@ export default function ReportBuilder() {
       {versions && (versions.items.length === 0
         ? <Typography color="text.secondary" fontSize={12.5}>No versions recorded yet.</Typography>
         : <Stack spacing={1.2}>
-          {versions.items.map(item => <Paper key={item.id} variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+          {versions.items.map(item => <Paper key={item.id} variant="outlined" sx={{ p: 1.5, borderRadius: 1.5 }}>
             <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} flexWrap="wrap">
               <Typography fontWeight={800} fontSize={13}>Version {item.version} · {item.report_name}</Typography>
               <Tag tone={item.status === 'published' ? 'success' : 'neutral'}>{item.status}</Tag>

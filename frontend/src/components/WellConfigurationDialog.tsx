@@ -274,7 +274,7 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
       <MenuItem value="completion" disabled={Boolean(well?.completion_is_deleted)}>Completion Well Configuration{well?.completion_is_deleted ? ' (deleted)' : ''}</MenuItem>
     </TextField>
     {loading ? <Box py={8} display="grid" sx={{ placeItems: 'center' }}><CircularProgress size={26}/></Box> : <Box display="grid" gap={2} pt={.5}>
-      {configuration && <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} flexWrap="wrap" sx={{ bgcolor: 'action.hover', borderRadius: 2, px: 2, py: 1.3 }}>
+      {configuration && <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} flexWrap="wrap" sx={{ bgcolor: 'action.hover', borderRadius: 1.5, px: 2, py: 1.3 }}>
         <Box><Typography fontSize={12} fontWeight={800}>{configuration.rig_code} / {configuration.well_code} — {configuration.well_name}</Typography><Typography fontSize={11} color="text.secondary" mt={.25}>Plan total · {sections.length} section(s) · {totalDays.toFixed(3)} days</Typography></Box>
         <Box display="grid" gridTemplateColumns="max-content max-content" columnGap={1} rowGap={.5} alignItems="center">
           <Typography fontSize={11} fontWeight={700} color="text.secondary">Well status</Typography><WellStatusTag status={configuration.status} />
@@ -342,7 +342,7 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
       {sections.map((section, sectionIndex) => {
         const phaseDays = section.phases.reduce((sum, phase) => sum + numberValue(phase.days), 0)
         const selectedSection = optionById(options.hole_sections, section.hole_section_id)
-        return <Card key={section.key} variant="outlined" sx={{ borderRadius: 2 }}>
+        return <Card key={section.key} variant="outlined" sx={{ borderRadius: 1.5 }}>
           <CardContent sx={{ p: '16px !important' }}>
             <Box display="flex" justifyContent="space-between" alignItems="center" gap={1} mb={1.5}>
               <Box display="flex" alignItems="center" gap={1}><Box className="table-icon" sx={{ width: 28, height: 28, fontSize: 11, fontWeight: 800 }}>{String(sectionIndex + 1).padStart(2, '0')}</Box><Typography fontWeight={800} fontSize={13}>Hole Section {sectionIndex + 1}{selectedSection ? ` · ${selectedSection.code}` : ''}</Typography><Tag>{phaseDays.toFixed(3)} days</Tag></Box>

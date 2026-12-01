@@ -149,7 +149,7 @@ export default function RigWellDeleted() {
     </Caution>
     {notice && <Alert severity="success" onClose={() => setNotice('')} sx={{ mb: 1.5 }}>{notice}</Alert>}
     <ErrorMessage message={error}/>
-    <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2.2 }, mb: 1.5, borderRadius: 2 }}>
+    <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2.2 }, mb: 1.5, borderRadius: 1.5 }}>
       <Box display="flex" justifyContent="space-between" alignItems="center" gap={1} flexWrap="wrap">
         <Box><Typography fontWeight={800} fontSize={15}>Deleted Rig &amp; Well records</Typography><Typography color="text.secondary" fontSize={12} mt={.35}>{rows.length} retained {rows.length === 1 ? 'record' : 'records'} across blocks, rigs, well scopes and well sub activities.</Typography></Box>
       </Box>

@@ -26,7 +26,7 @@ export default function NotFound() {
       title="This page does not exist"
       subtitle="The address was not recognised, so nothing was loaded or changed. Pick a destination below, or check the link you followed."
     />
-    <Paper variant="outlined" sx={{ borderRadius: 2, p: { xs: 2.5, sm: 4 }, maxWidth: 760 }}>
+    <Paper variant="outlined" sx={{ borderRadius: 1.5, p: { xs: 2.5, sm: 4 }, maxWidth: 760 }}>
       <Box display="flex" alignItems="flex-start" gap={2}>
         <Box className="stat-icon" sx={{ color: 'text.secondary', bgcolor: 'action.hover', width: 40, height: 40, flexShrink: 0 }}>
           <SearchOffRounded sx={{ fontSize: 20 }}/>

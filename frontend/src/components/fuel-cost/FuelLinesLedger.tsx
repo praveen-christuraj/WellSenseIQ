@@ -159,7 +159,7 @@ export function FuelLinesLedger({
   }
 
   return (
-    <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+    <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 1.5 }}>
       <Stack
         direction={{ xs: 'column', md: 'row' }}
         spacing={1}

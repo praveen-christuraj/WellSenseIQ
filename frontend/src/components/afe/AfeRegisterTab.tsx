@@ -170,7 +170,7 @@ export function AfeRegisterTab({ reference, onReferenceChanged }: {
     {!reference?.rigs.length && reference && <Alert severity="warning" sx={{ mb: 1.5 }}>Create an active rig and well with a saved plan in Rig & Well Management before creating AFEs.</Alert>}
     <ErrorMessage message={error}/>
 
-    <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2.2 }, mb: 1.8, borderRadius: 2 }}>
+    <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2.2 }, mb: 1.8, borderRadius: 1.5 }}>
       <Box display="flex" justifyContent="space-between" alignItems="center" gap={2} flexWrap="wrap">
         <Box>
           <Typography fontWeight={800} fontSize={15}>AFE register</Typography>

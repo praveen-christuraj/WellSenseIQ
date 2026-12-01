@@ -389,8 +389,8 @@ per user. Series colours are re-ordered for equal *perceived* weight on dark, no
 - **Contrast**: every text pair ≥ 4.5:1, every non-text indicator ≥ 3:1 — the ratios in §3.1 are
   measured against the surface each pair is actually rendered on (white for light, `#0D1A1C` for
   dark), and the two failing tokens were changed rather than excused.
-- **Size floor**: nothing a user must read is set below 11.5 px — the current app's `caption` renders
-  at 10.06 css px because of the 87.5% zoom, which is removed in the proposal.
+- **Size floor**: nothing a user must read is set below 11.5 px — the old `caption` rendered at
+  10.06 css px under the 87.5% root zoom, which Phase 01 removed.
 - **Colour is never the only channel**: status = dot + word; over-plan = triangle + chip; error =
   icon + 2 px underline + text.
 - **Focus**: 2 px `--primary` ring at 2 px offset, visible on every interactive element, never
@@ -405,25 +405,41 @@ per user. Series colours are re-ordered for equal *perceived* weight on dark, no
 
 ---
 
-## 7A. Implementation status (API 0.28.0)
+## 7A. Implementation status (API 0.28.0 · Phase 01 complete 2026-11-30)
 
 This proposal was docs-only. What has actually been built from it so far is
 recorded here so the plan and the code cannot drift apart. Nothing in the sections
 above was edited: they remain the target.
 
+**Phase 01 (tokens, shell, dark theme) is complete.** Phase 02 (the query
+envelope and query gate) is still the open commitment: it is a backend contract
+that needs decisions 2 and 3 in §9 and its own test coverage, so it was not
+smuggled into the UI-only change. Phases 03 and 04 are partially present — the
+role-aware dashboards, the register workbench and the long-editor/context tools
+shipped under 0.28.0 — and the remaining screen detail is listed below as *open*.
+
 | Proposed | Status | Where |
 | --- | --- | --- |
 | Brass text `#8E6522` (5.20:1) as a token | **done** | `designSystem.ts` → `surface(mode).brassInk` |
 | Meta text at 5.15:1 instead of 3.07:1 | **done** | `surface('light').textDisabled` `#84969D` → `#5F7079`; the old value was also used for *meta*, not only disabled controls |
-| Zoom removal (`#root zoom: 0.875`) | **not done**, deliberately | it changes every existing layout at once; it is the riskiest item in the token layer and belongs in its own change with screenshots for each of the 59 routes |
-| Other palette changes (canvas, primary, radius, title size) | **not done** | taste changes, not defects; batching them with a functional release makes a regression impossible to attribute |
+| Zoom removal (`#root zoom: 0.875`) | **done (Phase 01)** | `styles.css` draws at 1:1 and `--wcp-screen-h` is `100vh/100dvh`; `DataTable` and `InteractiveChart` still *measure* effective zoom, so their fill-height and pointer math remain correct if a density zoom returns. Type was rescaled to the §3.2 scale (13.5 base, 25 title, 11.5 floor) so removing the zoom makes text bigger, not the chrome unrecognisable |
+| Other palette changes (canvas, primary, radius, title size) | **done (Phase 01)** | canvas `#F2F5F4` / `#071210`, primary `#0F5C64` / `#5FB4BB`, brass text `#8E6522` / `#D3AC6A` with `#A87B2D` as fill, meta `#5F7079` / `#7A8F94`, radii 4/6/8/12/16, title 25, rail 264/76, top bar 58. Mirrored in `designSystem.ts` and `styles.css`; every pair is listed in §3.1 |
+| Dark theme (§5.8, decision 6) | **done** | Night shift is `#071210` canvas / `#0D1A1C` surface with its own re-picked tones, not an inversion; toggled from the top bar and remembered per browser |
+| Register density and empty-state action (§3.3, §4) | **done on the shared layer** | `DataTable` remembers comfortable 42 / compact 34 with a 36px header, and renders `DatasetState` with *Reset filters* (or a page's `emptyAction`) instead of a blank grid. Every one of the 64 mounts gets it |
+| Caution grammar (§5.6) | **done on the component** | `Caution` accepts `consequence` and `ifNothing` after the fact and the action; existing callers are unchanged |
+| Daily-sheet context strip (§5.4) | **done for the sheet header** | `ContextBar` now carries well · rig · AFE · sheet date · status above the entry table, with the date correction beside it. The *On this sheet* completeness rail, the persistent save bar and the entry-check panel's evidence/override wording remain Phase 04 |
+| Approvals queue, mobile home/drill and field keyboard map (§5.5, §5.7) | **open — Phase 04** | no approvals route exists yet; the work needs the workflow and notification endpoints that the mock-ups assume |
 | Role-aware landing (§5.2) | **done** | `lib/moduleAccess.ts` → `landingRoute(can)`; see `docs/operations/dashboards-rbac-performance.md` §2.4 |
 | Rail with explicit dashboard entries (§5.1) | **done** | `components/Layout.tsx` → `dashboardLinks(can)`, one entry per readable dashboard |
+| Rail grouped by the work, not the database (§5.1) | **done (Phase 01)** | eight groups — Master data · Invoices · Rigs & wells · AFE & cost · Daily cost · Well operations · Reports · Workspace — plus the Command dashboards section. User Management, Other Managements and Help & Guide are one Workspace group; the generic overview stays reachable from `⌘K` (and keeps a Home rail entry for an account that may open no dashboard at all) |
 | Dashboard as an evolution of `BusinessDashboard.tsx`, not a new page | **partly** | the Costing dashboard is unchanged (upgrade guarantee). The Operations Dashboard and Portfolio Overview are new pages that *compose existing endpoints*; neither duplicates a register |
 | Named empty/denied states (§4, "failure is a first-class state") | **done on the new pages** | `DatasetState` `denied` kind names the missing capability on every dashboard panel |
-| Query envelope, `limit ≤ 100`, cursor paging, `202` over 50k (§4) | **not done** | this is phase 02 and the single largest backend commitment; it touches 82 endpoints and needs the §9 decisions (2, 3) answered |
-| Query gate: no fetch on mount | **not done** | depends on the envelope above |
-| `make ui-check` contrast assertion | **not done** | the two colour fixes above were chosen by hand from the measured ratios in the migration table |
+| Query envelope, `limit ≤ 100`, cursor paging, `202` over 50k (§4) | **open — Phase 02** | the single largest backend commitment; it touches the 83 `response_model=list[...]` endpoints and needs §9 decisions 2 and 3 answered. Deliberately not attempted in a UI-only change, because it cannot be verified without the backend suite |
+| Query gate: no fetch on mount | **open — depends on the envelope** | the gate is trivially drawable, but without server counts and cursors it would only hide the same full download behind one click |
+| `make ui-check` contrast assertion | **done (Phase 01)** | `.agent/tools/ui-check.jsx` now recomputes WCAG 2.1 relative luminance for every text pair in §3.1 (light and dark), both status-tone sets, the semantic palette, the 11.5/13.5 type floor, the radius/density/motion scales and the absence of a root zoom — 103 assertions, all passing |
+| Five KPIs, click-to-filter chart, ranked attention queue, heat matrix (§5.2) | **partly** | `BusinessDashboard.tsx` already renders the KPI tiles, *Needs attention* queue and drill-through; its analytics are deliberately unchanged (upgrade guarantee). What is still open is a bar click writing a `category` filter, which needs the category-level aggregate the current endpoint does not return |
+| Scope in the URL (§4, §5.2) | **done for the Costing Dashboard** | `BusinessDashboard.tsx` reads and writes `?from&to&rig&well&afe&afe_type&status&currency&draft` (plus `all=1`); applying a scope is a history entry, Back/Forward re-reads it, and a pasted URL restores the same view |
+| Scope strip, commanded scope echo, bottom status bar (§5.1) | **open** | the shell has the breadcrumb and `ContextBar`; the query-writing scope strip and the pinned query/render status line belong with Phase 02/03 so they describe a real query contract rather than a client-side filter |
 
 Bugs found while implementing, fixed outside the proposal's scope:
 
@@ -489,6 +505,9 @@ memory — and where the current value is already correct, the proposal keeps it
 ---
 
 ## 9. Decisions this proposal needs from you
+
+**Status 2026-11-30:** decision 6 (dark theme) is answered — it ships with Phase 01. Decisions
+1–5 remain open, and 2 and 3 gate Phase 02.
 
 1. **Can the generic `/dashboard` be replaced?** `/business-dashboard` already does money-first and
    `/` already routes to it. The open question is the fallback `/dashboard` (`Overview.tsx`) used by

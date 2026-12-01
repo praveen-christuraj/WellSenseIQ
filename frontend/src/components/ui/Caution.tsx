@@ -20,6 +20,16 @@ export type CautionProps = {
    */
   signature?: (string | number | null | undefined)[]
   severity?: CautionSeverity
+  /**
+   * The consequence in one line — *what it means*, after the fact in `children`.
+   * Optional, because many cautions are already a single sentence.
+   */
+  consequence?: ReactNode
+  /**
+   * What happens if nothing is done, in one muted line. The last part of the
+   * caution grammar: fact → meaning → action → cost of inaction.
+   */
+  ifNothing?: ReactNode
   /** Actions beside the message (a link to the page that fixes it, and so on). */
   action?: ReactNode
   icon?: ReactNode | false
@@ -45,7 +55,7 @@ export type CautionProps = {
  */
 export function Caution({
   cautionKey, page, children, signature = [], severity = 'warning', action, icon,
-  transient = false, text, sx,
+  transient = false, text, sx, consequence, ifNothing,
 }: CautionProps) {
   const { user } = useAuth()
   const scope = useMemo(
@@ -55,8 +65,9 @@ export function Caution({
   const prose = text ?? (typeof children === 'string' || typeof children === 'number' ? String(children) : '')
   const signatureKey = cautionSignature(...(signature ?? []))
   const ownSignature = useMemo(
-    () => cautionSignature(cautionKey, prose, signatureKey),
-    [cautionKey, prose, signatureKey],
+    () => cautionSignature(cautionKey, prose, signatureKey,
+      typeof consequence === 'string' ? consequence : '', typeof ifNothing === 'string' ? ifNothing : ''),
+    [cautionKey, prose, signatureKey, consequence, ifNothing],
   )
   const [dismissed, setDismissed] = useState(() => !transient && isCautionDismissed(cautionKey, ownSignature, scope))
 
@@ -79,8 +90,14 @@ export function Caution({
     setDismissed(true)
   }, [cautionKey, ownSignature, scope])
 
+  const body = consequence || ifNothing ? <>
+    {children}
+    {consequence ? <Typography component="div" sx={{ fontSize: 12.5, lineHeight: 1.45, mt: .5 }}>{consequence}</Typography> : null}
+    {ifNothing ? <Typography component="div" sx={{ fontSize: 11.5, lineHeight: 1.4, mt: .35, color: 'text.secondary' }}>If nothing changes: {ifNothing}</Typography> : null}
+  </> : children
+
   if (transient) {
-    return <Alert severity={severity} icon={icon} action={action} sx={sx}>{children}</Alert>
+    return <Alert severity={severity} icon={icon} action={action} sx={sx}>{body}</Alert>
   }
   if (dismissed) return null
   return <Alert
@@ -102,7 +119,7 @@ export function Caution({
     </>}
     sx={{ alignItems: 'center', '& .MuiAlert-action': { alignItems: 'center', gap: .5, pt: 0 }, ...sx }}
   >
-    {children}
+    {body}
   </Alert>
 }
 

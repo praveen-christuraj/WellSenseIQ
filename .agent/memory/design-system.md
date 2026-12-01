@@ -11,16 +11,20 @@ conventions win.
 
 ## 1. Direction
 
-An **enterprise navy instrument panel**: dense, quiet, data-first. Navy on white, one accent,
-hairline rules instead of heavy shadows, and hierarchy carried by size/weight rather than by
-colour. It must look like a costing system used for eight hours a day, not a marketing site.
+**Petrol & Porcelain** — a quieter cockpit for heavy data. An ink navigation frame around lit
+paper surfaces, one petrol action colour, brass for measured emphasis, and saturation reserved for
+exception. Hierarchy is carried by weight, size and hairlines rather than by colour; it must look
+like a costing system used for eight hours a day, not a marketing site.
 
 Consequences that follow automatically:
 
 - No centred hero, no three-card row, no gradient, no glass, no emoji, no decorative motion.
-- One accent colour (navy). Status colours appear only to say something about data.
+- One action colour (`--wcp-primary` / `brand[700]`). Status colours appear only to say something
+  about data; a second colour is a *measured* emphasis, never decoration.
 - Whitespace is generous around groups of controls, tight inside tables.
-- Anything the user must read twice is a layout bug, not a user problem.
+- The app draws at **1:1**. Anything the user must read is at least 11.5px (13.5px while working);
+  anything they must read twice is a layout bug, not a user problem.
+- The number and its scope travel together: "1,432 rows · counted now", never "1,432" alone.
 
 ## 2. Where the tokens live
 
@@ -43,14 +47,24 @@ Rules:
 
 ## 3. Colour
 
-Navy ramp `navy[50…900]`; `navy[800] = #12315F` is the primary action colour in light mode,
-`navy[400] = #6F99D5` is the accent in dark mode. Backgrounds: canvas `#F3F5F9` / `#0B1220`,
-paper `#FFFFFF` / `#121B2E`, raised `#FFFFFF` / `#182339`. Rules: `#D8E0EA` / `#27354D`
-(hairline), `#B9C6D8` / `#3A4A66` (control borders). Text: `#0F1F3D` / `#E7EDF6`,
-muted `#5B6B85` / `#A3B2C8`, disabled `#8A98AD` / `#7B8BA3`.
+Brand ramp `brand[50…900]` (the `navy` alias still resolves to it); `brand[700] = #0F5C64` is the
+primary action colour in light mode, `#5FB4BB` is its counterpart on dark surfaces. Backgrounds:
+canvas `#F2F5F4` / `#071210`, paper `#FFFFFF` / `#0D1A1C`, raised `#FFFFFF` / `#132225`;
+sunken `#F7FAF9` / `#102022`. Rules: `#E1E8E7` / `#213537` (hairline), `#C3D0CE` / `#324A4D`
+(control borders). Text: `#0C1820` / `#E7EFEE`, muted `#4F616B` / `#9EB1B2`, meta and disabled
+`#5F7079` / `#7A8F94`. Brass is `#8E6522` / `#D3AC6A` **as text**, and `#A87B2D` as a fill or
+chart series only.
+
+Every pair is measured against the surface it is actually drawn on: 5.15–17.99:1 light,
+5.23–15.22:1 dark. `make ui-check` recomputes the ratios from the tokens, so a future edit cannot
+quietly lower one below AA. The status tones live in `styles.css` as
+`--wcp-tone-{neutral,info,success,warning,error}-{bg,fg,border}`, and the fg/bg pairs clear 4.5:1 in
+both themes.
 
 - Never green branding; green is a status colour only.
 - Never pair one tone's foreground with another tone's background.
+- Brass fills and brass text are different tokens. `brassInk` / `--wcp-brass` is for glyphs;
+  `brass[500]` / `--wcp-brass-fill` is for areas.
 - Charts are the deliberate colour exception. Planned / actual / adjusted values keep their
   stable semantic positions, while categorical and multi-series visuals use the 12-colour,
   colour-blind-aware `chartPalette(mode).series` sequence. Those colours belong only to data
@@ -68,50 +82,60 @@ order numbers and CLI snippets. Do not reintroduce a remote font dependency.
 
 | Role | Size / line-height | Weight |
 | --- | --- | --- |
-| h1–h3 | 32 / 26 / 21 | 800, tracking −0.03 → −0.02em |
-| h4 (page title) | 18 (pages override to 25–30) | 800 |
-| h5 / h6 | 15.5 / 13.5 | 800 |
-| subtitle1 / subtitle2 | 14 / 12.5 | 600 / 700 |
-| body1 / body2 | 14 / 13 | 400 |
-| caption / overline (eyebrow) | 11.5 / 10 | 600 / 800, +1.4px tracking |
+| h1 (page title) | 25 / 1.2 | 700, tracking −0.032em |
+| h2–h4 | 21 / 18 / 16 | 700, −0.028 → −0.018em |
+| h5 / h6 | 14.5 / 13.25 | 700 |
+| subtitle1 / subtitle2 | 13.5 / 12.5 | 600 / 650 |
+| body1 / body2 | 13.5 / 12.5 | 400 |
+| KPI value | 25 / 1.15 | 690, −0.8px, tabular |
+| caption / overline (eyebrow) | 11.5 / 9.75 | 600 / 700, +1.56px tracking |
+| table body / header | 12 / 11 | 400 / 800 |
 
 Rules: numbers use `font-variant-numeric: tabular-nums` (`.tnum`, `.stat-value`); a page has one
-h1-level title; do not go below 11.5px for text a user must read; `text-transform: uppercase` is
-reserved for eyebrows, table headers and tiny labels.
+h1-level title; **11.5px is the floor** for anything a user must read, and 13.5px for what they read
+while working (form labels, filter values, table body prose). Below 11.5px is reserved for the
+eyebrow, rail section labels and chart axis ticks. `text-transform: uppercase` is reserved for
+eyebrows, table headers and tiny labels. Sizes are fluid with `clamp()` rather than breakpoint
+jumps.
 
 ## 5. Spacing, radius, elevation, motion
 
 - **4pt rhythm** (`space[1..10]`): gaps and paddings are multiples of 4. Cards 22–24px, card
   gaps 17px, page gutter 16/24/32px.
-- **Radii:** 6 controls, 8 inputs, 10 cards/menus, 14 dialogs. Never mix two radii in one
-  component.
-- **Elevation is quiet:** cards are outlined with `shadows.subtle`; only menus/popovers use
-  `raised` and dialogs use `overlay`. Never stack two floating surfaces, never animate elevation.
-- **Motion is state feedback only** (`motion.instant/fast/base` = 80/120/160ms,
-  `cubic-bezier(0.2, 0, 0, 1)`), limited to `background-color`, `border-color`, `color`,
-  `box-shadow`, `opacity`. No transform-based movement, no springs, no loops, nothing over 220ms.
+- **Radii:** 4 / 6 / 8 / 12 / 16 / pill — controls 6–8, cards 12, overlays/dialogs 16. Never mix
+  two radii in one component.
+- **Elevation:** three shadows only — resting hairline (`subtle`), hover lift (`raised`), overlay.
+  A resting card does not float; never stack two elevated surfaces, never animate elevation.
+- **Motion is state feedback only:** `fast` 120ms, `base` 170ms, `enter` 260ms (overlays, enter
+  only), easing `cubic-bezier(0.2, 0, 0, 1)` and `(0.16, 1, 0.3, 1)`. Nothing longer than 260ms;
+  a list never staggers more than five rows. Limited to `background-color`, `border-color`,
+  `color`, `box-shadow`, `opacity`. No transform-based movement, no springs, no loops.
   `prefers-reduced-motion` disables all of it in `styles.css` — do not add `!important`
   transitions that would survive that.
 
 ## 6. Density
 
-`#root { zoom: 0.875 }` (in `styles.css`) renders the app 12.5% smaller. **Never zoom `html` or
-`body`** — MUI measures menu/dialog anchors in viewport pixels and zooming the document host
-displaces every popover. Design at 100% numbers and let the zoom fit the screen; keep
+**The app draws at 1:1. Never zoom `html`, `body` or `#root`** — MUI and AG Grid measure anchors in
+viewport pixels, and a zoomed host displaces every popover. Density comes from the type scale and
+row heights instead. `--wcp-screen-h` is `100vh / 100dvh`; keep
 `html, body { overflow-x: clip }` so wide content scrolls inside its own table instead of the page.
+`DataTable` and `InteractiveChart` still *measure* the effective zoom rather than assuming it, so
+the fill-height and pointer math stay correct if a density zoom is ever reintroduced.
 
-Application working pages use the complete available width with no fixed maximum or centering margin. Full-height shells use the zoom-compensated `--wcp-screen-h`.
+Application working pages use the complete available width with no fixed maximum or centering
+margin.
 
-Control heights: compact 30, standard 36, comfortable 44; AG Grid rows 42 with a 40 header
-(`control.*` in `designSystem.ts`), and plain MUI tables are padded to the same density
-(`MuiTableCell` in `theme.ts`). 42 is the floor, not a taste choice: the tallest cell content in
-the registers is a two-line name/email stack (~36px), and row action buttons are ~30px. On touch
-devices (`@media (pointer: coarse)`) nav items and menu items grow to a 44px hit area; desktop
-density is unchanged.
+Control heights: compact 28, standard 32, comfortable 38. AG Grid rows are **42 comfortable or 34
+compact** — a per-browser preference (`wcp-grid-density`) toggled in the register toolbar — with a
+36px header. Plain MUI tables are padded to the same density (`MuiTableCell` in `theme.ts`). 42 is
+the default, not a taste choice: the tallest cell content in the registers is a two-line name/email
+stack (~36px), and row action buttons are ~28–30px. On touch devices
+(`@media (pointer: coarse)`) nav items and menu items grow to a 44px hit area; desktop density is
+unchanged.
 
 ## 7. Patterns
 
-- **Navigation:** the permission-aware left rail is expanded by default and can collapse to icons;
+- **Navigation:** the permission-aware left rail (264px, 76 collapsed) is expanded by default and can collapse to icons;
   that preference persists per browser. Expanded modules disclose their page links in place, while
   collapsed module icons open the same links in a menu. Below `md`, the rail becomes a temporary
   drawer. The contextual top bar shows current module/page plus theme and account actions. The
@@ -122,8 +146,11 @@ density is unchanged.
   displayed value never trails the pointer. Do not import `echarts-for-react` directly in a page.
 - **Page heading:** eyebrow → title → subtitle → actions on the right, `align-items: flex-end`.
 - **Lists:** `DataTable` is the only list surface — quick search, advanced filters, a separate
-  date/date-range group, 20/50/100 pagination, CSV/XLSX/PDF export, checkbox selection, and the
-  AG Grid skin from `gridThemeParams()`. Zebra striping comes from `oddRowBackgroundColor`.
+  date/date-range group, 20/50/100 pagination, CSV/XLSX/PDF export, checkbox selection, a
+  remembered comfortable/compact density, and the AG Grid skin from `gridThemeParams()`. When the
+  view has no rows it renders the shared `DatasetState` inside the grid frame, naming the state
+  and offering *Reset filters* (or the page's `emptyAction`) — never a blank grid. Zebra striping
+  comes from `oddRowBackgroundColor`.
   AG Grid popups use `document.body` as their popup parent so the 20/50/100 pagination menu is
   positioned in viewport coordinates outside the zoomed `#root`; do not remove that override.
   Register pages whose last (or only) content is the table pass `fillHeight` so the grid's bottom
@@ -148,8 +175,10 @@ density is unchanged.
   errors name their field path, and permission/not-found/conflict/server/network failures use
   actionable fallbacks. Long-running actions show a spinner in the button and a real label
   (`busyLabel`).
-- **Status:** `Tag` tones `neutral | info | success | warning | error`. One status per row; do
-  not stack chips.
+- **Status:** `Tag` tones `neutral | info | success | warning | error`, each a dot/word + tinted
+  chip whose CSS variables clear 4.5:1. One status per row; do not stack chips.
+- **Cautions have a grammar:** fact (`children`) → `consequence` → `action` → optional
+  `ifNothing`. Never just "be careful"; never red unless the answer is "stop".
 
 ## 8. Accessibility (pre-ship checklist)
 
@@ -168,8 +197,9 @@ density is unchanged.
 
 1. `cd frontend && npm run build` — TypeScript + bundle.
 2. `bash -c 'cd frontend && npm ci && NODE_PATH="$PWD/node_modules" ./node_modules/.bin/esbuild ../.agent/tools/ui-check.jsx --bundle --platform=node --format=esm --jsx=automatic --outfile=node_modules/.cache/ui-check.mjs --loader:.jsx=jsx --log-level=error --external:jsdom && node node_modules/.cache/ui-check.mjs'`
-   — renders the real theme and shared components in a DOM and asserts the rules above (33
-   checks across light/dark shared components plus shell/feedback contracts). The app's own dependencies are untouched.
+   — renders the real theme and shared components in a DOM and asserts the rules above (103 checks
+   across light/dark shared components, shell/feedback contracts, and recomputed WCAG contrast,
+   type-floor, radius, density and motion assertions). The app's own dependencies are untouched.
 3. `cd backend && ../.venv/bin/python -m pytest -q` — a UI change must not move the API tests.
 4. Look at it: run the API and `npm run dev`, and check the dashboards, one list page, one
    dialog, one AG Grid filter panel, in **both themes**, at 1440 / 1024 / 768px, and once with

@@ -54,7 +54,7 @@ export default function AuditLog() {
     subtitle={`Every recorded action in this workspace with its actor, object, source address and timestamp (${WAT_LABEL}). Read-only: nothing on this page changes a record.`}
     action={<Button variant="outlined" startIcon={<RefreshRounded/>} onClick={load} disabled={busy}>{busy ? 'Refreshing…' : 'Refresh'}</Button>}
   />
-    <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2.5, mb: 2, overflow: 'hidden', bgcolor: 'background.paper' }}>
+    <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, mb: 2, overflow: 'hidden', bgcolor: 'background.paper' }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', px: 2, py: .95, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.default' }}>
         <FilterListRounded sx={{ fontSize: 16, color: 'text.secondary' }}/>
         <Typography sx={{ fontSize: 10, fontWeight: 750, letterSpacing: '.11em', textTransform: 'uppercase', color: 'text.secondary' }}>Audit filters</Typography>

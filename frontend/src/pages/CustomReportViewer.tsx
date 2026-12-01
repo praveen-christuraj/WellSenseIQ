@@ -167,7 +167,7 @@ export default function CustomReportViewer() {
     <ErrorMessage message={error}/>
     {notice && <Alert severity="success" onClose={() => setNotice('')} sx={{ mb: 2 }}>{notice}</Alert>}
 
-    <Paper variant="outlined" sx={{ p: 2, mb: 2, borderRadius: 2 }}>
+    <Paper variant="outlined" sx={{ p: 2, mb: 2, borderRadius: 1.5 }}>
       <Box sx={{ display: 'grid', gap: 1.6, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
         {design.date_basis !== 'NONE' && <>
           <TextField size="small" type="date" label="From" value={dateFrom} InputLabelProps={{ shrink: true }}
@@ -214,7 +214,7 @@ export default function CustomReportViewer() {
       sx={{ mb: 1.5 }}
     >{warning}</Caution>)}
 
-    <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
+    <Paper variant="outlined" sx={{ borderRadius: 1.5, overflow: 'hidden' }}>
       <Box display="flex" alignItems="center" justifyContent="space-between" gap={1.5} px={2} py={1.4} flexWrap="wrap" sx={{ borderBottom: '1px solid', borderColor: 'divider' }}>
         <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
           <Typography fontWeight={800} fontSize={13}>{run.total_rows.toLocaleString()} row{run.total_rows === 1 ? '' : 's'}</Typography>

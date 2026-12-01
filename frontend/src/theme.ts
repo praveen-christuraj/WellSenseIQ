@@ -1,7 +1,7 @@
 import { createTheme, type Theme } from '@mui/material/styles'
 import { brand, brass, fonts, motion, radius, semantic, shadow, space, surface, typeScale } from './designSystem'
 
-// Deep petrol & paper palette (light) and ink-based dark palette.
+// Petrol & Porcelain (light) and Night shift (dark).
 // No decorative motion: transitions are limited to essential state changes and are
 // disabled entirely for `prefers-reduced-motion` (see styles.css).
 // Every value comes from src/designSystem.ts so the MUI theme, the CSS variables and
@@ -22,8 +22,8 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
       mode,
       primary: light
         ? { main: brand[700], dark: brand[800], light: brand[100], contrastText: '#FFFFFF' }
-        : { main: brand[300], dark: brand[400], light: brand[900], contrastText: '#06222A' },
-      secondary: light ? { main: brass[500] } : { main: brass[300] },
+        : { main: '#5FB4BB', dark: brand[400], light: brand[900], contrastText: '#04201F' },
+      secondary: light ? { main: brass[600] } : { main: '#D3AC6A' },
       background: { default: s.canvas, paper: s.paper },
       text: { primary: s.text, secondary: s.textMuted, disabled: s.textDisabled },
       divider: s.divider,
@@ -32,8 +32,8 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
       success: sem.success,
       info: sem.info,
       action: {
-        hover: light ? 'rgba(21, 81, 91, 0.05)' : 'rgba(121, 185, 193, 0.09)',
-        selected: light ? 'rgba(21, 81, 91, 0.09)' : 'rgba(121, 185, 193, 0.15)',
+        hover: light ? 'rgba(15, 92, 100, 0.05)' : 'rgba(95, 180, 187, 0.09)',
+        selected: light ? 'rgba(15, 92, 100, 0.09)' : 'rgba(95, 180, 187, 0.15)',
         disabled: s.textDisabled,
         disabledBackground: light ? '#E4EBEC' : '#17292F',
       },
@@ -117,8 +117,8 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
         defaultProps: { disableElevation: true },
         styleOverrides: {
           root: {
-            borderRadius: 7,
-            padding: '7px 14px',
+            borderRadius: radius.sm,
+            padding: '6px 13px',
             fontSize: 13,
             transition: transition('background-color, border-color, color'),
             '&.Mui-focusVisible': ring,
@@ -129,7 +129,7 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
           contained: {
             boxShadow: 'none',
             '&:hover': { boxShadow: 'none' },
-            '&.Mui-disabled': { background: light ? '#E2E8EF' : '#1B2C40' },
+            '&.Mui-disabled': { background: light ? '#E2E8EA' : '#1B2C2F' },
           },
           containedPrimary: { '&:hover': { backgroundColor: light ? brand[800] : brand[200] } },
           outlined: {
@@ -159,7 +159,7 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
       },
       MuiAppBar: { styleOverrides: { root: { backgroundImage: 'none' } } },
       MuiCard: {
-        styleOverrides: { root: { backgroundImage: 'none', border: `1px solid ${s.divider}`, boxShadow: sh.subtle } },
+        styleOverrides: { root: { backgroundImage: 'none', border: `1px solid ${s.divider}`, borderRadius: radius.lg, boxShadow: sh.subtle } },
       },
       MuiDivider: { styleOverrides: { root: { borderColor: s.divider } } },
       // Inputs
@@ -306,13 +306,11 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
       },
       MuiTabs: {
         // The sliding indicator is positioned by MUI from getBoundingClientRect()
-        // (viewport pixels). Under the app's `#root { zoom: 0.875 }` density those
-        // measurements are zoom-scaled while the indicator's style is not, so the
-        // underline drifts further from its tab the further right the tab sits —
-        // and it is also wrong until web fonts finish loading. The indicator is
-        // therefore hidden and the selected tab draws its own underline (below):
-        // a CSS pseudo-element on the tab itself is exact at any zoom, font or
-        // scroll position, including scrollable tab strips.
+        // (viewport pixels), which drifts under any host zoom and is wrong until web
+        // fonts finish loading. The indicator is therefore hidden and the selected
+        // tab draws its own underline (below): a CSS pseudo-element on the tab
+        // itself is exact at any zoom, font or scroll position, including
+        // scrollable tab strips.
         styleOverrides: { root: { minHeight: 46 }, indicator: { display: 'none' } },
       },
       MuiTab: {
@@ -380,22 +378,22 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
             '& .MuiAlert-action': { alignItems: 'center', paddingTop: 0, marginRight: -4 },
           },
           standardInfo: {
-            backgroundColor: light ? brand[50] : '#0E2A31',
-            borderColor: light ? '#C2DBDF' : '#2A4C54',
-            '& .MuiAlert-icon': { color: light ? brand[700] : brand[300] },
+            backgroundColor: light ? '#E7F0F7' : '#122430',
+            borderColor: light ? '#C3D8E8' : '#2A4A60',
+            '& .MuiAlert-icon': { color: sem.info.main },
           },
           standardSuccess: {
-            backgroundColor: light ? '#E8F3EC' : '#12291F',
-            borderColor: light ? '#C4DFCF' : '#27503B',
+            backgroundColor: light ? '#E6F3EC' : '#12271D',
+            borderColor: light ? '#C3DFCF' : '#275036',
             '& .MuiAlert-icon': { color: sem.success.main },
           },
           standardWarning: {
-            backgroundColor: light ? '#FAF3E4' : '#2C2416',
-            borderColor: light ? '#EAD7B1' : '#4E412A',
+            backgroundColor: light ? '#FBF3E2' : '#2C2416',
+            borderColor: light ? '#EBD8B2' : '#4E412A',
             '& .MuiAlert-icon': { color: sem.warning.main },
           },
           standardError: {
-            backgroundColor: light ? '#FBECEB' : '#2E1D1C',
+            backgroundColor: light ? '#FBEBE9' : '#2E1B1A',
             borderColor: light ? '#F0CBC7' : '#573431',
             '& .MuiAlert-icon': { color: sem.error.main },
           },

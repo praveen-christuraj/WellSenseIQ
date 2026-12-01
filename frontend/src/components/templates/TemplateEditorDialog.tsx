@@ -321,7 +321,7 @@ function LineEditor({ form, update, serviceOptions, tangibleOptions, bitOptions,
     update('tangibles', form.tangibles.map((line, i) => i === index ? { ...line, ...patch } : line))
 
   return <Box display="grid" gap={2}>
-    <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 2 }}>
+    <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 1.5 }}>
       <SectionTitle title="Services" count={form.services.length} hint="The service lines every estimate of this kind starts with."/>
       <Box display="flex" gap={1} flexWrap="wrap" mb={form.services.length ? 1.2 : 0}>
         <TextField select size="small" label="Add a service" value={addServiceId} sx={{ minWidth: 320, flex: '1 1 320px' }}
@@ -381,7 +381,7 @@ function LineEditor({ form, update, serviceOptions, tangibleOptions, bitOptions,
       </Box>}
     </Paper>
 
-    <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 2 }}>
+    <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 1.5 }}>
       <SectionTitle title="Consumables" count={form.consumables.length} hint="Lump-sum budgets (mud, cement, fuel) or drill bits, with their scope."/>
       <Box display="flex" gap={1} flexWrap="wrap" mb={form.consumables.length ? 1.2 : 0}>
         <Button size="small" variant="outlined" startIcon={<AddRounded/>} onClick={() => onAddBudgetConsumable('Mud Chemicals')}>Mud chemicals budget</Button>
@@ -437,7 +437,7 @@ function LineEditor({ form, update, serviceOptions, tangibleOptions, bitOptions,
       </Box>}
     </Paper>
 
-    <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 2 }}>
+    <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 1.5 }}>
       <SectionTitle title="Tangibles" count={form.tangibles.length} hint="Physical items hired or bought for this kind of well."/>
       <Box display="flex" gap={1} flexWrap="wrap" mb={form.tangibles.length ? 1.2 : 0}>
         <TextField select size="small" label="Add a tangible" value={addTangibleId} sx={{ minWidth: 320, flex: '1 1 320px' }}
@@ -500,7 +500,7 @@ function WellSectionEditor({ form, sectionOptions, phaseOptions, totalDays, addS
   }
   const phaseLabel = (phaseId: string) => phaseOptions.find(option => option.code === phaseId)?.label ?? phaseId
 
-  return <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 2 }}>
+  return <Paper variant="outlined" sx={{ p: 1.6, borderRadius: 1.5 }}>
     <SectionTitle title="Hole sections and phases" count={form.sections.length} hint="From top to bottom. Each phase carries its planned days."/>
     <Box display="flex" gap={1} flexWrap="wrap" alignItems="center" mb={1.2}>
       <TextField select size="small" label="Add a hole section" value={addSectionId} sx={{ minWidth: 300, flex: '1 1 300px' }}
@@ -523,7 +523,7 @@ function WellSectionEditor({ form, sectionOptions, phaseOptions, totalDays, addS
       {form.sections.map((section, index) => {
         const label = sectionOptions.find(option => option.code === section.hole_section_id)?.label ?? section.hole_section_id
         const days = section.phases.reduce((total, phase) => total + (Number(phase.days) || 0), 0)
-        return <Paper key={`${section.hole_section_id}-${index}`} variant="outlined" sx={{ p: 1.4, borderRadius: 2, bgcolor: 'background.default' }}>
+        return <Paper key={`${section.hole_section_id}-${index}`} variant="outlined" sx={{ p: 1.4, borderRadius: 1.5, bgcolor: 'background.default' }}>
           <Box display="flex" alignItems="center" gap={1} flexWrap="wrap" mb={1.2}>
             <Typography fontSize={13} fontWeight={800}>{label}</Typography>
             <Tag tone="neutral">{days.toLocaleString()} days</Tag>

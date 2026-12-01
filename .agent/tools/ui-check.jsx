@@ -30,7 +30,7 @@ const { CacheProvider } = await import('@emotion/react')
 const { createRoot } = await import('react-dom/client')
 const { ThemeProvider, CssBaseline } = await import('@mui/material')
 const { buildTheme } = await import('../../frontend/src/theme')
-const { chartPalette } = await import('../../frontend/src/designSystem')
+const { chartPalette, surface, typeScale, radius, control, motion, layout } = await import('../../frontend/src/designSystem')
 const { newNdtLine } = await import('../../frontend/src/lib/ndtInspection')
 const { parseImportFile } = await import('../../frontend/src/lib/export')
 const { subtotalDifference, resolveExchangeRate } = await import('../../frontend/src/lib/invoiceCalculations')
@@ -226,8 +226,14 @@ check('shell uses permission-aware side navigation', layoutSource.includes('aria
 check('desktop navigation can collapse and persists', layoutSource.includes('wcp-nav-expanded') && layoutSource.includes('Collapse navigation'))
 check('mobile navigation uses a drawer', layoutSource.includes('<Drawer open={mobileOpen}'))
 check('main work area has no fixed width cap', !layoutSource.includes('maxWidth: 1600'))
+check('rail groups the work into eight groups, not database silos', ['Command', 'Work', 'Master data', 'Invoices', 'Rigs & wells', 'AFE & cost', 'Daily cost', 'Well operations', 'Reports', 'Workspace'].every(label => layoutSource.includes(label)) && !layoutSource.includes("label: 'Other Managements'") && !layoutSource.includes("label: 'Help & Guide'"))
+check('the generic overview is a ⌘K destination, not a rail group', layoutSource.includes("label: 'Home overview', path: '/dashboard'"))
 check('failed API actions emit visible feedback', apiSource.includes("CustomEvent('api-error'") && layoutSource.includes('<Snackbar open={!!apiNotice}'))
-check('grid pagination menu escapes the zoomed coordinate space', dataTableSource.includes("popupParent={typeof document === 'undefined' ? null : document.body}"))
+const dashboardSource = readFileSync('src/pages/BusinessDashboard.tsx', 'utf8')
+check('Costing Dashboard scope lives in the URL', dashboardSource.includes('useSearchParams') && dashboardSource.includes('scopeFromParams') && dashboardSource.includes("params.set('all', '1')"))
+check('grid popups render outside the application root', dataTableSource.includes("popupParent={typeof document === 'undefined' ? null : document.body}"))
+check('register density is a remembered preference with a compact row', dataTableSource.includes("wcp-grid-density") && dataTableSource.includes('gridRowCompact'))
+check('an empty register names its state and offers a next step', dataTableSource.includes('DatasetState') && dataTableSource.includes('ResetFiltersAction'))
 
 // Every ECharts surface shares one zoom-aware SVG host. Canvas pointer
 // coordinates drift under the app shell's CSS zoom, so a direct renderer import
@@ -246,12 +252,99 @@ const chartHostSource = readFileSync('src/components/ui/InteractiveChart.tsx', '
 const chartUses = paths => paths.reduce((count, path) => count + (readFileSync(path, 'utf8').match(/<InteractiveChart\b/g)?.length ?? 0), 0)
 const operationsCharts = chartUses(sourceFiles.filter(path => path.startsWith('src/pages/operations/')))
 const otherCharts = chartUses(sourceFiles.filter(path => !path.startsWith('src/pages/operations/')))
-check('all interactive charts use the shared precision host', directEChartsUsers.length === 0 && otherCharts === 30 && operationsCharts === 3, `${otherCharts} existing + ${operationsCharts} Operations charts; direct renderers: ${directEChartsUsers.join(',') || 'none'}`)
+check('all interactive charts use the shared precision host', directEChartsUsers.length === 0 && otherCharts === 34 && operationsCharts === 3, `${otherCharts} existing + ${operationsCharts} Operations charts; direct renderers: ${directEChartsUsers.join(',') || 'none'}`)
 check('chart host corrects zoomed pointer mapping with SVG', chartHostSource.includes("renderer: 'svg'") && chartHostSource.includes('transitionDuration: 0'))
 for (const mode of ['light', 'dark']) {
   const colours = chartPalette(mode).series
   check(`${mode}: visualization palette has 12 distinct series colours`, colours.length === 12 && new Set(colours).size === colours.length)
 }
+
+// ---------------------------------------------------------------------------
+// Colour and type contract (docs/ui-redesign/README.md §3)
+//
+// The palette is measured, not asserted. These checks recompute the WCAG 2.1
+// relative-luminance ratio for every text pair the tokens claim and fail the
+// build if a future edit lowers one below AA. They also hold the 1:1 type floor,
+// the radius/density/motion scales and the absence of a root zoom.
+// ---------------------------------------------------------------------------
+const normaliseHex = value => {
+  if (typeof value !== 'string') return null
+  const hex = value.trim().replace(/^#/, '')
+  if (/^[0-9a-f]{6}$/i.test(hex)) return `#${hex.toUpperCase()}`
+  if (/^[0-9a-f]{3}$/i.test(hex)) return `#${hex.split('').map(c => c + c).join('').toUpperCase()}`
+  return null
+}
+const channel = value => {
+  const c = value / 255
+  return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+}
+const relativeLuminance = hex => {
+  const value = normaliseHex(hex)
+  if (!value) return null
+  return 0.2126 * channel(parseInt(value.slice(1, 3), 16))
+    + 0.7152 * channel(parseInt(value.slice(3, 5), 16))
+    + 0.0722 * channel(parseInt(value.slice(5, 7), 16))
+}
+const contrastRatio = (foreground, background) => {
+  const a = relativeLuminance(foreground)
+  const b = relativeLuminance(background)
+  if (a === null || b === null) return null
+  const [lighter, darker] = a > b ? [a, b] : [b, a]
+  return (lighter + 0.05) / (darker + 0.05)
+}
+
+const stylesSource = readFileSync('src/styles.css', 'utf8')
+const tokenBlock = mode => {
+  if (mode === 'light') return stylesSource.slice(0, stylesSource.indexOf("html[data-theme='dark']"))
+  const start = stylesSource.indexOf("html[data-theme='dark']")
+  return stylesSource.slice(start, stylesSource.indexOf('#root {', start))
+}
+const cssToken = (mode, name) => {
+  const match = tokenBlock(mode).match(new RegExp(`--${name}:\\s*(#[0-9A-Fa-f]{3,6})\\b`))
+  return match ? normaliseHex(match[1]) : null
+}
+
+for (const mode of ['light', 'dark']) {
+  const s = surface(mode)
+  const pairs = [
+    ['primary text on paper', s.text, s.paper, 4.5],
+    ['primary text on canvas', s.text, s.canvas, 4.5],
+    ['secondary text on paper', s.textMuted, s.paper, 4.5],
+    ['meta text (ink-3) on paper', s.textDisabled, s.paper, 4.5],
+    ['meta text (ink-3) on canvas', s.textDisabled, s.canvas, 4.5],
+    ['brass text on paper', s.brassInk, s.paper, 4.5],
+    ['brass text on canvas', s.brassInk, s.canvas, 4.5],
+    ['primary action on paper', s.focus, s.paper, 4.5],
+    ['primary action on canvas', s.focus, s.canvas, 3],
+    ['rail text on the rail', s.railText, s.rail, 4.5],
+    ['rail muted text on the rail', s.railMuted, s.rail, 4.5],
+  ]
+  for (const [label, fg, bg, minimum] of pairs) {
+    const ratio = contrastRatio(fg, bg)
+    check(`${mode}: ${label} clears ${minimum}:1`, ratio !== null && ratio >= minimum, ratio === null ? `${fg} / ${bg}` : `${ratio.toFixed(2)}:1`)
+  }
+  for (const tone of ['neutral', 'info', 'success', 'warning', 'error']) {
+    const fg = cssToken(mode, `wcp-tone-${tone}-fg`)
+    const bg = cssToken(mode, `wcp-tone-${tone}-bg`)
+    const ratio = contrastRatio(fg, bg)
+    check(`${mode}: status ${tone} chip label clears 4.5:1`, ratio !== null && ratio >= 4.5, ratio === null ? `${fg} / ${bg}` : `${ratio.toFixed(2)}:1`)
+  }
+  for (const [name, pair] of [['info', ['info.main', 'paper']], ['success', ['success.main', 'paper']], ['warning', ['warning.main', 'paper']], ['error', ['error.main', 'paper']]]) {
+    const theme = buildTheme(mode)
+    const ratio = contrastRatio(theme.palette[pair[0].split('.')[0]].main, s.paper)
+    check(`${mode}: semantic ${name} on paper clears 4.5:1`, ratio !== null && ratio >= 4.5, ratio === null ? '' : `${ratio.toFixed(2)}:1`)
+  }
+}
+
+check('theme draws at 1:1 (no #root density zoom)', !/#root\s*\{[^}]*zoom\s*:/i.test(stylesSource) && !stylesSource.includes('zoom: 0.875'))
+check('type floor: caption is 11.5px', typeScale.caption.fontSize >= 11.5, String(typeScale.caption.fontSize))
+check('type floor: body text is 13.5px', typeScale.body1.fontSize >= 13.5, String(typeScale.body1.fontSize))
+check('page title is 25px at 1:1', typeScale.h1.fontSize === 25, String(typeScale.h1.fontSize))
+check('eyebrow is the measured 9.75px brass label', typeScale.overline.fontSize === 9.75 && Math.abs(typeScale.overline.letterSpacing.replace('px', '') - 1.56) < 0.01, `${typeScale.overline.fontSize}px / ${typeScale.overline.letterSpacing}`)
+check('radius scale is 4 / 6 / 8 / 12 / 16', [radius.xs, radius.sm, radius.md, radius.lg, radius.xl].join('/') === '4/6/8/12/16')
+check('grid density is 42 comfortable / 34 compact with a 36 header', control.gridRow === 42 && control.gridRowCompact === 34 && control.gridHeader === 36)
+check('shell geometry is 264 / 76 / 58', layout.railExpanded === 264 && layout.railCollapsed === 76 && layout.topBar === 58)
+check('motion stops at 260ms and state feedback is 120/170ms', motion.fast === '120ms' && motion.base === '170ms' && motion.enterDuration === '260ms' && motion.slow === '220ms')
 
 let failed = 0
 for (const r of results) { if (!r.pass) failed++; console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.label}${r.detail ? `  [${r.detail}]` : ''}`) }

@@ -96,7 +96,7 @@ function KpiTile({
       sx={{
         px: 1.5,
         py: 1.1,
-        borderRadius: 1.75,
+        borderRadius: 1.5,
         borderColor: emphasize ? 'primary.main' : 'divider',
         minWidth: 0,
       }}
@@ -160,7 +160,7 @@ function DateRangeBar({
   extra?: React.ReactNode
 }) {
   return (
-    <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
+    <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 1.5 }}>
       <Stack
         direction={{ xs: 'column', md: 'row' }}
         spacing={1}
@@ -1168,7 +1168,7 @@ export default function FuelCostRegister() {
 
       {/* Compact Single-Strip Rig + Fuel Date Entry Bar */}
       {!showDeleted ? (
-        <Paper variant="outlined" sx={{ px: 1.75, py: 1.25, borderRadius: 2 }}>
+        <Paper variant="outlined" sx={{ px: 1.75, py: 1.25, borderRadius: 1.5 }}>
           <Stack
             direction={{ xs: 'column', lg: 'row' }}
             spacing={1.25}
@@ -1284,7 +1284,7 @@ export default function FuelCostRegister() {
       {/* Deleted Entries View */}
       {showDeleted ? (
         <Stack spacing={1.5}>
-          <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+          <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 1.5 }}>
             <Stack
               direction={{ xs: 'column', md: 'row' }}
               spacing={1}
@@ -1480,7 +1480,7 @@ export default function FuelCostRegister() {
                   </Box>
                 ) : null}
 
-                <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+                <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 1.5 }}>
                   <Stack
                     direction={{ xs: 'column', sm: 'row' }}
                     spacing={1}
@@ -1731,7 +1731,7 @@ export default function FuelCostRegister() {
                 </Box>
 
                 {selectedIds.length && canDelete ? (
-                  <Paper variant="outlined" sx={{ px: 1.5, py: 1, borderRadius: 2 }}>
+                  <Paper variant="outlined" sx={{ px: 1.5, py: 1, borderRadius: 1.5 }}>
                     <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" flexWrap="wrap">
                       <Typography sx={{ fontWeight: 700, fontSize: 13 }}>{selectedIds.length} day(s) selected</Typography>
                       <Button

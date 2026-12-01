@@ -251,7 +251,7 @@ export function CatalogueItemRegister({ config }: { config: TypeConfig }) {
       onSelectionChange={setSelected}
     />}
 
-    {overview && overview.recent_revisions.length > 0 && <Paper variant="outlined" sx={{ mt: 2.5, p: 2, borderRadius: 2 }}>
+    {overview && overview.recent_revisions.length > 0 && <Paper variant="outlined" sx={{ mt: 2.5, p: 2, borderRadius: 1.5 }}>
       <Typography fontWeight={800} fontSize={14}>Recent price changes</Typography>
       <Box mt={1}>
         {overview.recent_revisions.map(revision => <Box key={revision.id} display="flex" gap={1.5} alignItems="baseline" sx={{ borderTop: '1px solid', borderColor: 'divider', py: 1 }}>

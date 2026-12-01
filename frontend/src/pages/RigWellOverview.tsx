@@ -181,7 +181,7 @@ export default function RigWellOverview() {
                   <Typography color="text.secondary" fontSize={10.8} className="tnum">{block.block_code} · {block.well_count} well{block.well_count === 1 ? '' : 's'}</Typography>
                 </Box>
                 <Box sx={{ width: 84, flex: '0 0 auto' }}>
-                  <Box sx={{ height: 3, borderRadius: 2, bgcolor: 'divider', overflow: 'hidden' }}>
+                  <Box sx={{ height: 3, borderRadius: 1.5, bgcolor: 'divider', overflow: 'hidden' }}>
                     <Box sx={{ height: '100%', width: `${openWells ? Math.min(100, (block.well_count / openWells) * 100) : 0}%`, bgcolor: 'primary.main' }}/>
                   </Box>
                   <Typography color="text.secondary" fontSize={10} textAlign="right" sx={{ mt: .35 }}>

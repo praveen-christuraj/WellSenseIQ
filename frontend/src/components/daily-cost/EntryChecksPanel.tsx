@@ -198,7 +198,7 @@ export function EntryChecksPanel({
   const summary = entryCheckSummary(counts)
   const nothingFound = !checks.length && !loading && !error
 
-  return <Paper component="section" variant="outlined" aria-labelledby={headingId} sx={{ p: 1.6, borderRadius: 2, mb: 1.6 }}>
+  return <Paper component="section" variant="outlined" aria-labelledby={headingId} sx={{ p: 1.6, borderRadius: 1.5, mb: 1.6 }}>
     <Box display="flex" alignItems="center" flexWrap="wrap" gap={1}>
       <Typography id={headingId} component="h2" fontWeight={800} fontSize={13.5}>Entry checks</Typography>
       <Box display="flex" alignItems="center" flexWrap="wrap" gap={.6} aria-live="polite">
@@ -262,7 +262,7 @@ export function EntryChecksPanel({
       dirty={Boolean(note.trim())}
     >
       <Box display="grid" gap={1.5}>
-        {keeping && <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.4 }}>
+        {keeping && <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.4 }}>
           <Typography fontSize={12.5} fontWeight={700} sx={{ overflowWrap: 'anywhere' }}>{keeping.title}</Typography>
           <Typography fontSize={12.5} mt={.4} sx={{ lineHeight: 1.5, overflowWrap: 'anywhere' }}>{keeping.message}</Typography>
           {keeping.basis && <Typography fontSize={11.5} color="text.secondary" mt={.2} sx={{ lineHeight: 1.5 }}>{keeping.basis}</Typography>}

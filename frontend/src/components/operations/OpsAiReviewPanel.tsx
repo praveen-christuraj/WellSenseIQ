@@ -209,7 +209,7 @@ export function OpsAiReviewPanel({
                 <Typography fontSize={12} fontWeight={800} color="text.secondary" textTransform="uppercase" mb={0.75}>
                   Operational Risks, NPT Drivers & Data-Quality Checks ({review.anomalies.length})
                 </Typography>
-                <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.25 }}>
+                <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
                   <Table size="small">
                     <TableHead>
                       <TableRow>

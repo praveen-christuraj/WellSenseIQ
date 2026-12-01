@@ -13,7 +13,7 @@ export function buildTimeDepthOption(
   if (!data.plan.length && !data.actual.length) return null
   const activity = options.ordinal ?? data.mode === 'activity'
   const { axes } = options
-  const colors = options.colors ?? { axis: '#334155', planned: '#15515B', actual: '#2B6CB0', adjusted: '#B7791F' }
+  const colors = options.colors ?? { axis: '#54626C', planned: '#0F5C64', actual: '#3B6E8F', adjusted: '#A87B2D' }
   const y = (point: { depth_m: number | null; activity_no?: number | null }) =>
     activity ? point.activity_no ?? null : point.depth_m
   return {
@@ -65,7 +65,7 @@ export function buildWellTrajectoryOption(data: OpsWellPath): EChartsOption | nu
       }] : []),
       { name: 'Surveyed trajectory', type: 'line', showSymbol: true, smooth: false,
         data: data.curve.map(station => [station.vsec_m, station.tvd_m]),
-        lineStyle: { color: '#15515B', width: 2.5 }, itemStyle: { color: '#2B6CB0' },
+        lineStyle: { color: '#0F5C64', width: 2.5 }, itemStyle: { color: '#3B6E8F' },
       },
       ...(current ? [{ name: 'Current report depth', type: 'scatter' as const, symbolSize: 12,
         data: [[current.vsec_m, currentTvd]], itemStyle: { color: '#C53030' },

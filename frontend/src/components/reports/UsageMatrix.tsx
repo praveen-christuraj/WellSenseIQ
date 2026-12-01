@@ -46,7 +46,7 @@ export default function UsageMatrix({ report, title, hint }: { report: Matrix; t
   }
 
   return (
-    <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, mb: 1.7, overflowX: 'auto' }}>
+    <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 1.5, mb: 1.7, overflowX: 'auto' }}>
       <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} mb={1.1}>
         <Box>
           <Typography fontWeight={800} fontSize={14}>{title}</Typography>

@@ -233,7 +233,7 @@ export default function MasterDataRecords() {
       </Box>}
     />
 
-    <Paper variant="outlined" sx={{ borderRadius: 2, borderColor: 'divider', overflow: 'hidden' }}>
+    <Paper variant="outlined" sx={{ borderRadius: 1.5, borderColor: 'divider', overflow: 'hidden' }}>
       <MasterDataTabs active={moduleKey}/>
 
       <Box sx={{ p: { xs: 1.5, sm: 2.5 } }}>

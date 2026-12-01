@@ -49,7 +49,7 @@ export default function CustomReports() {
     <ErrorMessage message={error}/>
     {busy && !reports ? <Box py={10} display="grid" sx={{ placeItems: 'center' }}><CircularProgress size={26}/></Box>
       : items.length === 0
-        ? <Paper variant="outlined" sx={{ p: 3.5, borderRadius: 2, textAlign: 'center' }}>
+        ? <Paper variant="outlined" sx={{ p: 3.5, borderRadius: 1.5, textAlign: 'center' }}>
           <InsightsOutlined sx={{ fontSize: 30, color: 'text.secondary' }}/>
           <Typography fontWeight={800} sx={{ mt: 1 }}>No reports have been shared with you yet</Typography>
           <Typography color="text.secondary" fontSize={12.5} sx={{ mt: .6 }}>
@@ -57,7 +57,7 @@ export default function CustomReports() {
           </Typography>
         </Paper>
         : <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' } }}>
-          {items.map(report => <Paper key={report.id} variant="outlined" sx={{ p: 2.2, borderRadius: 2, display: 'flex', flexDirection: 'column' }}>
+          {items.map(report => <Paper key={report.id} variant="outlined" sx={{ p: 2.2, borderRadius: 1.5, display: 'flex', flexDirection: 'column' }}>
             <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} mb={.8}>
               <Typography fontWeight={800} fontSize={14}>{report.name}</Typography>
               <Tag tone="info">{reportTypeLabel(report.report_type)}</Tag>

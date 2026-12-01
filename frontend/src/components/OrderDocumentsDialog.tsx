@@ -214,7 +214,7 @@ export function OrderDocumentsDialog({ open, order, onClose, onChanged }: {
         {notice && <Alert severity="success" onClose={() => setNotice('')} sx={{ fontSize: 12.5 }}>{notice}</Alert>}
         <ErrorMessage message={error}/>
 
-        {canUpload && <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 2 }}>
+        {canUpload && <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 2 }}>
           <Typography fontSize={12.5} fontWeight={800} mb={.4}>Attach the scanned copy</Typography>
           <Typography fontSize={11.5} color="text.secondary" mb={1.5}>
             PDF, Office, image and mail files up to {MAX_DOCUMENT_MB} MB. Filenames such as <code>{order.order_number}.pdf</code> or
@@ -266,7 +266,7 @@ export function OrderDocumentsDialog({ open, order, onClose, onChanged }: {
           </Box>
           {loading ? <Box py={4} display="grid" sx={{ placeItems: 'center' }}><CircularProgress size={22}/></Box>
             : active.length === 0 ? <Typography fontSize={12.5} color="text.secondary" py={2}>No files attached to this revision yet.</Typography>
-            : <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'hidden' }}>
+            : <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, overflow: 'hidden' }}>
               {/* The table scrolls sideways inside this box on narrow screens; the
                   Actions column stays frozen at the right (see .sticky-action-cell). */}
               <Box sx={{ overflowX: 'auto' }}>
@@ -310,7 +310,7 @@ export function OrderDocumentsDialog({ open, order, onClose, onChanged }: {
         </Box>
 
         <Collapse in={removedOpen} unmountOnExit>
-          <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.5 }}>
+          <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.5 }}>
             <Typography fontSize={12} fontWeight={800} mb={1}>Removed files ({removed.length})</Typography>
             {removed.map(document => <Box key={document.id} display="flex" alignItems="center" gap={1} sx={{ borderTop: '1px solid', borderColor: 'divider', py: 1 }}>
               <DescriptionOutlined sx={{ fontSize: 16, color: 'text.secondary' }}/>

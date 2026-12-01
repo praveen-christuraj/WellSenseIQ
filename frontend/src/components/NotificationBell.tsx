@@ -67,7 +67,7 @@ export default function NotificationBell() {
         <List disablePadding sx={{ maxHeight: 420, overflowY: 'auto' }}>
           {items.length === 0 && <Typography color="text.secondary" fontSize={13} p={3} textAlign="center">Nothing yet. Security decisions and task assignments arrive here.</Typography>}
           {items.map(item => <ListItemButton key={item.id} onClick={() => void openItem(item)} sx={{ alignItems: 'flex-start', bgcolor: item.read_at ? 'transparent' : 'action.hover', py: 1.3, borderBottom: '1px solid', borderColor: 'divider' }}>
-            <Box sx={{ width: 3, alignSelf: 'stretch', borderRadius: 2, mr: 1.2, bgcolor: SEVERITY_COLOUR[item.severity] ?? 'divider', flex: 'none' }}/>
+            <Box sx={{ width: 3, alignSelf: 'stretch', borderRadius: 1.5, mr: 1.2, bgcolor: SEVERITY_COLOUR[item.severity] ?? 'divider', flex: 'none' }}/>
             <ListItemText
               primary={item.title}
               secondary={<>{item.message}<br/>{formatWatDateTime(item.created_at)} · {item.notification_type}</>}

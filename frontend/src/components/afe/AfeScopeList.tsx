@@ -93,7 +93,7 @@ export function AfeScopeList({ afees, exportName }: { afees: Afe[]; exportName: 
     },
   ], [canDelete, navigate])
 
-  return <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2.2 }, mb: 1.8, borderRadius: 2 }}>
+  return <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2.2 }, mb: 1.8, borderRadius: 1.5 }}>
     {notice && <Alert severity="success" onClose={() => setNotice('')} sx={{ mb: 1.5 }}>{notice}</Alert>}
     <DataTable
       fillHeight

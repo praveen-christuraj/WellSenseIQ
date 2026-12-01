@@ -36,7 +36,7 @@ export function DatasetState({ kind = 'empty', title, message, action, compact =
   const tone = kind === 'error' ? 'error' : kind === 'denied' ? 'warning' : 'info'
   return <Box
     role={kind === 'error' ? 'alert' : 'status'}
-    sx={{ py: compact ? 3.5 : 6, px: 2, textAlign: 'center', border: '1px dashed', borderColor: 'divider', borderRadius: 2, bgcolor: kind === 'error' ? 'error.light' : 'background.default' }}
+    sx={{ py: compact ? 3.5 : 6, px: 2, textAlign: 'center', border: '1px dashed', borderColor: 'divider', borderRadius: 1.5, bgcolor: kind === 'error' ? 'error.light' : 'background.default' }}
   >
     <Box sx={{
       width: 38, height: 38, mx: 'auto', mb: 1.4, borderRadius: '50%', display: 'grid', placeItems: 'center',

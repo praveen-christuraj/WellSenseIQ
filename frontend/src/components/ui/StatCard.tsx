@@ -47,11 +47,11 @@ export function StatCard({ label, value, hint, icon, tone = 'default', onClick, 
       minWidth: 0,
       cursor: onClick ? 'pointer' : 'default',
       '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 2 },
-      ...(tone !== 'default' ? { '&::before': { content: '""', position: 'absolute', left: 0, top: 12, bottom: 12, width: 3, borderRadius: 2, bgcolor: TONE_COLOUR[tone], pointerEvents: 'none' } } : {}),
+      ...(tone !== 'default' ? { '&::before': { content: '""', position: 'absolute', left: 0, top: 12, bottom: 12, width: 3, borderRadius: 1.5, bgcolor: TONE_COLOUR[tone], pointerEvents: 'none' } } : {}),
     }}
   >
     <Box display="flex" alignItems="flex-start" justifyContent="space-between" gap={1}>
-      <Typography className="stat-label" sx={{ color: 'text.secondary', fontSize: 10.5, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', lineHeight: 1.35 }}>
+      <Typography className="stat-label" sx={{ color: 'text.secondary', fontSize: 11.5, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', lineHeight: 1.35 }}>
         {label}
       </Typography>
       {icon ? <Box className="stat-icon" aria-hidden="true" sx={{ bgcolor: TONE_ICON_SURFACE[tone].background, color: TONE_ICON_SURFACE[tone].foreground }}>{icon}</Box> : null}
