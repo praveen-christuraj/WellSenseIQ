@@ -118,6 +118,7 @@ const editFields = [
   // beside it: sequence numbers are positional, ids are not (G15).
   'timeline_code',
   'timeline_plan_item_id',
+  'slow_progress_hours',
 ] as const
 
 type Block = Pick<
@@ -397,6 +398,7 @@ export default function OperationsReportDetail({
         surveys,
       })
       reset(r)
+      void reportTimelineCodes(r.id).then(setTimelineCodes).catch(() => {})
       setClockNotes(r.clock_notes ?? [])
       void refreshBrief()
       void refreshReadiness(r.id)
@@ -1439,6 +1441,8 @@ export default function OperationsReportDetail({
                   blocks={blocks as unknown as OpsBlock[]}
                   mode={inspectorMode}
                   editable={Boolean(editable)}
+                  dirty={dirty}
+                  reportConfirmed={report.status === 'submitted' || report.status === 'approved'}
                   reference={ref}
                   codes={timelineCodes}
                   scope={report.scope}

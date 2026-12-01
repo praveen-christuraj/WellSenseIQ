@@ -38,9 +38,10 @@ import {
   type OpsDashboard,
 } from '../lib/operations'
 import {
-  dashboardQuery, money, percent, presetRange,
+  dashboardQuery, percent, presetRange,
   type BusinessDashboard as BusinessDashboardData,
 } from '../lib/businessDashboard'
+import { formatKpiMoney, formatKpiMoneyFull, isKpiCompacted } from '../lib/currency'
 import { api } from '../lib/api'
 import { canReadCosting, canReadOperations, DASHBOARD_COMBINED } from '../lib/moduleAccess'
 import { figure as num, share } from '../lib/moduleDashboards'
@@ -203,9 +204,9 @@ export default function CombinedDashboard() {
           ) : (
             <Box sx={{ display: 'grid', gap: 1.25 }}>
               <Box sx={{ display: 'grid', gap: 1.25, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)' } }}>
-                <StatCard label="Actual cost" value={money(costingKpis?.actual_amount ?? null, currency)} hint="Submitted daily cost in range"/>
-                <StatCard label="Effective AFE" value={money(costingKpis?.effective_afe_amount ?? null, currency)} hint="Authorised budget for the scope"/>
-                <StatCard label="Balance" value={money(costingKpis?.afe_balance ?? null, currency)} tone={(Number(costingKpis?.afe_balance ?? 0)) < 0 ? 'error' : 'default'} hint="Effective AFE less actual"/>
+                <StatCard label="Actual cost" value={formatKpiMoney(costingKpis?.actual_amount ?? null, currency)} hint="Submitted daily cost in range" title={isKpiCompacted(costingKpis?.actual_amount ?? null) ? `Exact: ${formatKpiMoneyFull(costingKpis?.actual_amount ?? null, currency)}` : undefined}/>
+                <StatCard label="Effective AFE" value={formatKpiMoney(costingKpis?.effective_afe_amount ?? null, currency)} hint="Authorised budget for the scope" title={isKpiCompacted(costingKpis?.effective_afe_amount ?? null) ? `Exact: ${formatKpiMoneyFull(costingKpis?.effective_afe_amount ?? null, currency)}` : undefined}/>
+                <StatCard label="Balance" value={formatKpiMoney(costingKpis?.afe_balance ?? null, currency)} tone={(Number(costingKpis?.afe_balance ?? 0)) < 0 ? 'error' : 'default'} hint="Effective AFE less actual" title={isKpiCompacted(costingKpis?.afe_balance ?? null) ? `Exact: ${formatKpiMoneyFull(costingKpis?.afe_balance ?? null, currency)}` : undefined}/>
                 <StatCard label="Actual / AFE" value={percent(costingKpis?.utilisation_percent ?? null)} tone={(Number(costingKpis?.utilisation_percent ?? 0)) > 100 ? 'error' : 'positive'} hint="Above 100% is an overrun"/>
               </Box>
               {(costingData.excluded_entry_count > 0 || costingData.conversion_pending_afes > 0) ? (

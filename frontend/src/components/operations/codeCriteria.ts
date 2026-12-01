@@ -147,7 +147,7 @@ export const SCOPES = [
   { key: 'completion', label: 'Completion' },
 ] as const
 
-export const ALLOCATIONS = ['', 'PT', 'UPA', 'NPT', 'SP'] as const
+export const ALLOCATIONS = ['', 'PT', 'UPA', 'NPT'] as const
 
 /** Every criterion value carried by a hydrated `OpsCodeLink`, in display order. */
 export function linkCriteria(link: Record<string, unknown>): { key: CriterionKey; label: string }[] {

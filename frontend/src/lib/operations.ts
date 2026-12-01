@@ -64,6 +64,7 @@ export type OpsTimelineCode = {
   /** The identity of the programme row. Prefer it over the printed code. */
   item_id: string
   state: OpsSequenceState
+  inclusive_state?: OpsSequenceState | null
   remaining_hours: string | null
   actual_hours: string | null
   is_skipped: boolean
@@ -577,6 +578,8 @@ export type OpsBlock = {
   timeline_plan_step_no?: number | null
   timeline_plan_label?: string
   timeline_planned_hours?: string | null
+  /** Productive hours on this line classified as slow progress. */
+  slow_progress_hours?: string | null
   timeline_actual_hours?: string | null
   timeline_system_actual_hours?: string | null
   /** This line's own share of the code's plan (display only). */

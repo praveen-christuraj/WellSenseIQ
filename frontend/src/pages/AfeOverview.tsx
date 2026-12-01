@@ -18,6 +18,7 @@ import { api } from '../lib/api'
 import { chartPalette } from '../designSystem'
 import { totalsText, type AfeOverview as AfeOverviewData } from '../lib/afe'
 import { compactMoney } from '../lib/businessDashboard'
+import { formatKpiMoney } from '../lib/currency'
 
 /** Local-storage namespace for the dismissible cautions shown on this page. */
 const CAUTION_PAGE = 'afe-overview'
@@ -163,7 +164,8 @@ export default function AfeOverview() {
         <StatCard
           label="Approved"
           value={overview.approved_afes.toLocaleString()}
-          hint={overview.approved_by_currency.length ? `${totalsText(overview.approved_by_currency)} approved` : 'No approved AFE yet'}
+          hint={overview.approved_by_currency.length ? `${overview.approved_by_currency.map(item => formatKpiMoney(item.amount, item.currency)).join(' · ')} approved` : 'No approved AFE yet'}
+          title={overview.approved_by_currency.length ? totalsText(overview.approved_by_currency) : undefined}
           icon={<TaskAltOutlined fontSize="small"/>}
           tone={overview.approved_afes ? 'positive' : 'default'}
         />

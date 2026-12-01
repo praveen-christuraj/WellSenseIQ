@@ -242,11 +242,13 @@ def report_codes(db: Session, organization_id: str, report_id: str, block_ids: l
     # One ledger, read once: the codes carry their budget (planned − logged, left,
     # overrun), their SP hours and the hours this report already holds on them.
     ledger = reports_svc._ledger(db, baseline, on_report_id=report.id)
+    inclusive_states = {row.item_id: row.state for row in reports_svc._ledger(db, baseline, confirmed_only=False).codes}
     policy = ledger.policy
     selection = _selection_hours(db, organization_id, report.id, block_ids or [])
     codes = []
     for row in ledger.codes:
         out = _code_out(row)
+        out["inclusive_state"] = inclusive_states.get(row.item_id, row.state)
         if selection is not None:
             out["selection_hours"] = selection
             out["left_after_hours"] = (
@@ -559,6 +561,8 @@ def apply(db: Session, organization_id: str, data, user: User, request=None) -> 
         target_sequence = item.sequence_no
         target_item_id = item.id
         for block in rows:
+            if block.slow_progress_hours and block.timeline_plan_item_id != item.id:
+                raise HTTPException(422, "Clear slow progress before changing this line’s sequence.")
             block.timeline_code = str(item.sequence_no)
             block.timeline_plan_item_id = item.id
             block.timeline_plan_step_no = item.sequence_no
@@ -642,6 +646,9 @@ def apply_split(db: Session, organization_id: str, data, user: User, request=Non
     line_hours = reports_svc._line_contribution(block)
     if line_hours is None or line_hours <= 0:
         raise HTTPException(422, "This line has no hours to split.")
+
+    if block.slow_progress_hours:
+        raise HTTPException(422, "Clear slow progress before splitting this line between sequence codes.")
 
     resolved: list[tuple[OpsPlanItem, Decimal]] = []
     seen: set[str] = set()
@@ -744,6 +751,8 @@ def clear_codes(db: Session, organization_id: str, data, user: User, request=Non
     now = datetime.now(UTC)
     cleared = 0
     for block in blocks:
+        if block.slow_progress_hours:
+            raise HTTPException(422, "Clear slow progress before clearing this line’s sequence.")
         block.timeline_code = None
         block.timeline_plan_item_id = None
         block.timeline_plan_step_no = None
@@ -917,6 +926,8 @@ def set_item_state(
                     )
             else:
                 chosen = coded
+            if any(block.slow_progress_hours for block in chosen):
+                raise HTTPException(422, "Clear slow progress before moving or unassigning these lines.")
             if disposition == sequence.SKIP_COMPLETED_ELSEWHERE:
                 relief_id = getattr(data, "relief_item_id", None)
                 if not relief_id:
@@ -1122,6 +1133,7 @@ def close_item(
 
     now = datetime.now(UTC)
     item.closed_at = now
+    item.auto_close_suppressed = False
     item.closed_by = _actor(user)[:255]
     item.close_source = "confirmed"
     item.close_note = note[:500]
@@ -1219,11 +1231,14 @@ def reopen_item(
     if item is None:
         raise HTTPException(404, "That activity is not a line of this timeline.")
     if getattr(item, "closed_at", None) is None:
-        raise HTTPException(409, "This activity is not closed.")
+        row = next((r for r in reports_svc._ledger(db, baseline, confirmed_only=False).codes if r.item_id == item.id), None)
+        if row is None or row.state != sequence.COMPLETE:
+            raise HTTPException(409, "This activity is not closed.")
     reason = (note or "").strip()
     if len(reason) < 3:
         raise HTTPException(422, "Say why the close is withdrawn (at least 3 characters). It is kept.")
     item.closed_at = None
+    item.auto_close_suppressed = True
     item.closed_by = ""
     # A close made by the overrun policy is withdrawn the same way a manual one is;
     # the hours are untouched, so the code simply has no verdict again.

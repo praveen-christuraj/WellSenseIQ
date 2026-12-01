@@ -29,7 +29,7 @@ export function DayNarrativeCard({ day, full = false }: { day: OpsSummaryDay; fu
       </Box>
       <Chip size="small" color={provisional ? 'warning' : 'success'} label={`${provisional ? 'Provisional · ' : ''}${day.status}`} />
     </Stack>
-    <Typography fontSize={12} sx={{ mt: 1 }}>Logged {f(day.logged_hours, ' h')} · Progress {f(day.progress_m, ' m')} · PT {f(day.pt_hours, ' h')} · UPA {f(day.upa_hours, ' h')} · NPT {f(day.npt_hours, ' h')} · SP {f(day.sp_hours, ' h')}</Typography>
+    <Typography fontSize={12} sx={{ mt: 1 }}>Logged {f(day.logged_hours, ' h')} · Progress {f(day.progress_m, ' m')} · PT {f(day.pt_hours, ' h')} · UPA {f(day.upa_hours, ' h')} · NPT {f(day.npt_hours, ' h')} · SP (of PT) {f(day.sp_hours, ' h')}</Typography>
     {(open || full) && <Stack spacing={1.25} mt={2}>
       {narrative.map(([label, text]) => <Box key={label}>
         <Typography fontWeight={700} fontSize={12}>{label}</Typography>

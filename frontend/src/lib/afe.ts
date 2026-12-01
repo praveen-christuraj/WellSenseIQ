@@ -1,6 +1,7 @@
 // AFE Management contracts, formatting and client-side line checks.
 // Decimal values arrive from the API as strings; money is shown with two decimals.
 // Server rules are authoritative. The client checks here only keep obvious mistakes out of preview.
+import { currencySymbol } from './currency'
 
 export type AfeStatus = 'draft' | 'submitted' | 'review' | 'approval'
 export type AfeStatusAction = 'submit' | 'review' | 'approve' | 'reopen'
@@ -521,7 +522,8 @@ export function amountText(value: string | number | null | undefined, currency =
   const parsed = Number(value)
   if (!Number.isFinite(parsed)) return '—'
   const text = parsed.toLocaleString(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 })
-  return currency ? `${currency} ${text}` : text
+  const symbol = currencySymbol(currency)
+  return symbol ? `${symbol}${text}` : text
 }
 
 export function totalsText(totals: CurrencyTotal[]): string {

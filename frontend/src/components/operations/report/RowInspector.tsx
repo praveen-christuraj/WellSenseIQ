@@ -16,6 +16,7 @@ import {
 } from '@mui/material'
 import {
   closeSequence,
+  reopenSequence,
   opsSettingsGet,
   setSequenceState,
   type OpsBlock,
@@ -72,6 +73,8 @@ export function RowInspector({
   blocks,
   mode,
   editable,
+  dirty,
+  reportConfirmed,
   reference,
   codes,
   scope,
@@ -85,6 +88,8 @@ export function RowInspector({
   blocks: OpsBlock[]
   mode: InspectorMode
   editable: boolean
+  dirty: boolean
+  reportConfirmed: boolean
   reference: OpsReference | null
   codes: OpsReportTimelineCodes | null
   scope: string
@@ -95,6 +100,8 @@ export function RowInspector({
   onAction: (message: string) => void
 }) {
   const [more, setMore] = useState(false)
+  const [reopenError, setReopenError] = useState('')
+  const [reopening, setReopening] = useState(false)
   // Every hook runs before the empty state, or the rail would violate the rules of
   // hooks the first time a line is closed.
   const code = useMemo(
@@ -115,7 +122,13 @@ export function RowInspector({
     )
   }
   const own = lineHours(block)
-  const after = code && own !== null && code.left_hours !== null ? Number(code.left_hours) - own : null
+  const effectiveState = code?.inclusive_state ?? code?.state
+  // The picker ledger is confirmed-only. Add this draft's lines once for the
+  // inspector preview; submitted lines are already included in the ledger.
+  const draftLines = !reportConfirmed && code ? blocks.filter(b => b.timeline_plan_item_id === code.item_id && b.timeline_split_state !== 'split') : []
+  const draftHours = draftLines.reduce((sum, b) => sum + (lineHours(b) ?? 0), 0)
+  const draftSlow = draftLines.reduce((sum, b) => sum + Number(b.slow_progress_hours ?? 0), 0)
+  const after = code?.left_hours != null ? Number(code.left_hours) - draftHours : null
   const subPhases = (reference?.sub_phases ?? []).filter(
     (sp) => !block.phase_id || sp.phase_id === block.phase_id,
   )
@@ -215,7 +228,7 @@ export function RowInspector({
                 label="Allocation"
                 disabled={!editable}
                 value={block.allocation}
-                helperText="SP is slow progress: the lag's reason, not a second lag."
+                helperText="Slow progress is recorded under Programme as part of productive time."
                 onChange={(e) =>
                   onPatch({
                     allocation: e.target.value as OpsBlock['allocation'],
@@ -223,7 +236,7 @@ export function RowInspector({
                   } as Patch)
                 }
               >
-                {['PT', 'NPT', 'UPA', 'SP'].map((c) => (
+                {(block.allocation === 'SP' ? ['PT', 'NPT', 'UPA', 'SP'] : ['PT', 'NPT', 'UPA']).map((c) => (
                   <MenuItem key={c} value={c}>
                     {c}
                   </MenuItem>
@@ -443,6 +456,26 @@ export function RowInspector({
                   </MenuItem>
                 ))}
               </TextField>
+              <TextField
+                size="small"
+                type="number"
+                label="Slow progress (hours)"
+                value={block.slow_progress_hours ?? ''}
+                disabled={!editable || !code || effectiveState === 'complete' || effectiveState === 'skipped' || block.timeline_split_state === 'split' || block.allocation !== 'PT' || !block.is_productive}
+                error={Number(block.slow_progress_hours ?? 0) < 0 || (own !== null && Number(block.slow_progress_hours ?? 0) > Number(own.toFixed(3)))}
+                slotProps={{ htmlInput: { min: 0, max: own == null ? undefined : Number(own.toFixed(3)), step: '0.001' } }}
+                helperText={effectiveState === 'complete' || effectiveState === 'skipped' ? 'Reopen the activity to change slow progress.' : block.timeline_split_state === 'split' ? 'Not available on split lines.' : `Part of this line’s productive hours, not extra time (maximum ${hours(own)} h). Save the draft to apply.`}
+                onChange={(e) => onPatch({ slow_progress_hours: e.target.value || '0' })}
+              />
+              {code && effectiveState === 'complete' && editable && codes?.plan_version_id && <Button size="small" disabled={reopening || dirty} title={dirty ? "Save your draft before reopening." : undefined} onClick={async () => {
+                const note = window.prompt('Enter a reason to reopen this activity:')
+                if (!note?.trim()) return
+                setReopening(true); setReopenError('')
+                try { const result = await reopenSequence(codes.plan_version_id!, code.item_id, note.trim()); onAction(result.summary) }
+                catch (error) { setReopenError((error as Error).message) }
+                finally { setReopening(false) }
+              }}>Reopen activity</Button>}
+              {reopenError && <Alert severity="error">{reopenError}</Alert>}
               <Pair>
                 <Box>
                   <Typography variant="caption" color="text.secondary" display="block">
@@ -454,7 +487,7 @@ export function RowInspector({
                 </Box>
                 <Box>
                   <Typography variant="caption" color="text.secondary" display="block">
-                    After this line
+                    {draftLines.length > 1 ? 'After this report' : 'After this line'}
                   </Typography>
                   <Typography
                     fontSize={13}
@@ -469,19 +502,19 @@ export function RowInspector({
                 <>
                   <SequenceBudgetGauge
                     plannedHours={code.planned_hours !== null ? Number(code.planned_hours) : null}
-                    loggedHours={code.actual_hours !== null ? Number(code.actual_hours) : null}
-                    leftBefore={code.left_hours !== null ? Number(code.left_hours) : null}
+                    loggedHours={code.actual_hours != null || draftHours ? Number(code.actual_hours ?? 0) + draftHours : null}
+                    leftBefore={code.left_hours != null ? Number(code.left_hours) : null}
                     leftAfter={after}
                     overrunHours={code.overrun_hours ? Number(code.overrun_hours) : null}
-                    slowProgressHours={code.slow_progress_hours ? Number(code.slow_progress_hours) : null}
-                    skipped={code.state === 'skipped'}
-                    closed={code.state === 'complete'}
+                    slowProgressHours={code.slow_progress_hours || draftSlow ? Number(code.slow_progress_hours ?? 0) + draftSlow : null}
+                    skipped={effectiveState === 'skipped'}
+                    closed={effectiveState === 'complete'}
                   />
                   <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>
-                    Status: <strong>{STATE_LABELS[code.state]}</strong>
+                    Status: <strong>{STATE_LABELS[effectiveState ?? code.state]}</strong>
                     {code.auto_confirmed ? ' · closed on submission' : ''}
                   </Typography>
-                  {code.state === 'complete' && (
+                  {effectiveState === 'complete' && (
                     <Alert severity="success" sx={{ py: 0.35 }}>
                       Sequence outcome {signed(code.left_hours)} h — printed once for the whole code, not per line.
                     </Alert>

@@ -203,6 +203,7 @@ class PlanRow:
     skipped_by: str = ""
     skipped_at: datetime | None = None
     closed_at: datetime | None = None
+    auto_close_suppressed: bool = False
     closed_by: str = ""
     close_source: str = ""
     close_note: str = ""
@@ -230,6 +231,7 @@ class Contribution:
     #: Submitted or approved. A draft is provisional and does not vote.
     confirmed: bool = True
     allocation: str = "PT"
+    slow_progress_hours: Decimal = Decimal(0)
     report_date: str = ""
     #: True for a line on the report whose budget is being previewed. Those hours are
     #: in the confirmed sum and are also returned as ``CodeRow.held_hours``, so a page
@@ -425,7 +427,7 @@ def _state(
     remaining = rounded(max(Decimal(0), planned - actual))
     tolerance = planned * (Decimal(1) + (policy.auto_close_tolerance_pct / 100))
     if actual > planned:
-        if policy.auto_close and actual >= tolerance:
+        if not row.auto_close_suppressed and policy.auto_close and actual >= tolerance:
             return COMPLETE, False, progress, Decimal(0)
         # The overrun is confirmed when every hour in it has been submitted. That is
         # the human act the policy needs: the report that accepted these lines was
@@ -436,7 +438,7 @@ def _state(
             and confirmed_actual > planned
             and confirmed_actual >= actual
         )
-        if policy.auto_confirm_overrun and confirmed_overrun:
+        if not row.auto_close_suppressed and policy.auto_confirm_overrun and confirmed_overrun:
             return COMPLETE, False, progress, Decimal(0)
         return OVERRUN_OPEN, True, progress, Decimal(0)
     if actual == planned:
@@ -499,6 +501,7 @@ def build_ledger(
             hours=hours,
             confirmed=contribution.confirmed,
             allocation=contribution.allocation or "PT",
+            slow_progress_hours=contribution.slow_progress_hours,
             report_date=contribution.report_date,
             on_report=bool(contribution.on_report),
         )
@@ -551,8 +554,8 @@ def build_ledger(
         # Slow progress is a property of hours that are already in `actual`: a label on
         # the lag, never a second subtraction.
         slow_progress = _sum(
-            c.hours for c in (group if confirmed_only else [*group, *draft])
-            if (c.allocation or "PT") == SLOW_PROGRESS_ALLOCATION
+            c.hours if (c.allocation or "PT") == SLOW_PROGRESS_ALLOCATION else c.slow_progress_hours
+            for c in (group if confirmed_only else [*group, *draft])
         )
         overrun = None
         if planned is not None and actual is not None and actual > planned:

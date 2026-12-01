@@ -517,6 +517,7 @@ def _block_out(b, db=None, organization_id: str | None = None) -> dict:
         "timeline_reviewed_by": getattr(b, "timeline_reviewed_by", "") or "",
         "timeline_reviewed_at": getattr(b, "timeline_reviewed_at", None),
         # Plan-vs-actual hours: the figures the engineer compares and edits.
+        "slow_progress_hours": getattr(b, "slow_progress_hours", 0),
         "timeline_code": getattr(b, "timeline_code", None),
         "timeline_plan_item_id": getattr(b, "timeline_plan_item_id", None),
         "timeline_plan_step_no": getattr(b, "timeline_plan_step_no", None),

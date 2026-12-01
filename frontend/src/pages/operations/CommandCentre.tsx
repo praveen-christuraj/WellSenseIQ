@@ -125,15 +125,17 @@ export default function CommandCentre() {
   const todaySplit = useMemo(() => {
     if (!todayReport) return null
     const split = { PT: 0, SP: 0, NPT: 0, UPA: 0, other: 0 }
+    let logged = 0
     for (const block of todayReport.blocks ?? []) {
       if (block.is_deleted) continue
+      logged += block.duration_minutes
       const key =
         block.allocation === 'PT' || block.allocation === 'SP' || block.allocation === 'NPT' || block.allocation === 'UPA'
           ? block.allocation
           : 'other'
       split[key] += block.duration_minutes
+      if (key !== 'SP') split.SP += Number(block.slow_progress_hours ?? 0) * 60
     }
-    const logged = Object.values(split).reduce((a, b) => a + b, 0)
     return { split, logged }
   }, [todayReport])
 
@@ -685,7 +687,7 @@ export default function CommandCentre() {
                         key={key}
                         size="small"
                         variant="outlined"
-                        label={`${key}: ${((todaySplit?.split[key] ?? 0) / 60).toFixed(2)} h`}
+                        label={`${key === 'SP' ? 'SP (of PT)' : key}: ${((todaySplit?.split[key] ?? 0) / 60).toFixed(2)} h`}
                         className="ops2-mono"
                       />
                     ))}

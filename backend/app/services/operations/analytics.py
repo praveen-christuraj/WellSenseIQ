@@ -125,6 +125,8 @@ def dashboard(db, organization_id, well_id=None, rig_id=None, date_from=None, da
             logged[b.classification] += b.duration_minutes
             trends[report.report_date][b.classification] += b.duration_minutes
             allocations[b.allocation] += b.duration_minutes
+            if b.allocation != "SP":
+                allocations["SP"] += float(b.slow_progress_hours or 0) * 60
             if b.is_productive:
                 productive += b.duration_minutes
             if b.allocation == "NPT":

@@ -668,6 +668,8 @@ class OpsActivityBlock(Base):
     timeline_planned_hours: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
     #: Hours actually taken — logged duration, or the engineer's correction.
     timeline_actual_hours: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    # A subset of productive line hours, never additional logged time.
+    slow_progress_hours: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), default=Decimal(0), server_default="0", nullable=False)
     #: What the system read from the log before any correction (kept as evidence).
     timeline_system_actual_hours: Mapped[Decimal | None] = mapped_column(
         Numeric(28, DECIMAL_PLACES), nullable=True
@@ -894,6 +896,8 @@ class OpsPlanItem(Base):
     # 100 h burned without finishing the hole are not the same event, so completion
     # is never inferred from the hours alone.
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A deliberate reopen overrides automatic close until explicitly closed again.
+    auto_close_suppressed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false(), nullable=False)
     closed_by: Mapped[str] = mapped_column(String(255), default="", server_default="", nullable=False)
     close_source: Mapped[str] = mapped_column(String(24), default="", server_default="", nullable=False)
     close_note: Mapped[str] = mapped_column(String(500), default="", server_default="", nullable=False)

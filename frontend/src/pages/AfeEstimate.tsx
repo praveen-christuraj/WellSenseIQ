@@ -1,3 +1,4 @@
+import { KpiMoney } from '../components/ui/KpiMoney'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom'
 import { AddRounded, ArrowBackRounded, DeleteOutlineRounded, EditOutlined, PlaylistAddRounded, PrintOutlined, SaveOutlined, TableRowsOutlined, UndoRounded, VisibilityOutlined, PostAddOutlined } from '@mui/icons-material'
@@ -976,12 +977,12 @@ export default function AfeEstimate() {
         { label: 'Tangibles', value: shown?.summary.tangibles_total ?? null },
       ].map(item => <Paper key={item.label} variant="outlined" sx={{ p: 1.8, borderRadius: 1.5 }}>
         <Typography fontSize={11} fontWeight={800} color="text.secondary" textTransform="uppercase" letterSpacing={.7}>{item.label}</Typography>
-        <Typography fontSize={18} fontWeight={800} mt={.4}>{hasLines && !currencyBlocked ? amountText(item.value, standardCode) : '—'}</Typography>
+        <Typography fontSize={18} fontWeight={800} mt={.4}>{hasLines && !currencyBlocked ? <KpiMoney value={item.value} currency={standardCode}/> : '—'}</Typography>
       </Paper>)}
       <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 1.5, borderColor: 'primary.main', borderWidth: 1.5 }}>
         <Typography fontSize={11} fontWeight={800} color="primary.main" textTransform="uppercase" letterSpacing={.7}>Total estimate</Typography>
         <Typography fontSize={18} fontWeight={800} mt={.4}>
-          {currencyBlocked ? 'Pending conversion' : hasLines ? amountText(shown?.summary.total ?? null, standardCode) : '—'}
+          {currencyBlocked ? 'Pending conversion' : hasLines ? <KpiMoney value={shown?.summary.total ?? null} currency={standardCode}/> : '—'}
         </Typography>
         <Typography fontSize={11.5} color="text.secondary">
           {showingPreview ? 'Live preview' : 'Saved estimate'}{multiCurrency && standardCode ? ` · in ${standardCode}` : ''}

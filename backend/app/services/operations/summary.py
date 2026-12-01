@@ -217,7 +217,7 @@ def well_operation_summary(
         r_upa = sum(b.duration_minutes for b in r_blocks if b.classification == "UPA")
         r_npt = sum(b.duration_minutes for b in r_blocks if b.classification == "NPT")
         r_pt = sum(b.duration_minutes for b in r_blocks if b.allocation == "PT")
-        r_sp = sum(b.duration_minutes for b in r_blocks if b.allocation == "SP")
+        r_sp = sum(b.duration_minutes if b.allocation == "SP" else float(b.slow_progress_hours or 0) * 60 for b in r_blocks)
         r_alloc_upa = sum(b.duration_minutes for b in r_blocks if b.allocation == "UPA")
         r_alloc_npt = sum(b.duration_minutes for b in r_blocks if b.allocation == "NPT")
         r_prod = sum(b.duration_minutes for b in r_blocks if b.is_productive)
@@ -452,6 +452,8 @@ def well_operation_summary(
                 grp["sp_min"] += b.duration_minutes
             else:
                 grp["pt_min"] += b.duration_minutes
+            if b.allocation != "SP":
+                grp["sp_min"] += float(b.slow_progress_hours or 0) * 60
 
         r_casing = (
             f'{r.last_casing_size_in}" @ {r.last_casing_depth_m} m'

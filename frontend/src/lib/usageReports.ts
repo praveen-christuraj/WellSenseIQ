@@ -2,6 +2,7 @@
 // usage / cost matrix reports. All figures are read-only projections of the
 // Daily Cost ledger served by /usage-reports.
 import { api, body } from './api'
+import { currencySymbol } from './currency'
 
 export type UsageReportKey = 'mud-chemicals' | 'drill-bits' | 'tangibles' | 'services' | 'vendors'
 export type NptUpaKey = 'npt-upa'
@@ -316,7 +317,8 @@ export function formatMoney(value: string | number | null | undefined, currency 
   const parsed = Number(value)
   if (!Number.isFinite(parsed)) return '—'
   const text = parsed.toLocaleString(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 })
-  return currency ? `${text} ${currency}` : text
+  const symbol = currencySymbol(currency)
+  return symbol ? `${symbol}${text}` : text
 }
 
 export function formatQuantity(value: string | number | null | undefined): string {

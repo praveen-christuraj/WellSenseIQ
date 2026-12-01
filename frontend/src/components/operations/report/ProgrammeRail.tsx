@@ -212,7 +212,7 @@ export function ProvenanceLegend({ visible }: { visible: boolean }) {
           no cause required.
         </Typography>
         <Typography variant="caption" color="text.secondary">
-          <strong>Slow progress (SP)</strong> — the engineer’s own allocation on those hours. Names the reason; never
+          <strong>Slow progress (SP)</strong> — the engineer’s designation on productive hours, whether or not the activity is over plan; never
           added twice.
         </Typography>
         <Typography variant="caption" color="text.secondary">

@@ -1,3 +1,4 @@
+import { KpiMoney } from '../components/ui/KpiMoney'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Add, ArrowForward, AssessmentOutlined, AttachFile, BlockOutlined, BusinessOutlined, CheckCircleOutline, FileDownloadOutlined, PendingActionsOutlined, ReceiptLongOutlined, SettingsOutlined, WarningAmberOutlined } from '@mui/icons-material'
@@ -82,9 +83,9 @@ export default function InvoiceProcessingDashboard() {
     </Paper>
     <Box display="grid" gridTemplateColumns="repeat(auto-fit,minmax(175px,1fr))" gap={1.5} mb={2}>
       <StatCard label="Active IDVS" value={data?.total_invoices ?? '—'} hint="Across all currencies and blocks" icon={<ReceiptLongOutlined/>} onClick={() => navigate('/invoice-processing/register')}/>
-      <StatCard label={`Verified · ${total?.currency_code ?? 'currency'}`} value={total ? formatAmount(total.verified_total) : '—'} hint={`${total?.invoice_count ?? 0} invoice(s) in this currency`} icon={<BusinessOutlined/>}/>
-      <StatCard label="IDVS amount" value={total ? `${total.currency_code} ${formatAmount(total.adjusted_verified_amount)}` : '—'} hint="Verified total less disallowed and advances; the IDVS report total" icon={<ReceiptLongOutlined/>}/>
-      <StatCard label="Net payable" value={total ? `${total.currency_code} ${formatAmount(total.net_payable_amount)}` : '—'} hint="Register amount after every net-payable tax, including register-only taxes" icon={<CheckCircleOutline/>} tone="positive"/>
+      <StatCard label="Verified" value={total ? <KpiMoney value={total.verified_total} currency={total.currency_code}/> : '—'} hint={`${total?.invoice_count ?? 0} invoice(s) in this currency`} icon={<BusinessOutlined/>}/>
+      <StatCard label="IDVS amount" value={total ? <KpiMoney value={total.adjusted_verified_amount} currency={total.currency_code}/> : '—'} hint="Verified total less disallowed and advances; the IDVS report total" icon={<ReceiptLongOutlined/>}/>
+      <StatCard label="Net payable" value={total ? <KpiMoney value={total.net_payable_amount} currency={total.currency_code}/> : '—'} hint="Register amount after every net-payable tax, including register-only taxes" icon={<CheckCircleOutline/>} tone="positive"/>
       <StatCard label="Awaiting action" value={(data?.verification_count ?? 0) + (data?.epicor_count ?? 0)} hint={`${data?.verification_count ?? 0} verification · ${data?.epicor_count ?? 0} EPICOR`} icon={<PendingActionsOutlined/>} tone="info"/>
       <StatCard label="Overdue unpaid" value={data?.overdue_count ?? '—'} hint="Due date passed; not yet marked paid" icon={<WarningAmberOutlined/>} tone={data?.overdue_count ? 'error' : 'default'} onClick={() => navigate('/invoice-processing/register?overdue=true')}/>
       <StatCard label="Supporting files" value={data?.attachment_count ?? '—'} hint="Retained against active IDVS records" icon={<AttachFile/>}/>

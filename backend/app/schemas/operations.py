@@ -325,6 +325,7 @@ class OpsActivityBlockIn(_Strict):
     activity_id: str | None = None
     classification: Classification = "Planned"
     allocation: Allocation = "PT"
+    slow_progress_hours: Decimal3 | None = Field(default=None, ge=0)
     is_productive: bool = True
     classification_evidence: str = Field(default="", max_length=500)
     source_page: int = Field(default=0, ge=0)
@@ -777,6 +778,8 @@ class OpsTimelineCodeOut(_Strict):
     #: today is stored against this id and cannot slide sideways on a later save.
     item_id: str | None = None
     state: str = "not_started"
+    # State including provisional lines, for report editing restrictions.
+    inclusive_state: str | None = None
     allowed_states: list[str] = Field(
         default_factory=lambda: ["not_started", "in_progress", "overrun_open", "complete", "skipped"]
     )

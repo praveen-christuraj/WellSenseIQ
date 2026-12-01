@@ -220,7 +220,6 @@ export function BulkAssignDialog({
               <MenuItem value="PT">PT — productive time</MenuItem>
               <MenuItem value="NPT">NPT — nonproductive time</MenuItem>
               <MenuItem value="UPA">UPA — unplanned productive</MenuItem>
-              <MenuItem value="SP">SP — slow progress</MenuItem>
             </TextField>
 
   <TextField

@@ -302,6 +302,7 @@ def _plan_rows(db: Session, baseline: OpsPlanVersion) -> list[sequence.PlanRow]:
             skipped_by=getattr(item, "skipped_by", "") or "",
             skipped_at=getattr(item, "skipped_at", None),
             closed_at=getattr(item, "closed_at", None),
+            auto_close_suppressed=bool(getattr(item, "auto_close_suppressed", False)),
             closed_by=getattr(item, "closed_by", "") or "",
             close_source=getattr(item, "close_source", "") or "",
             close_note=getattr(item, "close_note", "") or "",
@@ -417,6 +418,7 @@ def _contributions(
                 hours=total,
                 confirmed=confirmed,
                 allocation=block.allocation or "PT",
+                slow_progress_hours=block.slow_progress_hours or Decimal(0),
                 report_date=report_date,
                 on_report=on_report,
             )
@@ -817,7 +819,7 @@ def _compute_metrics(db: Session, report: OpsDailyReport, blocks: list[OpsActivi
     # metric was missing the split — and nothing downstream could show slow progress
     # per day. Written from the same rows, in minutes, like every other metric.
     pt = sum(b.duration_minutes for b in blocks if b.allocation == "PT")
-    sp = sum(b.duration_minutes for b in blocks if b.allocation == "SP")
+    sp = sum((b.duration_minutes if b.allocation == "SP" else (b.slow_progress_hours or Decimal(0)) * 60) for b in blocks)
     productive = sum(b.duration_minutes for b in blocks if b.is_productive)
     avg_conf = float(sum(b.confidence for b in blocks) / len(blocks)) if blocks else 0
     unaccounted = period_balance(report.report_type, report.period_minutes, total)
@@ -870,7 +872,7 @@ def _compute_metrics(db: Session, report: OpsDailyReport, blocks: list[OpsActivi
     metric.npt_minutes = npt
     metric.productive_minutes = productive
     metric.pt_minutes = pt
-    metric.sp_minutes = sp
+    metric.sp_minutes = int(round(sp))
     metric.unaccounted_minutes = max(0, unaccounted)
     metric.depth_end_m = report.depth_end_m
     metric.footage_m = footage
@@ -1248,6 +1250,7 @@ def save_report(
 
     # Replace blocks
     clock_notes: list[str] = []
+    sp_changes: list[str] = []
     if data.blocks is not None:
         # Validate
         block_dicts = [b.model_dump() if hasattr(b, "model_dump") else b for b in data.blocks]
@@ -1259,7 +1262,13 @@ def save_report(
             block_dicts, report.period_start_at, report.period_end_at, zone=_workspace_zone(db, organization_id)
         )
         _validate_blocks(block_dicts, report.period_start_at, report.period_end_at)
+        existing_for_sp = {b.id: b for b in report._blocks}
+        sp_states = None
         for i, bd in enumerate(block_dicts, 1):
+            previous = existing_for_sp.get(bd.get("block_id"))
+            # Older clients omit this field: preserve existing data.
+            if bd.get("slow_progress_hours") is None:
+                bd["slow_progress_hours"] = previous.slow_progress_hours if previous else Decimal(0)
             bd["sequence_no"] = i
             if bd.get("timeline_code") is not None:
                 bd["timeline_code"] = str(bd["timeline_code"]).strip()[:20] or None
@@ -1318,6 +1327,28 @@ def save_report(
                 bd["responsible_party"] = (agency.agency_name if agency is not None else typed_party)
             else:
                 bd["responsible_party"] = typed_party
+            if bd["allocation"] == "SP" and (not previous or previous.allocation != "SP"):
+                raise HTTPException(422, f"Block {i}: select PT and record slow-progress hours under Programme.")
+            sp = bd["slow_progress_hours"] or Decimal(0)
+            old_sp = (previous.slow_progress_hours or Decimal(0)) if previous else Decimal(0)
+            changed_sp = sp != old_sp
+            if changed_sp:
+                sp_changes.append(f"line {i}: {old_sp} → {sp} h")
+            if sp:
+                if not item or bd["allocation"] != "PT" or not bd["is_productive"]:
+                    raise HTTPException(422, f"Block {i}: slow progress requires a productive PT line assigned to a sequence.")
+                if previous and db.scalar(select(OpsActivityBlockCode.id).where(OpsActivityBlockCode.block_id == previous.id).limit(1)):
+                    raise HTTPException(422, f"Block {i}: slow progress is not supported on split lines.")
+                line_hours = (previous.timeline_actual_hours if previous and previous.timeline_actual_edited and previous.timeline_actual_hours is not None else _hours_from_minutes(bd["duration_minutes"]))
+                if sp > line_hours:
+                    raise HTTPException(422, f"Block {i}: slow progress cannot exceed the line's {line_hours} productive hours.")
+            if changed_sp and item:
+                if sp_states is None:
+                    sp_states = {row.item_id: row.state for row in _ledger(db, baseline, confirmed_only=False).codes} if baseline else {}
+                if item.closed_at or item.state == "skipped" or sp_states.get(item.id) in ("complete", "skipped"):
+                    raise HTTPException(422, f"Block {i}: reopen the finished sequence before changing slow progress.")
+            if previous and old_sp and (previous.timeline_plan_item_id != (item.id if item else None)):
+                raise HTTPException(422, f"Block {i}: clear slow progress before changing the sequence.")
             if (bd["classification"] == "NPT" or bd["allocation"] == "NPT") and bd["is_productive"]:
                 raise HTTPException(422, f"Block {i}: NPT cannot be productive.")
             # The comparison generated by the system stays visible and editable. A
@@ -1387,6 +1418,7 @@ def save_report(
                 "activity_id",
                 "classification",
                 "allocation",
+                "slow_progress_hours",
                 "is_productive",
                 "cause_code",
                 "operation_id",
@@ -1432,6 +1464,8 @@ def save_report(
                 block.reviewer_user_id = user.id
                 block.reviewed_at = datetime.now(UTC)
         for removed in existing.keys() - retained:
+            if existing[removed].slow_progress_hours:
+                raise HTTPException(422, "Clear slow progress before deleting its line.")
             existing[removed].is_deleted = True
             existing[removed].deleted_at = datetime.now(UTC)
         # Update extraction status to reviewed if all suggested now accepted/edited
@@ -1471,6 +1505,8 @@ def save_report(
     _suggest_comparison(db, report)
 
     summary = "Confirmed source review" if data.confirm_review else "Updated daily report"
+    if sp_changes:
+        summary += "; slow progress " + ", ".join(sp_changes)
     if clock_notes:
         summary += f"; {CLOCK_NORMALISED_23_59} on {len(clock_notes)} block(s)"
     audit_record(
@@ -1549,6 +1585,9 @@ def review_timeline(db: Session, organization_id: str, report_id: str, data, use
     for block in targets:
         correction = corrections.get(block.id)
         if correction is not None:
+            proposed_hours = correction.actual_hours if correction.actual_hours is not None else (block.timeline_system_actual_hours if block.timeline_system_actual_hours is not None else _hours_from_minutes(block.duration_minutes))
+            if (block.slow_progress_hours or Decimal(0)) > proposed_hours:
+                raise HTTPException(422, "Actual hours cannot be less than the recorded slow-progress hours.")
             if correction.actual_hours is None:
                 # Clearing an edit restores the logged duration as the proposal.
                 block.timeline_actual_hours = block.timeline_system_actual_hours

@@ -1,3 +1,4 @@
+import { KpiMoney } from '../components/ui/KpiMoney'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link as RouterLink, useSearchParams } from 'react-router-dom'
 import {
@@ -43,7 +44,7 @@ function dateLabel(value: string | null | undefined): string {
   return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString()
 }
 
-function Stat({ label, value, hint }: { label: string; value: string; hint: string }) {
+function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint: string }) {
   return <Paper className="stat-card" variant="outlined" sx={{ p: `${space[4]}px`, borderRadius: `${radius.lg}px`, minWidth: 0 }}>
     <Typography color="text.secondary" fontSize={11} fontWeight={800} letterSpacing={0.7} textTransform="uppercase">{label}</Typography>
     <Typography className="stat-value" sx={{ fontSize: 22, my: 0.7, overflowWrap: 'anywhere' }}>{value}</Typography>
@@ -963,9 +964,9 @@ export default function MudCostAnalysis() {
               ? <>
                   <Box className="stat-grid" sx={{ gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' }, mb: 1.6 }}>
                     <MudCostReconciliationRateKpi reconciliation={reconciliation}/>
-                    <Stat label="Actual mud chemicals" value={dailyMoney(reconciliation.total_actual_cost, reconciliation.currency)} hint="Daily Cost register, section-scoped, in the AFE standard currency"/>
-                    <Stat label="Reconciled mud cost" value={dailyMoney(reconciliation.total_reconciled_cost, reconciliation.currency)} hint="WBM uses actual cost; other mud types value Consumption/Losses at Cost/BBL"/>
-                    <Stat label="Reconciliation difference" value={dailyMoney(reconciliation.total_adjustment, reconciliation.currency)} hint={`${reconciliation.configured_section_count} configured · ${reconciliation.unconfigured_section_count} unconfigured section(s)`}/>
+                    <Stat label="Actual mud chemicals" value={<KpiMoney value={reconciliation.total_actual_cost} currency={reconciliation.currency}/>} hint="Daily Cost register, section-scoped, in the AFE standard currency"/>
+                    <Stat label="Reconciled mud cost" value={<KpiMoney value={reconciliation.total_reconciled_cost} currency={reconciliation.currency}/>} hint="WBM uses actual cost; other mud types value Consumption/Losses at Cost/BBL"/>
+                    <Stat label="Reconciliation difference" value={<KpiMoney value={reconciliation.total_adjustment} currency={reconciliation.currency}/>} hint={`${reconciliation.configured_section_count} configured · ${reconciliation.unconfigured_section_count} unconfigured section(s)`}/>
                   </Box>
                   {reconciliation.unconfigured_section_count > 0 && <Caution
                     cautionKey="mud-reconciliation-unconfigured"

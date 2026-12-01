@@ -56,7 +56,7 @@ export function SummaryReading({ summary, lineId, onSelectLine }: {
         <Stack direction="row" flexWrap="wrap" gap={2} mt={2}>
           <Box><Typography fontSize={12} color="text.secondary">Schedule position</Typography><Typography fontWeight={700}>{f(k.schedule_position_days, ' d')} {k.schedule_position_days == null ? '' : k.schedule_position_days < 0 ? 'behind' : k.schedule_position_days > 0 ? 'ahead' : 'on programme'}</Typography><Typography fontSize={11} color="text.secondary">{k.schedule_position_basis} · {k.schedule_position_source}</Typography></Box>
           <Box><Typography fontSize={12} color="text.secondary">Sequence outcome</Typography><Typography fontWeight={700}>{f(k.sequence_variance_days, ' d')}</Typography><Typography fontSize={11} color="text.secondary">Finished codes · planned − confirmed hours ÷ 24</Typography></Box>
-          <Box><Typography fontSize={12} color="text.secondary">Logged · PT / UPA / NPT / SP</Typography><Typography fontWeight={700}>{f(k.total_logged_hours, ' h')} · {f(k.pt_hours, ' h')} / {f(k.upa_hours, ' h')} / {f(k.npt_hours, ' h')} / {f(k.sp_hours, ' h')}</Typography></Box>
+          <Box><Typography fontSize={12} color="text.secondary">Logged · PT / UPA / NPT / SP (of PT)</Typography><Typography fontWeight={700}>{f(k.total_logged_hours, ' h')} · {f(k.pt_hours, ' h')} / {f(k.upa_hours, ' h')} / {f(k.npt_hours, ' h')} / {f(k.sp_hours, ' h')}</Typography></Box>
           <Box><Typography fontSize={12} color="text.secondary">Current MD / TVD · footage · ROP</Typography><Typography fontWeight={700}>{f(k.current_md_m, ' m')} / {f(k.current_tvd_m, ' m')} · {f(k.total_footage_m, ' m')} · {f(k.avg_rop_m_per_hr, ' m/h')}</Typography></Box>
         </Stack>
       </Paper>

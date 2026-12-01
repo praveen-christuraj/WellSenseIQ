@@ -32,6 +32,7 @@ import {
   type IntelligenceAiReview, type IntelligenceFinding, type IntelligenceOverview,
   type IntelligenceWell, type IntelligenceWellDetail, type ReportSectionKey,
 } from '../lib/costIntelligence'
+import { formatKpiMoney, formatKpiMoneyFull, isKpiCompacted } from '../lib/currency'
 import { detailSheet, writeWorkbook } from '../lib/matrixWorkbook'
 import type { ReportDocument, ReportFigure, ReportSection } from '../lib/reportPdf'
 import { trackingLabel, WELL_STATUSES } from '../lib/rigWell'
@@ -615,10 +616,12 @@ export default function CostIntelligence() {
           })()}
           tone={((kpis.utilisation_percent ?? 0) > 100) ? 'error' : 'positive'}
           hint={`${amount(kpis.actual_amount, currency)} of ${amount(kpis.afe_amount, currency)}`}/>
-        <StatCard label="Forecast at completion" value={amount(kpis.forecast_amount, currency)}
+        <StatCard label="Forecast at completion" value={formatKpiMoney(kpis.forecast_amount, currency, 0)}
           tone={(kpis.forecast_variance ?? 0) > 0 ? 'error' : 'default'}
+          title={isKpiCompacted(kpis.forecast_amount) ? `Exact: ${formatKpiMoneyFull(kpis.forecast_amount, currency)}` : undefined}
           hint={kpis.forecast_variance === null ? 'Needs AFE and daily cost access' : `${signedPercent(kpis.forecast_variance_percent)} against a combined AFE of ${amount(kpis.afe_amount, currency)}`}/>
-        <StatCard label="Cost above AFE" value={amount(kpis.amount_at_risk, currency)} tone={kpis.amount_at_risk ? 'error' : 'default'}
+        <StatCard label="Cost above AFE" value={formatKpiMoney(kpis.amount_at_risk, currency, 0)} tone={kpis.amount_at_risk ? 'error' : 'default'}
+          title={isKpiCompacted(kpis.amount_at_risk) ? `Exact: ${formatKpiMoneyFull(kpis.amount_at_risk, currency)}` : undefined}
           hint="Recorded or forecast overrun, summed over the wells"/>
         <StatCard label="Analysis findings" value={`${kpis.critical + kpis.warning}`} tone={kpis.critical ? 'error' : kpis.warning ? 'warning' : 'positive'}
           hint={`${kpis.critical} critical, ${kpis.warning} warning, ${kpis.info} note(s) · includes read`}/>
@@ -741,12 +744,14 @@ export default function CostIntelligence() {
             <Box display="grid" gap={1.3} sx={{ gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(5, minmax(0, 1fr))' } }}>
               <StatCard
                 label="Operational vs Tangibles"
-                value={amount(detail.breakdown.unit_economics.operational_actual, currency)}
+                value={formatKpiMoney(detail.breakdown.unit_economics.operational_actual, currency, 0)}
+                title={isKpiCompacted(detail.breakdown.unit_economics.operational_actual) ? `Exact: ${formatKpiMoneyFull(detail.breakdown.unit_economics.operational_actual, currency)}` : undefined}
                 hint={`Tangibles: ${amount(detail.breakdown.unit_economics.tangible_actual, currency)}${detail.breakdown.unit_economics.tangible_utilisation_percent != null ? ` (${detail.breakdown.unit_economics.tangible_utilisation_percent.toFixed(1)}% of tangible AFE)` : ''}`}
               />
               <StatCard
                 label="Operational daily avg"
-                value={amount(detail.breakdown.unit_economics.operational_daily_avg, currency)}
+                value={formatKpiMoney(detail.breakdown.unit_economics.operational_daily_avg, currency, 0)}
+                title={isKpiCompacted(detail.breakdown.unit_economics.operational_daily_avg) ? `Exact: ${formatKpiMoneyFull(detail.breakdown.unit_economics.operational_daily_avg, currency)}` : undefined}
                 hint={detail.breakdown.unit_economics.planned_operational_daily != null
                   ? `Planned daily: ${amount(detail.breakdown.unit_economics.planned_operational_daily, currency)}`
                   : 'Recurring operational burn / day'}
@@ -763,8 +768,9 @@ export default function CostIntelligence() {
               <StatCard
                 label="Cost per metre"
                 value={detail.breakdown.unit_economics.cost_per_meter != null
-                  ? amount(detail.breakdown.unit_economics.cost_per_meter, currency)
+                  ? formatKpiMoney(detail.breakdown.unit_economics.cost_per_meter, currency, 0)
                   : '—'}
+                title={detail.breakdown.unit_economics.cost_per_meter != null && isKpiCompacted(detail.breakdown.unit_economics.cost_per_meter) ? `Exact: ${formatKpiMoneyFull(detail.breakdown.unit_economics.cost_per_meter, currency)}` : undefined}
                 hint={detail.breakdown.unit_economics.depth_progress_percent != null
                   ? `${detail.breakdown.unit_economics.actual_depth ?? 0} m (${detail.breakdown.unit_economics.depth_progress_percent.toFixed(1)}% of target)`
                   : 'Requires recorded hole depth'}
