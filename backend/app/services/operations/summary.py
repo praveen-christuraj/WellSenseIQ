@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.precision import rounded
 from app.core.time import WAT_LABEL, WAT_TZ_NAME, format_wat, wat_now
+from app.domain.operations.durations import utc
 from app.services.operations.report_labels import report_labels
 from app.domain.operations.metrics import compute_rop, penetration, period_balance
 from app.models.rig_well import Block, Rig, Well
@@ -73,6 +74,9 @@ def well_operation_summary(
             q.order_by(OpsDailyReport.report_date.asc(), OpsDailyReport.scope.asc(), OpsDailyReport.created_at.asc())
         ).all()
     )
+    from app.services.operations import analytics, reports as reports_svc
+
+    reports_svc._attach_milestone_context(db, reports, with_lead_lag=False)
     report_ids = [r.id for r in reports]
 
     # Reference maps for clean labels without N+1 queries.
@@ -81,14 +85,24 @@ def well_operation_summary(
         v.id: v.vendor_name
         for v in db.scalars(select(Vendor).where(Vendor.organization_id == organization_id)).all()
     }
-    # The time/depth reader and the Summary must show the exact same verified
-    # schedule position. Drafts remain visible here, but cannot change this figure.
-    from app.services.operations import analytics, reports as reports_svc
-
+    # Keep schedule position and the new per-report Actual Days lead/lag separate;
+    # the latter is the headline, while the former remains explicitly secondary.
     lag_by_report = {}
+    lead_lag_by_report = {}
     for report_scope in {r.scope for r in reports}:
-        series = analytics.time_depth(db, organization_id, well_id, report_scope)["lag_series"]
-        lag_by_report.update({row["report_id"]: row for row in series})
+        readings = analytics.time_depth(db, organization_id, well_id, report_scope)
+        lag_by_report.update({row["report_id"]: row for row in readings["lag_series"]})
+        lead_lag_by_report.update({row["report_id"]: row for row in readings.get("lead_lag_series", [])})
+    # A draft may show its own as-of value, but only as a clearly provisional
+    # reading. Other drafts never vote in it; the report service filters them.
+    for report in reports:
+        if report.status not in ("submitted", "approved"):
+            reading = reports_svc._lead_lag_for_report(db, report)
+            baseline = reports_svc._baseline_for(db, report)
+            lead_lag_by_report[report.id] = reading.as_dict() | {
+                "provisional": True,
+                "baseline": f"{baseline.label} v{baseline.version_no}" if baseline else "",
+            }
 
     blocks_by_report: dict[str, list[OpsActivityBlock]] = defaultdict(list)
     if report_ids:
@@ -161,7 +175,30 @@ def well_operation_summary(
     customer = next((r.customer for r in reversed(reports) if r.customer), "")
     uwi = next((r.uwi for r in reversed(reports) if r.uwi), "")
     datum = next((r.datum for r in reversed(reports) if r.datum), "")
-    spud_date = next((r.spud_date for r in reports if r.spud_date), None)
+    milestone_scopes = [scope] if scope else ["drilling", "completion"]
+    milestone_origins = []
+    for milestone_scope in milestone_scopes:
+        origin = getattr(well, f"{milestone_scope}_spud_at", None)
+        label = getattr(well, f"{milestone_scope}_milestone_label", "") or (
+            "Completion start date & time" if milestone_scope == "completion" else "Spud date & time"
+        )
+        latest_scope_report = next((r for r in reversed(reports) if r.scope == milestone_scope), None)
+        as_of = latest_scope_report.period_end_at if latest_scope_report else None
+        actual_days = reports_svc.milestone.actual_days(origin, as_of)
+        finding = ""
+        if origin is None:
+            finding = f"Enter the {label} on the first report to calculate Actual Days."
+        elif as_of is not None and reports_svc.milestone.origin_to_utc(origin) > utc(as_of):
+            finding = "The milestone origin is after the latest report end; Actual Days are unavailable."
+        milestone_origins.append({
+            "scope": milestone_scope,
+            "label": label,
+            "origin_at": origin,
+            "as_of": as_of,
+            "actual_days": _num(actual_days),
+            "date_only_legacy": "date-only legacy" in label.lower(),
+            "finding": finding,
+        })
     latest_status = next((r.current_status for r in reversed(reports) if r.current_status), "")
     latest_section = next((labels["hole_section"][b.hole_section_id] for r in reversed(reports) for b in reversed(blocks_by_report[r.id]) if b.hole_section_id in labels["hole_section"]), "")
     latest_bha = next((r.bha_summary for r in reversed(reports) if r.bha_summary), "")
@@ -461,6 +498,8 @@ def well_operation_summary(
             else (f'{r.last_casing_size_in}"' if r.last_casing_size_in is not None else "")
         )
         r_prod_min = sum(b.duration_minutes for b in r_blocks if b.is_productive)
+        lead_row = lead_lag_by_report.get(r.id, {})
+        schedule_row = lag_by_report.get(r.id, {})
         daily_rollup.append(
             {
                 "id": r.id,
@@ -470,7 +509,21 @@ def well_operation_summary(
                 "period_end_at": r.period_end_at.isoformat() if r.period_end_at else None,
                 "report_no": r.report_no_text,
                 "day_number": r.day_number,
-                "dfs_days": _num(r.dfs_days),
+                "actual_days": _num(getattr(r, "_actual_days", None)),
+                "actual_hours": _num(getattr(r, "_actual_hours", None)),
+                "lead_days": lead_row.get("lead_days"),
+                "lead_hours": lead_row.get("lead_hours"),
+                "planned_considered_hours": lead_row.get("planned_considered_hours"),
+                "planned_adjusted_hours": lead_row.get("planned_adjusted_hours"),
+                "slow_progress_hours": lead_row.get("slow_progress_hours"),
+                "lead_comparison": lead_row.get("comparison", "on"),
+                "lead_basis": lead_row.get("basis", ""),
+                "lead_provisional": bool(lead_row.get("provisional", r.status not in ("submitted", "approved"))),
+                "lead_logged_hours": lead_row.get("logged_hours"),
+                "lead_unaccounted_hours": lead_row.get("unaccounted_hours"),
+                "lead_unplanned_hours": lead_row.get("unplanned_hours"),
+                "lead_planned_overrun_hours": lead_row.get("planned_overrun_hours"),
+                "schedule_position_days": schedule_row.get("schedule_position_days"),
                 "scope": r.scope,
                 "report_type": r.report_type,
                 "status": r.status,
@@ -629,6 +682,21 @@ def well_operation_summary(
     nonprod_min = max(0, cum_minutes - total_prod_min)
 
     latest_lag = latest_position["lag_days"] if latest_position else None
+    latest_report = max(
+        reports,
+        key=lambda r: (str(r.period_end_at or r.report_date), str(r.report_date), str(r.created_at or "")),
+        default=None,
+    )
+    latest_lead = lead_lag_by_report.get(latest_report.id) if latest_report else None
+    latest_verified = max(
+        (r for r in reports if r.status in ("submitted", "approved")),
+        key=lambda r: (str(r.period_end_at or r.report_date), str(r.report_date)),
+        default=None,
+    )
+    scope_total_lead = None
+    scope_total_as_of = None
+    if latest_verified is not None:
+        scope_total_lead, scope_total_as_of = reports_svc._scope_total_lead_lag(db, latest_verified)
     # Sequence outcome is the realised variance of finished codes, not elapsed
     # schedule position. Read the same confirmed ledger as the sequence view.
     verified_scopes = {r.scope for r in reports if r.status in analytics.VERIFIED}
@@ -694,6 +762,32 @@ def well_operation_summary(
         "schedule_position_source":
             (f"{latest_position['scope']} · " if not scope else "") + latest_position.get("source", "")
             if latest_position else "",
+        "lead_lag_hours": latest_lead.get("lead_hours") if latest_lead else None,
+        "lead_lag_days": latest_lead.get("lead_days") if latest_lead else None,
+        "lead_lag_comparison": latest_lead.get("comparison", "on") if latest_lead else "on",
+        "lead_lag_basis": latest_lead.get("basis", "") if latest_lead else "",
+        "lead_lag_provisional": bool(latest_lead.get("provisional", False)) if latest_lead else False,
+        "lead_lag_report_id": latest_report.id if latest_report else None,
+        "lead_lag_report_status": latest_report.status if latest_report else "",
+        "lead_lag_scope": latest_report.scope if latest_report else "",
+        "lead_lag_as_of": latest_report.period_end_at.isoformat() if latest_report and latest_report.period_end_at else None,
+        "actual_days": latest_lead.get("actual_days") if latest_lead else None,
+        "actual_hours": latest_lead.get("actual_hours") if latest_lead else None,
+        "planned_considered_hours": latest_lead.get("planned_considered_hours") if latest_lead else None,
+        "planned_adjusted_hours": latest_lead.get("planned_adjusted_hours") if latest_lead else None,
+        "slow_progress_hours": latest_lead.get("slow_progress_hours") if latest_lead else None,
+        "lead_logged_hours": latest_lead.get("logged_hours") if latest_lead else None,
+        "lead_unaccounted_hours": latest_lead.get("unaccounted_hours") if latest_lead else None,
+        "lead_unplanned_hours": latest_lead.get("unplanned_hours") if latest_lead else None,
+        "lead_planned_overrun_hours": latest_lead.get("planned_overrun_hours") if latest_lead else None,
+        "scope_lead_hours": _num(scope_total_lead.lead_hours) if scope_total_lead else None,
+        "scope_lead_days": _num(scope_total_lead.lead_days) if scope_total_lead else None,
+        "scope_actual_days": _num(scope_total_lead.actual_days) if scope_total_lead else None,
+        "scope_slow_progress_hours": _num(scope_total_lead.slow_progress_hours) if scope_total_lead else None,
+        "scope_lead_comparison": scope_total_lead.comparison if scope_total_lead else "on",
+        "scope_lead_basis": scope_total_lead.basis if scope_total_lead else "",
+        "scope_lead_scope": latest_verified.scope if latest_verified else "",
+        "scope_lead_as_of": scope_total_as_of.isoformat() if scope_total_as_of else None,
         "sequence_variance_days": outcome,
         "lag_basis": "schedule position · effective planned cumulative days at checkpoint − elapsed days",
         "survey_count": len(survey_rows),
@@ -719,7 +813,7 @@ def well_operation_summary(
         "datum": datum,
         "scope_label": scope_label,
         "include_drafts": include_drafts,
-        "spud_date": spud_date,
+        "milestone_origins": milestone_origins,
         "first_report_date": reports[0].report_date if reports else None,
         "last_report_date": reports[-1].report_date if reports else None,
         "latest_status": latest_status,

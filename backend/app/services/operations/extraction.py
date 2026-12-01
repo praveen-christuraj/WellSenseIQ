@@ -1,13 +1,15 @@
 """Explicit report intake. File parsing and identity checks precede one atomic draft write."""
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from app.domain.operations import milestone
 from app.domain.operations.classify import suggest
 from app.domain.operations.default_codes import describe_code, find_code
 from app.domain.operations.durations import resolve_period, utc
@@ -131,6 +133,54 @@ def extract(db, org, document_id, requested_day, user, request, target_id=None, 
         status="draft",
     )
     warnings = parsed["warnings"]
+    milestone_origin = getattr(well, f"{doc.scope}_spud_at", None)
+    computed_actual_days = milestone.actual_days(milestone_origin, report.period_end_at)
+    printed_spud = parsed.get("spud_date")
+    if printed_spud is not None:
+        source_spud_date = (
+            printed_spud.date() if isinstance(printed_spud, datetime) else printed_spud
+        )
+        if not isinstance(source_spud_date, date):
+            try:
+                source_spud_date = date.fromisoformat(str(source_spud_date)[:10])
+            except ValueError:
+                source_spud_date = None
+        source_spud_text = source_spud_date.isoformat() if source_spud_date else str(printed_spud)
+        note = (
+            f"Milestone validation: source prints spud date {source_spud_text} (date only); "
+            "this is validation evidence only and does not set the milestone. "
+        )
+        if milestone_origin is None:
+            note += "No origin is recorded; review/save the origin from the first report for this well and scope."
+        else:
+            origin_text = milestone_origin.strftime("%Y-%m-%d %H:%M WAT")
+            note += f"Saved scope origin is {origin_text}; verify whether the printed date refers to that milestone."
+        warnings.append(note)
+
+    printed_dfs = parsed.get("dfs_days")
+    if printed_dfs is not None:
+        try:
+            printed_dfs_decimal = Decimal(str(printed_dfs))
+        except InvalidOperation:
+            printed_dfs_decimal = None
+        if printed_dfs_decimal is not None:
+            note = f"Milestone validation: source prints DFS {printed_dfs_decimal} d; "
+            if computed_actual_days is None:
+                reason = "no scope origin is recorded" if milestone_origin is None else "the origin is after this report end"
+                note += f"origin-derived Actual Days are unavailable because {reason}. "
+            else:
+                difference = (printed_dfs_decimal - computed_actual_days).quantize(Decimal("0.001"))
+                note += (
+                    f"origin-derived Actual Days are {computed_actual_days} d "
+                    f"(printed minus computed: {difference:+.3f} d). "
+                )
+            note += "Printed DFS is validation-only and is never used as the Actual Days or lead/lag basis."
+            warnings.append(note)
+
+    # Legacy report columns mirror only the origin-derived values. Source dates
+    # and DFS stay in the extraction finding above, never in operational inputs.
+    report.spud_date = milestone_origin.date() if milestone_origin is not None else None
+    report.dfs_days = computed_actual_days
     if parsed.get("well_name"):
         warnings.append(f"Source well: {parsed['well_name']}. Verify against folder {well.well_name}.")
 
@@ -203,7 +253,6 @@ def extract(db, org, document_id, requested_day, user, request, target_id=None, 
         "engineer",
         "uwi",
         "block_text",
-        "spud_date",
         "depth_start_m",
         "depth_end_m",
         "tvd_start_m",
@@ -211,7 +260,6 @@ def extract(db, org, document_id, requested_day, user, request, target_id=None, 
         "tvd_source",
         "bit_depth_m",
         "progress_m",
-        "dfs_days",
         "est_days",
         "md_auth_m",
         "rotating_hours",
@@ -485,8 +533,10 @@ def extract(db, org, document_id, requested_day, user, request, target_id=None, 
         elapsed = (
             (a - utc(plan.planned_start_at)).total_seconds() / 3600 if plan and plan.planned_start_at else None
         )
-        if elapsed is None and report.scope == "drilling" and report.dfs_days is not None:
-            elapsed = float(report.dfs_days) * 24 - (end - a).total_seconds() / 3600
+        if elapsed is None and milestone_origin is not None:
+            elapsed_from_origin = (a - milestone.origin_to_utc(milestone_origin)).total_seconds() / 3600
+            if elapsed_from_origin >= 0:
+                elapsed = elapsed_from_origin
         raw_mark = b["mark"].strip()
         raw_cause = b.get("cause", "").strip()
         raw_operation = b.get("operation", "").strip()

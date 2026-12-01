@@ -29,6 +29,21 @@ import { formatTourWindow, formatWatAudit, formatWatDisplayDate, WAT_LABEL, watT
 import OperationsReportDetail from './ReportDetail'
 import { OpsShellV2, OpsStatusBadge } from '../../components/operations/v2'
 
+const reportNumber = (value: string | number | null | undefined) => {
+  if (value === null || value === undefined || value === '') return null
+  const number = Number(value)
+  return Number.isFinite(number) ? number : null
+}
+const reportNumberText = (value: string | number | null | undefined) => {
+  const number = reportNumber(value)
+  return number === null ? '—' : number.toFixed(3)
+}
+const reportSignedText = (value: string | number | null | undefined) => {
+  const number = reportNumber(value)
+  if (number === null) return '—'
+  return `${number > 0 ? '+' : ''}${number.toFixed(3)}`
+}
+
 export default function OperationsReports() {
   const { can } = useAuth()
   const go = useNavigate()
@@ -238,6 +253,64 @@ export default function OperationsReports() {
                 { field: 'tvd_m', headerName: 'TVD (m)', minWidth: 100 },
                 { field: 'bit_depth_m', headerName: 'Bit (m)', minWidth: 95 },
                 { field: 'progress_m', headerName: 'Progress (m)', minWidth: 110 },
+                {
+                  field: 'actual_days',
+                  headerName: 'Actual Days',
+                  minWidth: 125,
+                  valueFormatter: (p) => p.value == null ? '—' : `${reportNumberText(p.value)} d`,
+                  cellRenderer: ({ data: r }: { data: OpsReport }) => (
+                    <Box display="flex" flexDirection="column" justifyContent="center" title={
+                      r.origin_at
+                        ? `${r.origin_label || 'Milestone'} · ${r.origin_at.replace('T', ' ').slice(0, 16)} WAT`
+                        : r.milestone_finding || 'Milestone origin not recorded'
+                    }>
+                      <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700 }}>
+                        {r.actual_days == null ? '—' : `${reportNumberText(r.actual_days)} d`}
+                      </Typography>
+                      {r.actual_hours != null && (
+                        <Typography className="ops2-mono" sx={{ fontSize: 10.5, color: 'var(--ops-text-muted)' }}>
+                          {reportNumberText(r.actual_hours)} h elapsed
+                        </Typography>
+                      )}
+                    </Box>
+                  ),
+                },
+                {
+                  field: 'lead_days',
+                  headerName: 'Per-report Lead / Lag',
+                  minWidth: 205,
+                  valueGetter: ({ data: r }) => {
+                    if (!r || r.lead_hours == null || r.lead_days == null) return '—'
+                    const hours = reportNumber(r.lead_hours)
+                    const direction = hours === null || hours === 0 ? 'On plan' : hours > 0 ? 'Lead' : 'Lag'
+                    return `${direction} ${reportSignedText(r.lead_days)} d (${reportSignedText(r.lead_hours)} h)${r.lead_provisional ? ' · provisional' : ''}`
+                  },
+                  cellRenderer: ({ data: r }: { data: OpsReport }) => {
+                    const leadHours = reportNumber(r.lead_hours)
+                    const leadDays = reportNumber(r.lead_days)
+                    const direction = leadHours === null || leadHours === 0 ? 'On plan' : leadHours > 0 ? 'Lead' : 'Lag'
+                    const slowProgress = reportNumber(r.slow_progress_total_hours)
+                    const title = [
+                      r.lead_basis,
+                      r.lead_provisional ? 'Provisional reading; draft values are not confirmed.' : 'As of this report end.',
+                      slowProgress !== null && slowProgress > 0 ? `${slowProgress.toFixed(3)} h slow progress deducted.` : '',
+                    ].filter(Boolean).join(' ')
+                    return (
+                      <Box display="flex" flexDirection="column" justifyContent="center" title={title || r.milestone_finding || 'No lead/lag reading'}>
+                        <Typography sx={{
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          color: leadHours === null ? 'var(--ops-text-muted)' : leadHours > 0 ? 'success.main' : leadHours < 0 ? 'warning.main' : 'text.primary',
+                        }}>
+                          {leadHours === null || leadDays === null ? '—' : `${direction} ${reportSignedText(r.lead_days)} d`}
+                        </Typography>
+                        <Typography className="ops2-mono" sx={{ fontSize: 10.5, color: 'var(--ops-text-muted)' }} noWrap>
+                          {leadHours === null ? (r.lead_basis || r.milestone_finding || 'No comparable reading') : `${reportSignedText(r.lead_hours)} h${slowProgress !== null && slowProgress > 0 ? ` · ${slowProgress.toFixed(3)} h SP deducted` : ''}${r.lead_provisional ? ' · provisional' : ''}`}
+                        </Typography>
+                      </Box>
+                    )
+                  },
+                },
                 { field: 'mud_weight_ppg', headerName: 'MW (ppg)', minWidth: 96 },
                 {
                   field: 'total_block_minutes',

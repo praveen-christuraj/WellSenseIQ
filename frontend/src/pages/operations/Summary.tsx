@@ -468,7 +468,25 @@ export default function OperationsSummary() {
         valueGetter: (p) => (p.data ? `${p.data.report_type} ${p.data.report_no || '—'}` : ''),
       },
       { field: 'day_number', headerName: 'DAY #', minWidth: 82, valueFormatter: (p) => fmtNum(p.value) },
-      { field: 'dfs_days', headerName: 'DFS (D)', minWidth: 92, valueFormatter: (p) => fmtNum(p.value) },
+      { field: 'actual_days', headerName: 'ACTUAL DAYS', minWidth: 112, valueFormatter: (p) => fmtNum(p.value) },
+      { field: 'actual_hours', headerName: 'ACTUAL HRS', minWidth: 108, valueFormatter: (p) => fmtNum(p.value) },
+      {
+        field: 'lead_days', headerName: 'AS-OF LEAD / LAG (D)', minWidth: 150,
+        valueFormatter: (p) => p.value == null ? '—' : `${Number(p.value) > 0 ? '+' : ''}${fmtNum(p.value)}`,
+      },
+      {
+        field: 'lead_hours', headerName: 'AS-OF LEAD / LAG (H)', minWidth: 150,
+        valueFormatter: (p) => p.value == null ? '—' : `${Number(p.value) > 0 ? '+' : ''}${fmtNum(p.value)}`,
+      },
+      { field: 'slow_progress_hours', headerName: 'CUM SP DEDUCTED (H)', minWidth: 152, valueFormatter: (p) => fmtNum(p.value) },
+      {
+        field: 'lead_provisional', headerName: 'AS-OF STATUS', minWidth: 120,
+        cellRenderer: (p: { value?: boolean; data?: OpsSummaryDay }) => {
+          if (p.data?.lead_hours == null || p.data.lead_days == null) return <Tag tone="neutral">No reading</Tag>
+          return p.value ? <Tag tone="warning">Provisional</Tag> : <Tag tone="success">Confirmed</Tag>
+        },
+      },
+      { field: 'schedule_position_days', headerName: 'SCHEDULE POSITION (D)', minWidth: 160, valueFormatter: (p) => fmtNum(p.value) },
       {
         field: 'status',
         headerName: 'STATUS',

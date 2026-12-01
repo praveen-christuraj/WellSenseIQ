@@ -1135,14 +1135,18 @@ def generate_report_narratives(
     # Build a compact, crystal-clear fact sheet tuned for qwen3:1.7b.
     footage, rot_hrs = penetration(report, blocks)
     rop = compute_rop(footage, rot_hrs, scope=report.scope)
+    actual_days = getattr(report, "_actual_days", None)
+    milestone_label = getattr(report, "_origin_label", "") or (
+        "Completion start date & time" if report.scope == "completion" else "Spud date & time"
+    )
     lines = [
         f"WELL: {report.well_code_snapshot} ({report.well_name_snapshot}) | RIG: {report.rig_code_snapshot or 'N/A'} | SCOPE: {report.scope.upper()}",
         f"REPORT: {report.report_type} #{report.report_no_text or 'N/A'} | DATE: {report.report_date} | TIMEZONE: {WAT_LABEL}",
         f"DEPTHS (m): Start_MD={_fmt_num(report.depth_start_m)} | End_MD={_fmt_num(report.depth_end_m)} | Start_TVD={_fmt_num(report.tvd_start_m)} | End_TVD={_fmt_num(report.tvd_m)} ({report.tvd_source or 'n/a'}) | Bit_MD={_fmt_num(report.bit_depth_m)} | Auth_TD={_fmt_num(report.md_auth_m)}",
         (
-            f"COMPLETION: ROP=N/A | DFS={_fmt_num(report.dfs_days)} d"
+            f"COMPLETION: ROP=N/A | Actual_Days={_fmt_num(actual_days)} d from {milestone_label}; printed DFS is validation-only"
             if report.scope == "completion"
-            else f"DRILLING: Progress={_fmt_num(footage if footage is not None else report.progress_m)} m | Rot_Hrs={_fmt_num(rot_hrs if rot_hrs is not None else report.rotating_hours)} h | ROP={_fmt_num(rop)} m/h | DFS={_fmt_num(report.dfs_days)} d"
+            else f"DRILLING: Progress={_fmt_num(footage if footage is not None else report.progress_m)} m | Rot_Hrs={_fmt_num(rot_hrs if rot_hrs is not None else report.rotating_hours)} h | ROP={_fmt_num(rop)} m/h | Actual_Days={_fmt_num(actual_days)} d from {milestone_label}; printed DFS is validation-only"
         ),
         f"WELLBORE: Section={report.hole_section_text or 'N/A'} ({_fmt_num(report.hole_size_in)} in) | Last_Casing={_fmt_num(report.last_casing_size_in)} in @ {_fmt_num(report.last_casing_depth_m)} m | BHA={report.bha_summary or 'N/A'}",
         f"FLUID: Type={report.mud_type or 'N/A'} | MW={_fmt_num(report.mud_weight_ppg)} ppg | FV={_fmt_num(report.mud_viscosity_sec)} s/qt | PV={_fmt_num(report.mud_pv_cp)} cP | YP={_fmt_num(report.mud_yp_lbf)} lbf/100ft2",

@@ -95,6 +95,7 @@ _OPS_ENTRY = (
 )
 _OPS_SUPERVISOR = _OPS_ENTRY + (
     "ops-report:submit", "ops-report:approve", "ops-report:reopen", "ops-report:amend", "ops-report:review",
+    "ops-report:milestone-edit",
     "ops-plan:update", "ops-plan:activate",
     "ops-master:create", "ops-master:update",
 )

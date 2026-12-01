@@ -24,6 +24,8 @@ from sqlalchemy.orm import defer
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import Current, Db, granted, owner, require, require_any
+from app.schemas.daily_cost import DailyCostWellProgressUpdate
+from app.services import daily_cost as daily_cost_svc
 from app.core.config import get_settings as app_settings
 from app.domain.operations.default_codes import catalogue_rows, describe_code
 from app.domain.operations.requirements import MANDATORY as MANDATORY_FIELDS
@@ -32,6 +34,7 @@ from app.schemas.ai import AiConnectionStatus
 from app.services import cache as cache_service
 from app.services import ollama
 from app.models.vendor_master import Vendor
+from app.models.rig_well import Well
 from app.schemas.operations import (
     CORRELATION_KINDS,
     OpsAgencyIn,
@@ -65,6 +68,8 @@ from app.schemas.operations import (
     OpsImportOut,
     OpsImportRequest,
     OpsMarkRuleIn,
+    OpsMilestoneIn,
+    OpsMilestoneOut,
     OpsNarrativeOut,
     OpsNarrativeRequest,
     OpsOperationIn,
@@ -155,6 +160,12 @@ def register_records(
     if resource == 'plans':
         return [_plan_out(row) for row in rows]
     if resource == 'reports':
+        reports_svc._attach_milestone_context(
+            db,
+            rows,
+            with_lead_lag=not deleted,
+            with_scope_total=False,
+        )
         return [_to_report_out(row, db) for row in rows]
     return rows
 
@@ -548,6 +559,10 @@ def _to_report_out(report, db=None):
     organization_id = getattr(report, "organization_id", None)
     unacc = getattr(report, "_unaccounted_minutes", 0) or 0
     total = getattr(report, "_total_block_minutes", 0) or sum(getattr(b, "duration_minutes", 0) for b in blocks)
+    lead = getattr(report, "_lead_lag", None)
+    lead_data = lead.as_dict() if lead is not None else {}
+    scope_lead = getattr(report, "_scope_lead_lag", None)
+    scope_lead_data = scope_lead.as_dict() if scope_lead is not None else {}
     return {
         "id": report.id,
         "organization_id": report.organization_id,
@@ -601,8 +616,10 @@ def _to_report_out(report, db=None):
         "progress_m": report.progress_m,
         "rotating_hours": report.rotating_hours,
         "cum_rotating_hours": getattr(report, "cum_rotating_hours", None),
-        "spud_date": getattr(report, "spud_date", None),
-        "dfs_days": report.dfs_days,
+        # Compatibility aliases are derived from the shared milestone; extracted
+        # source spud/DFS values live only in validation findings.
+        "spud_date": getattr(report, "_origin_at", None).date() if getattr(report, "_origin_at", None) else None,
+        "dfs_days": getattr(report, "_actual_days", None),
         "est_days": report.est_days,
         "md_auth_m": report.md_auth_m,
         "last_casing_size_in": report.last_casing_size_in,
@@ -635,6 +652,35 @@ def _to_report_out(report, db=None):
         "updated_at": report.updated_at,
         "created_by": report.created_by or "",
         "updated_by": report.updated_by or "",
+        "origin_at": getattr(report, "_origin_at", None),
+        "origin_label": getattr(report, "_origin_label", "") or "",
+        "is_first_report": bool(getattr(report, "_is_first_report", False)),
+        "milestone_finding": getattr(report, "_milestone_finding", "") or "",
+        "actual_days": getattr(report, "_actual_days", None),
+        "actual_hours": getattr(report, "_actual_hours", None),
+        "lead_hours": lead_data.get("lead_hours"),
+        "lead_days": lead_data.get("lead_days"),
+        "planned_considered_hours": lead_data.get("planned_considered_hours"),
+        "planned_adjusted_hours": lead_data.get("planned_adjusted_hours"),
+        "slow_progress_total_hours": lead_data.get("slow_progress_hours"),
+        "lead_comparison": lead_data.get("comparison", "on"),
+        "lead_basis": lead_data.get("basis", ""),
+        "lead_provisional": bool(getattr(report, "_lead_lag_provisional", False)),
+        "lead_codes": lead_data.get("codes", []),
+        "lead_logged_hours": lead_data.get("logged_hours"),
+        "lead_unaccounted_hours": lead_data.get("unaccounted_hours"),
+        "lead_unplanned_hours": lead_data.get("unplanned_hours"),
+        "lead_planned_overrun_hours": lead_data.get("planned_overrun_hours"),
+        "lead_legacy_realised_variance_hours": lead_data.get("legacy_realised_variance_hours"),
+        "scope_lead_hours": scope_lead_data.get("lead_hours"),
+        "scope_lead_days": scope_lead_data.get("lead_days"),
+        "scope_actual_hours": scope_lead_data.get("actual_hours"),
+        "scope_actual_days": scope_lead_data.get("actual_days"),
+        "scope_planned_considered_hours": scope_lead_data.get("planned_considered_hours"),
+        "scope_slow_progress_hours": scope_lead_data.get("slow_progress_hours"),
+        "scope_lead_comparison": scope_lead_data.get("comparison", "on"),
+        "scope_lead_basis": scope_lead_data.get("basis", ""),
+        "scope_lead_as_of": getattr(report, "_scope_lead_lag_as_of", None),
         "blocks": [_block_out(b, db, organization_id) for b in blocks],
         "unaccounted_minutes": unacc,
         "total_block_minutes": total,
@@ -771,6 +817,89 @@ def reports_sequence_summary(
     surface; this answers "how is the programme going" without opening each report.
     """
     return seq_codes_svc.sequence_summary(db, user.organization_id, well_id=well_id, scope=scope or "drilling")
+
+
+@router.put(
+    "/reports/{report_id}/milestone",
+    response_model=OpsMilestoneOut,
+    dependencies=[Depends(require("ops-report:read"))],
+)
+def set_report_milestone(
+    report_id: str,
+    data: OpsMilestoneIn,
+    request: Request,
+    db: Db,
+    user: Current,
+):
+    """Review/enter on the first report, or edit the shared origin under RBAC."""
+    report = reports_svc.get_report(db, user.organization_id, report_id)
+    if report.scope != data.scope:
+        raise HTTPException(422, "Milestone scope must match the report scope.")
+    is_first_report = (
+        reports_svc._first_report_id(db, user.organization_id, report.well_id, report.scope) == report.id
+    )
+    well = db.scalar(
+        select(Well).where(
+            Well.id == report.well_id,
+            Well.organization_id == user.organization_id,
+            Well.is_deleted.is_(False),
+        )
+    )
+    if well is None:
+        raise HTTPException(404, "Well not found in this workspace")
+    current_origin = getattr(well, f"{report.scope}_spud_at", None)
+    current_label = getattr(well, f"{report.scope}_milestone_label", "") or ""
+    fields_set = data.model_fields_set
+    may_edit_milestone = owner(user) or "ops-report:milestone-edit" in granted(user)
+    if current_origin is None:
+        if not is_first_report and fields_set.intersection({"origin_at", "origin_label"}):
+            raise HTTPException(
+                409,
+                "The milestone origin must be reviewed and first entered on the earliest non-deleted report for this well and scope.",
+            )
+        if fields_set.intersection({"origin_at", "origin_label"}):
+            # First-time review / entry belongs to the report editor, even when
+            # the source has no origin value and the engineer saves a review label.
+            require("ops-report:update")(user)
+    else:
+        if "origin_at" in fields_set and not may_edit_milestone:
+            raise HTTPException(
+                403,
+                "Permission denied. Editing the milestone date & time after it is set needs ops-report:milestone-edit.",
+            )
+        if "origin_label" in fields_set and (data.origin_label or "").strip() != current_label:
+            require("ops-report:update")(user)
+
+    payload: dict[str, object] = {"scope": report.scope}
+    if "origin_at" in fields_set:
+        payload["spud_at"] = data.origin_at
+    if "origin_label" in fields_set:
+        payload["milestone_label"] = data.origin_label
+    elif "origin_at" in fields_set and "(date-only legacy)" in current_label.lower():
+        # The timestamp editor is allowed to correct a legacy midnight origin
+        # with ops-report:milestone-edit alone. The migration's marker is no
+        # longer true after an instant is reviewed, so remove it as part of that
+        # permitted timestamp edit (not as a separate label edit).
+        payload["milestone_label"] = re.sub(
+            r"\s*\(date-only legacy\)", "", current_label, flags=re.IGNORECASE
+        ).strip()
+    daily_cost_svc.update_well_progress(
+        db,
+        user.organization_id,
+        report.well_id,
+        DailyCostWellProgressUpdate.model_validate(payload),
+        user,
+        request,
+        may_edit_milestone=may_edit_milestone,
+    )
+    updated_well = db.scalar(
+        select(Well).where(Well.id == report.well_id, Well.organization_id == user.organization_id)
+    )
+    origin = getattr(updated_well, f"{report.scope}_spud_at", None) if updated_well else None
+    label = (getattr(updated_well, f"{report.scope}_milestone_label", "") or "") if updated_well else ""
+    if not label:
+        label = "Completion start date & time" if report.scope == "completion" else "Spud date & time"
+    return {"well_id": report.well_id, "scope": report.scope, "origin_at": origin, "origin_label": label}
 
 
 @router.get("/reports/{report_id}", response_model=OpsReportOut, dependencies=[Depends(require("ops-report:read"))])

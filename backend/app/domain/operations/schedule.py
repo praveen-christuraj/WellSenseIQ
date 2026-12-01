@@ -22,8 +22,8 @@ with three inputs that each have one honest source:
   rewriting the saved baseline;
 * the **checkpoint** — the activity the well has actually finished, found in a
   stated order of fallbacks (:func:`checkpoint`);
-* the **elapsed days** — programme start, otherwise reported DFS on a drilling
-  scope, otherwise the first submitted period (:func:`elapsed_from`).
+* the **elapsed days** — actual days from the milestone origin, otherwise
+  programme start, otherwise the first submitted period (:func:`elapsed_from`).
 
 The sign convention is delegated to ``metrics.lag_days`` so this module cannot
 drift from the rest of the product. Nothing here touches the database, the
@@ -46,8 +46,8 @@ SECONDS_PER_DAY = Decimal(86400)
 
 # The basis strings are user-facing prose: they are printed on the summary page,
 # in the PDFs and beside the KPI, so they say what was measured, not how.
+BASIS_ACTUAL_DAYS = "actual days from milestone"
 BASIS_PROGRAMME_START = "programme start"
-BASIS_REPORTED_DFS = "reported drilling days (DFS)"
 BASIS_FIRST_REPORT = "first submitted period"
 
 CHECKPOINT_CONFIRMED = "the report's confirmed programme checkpoint"
@@ -58,32 +58,43 @@ CHECKPOINT_NONE = "no confirmed checkpoint"
 def elapsed_from(
     *,
     planned_start_at: datetime | None,
-    dfs_days: Decimal | float | int | None = None,
     scope: str | None = None,
     first_period_start: datetime | None = None,
     as_of: datetime | None = None,
+    origin_at: datetime | None = None,
 ) -> tuple[Decimal | None, str]:
     """Days elapsed in the well, and the basis that produced them.
 
     The order is deliberate and is the whole of the "actual days" figure:
 
-    1. **programme start** — when the saved baseline carries a planned start, that
+    1. **actual days from milestone** — the milestone origin instant
+       (``Well.{scope}_spud_at``) to the report end. This is the only
+       computed basis; DFS is never typed.
+    2. **programme start** — when the saved baseline carries a planned start, that
        is the datum every planned cumulative day is measured from;
-    2. **reported DFS** — only for a drilling scope, when the programme is undated
-       but the daily reports carry drilling days from spud;
     3. **first submitted period** — the last resort, and it is *labelled as a
        relative datum*: it cannot establish a position on its own, so callers that
        need a programme-anchored position must not silently use it.
 
+    Printed DFS is validation-only and is never an elapsed-time basis.
+
     Returns ``(None, "")`` when no basis exists: an unknown position is unknown,
     never zero.
     """
+    if origin_at is not None and as_of is not None:
+        from app.domain.operations.milestone import actual_days as _actual_days, origin_to_utc
+
+        days = _actual_days(origin_at, as_of)
+        if days is not None:
+            return days, BASIS_ACTUAL_DAYS
+        # An authoritative milestone after this report end is a data finding,
+        # not permission to silently fall back to programme start / first report.
+        if origin_to_utc(origin_at) > utc(as_of):
+            return None, BASIS_ACTUAL_DAYS
     if planned_start_at is not None and as_of is not None:
         seconds = Decimal(str((utc(as_of) - utc(planned_start_at)).total_seconds()))
         if seconds >= 0:
             return rounded(seconds / SECONDS_PER_DAY), BASIS_PROGRAMME_START
-    if scope == "drilling" and dfs_days is not None:
-        return rounded(Decimal(str(dfs_days))), BASIS_REPORTED_DFS
     if first_period_start is not None and as_of is not None:
         seconds = Decimal(str((utc(as_of) - utc(first_period_start)).total_seconds()))
         if seconds >= 0:
@@ -301,9 +312,9 @@ def position(
 
 
 __all__ = [
+    "BASIS_ACTUAL_DAYS",
     "BASIS_FIRST_REPORT",
     "BASIS_PROGRAMME_START",
-    "BASIS_REPORTED_DFS",
     "CHECKPOINT_CONFIRMED",
     "CHECKPOINT_LEDGER",
     "CHECKPOINT_NONE",

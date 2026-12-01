@@ -271,6 +271,32 @@ def report_codes(db: Session, organization_id: str, report_id: str, block_ids: l
     }
 
 
+def _scope_lead_lag_out(db: Session, baseline: OpsPlanVersion) -> dict | None:
+    """Whole-scope confirmed lead/lag through the latest verified report."""
+    latest = db.scalar(
+        select(OpsDailyReport)
+        .where(
+            OpsDailyReport.organization_id == baseline.organization_id,
+            OpsDailyReport.well_id == baseline.well_id,
+            OpsDailyReport.scope == baseline.scope,
+            OpsDailyReport.is_deleted.is_(False),
+            OpsDailyReport.is_current.is_(True),
+            OpsDailyReport.status.in_(reports_svc.CONFIRMED_STATUSES),
+        )
+        .order_by(OpsDailyReport.period_end_at.desc(), OpsDailyReport.report_date.desc())
+        .limit(1)
+    )
+    if latest is None:
+        return None
+    reading, as_of = reports_svc._scope_total_lead_lag(db, latest)
+    if reading is None:
+        return None
+    result = reading.as_dict()
+    result["as_of"] = as_of.isoformat() if as_of is not None else None
+    result["provisional"] = False
+    return result
+
+
 def sequence_summary(db: Session, organization_id: str, *, well_id: str, scope: str) -> dict:
     """The month grouped by programme activity, for the reports register (§4.4).
 
@@ -297,6 +323,7 @@ def sequence_summary(db: Session, organization_id: str, *, well_id: str, scope: 
             "policy": None,
             "schedule_position_days": None,
             "schedule_position_basis": "",
+            "lead_lag": None,
             "message": "No baseline programme is active for this well and scope.",
         }
     ledger = reports_svc._ledger(db, baseline)
@@ -345,6 +372,7 @@ def sequence_summary(db: Session, organization_id: str, *, well_id: str, scope: 
         "policy": _policy_out(policy),
         "schedule_position_days": float(position) if position is not None else None,
         "schedule_position_basis": position_basis,
+        "lead_lag": _scope_lead_lag_out(db, baseline),
         "message": "",
     }
 
@@ -1371,6 +1399,7 @@ def ledger_detail(db: Session, organization_id: str, plan_id: str) -> dict:
         "policy": _policy_out(policy),
         "schedule_position_days": position,
         "schedule_position_basis": position_basis,
+        "lead_lag": _scope_lead_lag_out(db, baseline),
         "message": "",
     }
 
@@ -1500,6 +1529,7 @@ def timeline_rollup(db: Session, organization_id: str, plan_id: str, user: User)
         ),
         "schedule_position_days": position,
         "schedule_position_basis": position_basis,
+        "lead_lag": _scope_lead_lag_out(db, baseline),
     }
 
 
@@ -1543,17 +1573,22 @@ def _schedule_position(
                OpsDailyReport.status.in_(analytics.VERIFIED))
         .order_by(OpsDailyReport.period_start_at.asc()).limit(1)
     )
+    origin, _origin_label, _well = reports_svc._well_origin(
+        db, baseline.organization_id, baseline.well_id, baseline.scope
+    )
     elapsed, basis = schedule.elapsed_from(
         planned_start_at=baseline.planned_start_at,
-        dfs_days=reports_svc._as_decimal(report.dfs_days) if report.dfs_days is not None else None,
         scope=report.scope,
         as_of=report.period_end_at,
         first_period_start=first,
+        origin_at=origin,
     )
     if elapsed is None:
-        return None, "no elapsed-days basis (set a programme start or report DFS)"
+        if basis == schedule.BASIS_ACTUAL_DAYS:
+            return None, "milestone origin is after this report end"
+        return None, "no elapsed-days basis (enter the milestone origin on the first report)"
     if basis == schedule.BASIS_FIRST_REPORT:
-        return None, "only relative elapsed days from the first submitted period; set programme start or DFS"
+        return None, "only relative elapsed days from the first submitted period; enter a milestone origin or programme start"
     if ledger is None:
         ledger = reports_svc._ledger(db, baseline)
     reading = schedule.position(

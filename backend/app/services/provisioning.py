@@ -95,7 +95,7 @@ CAPABILITIES = {resource: actions for resource, actions in {
     "ops-doc": ("read", "upload", "update", "delete", "restore", "permanent-delete", "download", "extract", "export"),
     "ops-report": (
         "read", "create", "update", "delete", "restore", "permanent-delete", "import", "export",
-        "submit", "approve", "reopen", "amend", "print", "review",
+        "submit", "approve", "reopen", "amend", "print", "review", "milestone-edit",
     ),
     "ops-master": (
         "read", "create", "update", "delete", "restore", "permanent-delete", "import", "export", "correlate",

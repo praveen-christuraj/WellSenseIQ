@@ -454,8 +454,49 @@ export type OpsReport = {
   progress_m: string | null
   rotating_hours: string | null
   cum_rotating_hours: string | null
+  /** Legacy read-only compatibility fields; computations use the well milestone origin. */
   spud_date: string | null
   dfs_days: string | null
+  actual_days: string | null
+  actual_hours: string | null
+  origin_at: string | null
+  origin_label: string
+  is_first_report: boolean
+  milestone_finding: string
+  lead_hours: string | null
+  lead_days: string | null
+  planned_considered_hours: string | null
+  planned_adjusted_hours: string | null
+  slow_progress_total_hours: string | null
+  lead_comparison: 'ahead' | 'behind' | 'on'
+  lead_basis: string
+  lead_provisional: boolean
+  lead_codes: {
+    item_id: string
+    sequence_no: number
+    description: string
+    state: string
+    explicitly_closed: boolean
+    planned_hours: number | null
+    actual_hours: number | null
+    balance_hours: number | null
+    considered_hours: number | null
+    slow_progress_hours: number | null
+  }[]
+  lead_logged_hours: string | null
+  lead_unaccounted_hours: string | null
+  lead_unplanned_hours: string | null
+  lead_planned_overrun_hours: string | null
+  lead_legacy_realised_variance_hours: string | null
+  scope_lead_hours: string | null
+  scope_lead_days: string | null
+  scope_actual_hours: string | null
+  scope_actual_days: string | null
+  scope_planned_considered_hours: string | null
+  scope_slow_progress_hours: string | null
+  scope_lead_comparison: 'ahead' | 'behind' | 'on'
+  scope_lead_basis: string
+  scope_lead_as_of: string | null
   est_days: string | null
   md_auth_m: string | null
   last_casing_size_in: string | null
@@ -489,6 +530,24 @@ export type OpsReport = {
   total_block_minutes: number
   /** Returned on a draft save when a printed 23:59 close was read as 24:00. */
   clock_notes: string[]
+}
+
+export type OpsMilestoneResponse = {
+  well_id: string
+  scope: Scope
+  origin_at: string | null
+  origin_label: string
+}
+
+export function saveReportMilestone(
+  reportId: string,
+  data: { scope: Scope; origin_at?: string; origin_label?: string },
+) {
+  return api<OpsMilestoneResponse>(`/operations/reports/${reportId}/milestone`, {
+    method: 'PUT',
+    body: body(data),
+    action: 'Save milestone origin',
+  })
 }
 
 export type OpsActivityType = 'Planned' | 'UPA' | 'NPT'
@@ -623,6 +682,22 @@ export type OpsKpi = {
   lag_days: number | null
   schedule_position_basis: string
   schedule_position_source: string
+  lead_lag_hours: number | null
+  lead_lag_days: number | null
+  lead_lag_comparison: 'ahead' | 'behind' | 'on'
+  lead_lag_basis: string
+  lead_lag_provisional: boolean
+  actual_days: number | null
+  actual_hours: number | null
+  planned_considered_hours: number | null
+  planned_adjusted_hours: number | null
+  slow_progress_hours: number | null
+  scope_lead_hours: number | null
+  scope_lead_days: number | null
+  scope_actual_days: number | null
+  scope_slow_progress_hours: number | null
+  scope_lead_as_of: string | null
+  lead_lag_label: string
   /** The API's display-only label for lag_days; its meaning is schedule position. */
   label: string
   wells_covered: number
@@ -929,6 +1004,38 @@ export type OpsTimeDepth = {
     depth_m: number | null
     baseline: string
     basis: string
+  }[]
+  lead_lag_series: {
+    report_id: string
+    report_date: string
+    lead_hours: number | null
+    lead_days: number | null
+    actual_hours: number | null
+    actual_days: number | null
+    logged_hours: number | null
+    unaccounted_hours: number | null
+    unplanned_hours: number | null
+    planned_overrun_hours: number | null
+    legacy_realised_variance_hours: number | null
+    planned_considered_hours: number | null
+    planned_adjusted_hours: number | null
+    slow_progress_hours: number | null
+    comparison: 'ahead' | 'behind' | 'on'
+    basis: string
+    provisional: boolean
+    baseline: string
+    codes: {
+      item_id: string
+      sequence_no: number
+      description: string
+      state: string
+      explicitly_closed: boolean
+      planned_hours: number | null
+      actual_hours: number | null
+      balance_hours: number | null
+      considered_hours: number | null
+      slow_progress_hours: number | null
+    }[]
   }[]
 }
 
@@ -2360,7 +2467,21 @@ export type OpsSummaryDay = {
   report_type: string
   report_no: string
   day_number: number | null
-  dfs_days: number | null
+  actual_days: number | null
+  actual_hours: number | null
+  lead_days: number | null
+  lead_hours: number | null
+  planned_considered_hours: number | null
+  planned_adjusted_hours: number | null
+  slow_progress_hours: number | null
+  lead_comparison: 'ahead' | 'behind' | 'on'
+  lead_basis: string
+  lead_provisional: boolean
+  lead_logged_hours: number | null
+  lead_unaccounted_hours: number | null
+  lead_unplanned_hours: number | null
+  lead_planned_overrun_hours: number | null
+  schedule_position_days: number | null
   status: string
   reopened: boolean
   hole_section: string
@@ -2463,7 +2584,15 @@ export type OpsWellSummary = {
   datum: string
   scope_label: string
   include_drafts: boolean
-  spud_date: string | null
+  milestone_origins: {
+    scope: 'drilling' | 'completion'
+    label: string
+    origin_at: string | null
+    as_of: string | null
+    actual_days: number | null
+    date_only_legacy: boolean
+    finding: string
+  }[]
   first_report_date: string | null
   last_report_date: string | null
   latest_status: string
@@ -2486,6 +2615,32 @@ export type OpsWellSummary = {
     schedule_position_days: number | null
     schedule_position_basis: string
     schedule_position_source: string
+    lead_lag_hours: number | null
+    lead_lag_days: number | null
+    lead_lag_comparison: 'ahead' | 'behind' | 'on'
+    lead_lag_basis: string
+    lead_lag_provisional: boolean
+    lead_lag_report_id: string | null
+    lead_lag_report_status: string
+    lead_lag_scope: string
+    lead_lag_as_of: string | null
+    actual_days: number | null
+    actual_hours: number | null
+    planned_considered_hours: number | null
+    planned_adjusted_hours: number | null
+    slow_progress_hours: number | null
+    lead_logged_hours: number | null
+    lead_unaccounted_hours: number | null
+    lead_unplanned_hours: number | null
+    lead_planned_overrun_hours: number | null
+    scope_lead_hours: number | null
+    scope_lead_days: number | null
+    scope_actual_days: number | null
+    scope_slow_progress_hours: number | null
+    scope_lead_comparison: 'ahead' | 'behind' | 'on'
+    scope_lead_basis: string
+    scope_lead_scope: string
+    scope_lead_as_of: string | null
     sequence_variance_days: number | null
     /** Alias of schedule_position_days for legacy Command centre readers. */
     lag_days: number | null

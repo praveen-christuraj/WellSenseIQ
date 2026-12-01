@@ -25,13 +25,18 @@ const fromInput = (value: string) => fromWatDateTimeInput(value)
 const formatDays = (value: string | null) =>
   value === null ? '—' : Number(value).toFixed(3)
 
+const defaultMilestoneLabel = (scope: string) =>
+  scope === 'completion' ? 'Completion start date & time' : 'Spud date & time'
+const displayMilestoneLabel = (value: string | null | undefined) =>
+  (value ?? '').replace(/\s*\(date-only legacy\)/i, '').trim()
+
 type ScopeDraft = { spud: string; completed: string; label: string }
 
 function draftFor(scope: WellProgressScope): ScopeDraft {
   return {
     spud: toInput(scope.spud_at),
     completed: toInput(scope.progress_completed_at),
-    label: scope.milestone_label ?? '',
+    label: displayMilestoneLabel(scope.milestone_label),
   }
 }
 
@@ -48,10 +53,11 @@ function signature(scopes: WellProgressScope[]): string {
  * days they drive. The spud date can only be edited once entered, never
  * cleared, and entering the progress completion stops the day count.
  */
-export function WellProgressPanel({ wellId, scopes, canEdit, onSaved, asOfLabel, asOfDate, onDirtyChange, saveRef }: {
+export function WellProgressPanel({ wellId, scopes, canEdit, canEditMilestone = false, onSaved, asOfLabel, asOfDate, onDirtyChange, saveRef }: {
   wellId: string
   scopes: WellProgressScope[]
   canEdit: boolean
+  canEditMilestone?: boolean
   onSaved: (report: WellProgressReport) => void
   /** Where the actual-day count points, e.g. "the sheet date" or "the last cost sheet date". */
   asOfLabel?: string
@@ -75,7 +81,7 @@ export function WellProgressPanel({ wellId, scopes, canEdit, onSaved, asOfLabel,
         const draft = current[scope.scope]
         return !draft || (
           draft.spud === toInput(scope.spud_at) && draft.completed === toInput(scope.progress_completed_at)
-          && draft.label === (scope.milestone_label ?? '')
+          && draft.label === displayMilestoneLabel(scope.milestone_label)
         )
       })
       if (!untouched) return current
@@ -89,7 +95,7 @@ export function WellProgressPanel({ wellId, scopes, canEdit, onSaved, asOfLabel,
     if (!draft) return false
     return draft.spud !== toInput(scope.spud_at)
       || draft.completed !== toInput(scope.progress_completed_at)
-      || draft.label !== (scope.milestone_label ?? '')
+      || draft.label !== displayMilestoneLabel(scope.milestone_label)
   })
   const dirty = dirtyScopes.length > 0
 
@@ -112,7 +118,7 @@ export function WellProgressPanel({ wellId, scopes, canEdit, onSaved, asOfLabel,
         if (draft.spud !== toInput(scope.spud_at)) payload.spud_at = fromInput(draft.spud)
         if (draft.completed !== toInput(scope.progress_completed_at)) payload.progress_completed_at = fromInput(draft.completed)
         // The printed milestone wording is saved once here, not typed at print time.
-        if (draft.label !== (scope.milestone_label ?? '')) payload.milestone_label = draft.label
+        if (draft.label !== displayMilestoneLabel(scope.milestone_label)) payload.milestone_label = draft.label
         const query = asOfDate ? `?as_of=${encodeURIComponent(asOfDate)}` : ''
         report = await api<WellProgressReport>(`/daily-cost/wells/${wellId}/progress${query}`, {
           method: 'PUT', body: body(payload),
@@ -132,12 +138,12 @@ export function WellProgressPanel({ wellId, scopes, canEdit, onSaved, asOfLabel,
   return <Paper variant="outlined" sx={{ p: 1.8, borderRadius: 1.5, mb: 1.6 }}>
     <Box display="flex" justifyContent="space-between" alignItems="center" gap={1.5} flexWrap="wrap">
       <Box>
-        <Typography fontWeight={800} fontSize={14}>Well progress — spud to completion</Typography>
+        <Typography fontWeight={800} fontSize={14}>Well progress — milestone to completion</Typography>
         <Typography color="text.secondary" fontSize={11.2} mt={.25}>
-          Actual days count from the Well Spud Date &amp; Time — not from the first daily cost sheet —
-          to the end of {asOfLabel ?? 'the last cost sheet date'}{asOfLabel ? '' : ' (0.583 days for a well spudded at 10:00 hrs on that date)'}.
+          Actual Days count from the scope's milestone date &amp; time — not from the first daily cost sheet —
+          to the end of {asOfLabel ?? 'the last cost sheet date'}.
           Entering the Progress Completed Date &amp; Time ends the whole progress and stops the count.
-          The milestone label is the wording printed on every cost report for this well, so it is typed once here.
+          Use the side-track label when appropriate; changing wording never resets the clock.
         </Typography>
       </Box>
       {canEdit && <Button
@@ -146,34 +152,45 @@ export function WellProgressPanel({ wellId, scopes, canEdit, onSaved, asOfLabel,
       >{busy ? 'Saving…' : 'Save progress & label'}</Button>}
     </Box>
 
+    {scopes.some(scope => (scope.milestone_label ?? '').toLowerCase().includes('(date-only legacy)')) && (
+      <Alert severity="warning" sx={{ mt: 1.2, py: 0.1 }}>
+        A legacy origin was backfilled as date-only midnight WAT. Review and correct its actual time before relying on Actual Days.
+      </Alert>
+    )}
+
     <Box display="grid" gap={1.4} mt={1.5}>
       {scopes.map(scope => {
         const draft = drafts[scope.scope] ?? draftFor(scope)
+        const canEditSpud = canEdit && (!scope.spud_at || canEditMilestone)
         const over = scope.days_variance !== null && Number(scope.days_variance) > 0
         const under = scope.days_variance !== null && Number(scope.days_variance) < 0
         return <Box key={scope.scope} sx={{ p: 1.3, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
           <Box display="flex" justifyContent="space-between" alignItems="center" gap={1} flexWrap="wrap">
             <Typography fontSize={12.5} fontWeight={800}>{scope.scope_label} progress</Typography>
             <Tag tone={scope.is_completed ? 'success' : scope.spud_at ? 'info' : 'neutral'}>
-              {scope.is_completed ? 'Completed — count stopped' : scope.spud_at ? 'Counting days' : 'Not spudded yet'}
+              {scope.is_completed ? 'Completed — count stopped' : scope.spud_at ? 'Milestone set — counting' : 'No milestone yet'}
             </Tag>
           </Box>
           <TextField
             size="small" fullWidth label="Milestone label printed on the report"
             value={draft.label} disabled={!canEdit || busy}
             onChange={event => setDraft(scope.scope, { label: event.target.value })}
-            placeholder="Spud date & time"
+            placeholder={defaultMilestoneLabel(scope.scope)}
             inputProps={{ maxLength: 80 }}
-            helperText="Saved once for this well and scope. Leave empty to print “Spud date & time”; edit it whenever the milestone wording changes."
+            helperText={`Saved once for this well and scope. Default: “${defaultMilestoneLabel(scope.scope)}”. Use “Side track date & time” when appropriate; label changes never reset the clock.`}
             sx={{ mt: 1.1 }}
           />
           <Box display="grid" gap={1.2} mt={1.1} sx={{ gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(5, 1fr)' } }}>
             <TextField
-              size="small" type="datetime-local" label={`Well Spud Date & Time (${WAT_LABEL})`}
-              value={draft.spud} disabled={!canEdit || busy}
+              size="small" type="datetime-local" label={`${draft.label || defaultMilestoneLabel(scope.scope)} (${WAT_LABEL})`}
+              value={draft.spud} disabled={!canEditSpud || busy}
               onChange={event => setDraft(scope.scope, { spud: event.target.value })}
               InputLabelProps={{ shrink: true }}
-              helperText={scope.spud_at ? 'Entered — edit to recalculate the days; it cannot be cleared.' : 'The instant this progress started counting.'}
+              helperText={scope.spud_at
+                ? canEditMilestone
+                  ? 'Entered — edit to recalculate the days; it cannot be cleared.'
+                  : 'Entered — editing this instant needs ops-report:milestone-edit.'
+                : 'The instant this progress started counting.'}
             />
             <TextField
               size="small" type="datetime-local" label={`Progress Completed Date & Time (${WAT_LABEL})`}
@@ -187,8 +204,8 @@ export function WellProgressPanel({ wellId, scopes, canEdit, onSaved, asOfLabel,
               <Typography fontSize={17} fontWeight={800}>{formatDays(scope.actual_days)}</Typography>
               <Typography fontSize={10.2} color="text.secondary">
                 {scope.spud_at
-                  ? (scope.is_completed ? 'spud → completion' : scope.as_of_date ? `to end of ${scope.as_of_date}` : 'no cost sheet yet')
-                  : 'enter the spud date & time'}
+                  ? (scope.is_completed ? 'milestone → completion' : scope.as_of_date ? `to end of ${scope.as_of_date}` : 'no cost sheet yet')
+                  : `enter ${defaultMilestoneLabel(scope.scope).toLowerCase()}`}
               </Typography>
             </Paper>
             <Paper variant="outlined" sx={{ p: 1.1, borderRadius: 1.5, display: 'grid', alignContent: 'center' }}>
