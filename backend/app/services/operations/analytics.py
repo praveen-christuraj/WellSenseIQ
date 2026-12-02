@@ -148,8 +148,8 @@ def dashboard(db, organization_id, well_id=None, rig_id=None, date_from=None, da
         lag_basis = ordered[0].get("elapsed_basis", "") if ordered else ""
         lag_source = ordered[0].get("source", "") if ordered else ""
         from app.services.operations import reports as reports_svc
-        from app.services.operations import seq_codes as seq_codes_svc
-        active_baseline = seq_codes_svc.active_plan_for_scope(db, organization_id, well_id, scope)
+
+        active_baseline = active_plan(db, organization_id, well_id, scope)
         if active_baseline is not None:
             ledger = reports_svc._ledger(db, active_baseline)
             if ledger.totals.realised_variance_days is not None:
