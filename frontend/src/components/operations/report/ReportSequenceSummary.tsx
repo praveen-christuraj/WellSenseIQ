@@ -42,7 +42,7 @@ export function ReportSequenceSummary({ summary }: { summary: OpsReportSequenceS
   return (
     <Box>
       {/* The totals strip: two questions, two names, never one number. */}
-      <Box display="flex" gap={1} flexWrap="wrap" alignItems="center" px={1.5} py={1.25}>
+      <Box display="flex" gap={1} flexWrap="wrap" alignItems="center" px={1.5} py={1}>
         <Chip size="small" variant="outlined" label={`Programme ${summary.plan_label} · ${summary.plan_status}`} />
         <Chip
           size="small"
@@ -82,7 +82,7 @@ export function ReportSequenceSummary({ summary }: { summary: OpsReportSequenceS
             gridTemplateColumns={grid}
             gap={1}
             px={1.5}
-            py={0.9}
+            py={0.65}
             sx={{ bgcolor: 'background.default', borderTop: '1px solid', borderBottom: '1px solid', borderColor: 'divider' }}
           >
             {['Programme activity', 'Budget (h)', 'Logged (h)', 'Left (h)', 'Overrun (h)', 'Sequence outcome'].map(
@@ -100,7 +100,7 @@ export function ReportSequenceSummary({ summary }: { summary: OpsReportSequenceS
               gridTemplateColumns={grid}
               gap={1}
               px={1.5}
-              py={0.9}
+              py={0.65}
               sx={{
                 borderBottom: '1px solid',
                 borderColor: 'divider',
@@ -167,7 +167,7 @@ export function ReportSequenceSummary({ summary }: { summary: OpsReportSequenceS
               gridTemplateColumns={grid}
               gap={1}
               px={1.5}
-              py={0.9}
+              py={0.65}
               sx={{ bgcolor: 'warning.lighter', borderBottom: '1px solid', borderColor: 'divider' }}
             >
               <Box minWidth={0}>
@@ -199,7 +199,7 @@ export function ReportSequenceSummary({ summary }: { summary: OpsReportSequenceS
         </Box>
       </Box>
 
-      <Stack spacing={0.5} px={1.5} py={1.25}>
+      <Stack spacing={0.5} px={1.5} py={1}>
         <Typography variant="caption" color="text.secondary">
           Budget is planned hours; left is planned − every confirmed hour logged against the activity, and it stays
           on that activity until it is finished or skipped. A sequence outcome exists only once an activity is

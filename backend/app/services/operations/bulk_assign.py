@@ -131,14 +131,18 @@ def _reports(db: Session, organization_id: str, report_ids: list[str]) -> list[O
 
 
 def _blocks(db: Session, organization_id: str, report_ids: list[str], block_ids: list[str]):
+    if not block_ids:
+        raise HTTPException(422, "Select one or more activity blocks before bulk assignment.")
     q = select(OpsActivityBlock).where(
         OpsActivityBlock.organization_id == organization_id,
         OpsActivityBlock.report_id.in_(report_ids),
         OpsActivityBlock.is_deleted.is_(False),
     )
-    if block_ids:
-        q = q.where(OpsActivityBlock.id.in_(block_ids))
-    return db.scalars(q.order_by(OpsActivityBlock.report_id, OpsActivityBlock.sequence_no)).all()
+    q = q.where(OpsActivityBlock.id.in_(set(block_ids)))
+    rows = db.scalars(q.order_by(OpsActivityBlock.report_id, OpsActivityBlock.sequence_no)).all()
+    if len(rows) != len(set(block_ids)):
+        raise HTTPException(422, "One or more selected blocks are no longer in the selected report(s). Reload and select again.")
+    return rows
 
 
 def _resolve_values(db: Session, organization_id: str, data) -> tuple[dict, dict]:
@@ -180,6 +184,19 @@ def _resolve_values(db: Session, organization_id: str, data) -> tuple[dict, dict
         values["allocation"] = data.allocation
         labels["allocation"] = f"allocation {data.allocation}"
     return values, labels
+
+
+def _validate_activity_causes(blocks, values: dict) -> None:
+    """Do not let a bulk edit turn a selected line into an incomplete NPT/UPA edit."""
+    activity = values.get("activity_id")
+    for block in blocks:
+        activity_type = activity.activity_type if activity is not None else block.classification
+        cause = values.get("cause_code") or block.cause_code
+        if activity_type in ("NPT", "UPA") and not (cause or "").strip():
+            raise HTTPException(
+                422,
+                f"Block {block.sequence_no} ({activity_type}): choose a cause code before bulk assignment.",
+            )
 
 
 def _targets(db: Session, organization_id: str, blocks, data):
@@ -325,6 +342,7 @@ def preview(db: Session, organization_id: str, data) -> dict:
     if not blocks:
         raise HTTPException(422, "No activity blocks match this selection.")
     picks, skipped = _targets(db, organization_id, blocks, data)
+    _validate_activity_causes(picks, values)
     changes = []
     for block in picks:
         before = {field: getattr(block, field, None) for field in SNAPSHOT_FIELDS}
@@ -373,6 +391,7 @@ def apply(db: Session, organization_id: str, data, user: User, request=None) -> 
     if not blocks:
         raise HTTPException(422, "No activity blocks match this selection.")
     picks, skipped = _targets(db, organization_id, blocks, data)
+    _validate_activity_causes(picks, values)
     now = datetime.now(UTC)
     changed = 0
     for block in picks:

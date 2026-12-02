@@ -62,15 +62,20 @@ export default function OperationsReports() {
   const [view, setView] = useState<'days' | 'programme'>('days')
   const [summary, setSummary] = useState<OpsReportSequenceSummary | null>(null)
   const [summaryError, setSummaryError] = useState('')
+  // The programme ledger is defined per well *and* scope. The directory's
+  // "All scopes" filter is useful for the flat day register but is ambiguous for
+  // this view, so don't issue an implicit request that can target the wrong plan.
+  const programmeScope = location.scope === 'drilling' || location.scope === 'completion' ? location.scope : ''
   const controls = useRegisterActions<OpsReport>('reports', deleted, refresh)
   useEffect(() => {
     controls.clear()
   }, [location.rig, location.well, location.scope, deleted])
   useEffect(() => {
-    if (view !== 'programme' || !location.well) return
+    if (view !== 'programme' || !location.well || !programmeScope) return
     let current = true
     setSummaryError('')
-    reportSequenceSummary(location.well, location.scope || 'drilling')
+    setSummary(null)
+    reportSequenceSummary(location.well, programmeScope)
       .then((next) => {
         if (current) setSummary(next)
       })
@@ -83,7 +88,7 @@ export default function OperationsReports() {
     return () => {
       current = false
     }
-  }, [view, location.well, location.scope, rows.length])
+  }, [view, location.well, programmeScope, rows.length])
 
   const openReport = (report: OpsReport, folder: DirectoryLocation = location) => {
     go(`/operations/reports/${report.id}?${directorySearch(folder, report.is_deleted)}`, {
@@ -189,7 +194,11 @@ export default function OperationsReports() {
             </Tabs>
             {view === 'programme' ? (
               <Box className="ops2-panel">
-                {summaryError ? (
+                {!programmeScope ? (
+                  <Alert severity="info" sx={{ m: 1.5 }}>
+                    Choose Drilling or Completion in the scope filter to load the programme view. The programme ledger is scope-specific.
+                  </Alert>
+                ) : summaryError ? (
                   <Alert severity="warning" sx={{ m: 1.5 }}>
                     The programme view could not be read: {summaryError}
                   </Alert>

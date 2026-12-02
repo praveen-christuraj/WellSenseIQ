@@ -13,6 +13,7 @@ import {
   Box,
   Button,
   Chip,
+  Divider,
   Stack,
   TextField,
   Typography,
@@ -149,18 +150,20 @@ export default function CommandCentre() {
     ? (
         [
           { key: 'overrun', label: 'Planned overrun', color: 'var(--ops-cyan)', value: num(provenance.overrun) ?? 0 },
-          { key: 'sp', label: 'Slow progress (SP)', color: 'var(--ops-amber)', value: num(provenance.sp) ?? 0 },
-          { key: 'npt', label: 'NPT', color: 'var(--ops-crimson)', value: num(provenance.npt) ?? 0 },
-          {
-            key: 'upa',
-            label: 'UPA / unplanned',
-            color: 'var(--ops-violet)',
-            value: (num(provenance.upa) ?? 0) + (num(provenance.other) ?? 0),
-          },
+          { key: 'npt', label: 'NPT · uncoded lag', color: 'var(--ops-crimson)', value: num(provenance.npt) ?? 0 },
+          { key: 'upa', label: 'UPA · uncoded lag', color: 'var(--ops-violet)', value: num(provenance.upa) ?? 0 },
+          { key: 'other', label: 'Other unplanned', color: 'var(--ops-amber)', value: num(provenance.other) ?? 0 },
         ] as const
       )
     : []
   const provTotal = provRows.reduce((sum, r) => sum + r.value, 0)
+  // SP and programme-coded NPT/UPA are context labels on hours already counted
+  // elsewhere in the breakdown; keep them visible but out of the additive bar.
+  const provenanceContext = provenance ? [
+    { key: 'sp', label: 'Slow progress (SP) · included in coded actual', value: num(provenance.sp) ?? 0 },
+    { key: 'coded-npt', label: 'Programme-coded NPT · included in code actual', value: num(provenance.coded_npt) ?? 0 },
+    { key: 'coded-upa', label: 'Programme-coded UPA · included in code actual', value: num(provenance.coded_upa) ?? 0 },
+  ].filter(row => row.value > 0) : []
   const planPath = summary?.plan_version_id ? `/operations/plans/${summary.plan_version_id}` : null
 
   const fleetWells = useMemo(() => {
@@ -662,35 +665,43 @@ export default function CommandCentre() {
                 </Box>
               </Box>
               <Box sx={{ p: 1.75 }}>
-                {provRows.length === 0 || provTotal <= 0 ? (
+                {provTotal <= 0 && provenanceContext.length === 0 ? (
                   <Typography sx={{ fontSize: 12.5, color: 'var(--ops-text-secondary)' }}>
-                    No lag recorded in confirmed sequences yet — either the programme is on schedule or sequences remain open.
+                    No lag or tagged NPT/UPA hours recorded in confirmed sequences yet.
                   </Typography>
                 ) : (
                   <Stack spacing={1.25}>
-                    <Box
-                      display="flex"
-                      sx={{ height: 14, borderRadius: '6px', overflow: 'hidden', border: '1px solid var(--ops-border)' }}
-                      role="img"
-                      aria-label={`Lag decomposition: ${provRows.map((r) => `${r.label} ${r.value.toFixed(2)} h`).join(', ')}`}
-                    >
-                      {provRows.map((row) =>
-                        row.value > 0 ? (
+                    {provTotal > 0 && <>
+                      <Box
+                        display="flex"
+                        sx={{ height: 14, borderRadius: '6px', overflow: 'hidden', border: '1px solid var(--ops-border)' }}
+                        role="img"
+                        aria-label={`Additive lag decomposition: ${provRows.map((r) => `${r.label} ${r.value.toFixed(2)} h`).join(', ')}`}
+                      >
+                        {provRows.map((row) => row.value > 0 ? (
                           <Box key={row.key} sx={{ width: `${(row.value / provTotal) * 100}%`, bgcolor: row.color }} />
-                        ) : null,
-                      )}
-                    </Box>
-                    {provRows.map((row) => (
-                      <Box key={row.key} display="flex" justifyContent="space-between" alignItems="center">
-                        <Stack direction="row" spacing={0.75} alignItems="center">
-                          <Box sx={{ width: 9, height: 9, borderRadius: '2px', bgcolor: row.color }} />
-                          <Typography sx={{ fontSize: 12.5 }}>{row.label}</Typography>
-                        </Stack>
-                        <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700 }}>
-                          {row.value.toFixed(3)} h
-                        </Typography>
+                        ) : null)}
                       </Box>
-                    ))}
+                      {provRows.map((row) => (
+                        <Box key={row.key} display="flex" justifyContent="space-between" alignItems="center">
+                          <Stack direction="row" spacing={0.75} alignItems="center">
+                            <Box sx={{ width: 9, height: 9, borderRadius: '2px', bgcolor: row.color }} />
+                            <Typography sx={{ fontSize: 12.5 }}>{row.label}</Typography>
+                          </Stack>
+                          <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700 }}>{row.value.toFixed(3)} h</Typography>
+                        </Box>
+                      ))}
+                    </>}
+                    {provenanceContext.length > 0 && <>
+                      <Divider sx={{ my: 0.25 }} />
+                      <Typography variant="caption" color="text.secondary">Non-additive activity labels · already counted in sequence actuals</Typography>
+                      {provenanceContext.map(row => (
+                        <Box key={row.key} display="flex" justifyContent="space-between" alignItems="center" gap={1}>
+                          <Typography sx={{ fontSize: 12 }}>{row.label}</Typography>
+                          <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700 }}>{row.value.toFixed(3)} h</Typography>
+                        </Box>
+                      ))}
+                    </>}
                   </Stack>
                 )}
               </Box>

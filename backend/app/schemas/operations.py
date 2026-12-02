@@ -785,8 +785,10 @@ class OpsIDs(_Strict):
 class OpsBulkAssign(_Strict):
     """One explicit instruction, applied to the selected blocks."""
 
-    report_ids: list[str] = Field(default_factory=list, max_length=100)
-    block_ids: list[str] = Field(default_factory=list, max_length=2000)
+    report_ids: list[str] = Field(min_length=1, max_length=100)
+    # Bulk assignment is always explicit at block scope. An empty list used to
+    # mean every block in the report, so a lost UI selection silently broadened a write.
+    block_ids: list[str] = Field(min_length=1, max_length=2000)
     block_kind: Literal["", "drilling", "completion"] = ""
     hole_section_id: str | None = None
     phase_id: str | None = None
@@ -869,13 +871,17 @@ class OpsSequenceBudgetOut(_Strict):
 
 
 class OpsLagProvenanceOut(_Strict):
-    """The five named sources behind the lag; SP is a label, never another subtraction."""
+    """Additive lag buckets plus non-additive SP and programme-coded NPT/UPA labels."""
 
     overrun: Decimal | None = None
     sp: Decimal | None = None
     npt: Decimal | None = None
     upa: Decimal | None = None
     other: Decimal | None = None
+    # Context-only allocation labels on programme-coded lines. These are already
+    # included in coded actual and are not additional lag components.
+    coded_npt: Decimal | None = None
+    coded_upa: Decimal | None = None
 
 
 class OpsSequenceTotalsOut(_Strict):

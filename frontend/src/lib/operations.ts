@@ -157,13 +157,16 @@ export type OpsReportTimelineCodes = {
   provenance?: OpsLagProvenance
 }
 
-/** Where the lag came from, per bucket (B3). Buckets sum; SP is a label, never a fifth subtraction. */
+/** Additive unplanned/overrun buckets plus non-additive labels for SP and coded NPT/UPA hours. */
 export type OpsLagProvenance = {
   overrun: string | null
   sp: string | null
   npt: string | null
   upa: string | null
   other: string | null
+  /** Context-only: coded actual already includes these hours; not extra lag. */
+  coded_npt?: string | null
+  coded_upa?: string | null
 }
 
 /** One line that spends a sequence — figure 17's right-hand panel. */

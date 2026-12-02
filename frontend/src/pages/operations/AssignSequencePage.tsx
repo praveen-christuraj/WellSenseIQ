@@ -54,6 +54,7 @@ export default function AssignSequencePage() {
   const [segment, setSegment] = useState<Segment>('open')
   const [sort, setSort] = useState<'programme' | 'left'>('programme')
   const [focusedId, setFocusedId] = useState<string>('')
+  const [focusInitialized, setFocusInitialized] = useState(false)
 
   const blocks = useMemo(
     () => (report?.blocks ?? []).filter((block) => blockIds.includes(block.id) && !block.is_deleted),
@@ -73,6 +74,10 @@ export default function AssignSequencePage() {
   useEffect(() => {
     let cancelled = false
     setError('')
+    setFocusInitialized(false)
+    setFocusedId('')
+    setReport(null)
+    setCodes(null)
     getReport(reportKey)
       .then((r: OpsReport) => { if (!cancelled) setReport(r) })
       .catch((e: unknown) => { if (!cancelled) setError((e as Error).message) })
@@ -106,13 +111,35 @@ export default function AssignSequencePage() {
     () => rows.find((code) => code.item_id === focusedId) ?? null,
     [rows, focusedId],
   )
-  // Keep the focus on an enabled row as filters change.
+  // Restore the saved assignment when reopening the picker. For a multi-line
+  // selection, preselect only when every line has the same single code; a split
+  // or mixed selection must never be misrepresented as one saved code.
   useEffect(() => {
+    if (!report || !codes) return
+    if (!focusInitialized) {
+      const assignedIds = blocks.map((block) => {
+        if (block.timeline_split_state === 'split') return null
+        return block.timeline_plan_item_id
+          ?? codes.codes.find((code) => String(code.sequence_no) === String(block.timeline_code ?? ''))?.item_id
+          ?? null
+      })
+      const sameAssigned = assignedIds.length > 0
+        && assignedIds[0]
+        && assignedIds.every((itemId) => itemId === assignedIds[0])
+        ? assignedIds[0]
+        : null
+      const saved = sameAssigned ? rows.find((code) => code.item_id === sameAssigned && enable(code)) : null
+      const first = rows.find(enable)
+      setFocusedId(saved?.item_id ?? first?.item_id ?? '')
+      setFocusInitialized(true)
+      return
+    }
+    // Keep the focus on an enabled row as filters change.
     if (focused && enable(focused)) return
     const first = rows.find(enable)
     setFocusedId(first?.item_id ?? '')
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows])
+  }, [rows, report, codes, blocks, focused, focusInitialized])
 
   const counts = useMemo(() => {
     const all = codes?.codes ?? []

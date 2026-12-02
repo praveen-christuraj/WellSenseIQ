@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Alert, Box, Stack, Typography } from '@mui/material'
-import { WellDiagram } from './WellDiagram'
-import { WellDiagramExpand } from './WellVisualInspectors'
+import { Alert, Box, Typography } from '@mui/material'
+import { WellConstructionExpand, WellConstructionVisual, WellTrajectoryExpand, WellTrajectoryVisual } from './WellPathVisuals'
 import { SectionCard } from '../ui/SectionCard'
 import { opsWellPath, type OpsWellPath } from '../../lib/operations'
 
@@ -20,7 +19,6 @@ export function WellPathPanel({
   well,
   scope,
   canOpenPath = false,
-  height = 430,
   title,
 }: {
   well: string
@@ -68,7 +66,7 @@ export function WellPathPanel({
       subtitle="Drawn from this well's recorded surveys and casing seats. The marker is the closing measured depth of the latest verified report; the survey endpoint is the deepest station and is shown separately, because one is not evidence for the other."
       action={
         <>
-        {path && <WellDiagramExpand path={path} />}
+        {path && <><WellConstructionExpand path={path} selectedMd={null} window={{ from: null, to: null }} /><WellTrajectoryExpand path={path} selectedMd={null} window={{ from: null, to: null }} /></>}
         {canOpenPath && (
           <Box component={Link} to={`/operations/well-path?well=${encodeURIComponent(well)}&scope=${encodeURIComponent(scope)}`} sx={{ fontSize: 12.5, fontWeight: 700 }}>
             Open well path
@@ -79,40 +77,35 @@ export function WellPathPanel({
     >
       {error && <Alert severity="error" sx={{ mb: 1.5 }}>{error}</Alert>}
       {path ? (
-        <Box display="grid" gap={2} gridTemplateColumns={{ xs: '1fr', lg: 'minmax(0,3fr) minmax(0,2fr)' }}>
-          <WellDiagram path={path} height={height} />
-          <Stack spacing={1}>
-            {rows.map(([label, value]) => (
-              <Box
-                key={label}
-                display="flex"
-                justifyContent="space-between"
-                gap={1.5}
-                sx={{ borderBottom: 1, borderColor: 'divider', pb: 0.6 }}
-              >
-                <Typography fontSize={12.5} color="text.secondary">
-                  {label}
-                </Typography>
-                <Typography fontSize={13} fontWeight={700} textAlign="right">
-                  {value}
-                </Typography>
-              </Box>
-            ))}
-            <Typography variant="caption" color="text.secondary">
-              Source: {summary?.depth_basis || 'no report yet'}
-              {summary?.latest_report_date ? ` · ${summary.latest_report_date}` : ''} · TVD basis:{' '}
-              {summary?.current_tvd_basis || '—'}
-            </Typography>
-            {path.planned_trajectory?.curve.length ? <Typography variant="caption" color="text.secondary">{path.comparison_basis}</Typography> : null}
-            {Boolean(path.survey_discrepancies.length) && (
-              <Alert severity="warning" sx={{ fontSize: 12 }}>
-                {path.survey_discrepancies.length} survey station(s) print a TVD that contradicts the
-                minimum-curvature integration. The drawing uses the integration; correct the printed value on the
-                report if it is wrong.
-              </Alert>
-            )}
-          </Stack>
+        <>
+        <Box display="grid" gap={2} gridTemplateColumns={{ xs: 'minmax(0,1fr)', lg: 'repeat(2,minmax(0,1fr))' }}>
+          <Box sx={{ minWidth: 0, border: '1px solid var(--ops-border)', borderRadius: 1.5, p: 1.25 }}>
+            <Typography fontSize={13} fontWeight={800} mb={0.75}>Well construction · MD</Typography>
+            <WellConstructionVisual path={path} />
+          </Box>
+          <Box sx={{ minWidth: 0, border: '1px solid var(--ops-border)', borderRadius: 1.5, p: 1.25 }}>
+            <Typography fontSize={13} fontWeight={800} mb={0.75}>Trajectory · TVD / vertical section</Typography>
+            <WellTrajectoryVisual path={path} />
+          </Box>
         </Box>
+        <Box display="grid" gap={1} gridTemplateColumns={{ xs: '1fr', sm: 'repeat(2,minmax(0,1fr))' }} mt={1.5}>
+          {rows.map(([label, value]) => (
+            <Box key={label} display="flex" justifyContent="space-between" gap={1.5} sx={{ borderBottom: 1, borderColor: 'divider', pb: 0.6 }}>
+              <Typography fontSize={12.5} color="text.secondary">{label}</Typography>
+              <Typography fontSize={13} fontWeight={700} textAlign="right">{value}</Typography>
+            </Box>
+          ))}
+        </Box>
+        <Typography variant="caption" color="text.secondary" display="block" mt={1}>
+          Source: {summary?.depth_basis || 'no report yet'}{summary?.latest_report_date ? ` · ${summary.latest_report_date}` : ''} · TVD basis: {summary?.current_tvd_basis || '—'}
+        </Typography>
+        {path.planned_trajectory?.curve.length ? <Typography variant="caption" color="text.secondary">{path.comparison_basis}</Typography> : null}
+        {Boolean(path.survey_discrepancies.length) && (
+          <Alert severity="warning" sx={{ fontSize: 12 }}>
+            {path.survey_discrepancies.length} survey station(s) print a TVD that contradicts the minimum-curvature integration. The drawing uses the integration; correct the printed value on the report if it is wrong.
+          </Alert>
+        )}
+        </>
       ) : !error ? (
         <Typography role="status" fontSize={12.5}>
           Loading the well diagram…

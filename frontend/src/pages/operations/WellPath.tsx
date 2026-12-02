@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Alert, Box, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material'
-import { WellDiagram } from '../../components/operations/WellDiagram'
+import { WellConstructionExpand, WellConstructionVisual, WellTrajectoryExpand, WellTrajectoryVisual } from '../../components/operations/WellPathVisuals'
 import { DoglegIntervals } from '../../components/operations/DoglegIntervals'
 import { WellPlanSectionViews, WellSteeringTracks } from '../../components/operations/WellTrajectory'
 import { TrajectoryComparisonPanel, TrajectoryExpand } from '../../components/operations/TrajectoryComparison'
-import { DoglegExpand, WellDiagramExpand } from '../../components/operations/WellVisualInspectors'
+import { DoglegExpand } from '../../components/operations/WellVisualInspectors'
 import { validRange } from '../../components/operations/VisualDepthControls'
 import { WellSourceDialog, type WellMark } from '../../components/operations/WellSourceDialog'
 import { DataTable } from '../../components/DataTable'
@@ -506,43 +506,36 @@ export default function OperationsWellPath() {
             </ChartPanel>}
 
             <ChartPanel
-              title="Casing, hole and trajectory"
-              figureKey="well-diagram"
-              action={<WellDiagramExpand path={path} selectedMd={selectedMd} window={depthWindow} />}
-              subtitle="Left is a construction drawing on measured depth; right is the integrated trajectory on true vertical depth. The two axes are labelled separately and no casing seat is converted into a TVD."
+              title="Well construction · casing and hole (MD)"
+              figureKey="well-construction"
+              action={<WellConstructionExpand path={path} selectedMd={selectedMd} window={depthWindow} />}
+              subtitle="Casing seats, shoes, open hole and report depth are shown on measured depth only. Exact labels and report date are placed in the responsive key below the plot, not over the drawing."
               toolbar={
                 <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
-                  <Button size="small" variant="outlined" onClick={() => setExplain({ kind: 'hole' })} disabled={holeDepth === null}>
-                    Explain hole depth
-                  </Button>
-                  <Button size="small" variant="outlined" onClick={() => setExplain({ kind: 'bit' })} disabled={path.snapshot.bit_depth_m === null}>
-                    Explain bit / string
-                  </Button>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    disabled={!selectedStation}
-                    onClick={() => selectedStation && setExplain({ kind: 'station', md: selectedStation.md_m })}
-                  >
-                    Explain selected station
-                  </Button>
-                  {path.casing_seats.length > 0 && (
-                    <Button
-                      size="small"
-                      variant="text"
-                      onClick={() => setExplain({ kind: 'seat', depth: path.casing_seats[path.casing_seats.length - 1].depth_m })}
-                    >
-                      Explain last shoe
-                    </Button>
-                  )}
+                  <Button size="small" variant="outlined" onClick={() => setExplain({ kind: 'hole' })} disabled={holeDepth === null}>Explain hole depth</Button>
+                  <Button size="small" variant="outlined" onClick={() => setExplain({ kind: 'bit' })} disabled={path.snapshot.bit_depth_m === null}>Explain bit / string</Button>
+                  <Button size="small" variant="outlined" disabled={!selectedStation} onClick={() => selectedStation && setExplain({ kind: 'station', md: selectedStation.md_m })}>Explain selected station</Button>
+                  {path.casing_seats.length > 0 && <Button size="small" variant="text" onClick={() => setExplain({ kind: 'seat', depth: path.casing_seats[path.casing_seats.length - 1].depth_m })}>Explain last shoe</Button>}
                 </Stack>
               }
-              caption={`Drawn from ${summary?.sections_drawn ?? 0} casing seat(s) and ${summary?.stations ?? 0} survey station(s). Shapes and labels carry meaning as well as colour. ${path.assumption || 'No fallback was applied.'}`}
-              empty={!path.is_surveyed && !path.sections.length && !hasPlanCurve}
-              emptyMessage={path.assumption || 'No surveys or casing seats are recorded for this well and scope.'}
-              height={586}
+              caption={`Construction from ${summary?.sections_drawn ?? 0} casing seat(s). Hole depth/date, bit depth and last survey are listed separately to avoid label collisions. ${path.assumption || 'No fallback was applied.'}`}
+              empty={!path.sections.length && holeDepth === null && path.snapshot.bit_depth_m === null}
+              emptyMessage="No casing, hole-depth or bit-depth construction data is recorded."
+              height={560}
             >
-              <WellDiagram path={path} height={500} selectedMd={selectedMd} mdWindow={depthWindow} />
+              <WellConstructionVisual path={path} selectedMd={selectedMd} mdWindow={depthWindow} />
+            </ChartPanel>
+            <ChartPanel
+              title="Well trajectory · vertical section (TVD)"
+              figureKey="well-trajectory-vertical-section"
+              action={<WellTrajectoryExpand path={path} selectedMd={selectedMd} window={depthWindow} />}
+              subtitle={`Surveyed and planned trajectories use true vertical depth and projected distance along the ${path.vertical_section_azimuth_deg.toFixed(1)}° vertical-section plane. This is separate from the MD construction drawing.`}
+              caption="Select a survey station in the table or another linked view to highlight it here. Individual station tooltips retain MD and TVD values."
+              empty={!curve.length && !plannedCurve.length}
+              emptyMessage="No actual or planned trajectory stations are available."
+              height={560}
+            >
+              <WellTrajectoryVisual path={path} selectedMd={selectedMd} mdWindow={depthWindow} />
             </ChartPanel>
           </Stack>
 
