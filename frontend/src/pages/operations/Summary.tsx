@@ -684,7 +684,7 @@ export default function OperationsSummary() {
   return (
     <OpsShellV2
       eyebrow={`Well Operations${wellCode ? ` · ${wellCode}` : ''} · ${WAT_SHORT}`}
-      title="Operation summary · the well, day by day"
+      title="Operation summary · daily and sequence views"
       facts={facts}
       actions={
         <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center" useFlexGap>
@@ -1231,7 +1231,7 @@ export default function OperationsSummary() {
             <>
               <SectionCard
                 title="The register, by day"
-                subtitle={`All timestamps shown in ${summary.timezone_label}. Export PDF or Excel (.xlsx) above for the full multi-tab package, or use any table’s export menu.`}
+                subtitle={`Times shown in ${summary.timezone_label}. All tabs, rows and fields remain available; export the full package above or export a table from its menu.`}
               >
                 <Tabs
                   value={tab}
@@ -1252,7 +1252,7 @@ export default function OperationsSummary() {
                   <DataTable
                     rows={summary.activities}
                     columns={activityCols}
-                    rowHeight={54}
+                    rowHeight={48}
                     rowKey="id"
                     exportName={`${summary.well_code}-operations-log`}
                     searchPlaceholder="Search operation description, phase, vendor, code, reason…"
@@ -1265,7 +1265,7 @@ export default function OperationsSummary() {
                   <DataTable
                     rows={summary.daily_rollup}
                     columns={dailyCols}
-                    rowHeight={54}
+                    rowHeight={48}
                     rowKey="report_id"
                     exportName={`${summary.well_code}-daily-rollup`}
                     searchPlaceholder="Search date, report #, hole section, mud, 24-hr summary…"
@@ -1278,7 +1278,7 @@ export default function OperationsSummary() {
                   <DataTable
                     rows={summary.pt_npt_breakdown}
                     columns={breakdownCols}
-                    rowHeight={54}
+                    rowHeight={48}
                     rowKey="id"
                     exportName={`${summary.well_code}-pt-npt-breakdown`}
                     searchPlaceholder="Search hole section, phase, activity, operations, cause, agency…"
@@ -1291,7 +1291,7 @@ export default function OperationsSummary() {
                   <DataTable
                     rows={summary.phase_breakdown}
                     columns={phaseCols}
-                    rowHeight={54}
+                    rowHeight={48}
                     rowKey="id"
                     exportName={`${summary.well_code}-phase-summary`}
                     searchPlaceholder="Search phase or hole section…"
@@ -1304,7 +1304,7 @@ export default function OperationsSummary() {
                   <DataTable
                     rows={summary.surveys}
                     columns={surveyCols}
-                    rowHeight={54}
+                    rowHeight={48}
                     rowKey={(r) => `${r.report_id}-${r.md_m}-${r.tvd_m}-${r.inc_deg}`}
                     exportName={`${summary.well_code}-directional-surveys`}
                     searchPlaceholder="Search survey depth, date, report # or tool…"

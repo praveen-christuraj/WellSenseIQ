@@ -115,7 +115,9 @@ export default function OperationsAnalytics() {
   const actual = data?.actual ?? []
   const plan = data?.plan ?? []
   const projection = isCompletion ? [] : (data?.projection ?? [])
-  const lag = data?.lag_series ?? []
+  // Lead/lag is the milestone + confirmed sequence-ledger reading. The legacy
+  // lag_series is schedule position (programme/depth comparison), a different metric.
+  const leadLag = data?.lead_lag_series ?? []
   const rop = isCompletion ? [] : actual.filter((a) => a.rop !== null)
 
   // A completion has no depth axis; programme activities are plotted by ordinal number (1..n).
@@ -418,24 +420,33 @@ export default function OperationsAnalytics() {
         </ChartPanel>
         <Box display="grid" gap={2} gridTemplateColumns={{ xs: 'minmax(0,1fr)', lg: 'repeat(2,minmax(0,1fr))' }}>
           <ChartPanel
-            title="Schedule position · ahead (+) / behind (−)"
+            title="Lead / lag · ahead (+) / behind (−)"
             figureKey="lead-lag"
-            caption="Saved baseline days at the confirmed activity, or interpolated at the same measured depth, minus actual elapsed days. This is where the well is against the programme today — not the hour variance of a finished sequence. Ambiguous depths have no depth-based comparison."
-            empty={!lag.length}
-            emptyMessage="No uniquely comparable depth and elapsed-day pair."
+            caption="Confirmed programme hours considered at the report end, adjusted for slow progress, minus actual elapsed hours from the scope milestone. Positive is ahead; negative is behind. Schedule position is a separate depth/programme comparison."
+            empty={!leadLag.some((row) => row.lead_days !== null)}
+            emptyMessage="No report has a usable milestone and sequence-ledger lead/lag reading."
           >
             <InteractiveChart
               onEvents={events}
               style={{ height: '100%' }}
               option={{
                 ...base,
-                xAxis: { type: 'category', data: lag.map((a) => a.report_date), axisLabel: { hideOverlap: true } },
-                yAxis: { type: 'value', name: 'Days' },
+                xAxis: { type: 'category', data: leadLag.map((row) => row.report_date), axisLabel: { hideOverlap: true } },
+                yAxis: { type: 'value', name: 'Lead / lag (days)' },
                 series: [
                   {
                     type: 'bar',
-                    color: colors.actual,
-                    data: lag.map((a) => ({ value: a.lag_days, chartRowId: a.report_id })),
+                    data: leadLag.map((row) => ({
+                      value: row.lead_days,
+                      chartRowId: row.report_id,
+                      itemStyle: {
+                        color: row.comparison === 'ahead'
+                          ? colors.planned
+                          : row.comparison === 'behind'
+                            ? colors.actual
+                            : colors.grid,
+                      },
+                    })),
                   },
                 ],
               }}
@@ -478,9 +489,10 @@ export default function OperationsAnalytics() {
           rows={actual.map((a) => ({
             ...a,
             rop_display: formatOpsRop(a.rop, isCompletion, '', '—'),
-            lag_days: lag.find((l) => l.report_id === a.report_id)?.lag_days ?? null,
-            comparison: lag.find((l) => l.report_id === a.report_id)?.basis,
-            baseline: lag.find((l) => l.report_id === a.report_id)?.baseline,
+            lead_lag_days: leadLag.find((row) => row.report_id === a.report_id)?.lead_days ?? null,
+            lead_lag_comparison: leadLag.find((row) => row.report_id === a.report_id)?.comparison ?? null,
+            lead_lag_basis: leadLag.find((row) => row.report_id === a.report_id)?.basis,
+            baseline: leadLag.find((row) => row.report_id === a.report_id)?.baseline,
           }))}
           rowHeight={52}
           rowKey="report_id"
@@ -495,9 +507,10 @@ export default function OperationsAnalytics() {
               ? [{ field: 'activity_no' as const, headerName: 'Activity no.' }]
               : [{ field: 'depth_m' as const, headerName: 'MD (m)' }]),
             { field: 'rop_display', headerName: 'ROP (m/h)' },
-            { field: 'lag_days', headerName: 'Schedule position (days)' },
+            { field: 'lead_lag_days', headerName: 'Lead / lag (days)' },
+            { field: 'lead_lag_comparison', headerName: 'Position' },
             { field: 'baseline', headerName: 'Baseline version' },
-            { field: 'comparison', headerName: 'Comparison basis' },
+            { field: 'lead_lag_basis', headerName: 'Lead / lag basis' },
           ]}
         />
         <OpsAiReviewPanel wellId={well || undefined} scope={scope || undefined} />

@@ -201,7 +201,9 @@ export function RowInspector({
                   const nextAct = e.target.value || null
                   const chosen = reference?.activities.find((c) => c.id === nextAct)
                   const nextType = chosen?.activity_type
-                  const patch: Patch = { activity_id: nextAct } as Patch
+                  // Explicitly choosing the Activity makes this a reviewed edit,
+                  // so the backend enforces that an NPT/UPA cause is present on save.
+                  const patch: Patch = { activity_id: nextAct, review_state: 'edited' } as Patch
                   if (nextType) {
                     Object.assign(patch, {
                       classification: nextType,

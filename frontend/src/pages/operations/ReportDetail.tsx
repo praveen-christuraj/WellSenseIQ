@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link as RouterLink, useNavigate } from 'react-router-dom'
-import { AutoAwesomeOutlined, DownloadRounded, ExpandMoreRounded, LockOpenOutlined, UploadRounded } from '@mui/icons-material'
+import { AutoAwesomeOutlined, DownloadRounded, ExpandMoreRounded, LockOpenOutlined, MoreHorizRounded, UploadRounded } from '@mui/icons-material'
 import {
   Alert,
   Box,
@@ -10,6 +10,8 @@ import {
   CircularProgress,
   Divider,
   FormControlLabel,
+  IconButton,
+  Menu,
   MenuItem,
   Stack,
   Switch,
@@ -250,6 +252,7 @@ export default function OperationsReportDetail({
   // can reload the report and echo the server's own variance back to the user.
   const [timelineOpen, setTimelineOpen] = useState(false)
   const [timelineError, setTimelineError] = useState('')
+  const [activityMenuAnchor, setActivityMenuAnchor] = useState<HTMLElement | null>(null)
 
   // Offline AI narrative generator & AI extraction prefill state
   const [narUseAi, setNarUseAi] = useState(true)
@@ -367,9 +370,18 @@ export default function OperationsReportDetail({
 
   // The assign surface is a full page (figure 13, decision D3); the in-cell
   // sequence menu in the grid stays for fast re-coding.
-  const openAssign = (lines: Block[]) => {
+  const openAssign = async (lines: Block[]) => {
     const ids = lines.map((b) => b.id).filter(Boolean)
     if (!ids.length) return
+    // Sequence assignment is a separate page/API write. Persist the whole draft
+    // first so it cannot replace newer unsaved activity codes or other edits with
+    // stale server state when the assignment page loads.
+    if (dirty) {
+      const proceed = window.confirm('Save this daily-report draft before opening sequence assignment?')
+      if (!proceed) return
+      const saved = await persist()
+      if (!saved) return
+    }
     navigate(`/operations/reports/${report?.id ?? id}/assign?blocks=${encodeURIComponent(ids.join(','))}`)
   }
 
@@ -1327,23 +1339,11 @@ export default function OperationsReportDetail({
                       Activity log ({blocks.length})
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
-                      Times are entered and shown in {WAT_LABEL}. Durations come from the start and end clocks.
-                      Every field lives in the inspector beside the grid.
+                      Times in {WAT_LABEL} · select a row to edit its full details in the inspector.
                     </Typography>
                   </Box>
                   {editable && (
                     <Stack direction="row" gap={0.75} flexWrap="wrap">
-                      {(report.source_document_id || blocks.length > 0) && (
-                        <Button
-                          variant="outlined"
-                          size="small"
-                          startIcon={prefillBusy ? <CircularProgress size={13} /> : <AutoAwesomeOutlined fontSize="small" />}
-                          disabled={dirty || busy || prefillBusy}
-                          onClick={() => void runAiPrefill()}
-                        >
-                          {prefillBusy ? 'Refining…' : 'AI Prefill Gaps'}
-                        </Button>
-                      )}
                       <Button
                         variant="outlined"
                         size="small"
@@ -1360,17 +1360,26 @@ export default function OperationsReportDetail({
                       >
                         Sequence budget{selected.length ? ` (${selected.length})` : ''}
                       </Button>
-                      <Button
-                        variant="outlined"
-                        size="small"
-                        disabled={!blocks.length}
-                        onClick={() => setTimelineOpen(true)}
-                      >
-                        Review hours
-                      </Button>
                       <Button variant="contained" size="small" onClick={() => addBlock()}>
                         Add block
                       </Button>
+                      <IconButton size="small" aria-label="More activity actions" onClick={(event) => setActivityMenuAnchor(event.currentTarget)}>
+                        <MoreHorizRounded fontSize="small" />
+                      </IconButton>
+                      <Menu anchorEl={activityMenuAnchor} open={Boolean(activityMenuAnchor)} onClose={() => setActivityMenuAnchor(null)}>
+                        {(report.source_document_id || blocks.length > 0) && (
+                          <MenuItem disabled={dirty || busy || prefillBusy} onClick={() => {
+                            setActivityMenuAnchor(null)
+                            void runAiPrefill()
+                          }}>
+                            <AutoAwesomeOutlined fontSize="small" sx={{ mr: 1 }} />{prefillBusy ? 'Refining…' : 'AI prefill gaps'}
+                          </MenuItem>
+                        )}
+                        <MenuItem disabled={!blocks.length} onClick={() => {
+                          setActivityMenuAnchor(null)
+                          setTimelineOpen(true)
+                        }}>Review hours</MenuItem>
+                      </Menu>
                     </Stack>
                   )}
                 </Box>

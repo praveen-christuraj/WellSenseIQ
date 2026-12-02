@@ -91,6 +91,12 @@ export function BulkAssignDialog({
     setStep('what')
   }, [open])
 
+  // A preview is authorization for this exact target/value set only. Any edit
+  // invalidates it so Apply cannot write a different instruction than was reviewed.
+  useEffect(() => {
+    setPreview(null)
+  }, [value, kind, blocks])
+
   const rules = reference?.classification_rules ?? {}
   /** The Activity types this gesture will leave on the selected blocks. */
   const targetTypes = useMemo(() => {
@@ -107,7 +113,9 @@ export function BulkAssignDialog({
 
   const payload = (): OpsBulkAssignInput => ({
     report_ids: reportIds,
-    block_ids: [],
+    // Always send the concrete target set. An empty block_ids array means
+    // report-wide in the API, so omitting these IDs can broaden a selection.
+    block_ids: blocks.map((block) => block.id).filter(Boolean),
     block_kind: kind,
     hole_section_id: value.hole_section_id || null,
     phase_id: value.phase_id || null,
@@ -167,12 +175,12 @@ export function BulkAssignDialog({
     <FormDialog
       open={open}
       title="Assign criteria in bulk"
-      subtitle={`Applies one explicit value to ${blocks.length} extracted block(s) in the selected report. Every value is checked against each block's Activity type before it is written; blocks that cannot hold a value are skipped and listed, never changed.`}
+      subtitle={`Target: these ${blocks.length} block(s) only. Every value is checked against each block's Activity type before it is written; blocks that cannot hold a value are skipped and listed, never changed.`}
       onClose={onClose}
       onSubmit={() => void apply()}
       submitLabel={count ? `Assign to ${count} block(s)` : 'Assign'}
       busy={busy}
-      submitDisabled={!hasChoice || Boolean(blocked.length) || causeRefused}
+      submitDisabled={!preview || !hasChoice || Boolean(blocked.length) || causeRefused}
     >
       <Stack spacing={2} pt={0.5}>
         {error && <Alert severity="error">{error}</Alert>}

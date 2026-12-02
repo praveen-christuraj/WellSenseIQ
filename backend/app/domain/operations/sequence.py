@@ -375,6 +375,11 @@ class Ledger:
     findings: list[Finding]
     policy: Policy
     confirmed_only: bool
+    # NPT/UPA allocation labels on programme-coded lines are useful context in
+    # Command Centre but are not an extra lag subtraction (the code's actual is
+    # already included in sequence outcome / overrun).
+    coded_npt_hours: Decimal | None = None
+    coded_upa_hours: Decimal | None = None
 
     def effective_cum_days(self) -> dict[str, Decimal | None]:
         return {row.item_id: row.effective_cum_days for row in self.codes}
@@ -481,6 +486,9 @@ def build_ledger(
     submitted month.
     """
     policy = (policy or Policy()).normalised()
+    # The same contribution stream feeds code attribution and the independent
+    # provenance cross-cut below; materialize once so generators are not exhausted.
+    contributions = list(contributions)
     by_item = {row.item_id: row for row in rows}
     ordered = sorted(rows, key=lambda r: (r.sequence_no, r.item_id))
 
@@ -856,6 +864,18 @@ def build_ledger(
         planned_overrun_hours=planned_overrun,
         credited_hours=credited,
     )
+    provenance_contributions = [
+        contribution for contribution in contributions
+        if contribution.confirmed or not confirmed_only
+    ]
+    coded_npt_hours = _sum(
+        contribution.hours for contribution in provenance_contributions
+        if contribution.item_id is not None and (contribution.allocation or "PT") in NPT_ALLOCATIONS
+    )
+    coded_upa_hours = _sum(
+        contribution.hours for contribution in provenance_contributions
+        if contribution.item_id is not None and (contribution.allocation or "PT") == "UPA"
+    )
     return Ledger(
         codes=codes,
         unplanned=unplanned,
@@ -863,6 +883,8 @@ def build_ledger(
         findings=findings,
         policy=policy,
         confirmed_only=confirmed_only,
+        coded_npt_hours=coded_npt_hours,
+        coded_upa_hours=coded_upa_hours,
     )
 
 

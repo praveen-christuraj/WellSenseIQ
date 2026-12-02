@@ -377,7 +377,7 @@ def sequence_summary(db: Session, organization_id: str, *, well_id: str, scope: 
         ],
         "unplanned": unplanned,
         "totals": _totals_out(ledger),
-        "provenance": _provenance_out(ledger.totals, ledger.unplanned),
+        "provenance": _provenance_out(ledger.totals, ledger.unplanned, ledger),
         "policy": _policy_out(policy),
         "schedule_position_days": float(position) if position is not None else None,
         "schedule_position_basis": position_basis,
@@ -386,21 +386,24 @@ def sequence_summary(db: Session, organization_id: str, *, well_id: str, scope: 
     }
 
 
-def _provenance_out(totals, unplanned) -> dict:
-    """Where the lag came from, per bucket (B3).
+def _provenance_out(totals, unplanned, ledger=None) -> dict:
+    """Return additive lag buckets plus non-additive allocation context (B3).
 
-    Named once, for every surface that prints the split: planned overrun (inferred
-    from hours), slow progress (a label on hours already in the sum — never added to
-    it), and the unplanned buckets the engineer allocates by hand. Buckets sum to
-    ``total_lag_hours`` by construction; SP appears beside the line, never as a
-    fifth subtraction.
+    Planned overrun and uncoded NPT/UPA/other buckets form the additive split.
+    SP and programme-coded NPT/UPA are context labels on hours already in the
+    ledger; they must not be added to lag a second time.
     """
     return {
         "overrun": totals.planned_overrun_hours,
         "sp": totals.slow_progress_hours,
+        # These three buckets partition uncoded lag. Programme-coded NPT/UPA
+        # are reported separately as labels because their hours already count in
+        # the code actual and must not be added to lag a second time.
         "npt": unplanned.npt_hours if unplanned is not None else None,
         "upa": unplanned.upa_hours if unplanned is not None else None,
         "other": unplanned.other_hours if unplanned is not None else None,
+        "coded_npt": ledger.coded_npt_hours if ledger is not None else None,
+        "coded_upa": ledger.coded_upa_hours if ledger is not None else None,
     }
 
 
@@ -427,7 +430,7 @@ def _totals_out(ledger: sequence.Ledger) -> dict:
         "npt_hours": ledger.unplanned.npt_hours,
         "upa_hours": ledger.unplanned.upa_hours,
         "sp_hours": ledger.unplanned.sp_hours,
-        "provenance": _provenance_out(totals, ledger.unplanned),
+        "provenance": _provenance_out(totals, ledger.unplanned, ledger),
     }
 
 
@@ -1389,7 +1392,7 @@ def ledger_detail(db: Session, organization_id: str, plan_id: str) -> dict:
         "plan_status": baseline.status,
         "basis": f"programme {baseline.label or f'v{baseline.version_no}'} · confirmed hours only",
         "codes": codes,
-        "unplanned": _provenance_out(ledger.totals, ledger.unplanned) | {
+        "unplanned": _provenance_out(ledger.totals, ledger.unplanned, ledger) | {
             "code": ledger.unplanned.code,
             "actual_hours": ledger.unplanned.actual_hours,
             "upa_hours": ledger.unplanned.upa_hours,
@@ -1404,7 +1407,7 @@ def ledger_detail(db: Session, organization_id: str, plan_id: str) -> dict:
             "sp_hours": ledger.unplanned.sp_hours,
         },
         "totals": _totals_out(ledger),
-        "provenance": _provenance_out(ledger.totals, ledger.unplanned),
+        "provenance": _provenance_out(ledger.totals, ledger.unplanned, ledger),
         "policy": _policy_out(policy),
         "schedule_position_days": position,
         "schedule_position_basis": position_basis,
@@ -1518,7 +1521,7 @@ def timeline_rollup(db: Session, organization_id: str, plan_id: str, user: User)
             "planned_overrun_hours": totals.planned_overrun_hours,
             "credited_hours": totals.credited_hours,
         },
-        "provenance": _provenance_out(totals, ledger.unplanned),
+        "provenance": _provenance_out(totals, ledger.unplanned, ledger),
         "findings": [
             {
                 "kind": f.kind,
