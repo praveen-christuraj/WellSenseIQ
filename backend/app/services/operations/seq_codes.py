@@ -49,8 +49,14 @@ from app.models.operations import (
 from app.services.audit import record as audit_record
 from app.services.operations import reports as reports_svc
 from app.services.operations import sequence_policy
+from app.services.operations.plans import active_plan as _active_plan
 
 EDITABLE = ("draft", "in_review", "rejected")
+
+
+def active_plan_for_scope(db, organization_id, well_id, scope):
+    """Compatibility alias for the active timeline lookup (well + scope)."""
+    return _active_plan(db, organization_id, well_id, scope)
 
 
 def _actor(user: User) -> str:
