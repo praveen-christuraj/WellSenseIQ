@@ -751,14 +751,10 @@ def well_operation_summary(
         "total_rotating_hours": _num(total_rot_hours) if total_rot_hours > 0 else 0.0,
         "avg_rop_m_per_hr": _num(overall_rop),
         "planned_days": planned_days_total,
-        # This is the **schedule position**: planned cumulative days at the confirmed
-        # checkpoint minus elapsed days. It answers "where is the well against the
-        # programme today", which is a different question from the sequence variance
-        # (planned hours − actual hours for finished activities, ÷ 24). Both are
-        # named for what they measure so they are never read as the same figure.
-        "lag_days": latest_lag,
-        "schedule_position_days": latest_lag,
-        "schedule_position_basis": latest_position.get("elapsed_basis", "") if latest_position else "",
+        # Unified lead/lag: finished sequence variance minus SP hours, divided by 24.
+        "lag_days": outcome if outcome is not None else latest_lag,
+        "schedule_position_days": outcome if outcome is not None else latest_lag,
+        "schedule_position_basis": "Finished codes · planned − confirmed hours − SP ÷ 24" if outcome is not None else (latest_position.get("elapsed_basis", "") if latest_position else ""),
         "schedule_position_source":
             (f"{latest_position['scope']} · " if not scope else "") + latest_position.get("source", "")
             if latest_position else "",

@@ -737,14 +737,18 @@ def build_ledger(
     closed_planned = _sum(
         _dec(row.planned_hours) for row in ordered if not row.skipped and _is_closed(row, confirmed.get(row.item_id, []), policy)
     )
-    # The printed lead/lag. An empty sum of finished activities is zero, not
-    # "nothing to say": 20 h of unplanned work against a programme where nothing has
-    # finished yet is a 20 h lag, and returning None there would hide exactly the
-    # hours the old code dropped. Only a programme with no hours at all has no
-    # figure to print.
+    # Slow progress (SP) hours logged on any touched sequence or unplanned work
+    # reduce the lead (or add to lag), and are also reported in provenance.
+    slow_progress_total = _sum(
+        [
+            *(row.slow_progress_hours for row in codes if row.state in (COMPLETE, IN_PROGRESS, OVERRUN_OPEN)),
+            unplanned_sp if subtractable is not None else None,
+        ]
+    )
+
     finished = _sum(row.variance_hours for row in codes if row.state == COMPLETE)
     realised = None
-    if finished is not None or subtractable is not None:
+    if finished is not None or subtractable is not None or slow_progress_total is not None:
         realised = rounded((finished or Decimal(0)) - (subtractable or Decimal(0)))
     if realised is not None and policy.skipped_credit == "net" and planned_saved is not None:
         realised = rounded(realised + planned_saved)
@@ -759,6 +763,8 @@ def build_ledger(
     credited = _sum(row.planned_hours for row in ordered if row.skipped and row.skip_credit)
     if credited and policy.skipped_credit != "net":
         realised = rounded((realised if realised is not None else Decimal(0)) + credited)
+    if slow_progress_total is not None:
+        realised = rounded((realised if realised is not None else Decimal(0)) - slow_progress_total)
     realised_days = to_days(realised)
     comparison = "on"
     if realised is not None:
@@ -788,16 +794,6 @@ def build_ledger(
     else:
         outcome_basis = BASIS_FINISHED
 
-    # Provenance (§3.5). The decomposition is printed beside the outcome, never added
-    # to it: SP is a label on hours already in the lag, so it cannot move the figure.
-    slow_progress_total = _sum(
-        [
-            *(row.slow_progress_hours for row in codes if row.state == COMPLETE),
-            # An SP hour is inside the lag when its bucket was subtracted; when NPT is
-            # excluded, an SP hour that sits under NPT is shown, not subtracted.
-            unplanned_sp if subtractable is not None else None,
-        ]
-    )
     planned_overrun = _sum(row.overrun_hours for row in codes if row.state == COMPLETE)
     # The lag side is exactly what the outcome subtracted: every uncoded hour by
     # default, none of them when the workspace does not subtract uncoded work, and the

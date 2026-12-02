@@ -340,6 +340,9 @@ def sequence_summary(db: Session, organization_id: str, *, well_id: str, scope: 
             "sp_hours": float(row.sp_hours) if row.sp_hours is not None else None,
         }
     position, position_basis = _schedule_position(db, baseline, ledger)
+    if ledger.totals.realised_variance_days is not None:
+        position = ledger.totals.realised_variance_days
+        position_basis = "Finished codes · planned − confirmed hours − SP ÷ 24"
     return {
         "plan_version_id": baseline.id,
         "plan_label": baseline.label or f"v{baseline.version_no}",
