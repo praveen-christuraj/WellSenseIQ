@@ -360,7 +360,7 @@ export default function CommandCentre() {
                     </Button>
                   )}
                 </Box>
-                <Box sx={{ p: 1.75, maxHeight: 380, overflow: 'auto' }}>
+                <Box sx={{ p: 1.75 }}>
                   {summary === null ? (
                     <Typography sx={{ color: 'var(--ops-text-secondary)' }}>Loading programme budgets…</Typography>
                   ) : codes.length === 0 ? (
@@ -423,92 +423,6 @@ export default function CommandCentre() {
                       })}
                     </Stack>
                   )}
-                </Box>
-              </Box>
-
-              {/* Sequence Ledger Table */}
-              <Box className="ops2-panel">
-                <Box className="ops2-panel-head">
-                  <Box>
-                    <Typography className="ops2-eyebrow">Sequence Ledger</Typography>
-                    <Typography className="ops2-section-title">Remaining hours &amp; finished outcomes</Typography>
-                  </Box>
-                  {can('ops-report:read') && (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      component={Link}
-                      to={`/operations/summary${well ? `?well=${encodeURIComponent(well)}${scope ? `&scope=${encodeURIComponent(scope)}` : ''}` : ''}`}
-                    >
-                      Open full month →
-                    </Button>
-                  )}
-                </Box>
-                <Box sx={{ overflowX: 'auto' }}>
-                  <table className="ops2-table">
-                    <thead>
-                      <tr>
-                        <th style={{ width: 52 }}>Seq</th>
-                        <th style={{ minWidth: 190 }}>Activity</th>
-                        <th className="num">Plan (h)</th>
-                        <th className="num">Logged (h)</th>
-                        <th className="num">Left (h)</th>
-                        <th className="num">Outcome (h)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {codes.length === 0 ? (
-                        <tr>
-                          <td colSpan={6} style={{ color: 'var(--ops-text-muted)' }}>
-                            No baseline sequences active for this well and scope.
-                          </td>
-                        </tr>
-                      ) : (
-                        codes.slice(0, 12).map((code) => {
-                          const left = num(code.left_hours)
-                          const variance = num(code.outcome_hours)
-                          return (
-                            <tr key={code.item_id}>
-                              <td className="ops2-mono" style={{ fontWeight: 700 }}>{String(code.sequence_no).padStart(2, '0')}</td>
-                              <td>
-                                <Typography sx={{ fontSize: 12.5, fontWeight: 700 }} noWrap title={code.description}>
-                                  {code.description}
-                                </Typography>
-                                <Typography sx={{ fontSize: 11.5, color: 'var(--ops-text-muted)' }}>
-                                  {STATE_LABELS[code.state] ?? code.state}
-                                </Typography>
-                              </td>
-                              <td className="num">{num(code.planned_hours)?.toFixed(2) ?? '—'}</td>
-                              <td className="num">{num(code.logged_hours)?.toFixed(2) ?? '—'}</td>
-                              <td
-                                className="num"
-                                style={{
-                                  color: left !== null && left < 0 ? 'var(--ops-amber)' : undefined,
-                                  fontWeight: left !== null && left < 0 ? 700 : 500,
-                                }}
-                              >
-                                {left === null ? '—' : `${left >= 0 ? '' : '−'}${Math.abs(left).toFixed(2)}`}
-                              </td>
-                              <td
-                                className="num"
-                                style={{
-                                  fontWeight: variance !== null ? 700 : 400,
-                                  color:
-                                    variance === null
-                                      ? 'var(--ops-text-muted)'
-                                      : variance >= 0
-                                        ? 'var(--ops-emerald)'
-                                        : 'var(--ops-crimson)',
-                                }}
-                              >
-                                {variance === null ? 'Open' : `${variance >= 0 ? '+' : ''}${variance.toFixed(2)}`}
-                              </td>
-                            </tr>
-                          )
-                        })
-                      )}
-                    </tbody>
-                  </table>
                 </Box>
               </Box>
             </>
