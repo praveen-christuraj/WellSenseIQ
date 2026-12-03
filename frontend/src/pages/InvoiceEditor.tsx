@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom'
 import { AgGridReact } from 'ag-grid-react'
 import { AllCommunityModule, ModuleRegistry, themeQuartz, type ColDef, type CellValueChangedEvent, type ICellRendererParams } from 'ag-grid-community'
 import { Add, ArrowBack, ContentCopy, DeleteOutline, InfoOutlined, PlaylistAdd, RestartAlt, SaveOutlined, SettingsOutlined } from '@mui/icons-material'
@@ -492,8 +492,11 @@ export default function InvoiceEditor() {
           <Box display="grid" gridTemplateColumns="repeat(auto-fit,minmax(180px,1fr))" gap={1.5} mt={2}><TextField type="number" label="Disallowed amount" value={form.disallowed_amount} onChange={e => patch('disallowed_amount', e.target.value)} inputProps={{ min: 0, step: 0.001 }}/><TextField type="number" label="Advance amount" value={form.advance_amount} onChange={e => patch('advance_amount', e.target.value)} inputProps={{ min: 0, step: 0.001 }}/><TextField label="General remarks" value={form.remarks} onChange={e => patch('remarks', e.target.value)} inputProps={{ maxLength: 1000 }}/></Box>
         </SectionCard>
         <SectionCard title="Payment terms & currency split" subtitle="Reusable terms supply tenure and percentages; this IDVS keeps its own exchange-rate snapshot.">
+          {reference && reference.currencies.length === 0 && <Alert severity="warning" sx={{ mb: 1.5 }} action={can('master-data:read') ? <Button component={RouterLink} to="/master-data/records?module=currencies" size="small" color="inherit">Add currency</Button> : undefined}>
+            No active workspace currency is available, so this IDVS cannot be saved yet. Add one in Master Data → Currency, then return to this draft.
+          </Alert>}
           <Box display="grid" gridTemplateColumns="repeat(auto-fit,minmax(190px,1fr))" gap={1.5} mb={2}>
-            <TextField select required label="Invoice currency" value={form.currency_code} onChange={e => chooseCurrency(e.target.value)}>{reference?.currencies.map(item => <MenuItem key={item.currency_code} value={item.currency_code}>{item.currency_code} · {item.currency_name}{item.is_default ? ' · workspace default' : ''}</MenuItem>)}</TextField>
+            <TextField select required label="Invoice currency" value={form.currency_code} disabled={!reference?.currencies.length} onChange={e => chooseCurrency(e.target.value)} helperText={reference?.currencies.length ? '' : 'Add an active currency in Master Data first.'}>{reference?.currencies.map(item => <MenuItem key={item.currency_code} value={item.currency_code}>{item.currency_code} · {item.currency_name}{item.is_default ? ' · workspace default' : ''}</MenuItem>)}</TextField>
             <TextField select label="Reusable payment term" value={form.payment_term_id} onChange={e => chooseTerm(e.target.value)}><MenuItem value="">Custom / no shared term</MenuItem>{reference?.payment_terms.map(item => <MenuItem key={item.id} value={item.id}>{item.term_name} · {item.payment_days} days</MenuItem>)}</TextField>
             <TextField type="number" label="Payment tenure (days)" value={form.payment_tenure_days} onChange={e => patch('payment_tenure_days', e.target.value)} placeholder={String(selectedTerm?.payment_days ?? 0)} helperText={`Due date = invoice date + tenure: ${dueDate || '—'}`} inputProps={{ min: 0, max: 3650 }}/>
           </Box>
