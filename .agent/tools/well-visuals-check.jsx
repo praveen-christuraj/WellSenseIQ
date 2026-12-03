@@ -113,14 +113,30 @@ has('unsurveyed', 'depth below the last station is annotated as unsurveyed')
 // Severity is an interval fact: the anchor says so instead of printing zero.
 has('— no interval', 'a station with no interval is not given a severity')
 has('Max dogleg', 'the peak severity has a card')
-// The divided drawing states both axes.
+// The two drawings are separate panels and each states its own axis.
 const diagram = document.querySelector('svg[aria-label*="well construction on measured depth"]')
-assert.ok(diagram, 'the well diagram renders with both axis names in its accessible label')
+assert.ok(diagram, 'the well diagram renders with its axis named in the accessible label')
 assert.ok(diagram.textContent.includes('WELL CONSTRUCTION'), 'the construction drawing is labelled')
-assert.ok(diagram.textContent.includes('VERTICAL SECTION'), 'the section drawing is labelled')
 assert.ok(diagram.textContent.includes('measured depth'), 'the construction axis is measured depth')
-assert.ok(diagram.textContent.includes('true vertical depth'), 'the section axis is true vertical depth')
+assert.ok(!diagram.textContent.includes('true vertical depth'), 'the construction drawing does not borrow the TVD axis')
 assert.ok(diagram.textContent.includes('coverage unknown'), 'an unsupported open hole is not fabricated')
+const section = document.querySelector('svg[aria-label*="vertical section on true vertical depth"]')
+assert.ok(section, 'the trajectory drawing renders with its axis named in the accessible label')
+assert.ok(section.textContent.includes('VERTICAL SECTION'), 'the section drawing is labelled')
+assert.ok(section.textContent.includes('true vertical depth'), 'the section axis is true vertical depth')
+assert.ok(section.textContent.includes('unsurveyed'), 'depth below the last station is annotated inside the drawing')
+// Labels live in a lane and are stacked apart, so none can print over another.
+const laneYs = (svg) => [...svg.querySelectorAll('.well-diagram-annotation text')].map(node => Number(node.getAttribute('y'))).sort((a, b) => a - b)
+const assertLaneApart = (ys, why) => {
+  for (let index = 1; index < ys.length; index += 1) assert.ok(ys[index] - ys[index - 1] >= 14, why)
+}
+const pageLane = laneYs(diagram)
+assert.ok(pageLane.length >= 5, 'the lane lists the shoe, the unknown coverage, the bit, the last station and the hole')
+assertLaneApart(pageLane, 'page lane labels are stacked apart')
+// The legend repeats every value in full, in words.
+has('Open hole', 'the legend names the open-hole element')
+has('Hole depth (report MD)', 'the legend names the hole-depth element')
+has('Last survey station', 'the legend names the last station')
 // The interval chart spans intervals, not stations, and names the recorded mark.
 const dogleg = document.querySelector('svg[aria-label="Dogleg severity by survey interval"]')
 assert.ok(dogleg, 'the dogleg chart renders')
@@ -143,10 +159,11 @@ await click('Explain last shoe')
 has('Only what the record describes is drawn', 'the shoe drawer states what is not fabricated')
 await click('Close')
 
-// The two custom SVGs expose their own meaningful interval / axis controls.
+// The three custom SVGs expose their own meaningful interval / axis controls.
 for (const [name, expected] of [
   ['Expand Dogleg severity by interval', 'Severity axis max'],
-  ['Expand Casing, hole and trajectory · OGUALI-19WD', 'To (m TVD)'],
+  ['Expand Well diagram · casing and hole · OGUALI-19WD', 'To (m MD)'],
+  ['Expand Trajectory · vertical section · OGUALI-19WD', 'To (m TVD)'],
 ]) {
   const trigger = document.querySelector(`button[aria-label="${name}"]`)
   assert.ok(trigger, name)
@@ -156,7 +173,32 @@ for (const [name, expected] of [
   await click('Close', dialog)
 }
 
+// A dense well: hole depth, bit depth and the last station within two metres of
+// each other must still get one label each, stacked apart, and none may be lost.
+const { WellConstructionDiagram } = await import('../../frontend/src/components/operations/WellDiagram')
+const densePath = {
+  well_code: 'DENSE-1', scope: 'drilling', assumption: '',
+  sections: [
+    { from_depth_m: 0, to_depth_m: 400, length_m: 400, casing_size_in: 13.375, casing_label: '13-3/8"', source: 'report header', hole_size_in: 17.5, is_deepest: false },
+    { from_depth_m: 400, to_depth_m: 1200, length_m: 800, casing_size_in: 9.625, casing_label: '9-5/8"', source: 'report header', hole_size_in: 12.25, is_deepest: true },
+  ],
+  open_hole: { from_depth_m: 1200, to_depth_m: 1333, label: 'Open hole' },
+  snapshot: { hole_depth_m: 1333, bit_depth_m: 1332, off_bottom_m: 1, off_bottom_note: '', report_no: '21', report_date: '2026-11-30', basis: 'latest verified report', label: 'reported operating depth — unclassified' },
+  summary: { current_md_m: 1333, bit_depth_m: 1332, stations: 3, depth_basis: 'latest verified report' },
+  curve: [station(0, 0, 0, null), station(800, 10, 100, 0.4), station(1331.5, 22, 110, 0.6)],
+}
+const denseRoot = createRoot(document.body.appendChild(document.createElement('div')))
+await act(async () => denseRoot.render(<WellConstructionDiagram path={densePath} height={560} />))
+const denseSvg = document.querySelector('svg[aria-label*="DENSE-1"]')
+assert.ok(denseSvg, 'the dense well diagram renders')
+const denseLane = [...denseSvg.querySelectorAll('.well-diagram-annotation text')].map(node => ({ y: Number(node.getAttribute('y')), text: node.textContent }))
+for (const name of ['13-3/8"', '9-5/8"', 'Open hole', 'Hole', 'Bit / string', 'Last station']) {
+  assert.ok(denseLane.some(row => row.text.includes(name)), `the dense lane keeps a label for ${name}`)
+}
+assertLaneApart(denseLane.map(row => row.y).sort((a, b) => a - b), 'dense lane labels are stacked apart')
+await act(async () => denseRoot.unmount())
+
 await act(async () => root.unmount())
 window.close()
-console.log('Well visuals: marker/survey separation, interval severity, split axes, snapshot and source drawer passed.')
+console.log('Well visuals: marker/survey separation, interval severity, two axis-labelled drawings, non-overlapping lane labels, snapshot and source drawer passed.')
 process.exit(0)

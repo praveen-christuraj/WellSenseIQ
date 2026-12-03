@@ -41,6 +41,34 @@ def _blocks(db, org, reports):
     return by_report
 
 
+def report_hours(rows, report_type, period_minutes):
+    """Hours for one report, on exactly the basis the Operation summary prints.
+
+    ``summary.py`` reads NPT and UPA from the block's *classification*, PT from
+    its *allocation*, and SP as a line allocated SP in full plus the
+    slow-progress hours flagged on any other line — so SP sits inside the other
+    buckets and is never a fifth share of the day. The analytics figure and the
+    summary therefore cannot disagree about the same report.
+    """
+    logged = sum(b.duration_minutes for b in rows)
+    return {
+        "logged_hours": round(logged / 60, 3),
+        "pt_hours": round(sum(b.duration_minutes for b in rows if b.allocation == "PT") / 60, 3),
+        "npt_hours": round(sum(b.duration_minutes for b in rows if b.classification == "NPT") / 60, 3),
+        "upa_hours": round(sum(b.duration_minutes for b in rows if b.classification == "UPA") / 60, 3),
+        "sp_hours": round(
+            sum(
+                b.duration_minutes if b.allocation == "SP" else float(b.slow_progress_hours or 0) * 60
+                for b in rows
+            )
+            / 60,
+            3,
+        ),
+        "productive_hours": round(sum(b.duration_minutes for b in rows if b.is_productive) / 60, 3),
+        "unaccounted_hours": round(period_balance(report_type, period_minutes, logged) / 60, 3),
+    }
+
+
 def _gaps(db, org, wells, reports, scope, date_from, date_to):
     """Only expect time logs during dated active programmes, not every configured well's lifetime."""
     cfg = db.scalar(select(OpsSettings).where(OpsSettings.organization_id == org))
@@ -392,6 +420,20 @@ def time_depth(db, organization_id, well_id, scope="drilling"):
     npt = []
     projection = []
     blocks = _blocks(db, organization_id, reports)
+    # Hours per verified report, on exactly the basis the Operation summary
+    # prints for the same report (``summary.py``): NPT and UPA by the block's
+    # classification, PT by its allocation, and SP as a line allocated SP in full
+    # plus the slow-progress hours flagged on any other line. SP therefore sits
+    # *inside* the other buckets and is never a fifth share of the day.
+    time_allocation_series = [
+        {
+            "report_id": r.id,
+            "report_date": str(r.report_date),
+            "report_no": r.report_no_text,
+            **report_hours(blocks[r.id], r.report_type, r.period_minutes),
+        }
+        for r in reports
+    ]
     # Load each confirmed ledger once; a closed code beats a depth interpolation.
     from app.domain.operations import milestone
     from app.services.operations import reports as reports_svc
@@ -547,5 +589,6 @@ def time_depth(db, organization_id, well_id, scope="drilling"):
         "milestones": [],
         "lag_series": lag,
         "lead_lag_series": lead_lag_series,
+        "time_allocation_series": time_allocation_series,
         "projection": projection,
     }

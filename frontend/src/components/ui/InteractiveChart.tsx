@@ -364,7 +364,12 @@ function ChartPlot({ option, opts, style, onEvents, onChartReady, ...props }: EC
         opts={{ ...opts, renderer: 'svg' }}
         onEvents={bind}
         onChartReady={ready}
-        style={{ width: '100%', height: '100%', ...style }}
+        // The caller's style is applied first, then clamped to the host: a fixed
+        // pixel height can never make the chart taller than the row it sits in.
+        // The panel reserves an Expand toolbar row above the plot, so a chart
+        // sized to the panel's full height used to overflow the host and lose
+        // its bottom band — the X-axis labels — until it was expanded.
+        style={{ width: '100%', height: '100%', ...style, maxWidth: '100%', maxHeight: '100%' }}
         data-chart-renderer="svg"
       />
     </div>

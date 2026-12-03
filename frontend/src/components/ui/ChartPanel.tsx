@@ -21,7 +21,13 @@ export function ChartPanel({ title, subtitle, meta, action, toolbar, height = 28
   action?: ReactNode
   /** Optional compact control strip (for example axis scale inputs) rendered above the plot. */
   toolbar?: ReactNode
-  height?: number
+  /**
+   * Height of the plot area. A chart fills it (`height: '100%'`); never pass the
+   * same fixed pixel height to the chart, because the Expand toolbar row sits
+   * inside this box and the plot is shorter than it. A panel that owns a custom
+   * SVG plus a wrapping legend passes `'auto'` and lets the drawing size itself.
+   */
+  height?: number | string
   children?: ReactNode
   empty?: boolean
   emptyMessage?: string
@@ -57,7 +63,7 @@ export function ChartPanel({ title, subtitle, meta, action, toolbar, height = 28
     ) : null}
     <Box sx={{ px: 1.5, pt: 1, pb: .5 }}>
       {empty
-        ? <Box sx={{ height, display: 'grid', placeItems: 'center', px: 3 }} data-chart-empty="1">
+        ? <Box sx={{ height, minHeight: 120, display: 'grid', placeItems: 'center', px: 3 }} data-chart-empty="1">
           <Typography sx={{ fontSize: 12.5, color: 'text.secondary', textAlign: 'center' }}>{emptyMessage ?? 'Nothing to chart for the current filters.'}</Typography>
         </Box>
         : <Box sx={{ height }}><VisualMetaContext.Provider value={{ title, subtitle, caption }}>{children}</VisualMetaContext.Provider></Box>}

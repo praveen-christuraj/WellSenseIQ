@@ -1,6 +1,80 @@
 import type { EChartsOption } from 'echarts'
 import type { OpsTimeDepth, OpsWellPath } from './operations'
 
+export type TimeAllocationColors = {
+  axis: string
+  grid: string
+  pt: string
+  npt: string
+  upa: string
+  sp: string
+}
+
+/**
+ * Hours per verified report, one grouped bar per bucket.
+ *
+ * Grouped, never stacked: SP is slow-progress time *inside* PT / NPT / UPA (a
+ * line allocated SP counts in full, and slow-progress hours flagged on any other
+ * line are added to SP as well), so a stack would count those hours twice. The
+ * figures are the same ones the Operation summary prints for the report: NPT and
+ * UPA by classification, PT by allocation, SP by the summary's formula.
+ */
+export function buildTimeAllocationOption(
+  data: OpsTimeDepth,
+  colors: TimeAllocationColors,
+): EChartsOption | null {
+  const rows = data.time_allocation_series ?? []
+  if (!rows.length) return null
+  const hours = (value: number) => `${Number(value ?? 0).toFixed(2)} h`
+  const buckets = [
+    { name: 'PT', key: 'pt_hours', color: colors.pt },
+    { name: 'NPT', key: 'npt_hours', color: colors.npt },
+    { name: 'UPA', key: 'upa_hours', color: colors.upa },
+    { name: 'SP', key: 'sp_hours', color: colors.sp },
+  ] as const
+  return {
+    animation: false,
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      confine: true,
+      // Rich text, not HTML: the report number is typed by an engineer.
+      renderMode: 'richText',
+      formatter: raw => {
+        const items = (Array.isArray(raw) ? raw : [raw]) as { dataIndex?: number }[]
+        const row = rows[items[0]?.dataIndex ?? 0]
+        if (!row) return ''
+        return [
+          `${row.report_date}${row.report_no ? ` · report ${row.report_no}` : ''}`,
+          ...buckets.map(bucket => `${bucket.name}  ${hours(row[bucket.key])}`),
+          `Logged  ${hours(row.logged_hours)}${row.unaccounted_hours > 0 ? `  ·  unaccounted ${hours(row.unaccounted_hours)}` : ''}`,
+        ].join('\n')
+      },
+    },
+    textStyle: { color: colors.axis },
+    grid: { left: 24, right: 28, top: 48, bottom: 54, containLabel: true },
+    legend: { top: 2, type: 'scroll', textStyle: { color: colors.axis } },
+    xAxis: {
+      type: 'category',
+      data: rows.map(row => row.report_date),
+      axisLabel: { hideOverlap: true, color: colors.axis },
+    },
+    yAxis: {
+      type: 'value',
+      name: 'Hours',
+      nameTextStyle: { color: colors.axis },
+      axisLabel: { color: colors.axis },
+      splitLine: { lineStyle: { color: colors.grid } },
+    },
+    series: buckets.map(bucket => ({
+      name: bucket.name,
+      type: 'bar' as const,
+      color: bucket.color,
+      data: rows.map(row => ({ value: row[bucket.key], chartRowId: row.report_id })),
+    })),
+  }
+}
+
 /** Paper-readable operations figures for the bundle; the tables remain the source of truth. */
 export function buildTimeDepthOption(
   data: OpsTimeDepth,
