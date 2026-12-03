@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Alert, Box, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material'
-import { WellConstructionExpand, WellConstructionVisual, WellTrajectoryExpand, WellTrajectoryVisual } from '../../components/operations/WellPathVisuals'
+import { WellConstructionDiagram, WellTrajectoryDiagram } from '../../components/operations/WellDiagram'
 import { DoglegIntervals } from '../../components/operations/DoglegIntervals'
 import { WellPlanSectionViews, WellSteeringTracks } from '../../components/operations/WellTrajectory'
 import { TrajectoryComparisonPanel, TrajectoryExpand } from '../../components/operations/TrajectoryComparison'
-import { DoglegExpand } from '../../components/operations/WellVisualInspectors'
+import { DoglegExpand, WellConstructionExpand, WellTrajectoryExpand } from '../../components/operations/WellVisualInspectors'
 import { validRange } from '../../components/operations/VisualDepthControls'
 import { WellSourceDialog, type WellMark } from '../../components/operations/WellSourceDialog'
 import { DataTable } from '../../components/DataTable'
@@ -506,10 +506,10 @@ export default function OperationsWellPath() {
             </ChartPanel>}
 
             <ChartPanel
-              title="Well construction · casing and hole (MD)"
+              title="Well diagram · casing and hole (MD)"
               figureKey="well-construction"
               action={<WellConstructionExpand path={path} selectedMd={selectedMd} window={depthWindow} />}
-              subtitle="Casing seats, shoes, open hole and report depth are shown on measured depth only. Exact labels and report date are placed in the responsive key below the plot, not over the drawing."
+              subtitle="Casing seats, shoes, open hole, hole depth, bit and survey marks on measured depth. Every label sits in its own lane beside the drawing, joined to its mark by a leader, so no two can overlap; the legend under the drawing repeats each value in full."
               toolbar={
                 <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
                   <Button size="small" variant="outlined" onClick={() => setExplain({ kind: 'hole' })} disabled={holeDepth === null}>Explain hole depth</Button>
@@ -518,24 +518,24 @@ export default function OperationsWellPath() {
                   {path.casing_seats.length > 0 && <Button size="small" variant="text" onClick={() => setExplain({ kind: 'seat', depth: path.casing_seats[path.casing_seats.length - 1].depth_m })}>Explain last shoe</Button>}
                 </Stack>
               }
-              caption={`Construction from ${summary?.sections_drawn ?? 0} casing seat(s). Hole depth/date, bit depth and last survey are listed separately to avoid label collisions. ${path.assumption || 'No fallback was applied.'}`}
+              caption={`Construction from ${summary?.sections_drawn ?? 0} casing seat(s). Cased hole and open hole differ by colour and by shape; width follows pipe size and is not a clearance drawing. ${path.assumption || 'No fallback was applied.'}`}
               empty={!path.sections.length && holeDepth === null && path.snapshot.bit_depth_m === null}
               emptyMessage="No casing, hole-depth or bit-depth construction data is recorded."
-              height={560}
+              height="auto"
             >
-              <WellConstructionVisual path={path} selectedMd={selectedMd} mdWindow={depthWindow} />
+              <WellConstructionDiagram path={path} height={560} selectedMd={selectedMd} mdWindow={depthWindow} />
             </ChartPanel>
             <ChartPanel
-              title="Well trajectory · vertical section (TVD)"
+              title="Trajectory · vertical section (TVD)"
               figureKey="well-trajectory-vertical-section"
               action={<WellTrajectoryExpand path={path} selectedMd={selectedMd} window={depthWindow} />}
               subtitle={`Surveyed and planned trajectories use true vertical depth and projected distance along the ${path.vertical_section_azimuth_deg.toFixed(1)}° vertical-section plane. This is separate from the MD construction drawing.`}
-              caption="Select a survey station in the table or another linked view to highlight it here. Individual station tooltips retain MD and TVD values."
+              caption="Select a survey station in the table or another linked view to highlight it here. Individual station tooltips retain MD and TVD values. The depth window above applies to this drawing as well."
               empty={!curve.length && !plannedCurve.length}
               emptyMessage="No actual or planned trajectory stations are available."
-              height={560}
+              height="auto"
             >
-              <WellTrajectoryVisual path={path} selectedMd={selectedMd} mdWindow={depthWindow} />
+              <WellTrajectoryDiagram path={path} height={560} selectedMd={selectedMd} mdWindow={depthWindow} />
             </ChartPanel>
           </Stack>
 

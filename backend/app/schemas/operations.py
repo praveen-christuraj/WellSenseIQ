@@ -1598,6 +1598,9 @@ class OpsTimeDepthOut(_Strict):
     milestones: list[dict[str, Any]]
     lag_series: list[dict[str, Any]]
     lead_lag_series: list[dict[str, Any]] = Field(default_factory=list)
+    # Hours per verified report on the Operation summary's basis (NPT / UPA by
+    # classification, PT by allocation, SP by the summary's formula).
+    time_allocation_series: list[dict[str, Any]] = Field(default_factory=list)
     projection: list[dict[str, Any]] = []
 
 

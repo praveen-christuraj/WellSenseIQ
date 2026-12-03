@@ -7,13 +7,13 @@ import { OpsAiReviewPanel } from '../../components/operations/OpsAiReviewPanel'
 import { WellBundlePdfDialog } from '../../components/reports/WellBundlePdfDialog'
 import { OpsShellV2 } from '../../components/operations/v2'
 import { ChartPanel } from '../../components/ui/ChartPanel'
-import { buildTimeDepthOption } from '../../lib/operationsCharts'
+import { buildTimeAllocationOption, buildTimeDepthOption } from '../../lib/operationsCharts'
 import { InteractiveChart, type ChartClickEvent } from '../../components/ui/InteractiveChart'
 import { DataTable } from '../../components/DataTable'
 import { WAT_LABEL } from '../../lib/time'
 import { useAuth } from '../../context/AuthContext'
 import { useColorMode } from '../../context/ThemeContext'
-import { chartPalette } from '../../designSystem'
+import { chartPalette, opsV2 } from '../../designSystem'
 import {
   auditExport,
   computeTimeDepthAxes,
@@ -164,6 +164,17 @@ export default function OperationsAnalytics() {
   }
 
   const depthOption = data ? buildTimeDepthOption(data, { ordinal, axes, colors }) : null
+  // PT / NPT / UPA / SP keep the module's telemetry hues, so a bar means the
+  // same thing here as it does on the tour timeline and the allocation badges.
+  const telemetry = opsV2.palette(mode)
+  const allocationOption = data ? buildTimeAllocationOption(data, {
+    axis: colors.axis,
+    grid: colors.grid,
+    pt: telemetry.signalCyan,
+    npt: telemetry.signalCrimson,
+    upa: telemetry.signalViolet,
+    sp: telemetry.signalAmber,
+  }) : null
 
   const updateAxis = (field: keyof TimeDepthAxisOverrides, value: string) =>
     setAxisOverrides((prev) => ({ ...prev, [field]: value }))
@@ -420,36 +431,16 @@ export default function OperationsAnalytics() {
         </ChartPanel>
         <Box display="grid" gap={2} gridTemplateColumns={{ xs: 'minmax(0,1fr)', lg: 'repeat(2,minmax(0,1fr))' }}>
           <ChartPanel
-            title="Lead / lag · ahead (+) / behind (−)"
-            figureKey="lead-lag"
-            caption="Confirmed programme hours considered at the report end, adjusted for slow progress, minus actual elapsed hours from the scope milestone. Positive is ahead; negative is behind. Schedule position is a separate depth/programme comparison."
-            empty={!leadLag.some((row) => row.lead_days !== null)}
-            emptyMessage="No report has a usable milestone and sequence-ledger lead/lag reading."
+            title="Time allocation by report · PT / NPT / UPA / SP"
+            figureKey="time-allocation"
+            caption="Hours logged on each verified report, with the same definitions the Operation summary prints for that report: PT is time allocated to productive work; NPT and UPA are blocks classified non-productive and unplanned. SP is slow progress — a line allocated SP counts in full, and slow-progress hours flagged on any other line are added to SP as well — so SP sits inside those bars and the four are grouped, never stacked. Only submitted and approved reports are counted; click a bar to open its report."
+            empty={!allocationOption}
+            emptyMessage="No verified report in this scope has logged hours."
           >
             <InteractiveChart
               onEvents={events}
               style={{ height: '100%' }}
-              option={{
-                ...base,
-                xAxis: { type: 'category', data: leadLag.map((row) => row.report_date), axisLabel: { hideOverlap: true } },
-                yAxis: { type: 'value', name: 'Lead / lag (days)' },
-                series: [
-                  {
-                    type: 'bar',
-                    data: leadLag.map((row) => ({
-                      value: row.lead_days,
-                      chartRowId: row.report_id,
-                      itemStyle: {
-                        color: row.comparison === 'ahead'
-                          ? colors.planned
-                          : row.comparison === 'behind'
-                            ? colors.actual
-                            : colors.grid,
-                      },
-                    })),
-                  },
-                ],
-              }}
+              option={allocationOption ?? {}}
             />
           </ChartPanel>
           <ChartPanel

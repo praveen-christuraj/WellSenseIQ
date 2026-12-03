@@ -4,7 +4,7 @@ import type { OpsWellPath } from '../../lib/operations'
 import { fmtDepth, type DepthWindow } from '../../lib/wellPath'
 import { VisualExpand } from '../ui/VisualExpand'
 import { DoglegIntervals } from './DoglegIntervals'
-import { WellDiagram } from './WellDiagram'
+import { WellConstructionDiagram, WellTrajectoryDiagram } from './WellDiagram'
 import { WellSourceContent, type WellMark } from './WellSourceDialog'
 import { formatRange, parseNumber, parseRange, validRange, VisualDepthControls } from './VisualDepthControls'
 
@@ -47,43 +47,77 @@ function DoglegInspector({ path, initialMd, initialWindow }: { path: OpsWellPath
   </Stack>
 }
 
-export function WellDiagramExpand({ path, selectedMd, window = AUTO }: { path: OpsWellPath; selectedMd?: number | null; window?: DepthWindow }) {
-  if (!path.is_surveyed && !path.sections.length && !path.planned_trajectory?.curve.length) return null
-  return <VisualExpand visual={{ title: `Casing, hole and trajectory · ${path.well_code}`, subtitle: 'Construction is measured depth (MD); vertical section is true vertical depth (TVD). The two scales are independent.' }}>
-    {() => <DiagramInspector path={path} initialMd={selectedMd} initialWindow={window} />}
+export function WellConstructionExpand({ path, selectedMd, window = AUTO }: { path: OpsWellPath; selectedMd?: number | null; window?: DepthWindow }) {
+  const hole = path.snapshot.hole_depth_m ?? path.summary.current_md_m
+  if (!path.sections.length && hole === null && path.snapshot.bit_depth_m === null) return null
+  return <VisualExpand visual={{ title: `Well diagram · casing and hole · ${path.well_code}`, subtitle: 'Casing seats, shoes, open hole, hole depth, bit and survey marks on measured depth (MD). Every value is repeated in the legend under the drawing.' }}>
+    {() => <ConstructionInspector path={path} initialMd={selectedMd} initialWindow={window} />}
   </VisualExpand>
 }
 
-function DiagramInspector({ path, initialMd, initialWindow }: { path: OpsWellPath; initialMd?: number | null; initialWindow: DepthWindow }) {
+function ConstructionInspector({ path, initialMd, initialWindow }: { path: OpsWellPath; initialMd?: number | null; initialWindow: DepthWindow }) {
   const [md, setMd] = useState(() => formatRange(initialWindow))
-  const [tvd, setTvd] = useState(() => formatRange(AUTO))
   const [labels, setLabels] = useState(true)
   const [selected, setSelected] = useState(initialMd == null ? '' : `station:${initialMd}`)
   const mdRange = parseRange(md)
-  const tvdRange = parseRange(tvd)
   const [kind, rawDepth = ''] = selected.split(':')
   const depth = Number(rawDepth)
   const mark: WellMark | null = kind === 'hole' || kind === 'bit' ? { kind }
     : kind === 'seat' ? { kind, depth } : kind === 'station' ? { kind, md: depth } : null
+  const hole = path.snapshot.hole_depth_m ?? path.summary.current_md_m
   return <Stack spacing={1.5}>
     <VisualDepthControls range={md} onChange={setMd} reset={() => {
-      setMd(formatRange(initialWindow)); setTvd(formatRange(AUTO)); setLabels(true); setSelected('')
+      setMd(formatRange(initialWindow)); setLabels(true); setSelected('')
     }} />
-    <VisualDepthControls range={tvd} onChange={setTvd} axis="TVD" />
     <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" useFlexGap>
       <FormControlLabel control={<Checkbox checked={labels} onChange={event => setLabels(event.target.checked)} />} label="Marker annotations" />
       <TextField select size="small" sx={{ minWidth: 230 }} label="Inspect construction or survey mark" value={selected}
         onChange={event => setSelected(event.target.value)}>
         <MenuItem value="">Select a mark</MenuItem>
-        {path.summary.current_md_m != null && <MenuItem value="hole">Hole marker · {fmtDepth(path.summary.current_md_m)} m MD</MenuItem>}
+        {hole != null && <MenuItem value="hole">Hole marker · {fmtDepth(hole)} m MD</MenuItem>}
         {path.snapshot.bit_depth_m != null && <MenuItem value="bit">Bit / string · {fmtDepth(path.snapshot.bit_depth_m)} m MD</MenuItem>}
         {path.casing_seats.map(seat => <MenuItem key={`${seat.size_label}-${seat.depth_m}`} value={`seat:${seat.depth_m}`}>{seat.size_label} shoe · {fmtDepth(seat.depth_m)} m MD</MenuItem>)}
         {path.curve.map(point => <MenuItem key={point.md_m} value={`station:${point.md_m}`}>Actual station · {fmtDepth(point.md_m, 3)} m MD</MenuItem>)}
       </TextField>
     </Stack>
     <Box sx={{ overflowX: 'auto' }}><Box sx={{ minWidth: { xs: 450, sm: 0 }, maxWidth: 1050, mx: 'auto' }}>
-      <WellDiagram path={path} height={600} selectedMd={kind === 'station' ? depth : null}
-        mdWindow={validRange(mdRange) ? mdRange : AUTO} tvdWindow={validRange(tvdRange, true) ? tvdRange : AUTO} annotations={labels} />
+      <WellConstructionDiagram path={path} height={600} selectedMd={kind === 'station' ? depth : null}
+        mdWindow={validRange(mdRange) ? mdRange : AUTO} annotations={labels} />
+    </Box></Box>
+    {mark && <WellSourceContent path={path} mark={mark} />}
+  </Stack>
+}
+
+export function WellTrajectoryExpand({ path, selectedMd, window = AUTO }: { path: OpsWellPath; selectedMd?: number | null; window?: DepthWindow }) {
+  if (!path.curve.length && !path.planned_trajectory?.curve.length) return null
+  return <VisualExpand visual={{ title: `Trajectory · vertical section · ${path.well_code}`, subtitle: 'The surveyed and planned paths on true vertical depth (TVD) and projected distance along the vertical-section plane. The plane bearing is in the legend.' }}>
+    {() => <TrajectoryInspector path={path} initialMd={selectedMd} initialWindow={window} />}
+  </VisualExpand>
+}
+
+function TrajectoryInspector({ path, initialMd, initialWindow }: { path: OpsWellPath; initialMd?: number | null; initialWindow: DepthWindow }) {
+  const [tvd, setTvd] = useState(() => formatRange(AUTO))
+  const [labels, setLabels] = useState(true)
+  const [selected, setSelected] = useState(initialMd == null ? '' : String(initialMd))
+  const tvdRange = parseRange(tvd)
+  const stations = path.curve.filter(row => (initialWindow.from === null || row.md_m >= initialWindow.from) && (initialWindow.to === null || row.md_m <= initialWindow.to))
+  const markVisible = selected !== '' && stations.some(row => Math.abs(row.md_m - Number(selected)) <= 0.05)
+  const mark: WellMark | null = markVisible ? { kind: 'station', md: Number(selected) } : null
+  return <Stack spacing={1.5}>
+    <VisualDepthControls range={tvd} onChange={setTvd} axis="TVD" reset={() => {
+      setTvd(formatRange(AUTO)); setLabels(true); setSelected('')
+    }} />
+    <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" useFlexGap>
+      <FormControlLabel control={<Checkbox checked={labels} onChange={event => setLabels(event.target.checked)} />} label="Marker annotations" />
+      <TextField select size="small" sx={{ minWidth: 230 }} label="Inspect survey station (m MD)" value={markVisible ? selected : ''}
+        onChange={event => setSelected(event.target.value)}>
+        <MenuItem value="">Select a station</MenuItem>
+        {stations.map(point => <MenuItem key={point.md_m} value={String(point.md_m)}>{fmtDepth(point.md_m, 3)} m MD · {fmtDepth(point.tvd_m, 2)} m TVD</MenuItem>)}
+      </TextField>
+    </Stack>
+    <Box sx={{ overflowX: 'auto' }}><Box sx={{ minWidth: { xs: 450, sm: 0 }, maxWidth: 1050, mx: 'auto' }}>
+      <WellTrajectoryDiagram path={path} height={600} selectedMd={markVisible ? Number(selected) : null}
+        mdWindow={initialWindow} tvdWindow={validRange(tvdRange, true) ? tvdRange : AUTO} annotations={labels} />
     </Box></Box>
     {path.planned_trajectory?.curve.length ? <Typography variant="caption" color="text.secondary">{path.comparison_basis}</Typography> : null}
     {mark && <WellSourceContent path={path} mark={mark} />}

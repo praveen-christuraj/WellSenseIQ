@@ -1040,6 +1040,25 @@ export type OpsTimeDepth = {
       slow_progress_hours: number | null
     }[]
   }[]
+  /**
+   * Hours per verified report, on the basis the Operation summary prints for the
+   * same report: NPT and UPA by the block's classification, PT by its
+   * allocation, and SP as a line allocated SP in full plus the slow-progress
+   * hours flagged on any other line — so SP sits inside the other buckets
+   * rather than adding to them.
+   */
+  time_allocation_series: {
+    report_id: string
+    report_date: string
+    report_no: string
+    logged_hours: number
+    pt_hours: number
+    npt_hours: number
+    upa_hours: number
+    sp_hours: number
+    productive_hours: number
+    unaccounted_hours: number
+  }[]
 }
 
 export type OpsScopeReference = {

@@ -268,7 +268,7 @@ export default function OperationsDashboard() {
 
           <SectionCard title="Daily time distribution" subtitle="Logged hours split into productive, unplanned (UPA) and non-productive (NPT) time. Baseline is the planned 24-hour day.">
             {trendOption
-              ? <ChartPanel title="Daily time distribution" height={280} caption="Stacked logged hours by day. Each bar is one operating day in range." figureKey="ops-daily-time"><InteractiveChart option={trendOption} style={{ height: 280 }}/></ChartPanel>
+              ? <ChartPanel title="Daily time distribution" height={280} caption="Stacked logged hours by day. Each bar is one operating day in range." figureKey="ops-daily-time"><InteractiveChart option={trendOption} style={{ height: '100%' }}/></ChartPanel>
               : <DatasetState kind="empty" title="No daily trend in this range" message="Widen the date range or clear the rig and well filters." compact/>}
           </SectionCard>
 
@@ -318,7 +318,7 @@ export default function OperationsDashboard() {
         ) : !timeDepth ? (
           <DatasetState kind="loading" title="Loading time-versus-depth..." compact/>
         ) : timeDepthOption ? (
-          <ChartPanel title="Time versus depth" height={300} caption="Cumulative days against measured depth: plan, projection and actual." figureKey="ops-time-depth"><InteractiveChart option={timeDepthOption} style={{ height: 300 }}/></ChartPanel>
+          <ChartPanel title="Time versus depth" height={300} caption="Cumulative days against measured depth: plan, projection and actual." figureKey="ops-time-depth"><InteractiveChart option={timeDepthOption} style={{ height: '100%' }}/></ChartPanel>
         ) : (
           <DatasetState kind="empty" title="No time-versus-depth data for this well" compact/>
         )}
@@ -340,7 +340,7 @@ export default function OperationsDashboard() {
           <DatasetState kind="loading" title="Loading well path..." compact/>
         ) : wellPathOption ? (
           <Box>
-            <ChartPanel title="Well path" height={320} caption={`Vertical section against TVD. Azimuth ${num(wellPath.vertical_section_azimuth_deg, 0)} deg, datum ${wellPath.datum || 'not recorded'}.`} figureKey="ops-well-path"><InteractiveChart option={wellPathOption} style={{ height: 320 }}/></ChartPanel>
+            <ChartPanel title="Well path" height={320} caption={`Vertical section against TVD. Azimuth ${num(wellPath.vertical_section_azimuth_deg, 0)} deg, datum ${wellPath.datum || 'not recorded'}.`} figureKey="ops-well-path"><InteractiveChart option={wellPathOption} style={{ height: '100%' }}/></ChartPanel>
             {wellPath.summary ? (
               <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.1, mt: 1.25 }}>
                 <Chip size="small" variant="outlined" label={`MD ${num(wellPath.summary.md_m, 0)} m`}/>

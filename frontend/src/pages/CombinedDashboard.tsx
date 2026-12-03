@@ -250,7 +250,7 @@ export default function CombinedDashboard() {
       >
         {bothFamilies && compareOption ? (
           <ChartPanel title="Expenditure against downtime" height={300} caption={`Daily actual cost (${currency}, left) against NPT hours (right).`} figureKey="combined-cost-vs-npt">
-            <InteractiveChart option={compareOption} style={{ height: 300 }}/>
+            <InteractiveChart option={compareOption} style={{ height: '100%' }}/>
           </ChartPanel>
         ) : (
           <DatasetState
