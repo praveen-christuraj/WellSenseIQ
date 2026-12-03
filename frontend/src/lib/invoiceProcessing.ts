@@ -2,6 +2,12 @@ import type { ImportRow } from './export'
 
 export type InvoiceStatus = 'draft' | 'submitted' | 'sent_to_accounts' | 'epicor_pending' | 'approved'
 export type InvoiceDisplayStatus = InvoiceStatus | 'paid'
+export type ApprovalStatus = 'draft' | 'pending_check' | 'pending_verification' | 'pending_approval' | 'approved' | 'returned' | 'not_required'
+export type ApprovalAction = 'submit' | 'approve' | 'return' | 'reassign' | 'reopen'
+export const DIGITAL_APPROVAL_PERMISSIONS = [
+  'invoice-processing:prepare', 'invoice-processing:check',
+  'invoice-processing:verify-approval', 'invoice-processing:approve-approval',
+] as const
 export type WorkflowAction = 'submit' | 'send_to_accounts' | 'receive_epicor' | 'approve_epicor'
 export type TaxDirection = 'addition' | 'deduction'
 export type SignatureRole = 'prepared' | 'checked' | 'verified' | 'approved'
@@ -40,23 +46,36 @@ export type TaxConfiguration = {
 }
 export type ExchangeRate = { id: string; base_currency: string; quote_currency: string; rate: string; description: string; is_active: boolean; is_deleted?: boolean }
 export type BlockSetting = { block_id: string; block_code: string; block_name: string; category: 'own' | 'jv' | '' }
-export type Signatory = {
-  id: string; signatory_role: SignatureRole; full_name: string; designation: string; is_active: boolean
-  is_deleted?: boolean; deleted_at?: string | null; created_at?: string; updated_at?: string
+export type ApprovalUserOption = {
+  id: string; signoff_role: SignatureRole; user_id: string; full_name: string; email: string
+  designation: string; is_active: boolean; has_permission: boolean; label: string
 }
-export type SignatoryOption = { id: string; signatory_role: SignatureRole; full_name: string; designation: string; label: string }
+export type ApprovalCategory = {
+  signoff_role: SignatureRole; label: string; permission: string; members: ApprovalUserOption[]
+}
+export type UserOption = { id: string; full_name: string; email: string; is_active: boolean; label: string }
+export type ApprovalAssignment = {
+  id: string; role: SignatureRole; user_id: string | null; name: string; email: string
+  designation: string; status: 'pending' | 'signed'; remarks: string; acted_at: string | null
+}
+export type ApprovalEvent = {
+  id: string; invoice_id?: string | null; idvs_number?: string; cycle: number; action: string
+  signoff_role: SignatureRole | null; from_status: string; to_status: string
+  actor_name: string; remarks: string; created_at: string
+}
 export type InvoiceReference = {
   vendors: VendorOption[]; orders: OrderOption[]; order_line_items?: OrderLineItemOption[]; currencies: CurrencyOption[]
   rigs: RigOption[]; blocks: BlockOption[]; wells: WellOption[]
   descriptions: ConfigItem[]
   locations: ConfigItem[]; categories: ConfigItem[]; payment_terms: PaymentTerm[]
-  taxes: TaxConfiguration[]; exchange_rates: ExchangeRate[]; signatories: SignatoryOption[]
+  taxes: TaxConfiguration[]; exchange_rates: ExchangeRate[]; approval_categories: ApprovalCategory[]
 }
 export type InvoiceConfiguration = {
   vendors: VendorOption[]; currencies: CurrencyOption[]
   descriptions: ConfigItem[]
   locations: ConfigItem[]; categories: ConfigItem[]; payment_terms: PaymentTerm[]
-  taxes: TaxConfiguration[]; exchange_rates: ExchangeRate[]; blocks: BlockSetting[]; signatories: Signatory[]
+  taxes: TaxConfiguration[]; exchange_rates: ExchangeRate[]; blocks: BlockSetting[]
+  approval_categories: ApprovalCategory[]; users: UserOption[]
 }
 export type InvoiceLine = {
   id?: string
@@ -69,7 +88,10 @@ export type InvoiceLine = {
   invoice_total?: string; verified_quantity: string; verified_days: string; verified_unit_price: string
   verified_total?: string; difference_amount?: string; remarks: string; sort_order?: number
 }
-export type InvoiceSignature = { role: SignatureRole; signatory_id: string | null; name: string; designation: string }
+export type InvoiceSignature = {
+  role: SignatureRole; signatory_id: string | null; user_id?: string | null; name: string
+  designation: string; status?: 'pending' | 'signed'; signed_at?: string | null; remarks?: string
+}
 export type InvoiceTax = {
   id?: string; tax_configuration_id: string | null; tax_name: string; rate_percent: string
   direction: TaxDirection
@@ -111,6 +133,9 @@ export type Invoice = {
   net_payable_amount: string
   signature_space_mm: number; difference_amount: string
   status: InvoiceStatus; display_status: InvoiceDisplayStatus; is_overdue: boolean
+  approval_status: ApprovalStatus; approval_cycle: number
+  approval_submitted_at: string | null; approval_completed_at: string | null
+  current_approval_role: SignatureRole | null; current_approval_assignee: string
   submitted_date: string | null; sent_to_accounts_date: string | null
   epicor_received_date: string | null; epicor_approved_date: string | null; paid_date: string | null
   payment_reference: string; remarks: string; line_count: number; attachment_count: number
@@ -118,7 +143,12 @@ export type Invoice = {
   created_by: string; updated_by: string; created_at: string; updated_at: string
 }
 export type InvoiceDetail = Invoice & {
-  lines: InvoiceLine[]; taxes: InvoiceTax[]; history: WorkflowHistory[]; attachments: InvoiceAttachment[]; signatures: InvoiceSignature[]
+  lines: InvoiceLine[]; taxes: InvoiceTax[]; history: WorkflowHistory[]; attachments: InvoiceAttachment[]
+  signatures: InvoiceSignature[]; approval_assignments: ApprovalAssignment[]; approval_events: ApprovalEvent[]
+  approval_categories: ApprovalCategory[]
+  can_edit: boolean; can_submit_approval: boolean; can_act_on_approval: boolean
+  can_return_approval: boolean; can_reassign_approval: boolean
+  can_download_documents: boolean; can_upload_documents: boolean; can_delete_documents: boolean
 }
 export type InvoiceSignatureSpace = { min: number; max: number; default: number }
 /** Mirrors the server's check constraint on invoice_idvs.signature_space_mm. */
@@ -148,7 +178,7 @@ export type InvoiceSaveInput = {
   }[]
   taxes: Pick<InvoiceTax, 'tax_configuration_id' | 'tax_name' | 'rate_percent' | 'direction'>[] | null
   payment_splits: PaymentSplitInput[] | null
-  signatures: { role: SignatureRole; signatory_id: string }[] | null
+  approvals: { role: SignatureRole; user_id: string; designation?: string }[] | null
   /** Blank signing space printed above the sign-off names, in millimetres (0-60). */
   signature_space_mm?: number
 }
@@ -158,6 +188,20 @@ export type CurrencyTotals = {
   invoice_count: number; outstanding_count: number; overdue_count: number
 }
 export type StatusCount = { status: string; label: string; count: number }
+export type ApprovalStageRow = {
+  invoice_id: string; idvs_number: string; invoice_number: string; vendor_name: string
+  currency_code: string; invoice_total: string; due_date: string
+  approval_status: ApprovalStatus; current_role: SignatureRole | null; current_assignee: string
+  milestone_status: InvoiceStatus; display_status: InvoiceDisplayStatus
+}
+export type ApprovalQueueItem = {
+  invoice_id: string; idvs_number: string; invoice_number: string; vendor_name: string
+  currency_code: string; invoice_total: string; due_date: string
+  milestone_status: InvoiceStatus; display_status: InvoiceDisplayStatus
+  approval_status: ApprovalStatus; current_role: SignatureRole | null; current_assignee: string
+  assignment_role: SignatureRole; assignment_status: 'pending' | 'signed'
+  assignment_remarks: string; acted_at: string | null; is_current: boolean; created_at: string
+}
 export type VendorDashboardRow = { vendor_id: string; vendor_name: string; currency_code: string; invoice_count: number; invoice_total: string; verified_total: string; difference_amount: string; approved_count: number }
 export type BlockDashboardRow = { block_id: string; block_code: string; block_name: string; block_category: string; currency_code: string; invoice_count: number; invoice_total: string; verified_total: string }
 export type AgeingRow = { bucket: string; currency_code: string; invoice_count: number; adjusted_verified_amount: string; net_payable_amount: string }
@@ -165,8 +209,15 @@ export type RecentActivity = { id: string; invoice_id: string; idvs_number: stri
 export type InvoiceDashboard = {
   as_of: string; total_invoices: number; draft_count: number; verification_count: number; epicor_count: number
   approved_count: number; paid_count: number; overdue_count: number; unclassified_block_count: number
-  own_block_count: number; jv_block_count: number; attachment_count: number; currency_totals: CurrencyTotals[]
-  status_counts: StatusCount[]; vendor_rows: VendorDashboardRow[]; block_rows: BlockDashboardRow[]
+  own_block_count: number; jv_block_count: number; attachment_count: number
+  approval_pending_check_count: number; approval_pending_verification_count: number
+  approval_pending_approval_count: number; approval_returned_count: number
+  approval_approved_count: number; approval_awaiting_me_count: number
+  currency_totals: CurrencyTotals[]
+  status_counts: StatusCount[]; approval_status_counts: StatusCount[]
+  approval_stage_rows: ApprovalStageRow[]; approval_awaiting_me_rows: ApprovalQueueItem[]
+  recent_approval_activity: ApprovalEvent[]
+  vendor_rows: VendorDashboardRow[]; block_rows: BlockDashboardRow[]
   ageing_rows: AgeingRow[]; recent_activity: RecentActivity[]
 }
 export type InvoiceImportResult = { imported_count: number; invoice_count: number; errors: string[]; success: boolean }
@@ -182,6 +233,19 @@ export const WORKFLOW_ACTION: Partial<Record<InvoiceStatus, { action: WorkflowAc
   epicor_pending: { action: 'approve_epicor', label: 'Approved in EPICOR', permission: 'invoice-processing:approve' },
 }
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+export const APPROVAL_STATUS_LABEL: Record<ApprovalStatus, string> = {
+  draft: 'Draft', pending_check: 'Awaiting check', pending_verification: 'Awaiting verification',
+  pending_approval: 'Awaiting approval', approved: 'Digitally approved',
+  returned: 'Returned for correction', not_required: 'Not required (legacy)',
+}
+export const APPROVAL_STATUS_COLOR: Record<ApprovalStatus, 'default' | 'warning' | 'info' | 'success' | 'error'> = {
+  draft: 'default', pending_check: 'warning', pending_verification: 'warning',
+  pending_approval: 'warning', approved: 'success', returned: 'error', not_required: 'default',
+}
+export const APPROVAL_STAGE_PERMISSION: Record<SignatureRole, string> = {
+  prepared: 'invoice-processing:prepare', checked: 'invoice-processing:check',
+  verified: 'invoice-processing:verify-approval', approved: 'invoice-processing:approve-approval',
+}
 export const SIGNATURE_ROLES: SignatureRole[] = ['prepared', 'checked', 'verified', 'approved']
 export const SIGNATURE_LABELS: Record<SignatureRole, string> = {
   prepared: 'Prepared By', checked: 'Checked By', verified: 'Verified By', approved: 'Approved By',

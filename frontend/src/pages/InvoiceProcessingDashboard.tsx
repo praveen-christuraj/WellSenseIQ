@@ -1,7 +1,7 @@
 import { KpiMoney } from '../components/ui/KpiMoney'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Add, ArrowForward, AssessmentOutlined, AttachFile, BlockOutlined, BusinessOutlined, CheckCircleOutline, FileDownloadOutlined, PendingActionsOutlined, ReceiptLongOutlined, SettingsOutlined, WarningAmberOutlined } from '@mui/icons-material'
+import { Add, ArrowForward, AssessmentOutlined, AttachFile, BlockOutlined, BusinessOutlined, CheckCircleOutline, FileDownloadOutlined, FactCheckOutlined, PendingActionsOutlined, ReceiptLongOutlined, SettingsOutlined, WarningAmberOutlined } from '@mui/icons-material'
 import { Alert, Box, Button, Chip, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography, useTheme } from '@mui/material'
 import { PageHeading, Tag } from '../components/Common'
 import { ChartPanel } from '../components/ui/ChartPanel'
@@ -13,7 +13,7 @@ import { api, body } from '../lib/api'
 import { chartPalette } from '../designSystem'
 import { useColorMode } from '../context/ThemeContext'
 import { formatAmount, formatDate } from '../lib/invoiceCalculations'
-import { INVOICE_STATUS_LABEL, type InvoiceDashboard } from '../lib/invoiceProcessing'
+import { APPROVAL_STATUS_LABEL, INVOICE_STATUS_LABEL, SIGNATURE_LABELS, type ApprovalQueueItem, type ApprovalStageRow, type InvoiceDashboard } from '../lib/invoiceProcessing'
 import { exportInvoiceDashboardPdf } from '../lib/invoiceExport'
 
 const toneForStatus = (status: string): 'neutral' | 'success' | 'info' | 'warning' | 'error' =>
@@ -57,6 +57,13 @@ export default function InvoiceProcessingDashboard() {
     yAxis: { type: 'value', minInterval: 1, axisLabel: colors.axisLabel, splitLine: colors.splitLine },
     series: [{ type: 'bar', barMaxWidth: 44, data: data?.status_counts.map((row, index) => ({ value: row.count, itemStyle: { color: [colors.gridText, colors.accent, colors.accentAlt, colors.warning, colors.positive, colors.positive][index] } })) ?? [] }],
   }
+  const approvalOption = {
+    animation: false, grid: { left: 40, right: 16, top: 20, bottom: 74 },
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'category', data: data?.approval_status_counts.map(row => row.label.replace('Not required (legacy)', 'Legacy').replace('Returned for correction', 'Returned')) ?? [], axisLabel: { ...colors.axisLabel, interval: 0, rotate: 25, fontSize: 10 }, axisLine: colors.axisLine, axisTick: { show: false } },
+    yAxis: { type: 'value', minInterval: 1, axisLabel: colors.axisLabel, splitLine: colors.splitLine },
+    series: [{ type: 'bar', barMaxWidth: 42, data: data?.approval_status_counts.map(row => ({ value: row.count, itemStyle: { color: row.status === 'approved' ? colors.positive : row.status === 'returned' ? theme.palette.error.main : row.status.startsWith('pending') ? colors.warning : colors.gridText } })) ?? [] }],
+  }
   const vendorOption = {
     animation: false, grid: { left: 150, right: 32, top: 20, bottom: 36 },
     tooltip: { trigger: 'axis', valueFormatter: (value: number) => `${total?.currency_code ?? ''} ${formatAmount(value)}` },
@@ -90,6 +97,25 @@ export default function InvoiceProcessingDashboard() {
       <StatCard label="Overdue unpaid" value={data?.overdue_count ?? '—'} hint="Due date passed; not yet marked paid" icon={<WarningAmberOutlined/>} tone={data?.overdue_count ? 'error' : 'default'} onClick={() => navigate('/invoice-processing/register?overdue=true')}/>
       <StatCard label="Supporting files" value={data?.attachment_count ?? '—'} hint="Retained against active IDVS records" icon={<AttachFile/>}/>
     </Box>
+    <Box display="grid" gridTemplateColumns="repeat(auto-fit,minmax(165px,1fr))" gap={1.5} mb={2}>
+      <StatCard label="Awaiting check" value={data?.approval_pending_check_count ?? '—'} hint="Digital Checked By stage" icon={<PendingActionsOutlined/>} tone="info"/>
+      <StatCard label="Awaiting verification" value={data?.approval_pending_verification_count ?? '—'} hint="Digital Verified By stage" icon={<PendingActionsOutlined/>} tone="info"/>
+      <StatCard label="Awaiting approval" value={data?.approval_pending_approval_count ?? '—'} hint="Digital Approved By stage" icon={<PendingActionsOutlined/>} tone="info"/>
+      <StatCard label="Awaiting my action" value={data?.approval_awaiting_me_count ?? '—'} hint="Your currently pending stages" icon={<FactCheckOutlined/>} tone={data?.approval_awaiting_me_count ? 'warning' : 'default'} onClick={() => navigate('/invoice-processing/approvals')}/>
+      <StatCard label="Digitally approved" value={data?.approval_approved_count ?? '—'} hint="Ready for milestone submission" icon={<CheckCircleOutline/>} tone="positive"/>
+      <StatCard label="Returned" value={data?.approval_returned_count ?? '—'} hint="Back with the preparer" icon={<WarningAmberOutlined/>} tone={data?.approval_returned_count ? 'error' : 'default'}/>
+    </Box>
+    <Box display="grid" gridTemplateColumns={{ xs: '1fr', xl: '1.15fr .85fr' }} gap={2} mb={2}>
+      <ChartPanel title="Digital approval pipeline" subtitle="Active IDVS records at each digital sign-off stage" meta={<Chip size="small" label="Digital"/>} height={292} empty={!data?.total_invoices} caption="Digital approval is separate from the milestone ladder. Legacy invoices are marked Not required.">
+        <InteractiveChart option={approvalOption} style={{ height: '100%' }}/>
+      </ChartPanel>
+      <SectionCard title="Awaiting my action" subtitle="Your current digital sign-off assignments" bodyPadding={0}>
+        <TableContainer sx={{ maxHeight: 292 }}><Table size="small" stickyHeader><TableHead><TableRow><TableCell>IDVS / invoice</TableCell><TableCell>Your stage</TableCell><TableCell>Current assignee</TableCell><TableCell align="right">Amount</TableCell><TableCell/></TableRow></TableHead><TableBody>
+          {(data?.approval_awaiting_me_rows ?? []).slice(0, 8).map((row: ApprovalQueueItem) => <TableRow key={`${row.invoice_id}-${row.assignment_role}`} hover><TableCell><Typography fontWeight={700} fontSize={12}>{row.idvs_number}</Typography><Typography variant="caption" color="text.secondary">{row.invoice_number} · {row.vendor_name}</Typography></TableCell><TableCell><Tag tone="warning">{SIGNATURE_LABELS[row.assignment_role]}</Tag></TableCell><TableCell>{row.current_assignee || '—'}</TableCell><TableCell align="right">{row.currency_code} {formatAmount(row.invoice_total)}</TableCell><TableCell align="right"><Button size="small" endIcon={<ArrowForward/>} onClick={() => navigate(`/invoice-processing/idvs/${row.invoice_id}/view`)}>Open</Button></TableCell></TableRow>)}
+          {!data?.approval_awaiting_me_rows.length && <TableRow><TableCell colSpan={5}><Typography color="text.secondary" py={4} align="center">No IDVS is waiting for your digital sign-off.</Typography></TableCell></TableRow>}
+        </TableBody></Table></TableContainer>
+      </SectionCard>
+    </Box>
     <Box display="grid" gridTemplateColumns={{ xs: '1fr', xl: '1.15fr .85fr' }} gap={2} mb={2}>
       <ChartPanel title="Workflow pipeline" subtitle="Active invoice count at each commercial tracking milestone" meta={<Chip size="small" label="Invoices"/>} height={292} empty={!data?.total_invoices} caption="Paid is a tracking state derived from the recorded paid date. EPICOR approval and payment remain external systems.">
         <InteractiveChart option={statusOption} style={{ height: '100%' }}/>
@@ -112,6 +138,19 @@ export default function InvoiceProcessingDashboard() {
         </TableBody></Table></TableContainer>
       </SectionCard>
     </Box>
+    <SectionCard title="Invoice stage register" subtitle="Digital approval and milestone tracking are deliberately separate states" bodyPadding={0}>
+      <TableContainer sx={{ maxHeight: 420 }}><Table size="small" stickyHeader><TableHead><TableRow><TableCell>IDVS / invoice</TableCell><TableCell>Vendor</TableCell><TableCell>Digital approval</TableCell><TableCell>Current stage / assignee</TableCell><TableCell>Milestone status</TableCell><TableCell>Due date</TableCell><TableCell align="right">Invoice total</TableCell><TableCell/></TableRow></TableHead><TableBody>
+        {(data?.approval_stage_rows ?? []).map((row: ApprovalStageRow) => <TableRow key={row.invoice_id} hover><TableCell><Typography fontWeight={700} fontSize={12}>{row.idvs_number}</Typography><Typography variant="caption" color="text.secondary">{row.invoice_number}</Typography></TableCell><TableCell>{row.vendor_name}</TableCell><TableCell><Tag tone={row.approval_status === 'approved' ? 'success' : row.approval_status === 'returned' ? 'error' : row.approval_status.startsWith('pending') ? 'warning' : 'neutral'}>{APPROVAL_STATUS_LABEL[row.approval_status]}</Tag></TableCell><TableCell><Typography fontSize={12}>{row.current_role ? SIGNATURE_LABELS[row.current_role] : row.approval_status === 'approved' ? 'Complete' : '—'}</Typography><Typography variant="caption" color="text.secondary">{row.current_assignee || '—'}</Typography></TableCell><TableCell><Tag tone={toneForStatus(row.display_status)}>{INVOICE_STATUS_LABEL[row.display_status]}</Tag></TableCell><TableCell>{formatDate(row.due_date)}</TableCell><TableCell align="right">{row.currency_code} {formatAmount(row.invoice_total)}</TableCell><TableCell align="right"><Button size="small" endIcon={<ArrowForward/>} onClick={() => navigate(`/invoice-processing/idvs/${row.invoice_id}/view`)}>Open</Button></TableCell></TableRow>)}
+        {!data?.approval_stage_rows.length && <TableRow><TableCell colSpan={8}><Typography color="text.secondary" py={4} align="center">No active IDVS records yet.</Typography></TableCell></TableRow>}
+      </TableBody></Table></TableContainer>
+    </SectionCard>
+    <SectionCard title="Recent digital approval activity" subtitle="Submission, stage decisions, returns and reassignments" bodyPadding={0}>
+      <TableContainer><Table size="small"><TableHead><TableRow><TableCell>IDVS</TableCell><TableCell>Action</TableCell><TableCell>Stage</TableCell><TableCell>Actor</TableCell><TableCell>Remarks</TableCell><TableCell>Timestamp</TableCell><TableCell/></TableRow></TableHead><TableBody>
+        {data?.recent_approval_activity.map(row => <TableRow key={row.id} hover><TableCell><Typography fontWeight={700} fontSize={12}>{row.idvs_number || '—'}</Typography></TableCell><TableCell><Tag tone={row.action === 'approved' ? 'success' : row.action === 'returned' ? 'error' : 'info'}>{row.action.replace(/_/g, ' ')}</Tag></TableCell><TableCell>{row.signoff_role ? SIGNATURE_LABELS[row.signoff_role] : '—'}</TableCell><TableCell>{row.actor_name}</TableCell><TableCell>{row.remarks || '—'}</TableCell><TableCell>{formatDate(row.created_at)}</TableCell><TableCell align="right">{row.invoice_id && <Button size="small" endIcon={<ArrowForward/>} onClick={() => navigate(`/invoice-processing/idvs/${row.invoice_id}/view`)}>Open</Button>}</TableCell></TableRow>)}
+        {!data?.recent_approval_activity.length && <TableRow><TableCell colSpan={7}><Typography color="text.secondary" py={4} align="center">No digital approval events yet.</Typography></TableCell></TableRow>}
+      </TableBody></Table></TableContainer>
+    </SectionCard>
+    <Box mb={2}/>
     <SectionCard title="Latest tracking activity" subtitle="The most recent dated workflow events, with actor and optional remarks" bodyPadding={0}>
       <TableContainer><Table size="small"><TableHead><TableRow><TableCell>IDVS / invoice</TableCell><TableCell>Vendor</TableCell><TableCell>Milestone</TableCell><TableCell>Date</TableCell><TableCell>Recorded by</TableCell><TableCell/></TableRow></TableHead><TableBody>
         {data?.recent_activity.map(row => <TableRow key={row.id} hover><TableCell><Typography fontWeight={700} fontSize={12}>{row.idvs_number}</Typography><Typography variant="caption" color="text.secondary">{row.invoice_number}</Typography></TableCell><TableCell>{row.vendor_name}</TableCell><TableCell><Tag tone={toneForStatus(row.action_label)}>{row.action_label}</Tag></TableCell><TableCell>{formatDate(row.action_date)}</TableCell><TableCell>{row.actor_name}</TableCell><TableCell align="right"><Button size="small" endIcon={<ArrowForward/>} onClick={() => navigate(`/invoice-processing/idvs/${row.invoice_id}/view`)}>Open</Button></TableCell></TableRow>)}

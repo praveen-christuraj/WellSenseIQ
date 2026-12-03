@@ -75,6 +75,8 @@ from app.models.fuel_cost import (
 from app.models.ndt_inspection import NdtInspection
 from app.models.invoice_processing import (
     Invoice,
+    InvoiceApprovalAssignment,
+    InvoiceApprovalEvent,
     InvoiceAttachment,
     InvoiceBlockSetting,
     InvoiceDescriptionCategory,
@@ -85,6 +87,7 @@ from app.models.invoice_processing import (
     InvoicePaymentTerm,
     InvoicePaymentTermSplit,
     InvoiceSignatory,
+    InvoiceSignoffMember,
     InvoiceSignature,
     InvoiceTax,
     InvoiceTaxConfiguration,

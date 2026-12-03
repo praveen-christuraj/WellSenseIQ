@@ -35,6 +35,23 @@ TAX_DIRECTIONS = ("addition", "deduction")
 BLOCK_CATEGORIES = ("own", "jv")
 # Sign-off roles printed on the IDVS, in printed order.
 SIGNATURE_ROLES = ("prepared", "checked", "verified", "approved")
+# Digital sign-off is separate from the dated milestone workflow.
+APPROVAL_STATUSES = (
+    "draft", "pending_check", "pending_verification", "pending_approval",
+    "approved", "returned", "not_required",
+)
+APPROVAL_STAGE_BY_STATUS = {
+    "pending_check": "checked",
+    "pending_verification": "verified",
+    "pending_approval": "approved",
+}
+APPROVAL_PENDING_STATUSES = tuple(APPROVAL_STAGE_BY_STATUS)
+APPROVAL_ROLE_PERMISSIONS = {
+    "prepared": "invoice-processing:prepare",
+    "checked": "invoice-processing:check",
+    "verified": "invoice-processing:verify-approval",
+    "approved": "invoice-processing:approve-approval",
+}
 
 
 class InvoiceRecord(Base):
@@ -276,6 +293,110 @@ class InvoiceSignature(Base):
     invoice: Mapped["Invoice"] = relationship(back_populates="signatures")
 
 
+class InvoiceSignoffMember(InvoiceRecord):
+    """A workspace user who may be assigned to one digital sign-off category."""
+
+    __tablename__ = "invoice_signoff_members"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id", "user_id", "signoff_role",
+            name="uq_invoice_signoff_members_org_user_role",
+        ),
+        CheckConstraint(
+            "signoff_role IN ('prepared', 'checked', 'verified', 'approved')",
+            name="ck_invoice_signoff_members_role",
+        ),
+        Index("ix_invoice_signoff_members_org_role", "organization_id", "signoff_role", "is_active"),
+    )
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    signoff_role: Mapped[str] = mapped_column(String(20), nullable=False)
+    designation: Mapped[str] = mapped_column(String(150), default="", server_default="", nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
+
+
+class InvoiceApprovalAssignment(Base):
+    """The user assigned to one sign-off stage of a specific IDVS.
+
+    Names, email and designation are snapshots so a completed approval remains
+    meaningful if the user is later renamed, deactivated or removed.
+    """
+
+    __tablename__ = "invoice_idvs_approvals"
+    __table_args__ = (
+        UniqueConstraint("invoice_id", "signoff_role", name="uq_invoice_idvs_approvals_role"),
+        CheckConstraint(
+            "signoff_role IN ('prepared', 'checked', 'verified', 'approved')",
+            name="ck_invoice_idvs_approvals_role",
+        ),
+        CheckConstraint("status IN ('pending', 'signed')", name="ck_invoice_idvs_approvals_status"),
+        Index("ix_invoice_idvs_approvals_org_user_status", "organization_id", "user_id", "status"),
+        Index("ix_invoice_idvs_approvals_invoice_order", "invoice_id", "sort_order"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    invoice_id: Mapped[str] = mapped_column(
+        ForeignKey("invoice_idvs.id", ondelete="CASCADE"), nullable=False
+    )
+    signoff_role: Mapped[str] = mapped_column(String(20), nullable=False)
+    user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    user_name: Mapped[str] = mapped_column(String(160), default="", server_default="", nullable=False)
+    user_email: Mapped[str] = mapped_column(String(255), default="", server_default="", nullable=False)
+    designation: Mapped[str] = mapped_column(String(150), default="", server_default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="pending", server_default="pending", nullable=False)
+    remarks: Mapped[str] = mapped_column(String(1000), default="", server_default="", nullable=False)
+    acted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, onupdate=now, nullable=False
+    )
+
+    invoice: Mapped["Invoice"] = relationship(back_populates="approval_assignments")
+
+
+class InvoiceApprovalEvent(Base):
+    """Immutable digital approval history for one IDVS."""
+
+    __tablename__ = "invoice_approval_events"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('submitted', 'checked', 'verified', 'approved', 'returned', 'reassigned', 'reopened')",
+            name="ck_invoice_approval_events_action",
+        ),
+        Index("ix_invoice_approval_events_invoice_created", "invoice_id", "created_at"),
+        Index("ix_invoice_approval_events_org_created", "organization_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    invoice_id: Mapped[str] = mapped_column(
+        ForeignKey("invoice_idvs.id", ondelete="CASCADE"), nullable=False
+    )
+    cycle: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    action: Mapped[str] = mapped_column(String(30), nullable=False)
+    signoff_role: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    from_status: Mapped[str] = mapped_column(String(30), default="", server_default="", nullable=False)
+    to_status: Mapped[str] = mapped_column(String(30), default="", server_default="", nullable=False)
+    actor_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    actor_name: Mapped[str] = mapped_column(String(160), default="", server_default="", nullable=False)
+    remarks: Mapped[str] = mapped_column(String(1000), default="", server_default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+
+    invoice: Mapped["Invoice"] = relationship(back_populates="approval_events")
+
+
 class Invoice(InvoiceRecord):
     __tablename__ = "invoice_idvs"
     __table_args__ = (
@@ -291,7 +412,13 @@ class Invoice(InvoiceRecord):
             "status IN ('draft', 'submitted', 'sent_to_accounts', 'epicor_pending', 'approved')",
             name="ck_invoice_idvs_status",
         ),
+        CheckConstraint(
+            "approval_status IN ('draft', 'pending_check', 'pending_verification', "
+            "'pending_approval', 'approved', 'returned', 'not_required')",
+            name="ck_invoice_idvs_approval_status",
+        ),
         Index("ix_invoice_idvs_org_status_date", "organization_id", "is_deleted", "status", "invoice_date"),
+        Index("ix_invoice_idvs_org_approval", "organization_id", "is_deleted", "approval_status"),
         Index("ix_invoice_idvs_org_vendor", "organization_id", "vendor_id"),
         Index("ix_invoice_idvs_org_scope", "organization_id", "block_id", "rig_id", "well_id"),
         Index("ix_invoice_idvs_org_due", "organization_id", "is_deleted", "due_date"),
@@ -372,6 +499,14 @@ class Invoice(InvoiceRecord):
     payment_reference: Mapped[str] = mapped_column(String(150), default="", server_default="", nullable=False)
     remarks: Mapped[str] = mapped_column(String(1000), default="", server_default="", nullable=False)
 
+    # Digital sign-off is a separate state machine from the milestone ``status``.
+    approval_status: Mapped[str] = mapped_column(
+        String(30), default="draft", server_default="draft", nullable=False, index=True
+    )
+    approval_cycle: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    approval_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approval_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     lines: Mapped[list["InvoiceLine"]] = relationship(
         back_populates="invoice", cascade="all, delete-orphan", order_by="InvoiceLine.sort_order",
         lazy="selectin", passive_deletes=True,
@@ -394,6 +529,14 @@ class Invoice(InvoiceRecord):
     signatures: Mapped[list["InvoiceSignature"]] = relationship(
         back_populates="invoice", cascade="all, delete-orphan", order_by="InvoiceSignature.sort_order",
         lazy="selectin", passive_deletes=True,
+    )
+    approval_assignments: Mapped[list["InvoiceApprovalAssignment"]] = relationship(
+        back_populates="invoice", cascade="all, delete-orphan",
+        order_by="InvoiceApprovalAssignment.sort_order", lazy="selectin", passive_deletes=True,
+    )
+    approval_events: Mapped[list["InvoiceApprovalEvent"]] = relationship(
+        back_populates="invoice", cascade="all, delete-orphan",
+        order_by="InvoiceApprovalEvent.created_at", lazy="selectin", passive_deletes=True,
     )
 
 

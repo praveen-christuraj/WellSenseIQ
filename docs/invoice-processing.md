@@ -12,11 +12,28 @@ Invoice Processing records an invoice and its verified commercial value, generat
    - vendor-linked payment terms and common or vendor-linked taxes, each with its
      **IDVS report** and **Net payable** switches (see [Report and register taxes](#report-and-register-taxes));
    - explicit base/quote exchange rates;
-   - sign-off signatories for the Prepared, Checked, Verified, and Approved By roles (name and designation); and
+   - workspace users in the **Prepared By**, **Checked By**, **Verified By** and **Approved By** digital approval categories (with an optional designation per category); and
    - **Own Block** or **JV Block** classification for each applicable Rig & Well block.
-4. Assign the required `invoice-processing:*` capabilities through User Management. Owner roles receive the baseline capabilities during provisioning and migration.
+4. Assign the required `invoice-processing:*` capabilities through User Management. Digital stage capabilities are separate from milestone capabilities. Owner roles receive the baseline capabilities during provisioning and migration.
 
-Selecting a vendor in the editor limits PO/SO choices to that vendor and applies its linked payment term. Selecting a well resolves its rig and block. The sign-off roles on an IDVS are chosen from the active signatories for each role. The invoice, vendor, order, operational scope, location, tax, payment-term, and exchange-rate details needed by the output are snapshotted when the IDVS is saved, so later configuration changes do not silently rewrite an existing sheet.
+Selecting a vendor in the editor limits PO/SO choices to that vendor and applies its linked payment term. Selecting a well resolves its rig and block. The four digital sign-off roles on an IDVS are chosen from active users in the matching category; one user may hold more than one role. Prepared By defaults to the creator only when the creator is an active Prepared By category member with `invoice-processing:prepare`. The invoice, vendor, order, operational scope, location, tax, payment-term, exchange-rate and assigned-user details needed by the output are snapshotted when the IDVS is saved, so later configuration changes do not silently rewrite an existing sheet.
+
+### Digital verification and approval
+
+Digital approval is a separate state machine from the dated commercial milestone ladder:
+
+```text
+Draft → Awaiting check → Awaiting verification → Awaiting approval → Digitally approved
+          ↑                   ↑                    ↑
+          └──────── returned to Prepared By ───────┘
+```
+
+- The assigned **Prepared By** user submits the IDVS. **Checked By**, **Verified By** and **Approved By** then sign sequentially; a shared user still signs each assigned stage separately.
+- A return from any pending stage sends the IDVS to the preparer with required remarks. Resubmission starts again at Checked By. Earlier signatures remain in the immutable digital approval history and are reset for the new cycle.
+- The preparer or a configurator may reassign any unsigned pending or future stage. Replacing the pending approver after checking and verification keeps those completed stages signed and continues at Approved By.
+- Category membership does not grant access by itself: each assigned user also needs the matching `invoice-processing:prepare`, `invoice-processing:check`, `invoice-processing:verify-approval` or `invoice-processing:approve-approval` capability.
+- Stage-only users can open their assigned IDVS records and view/download supporting documents without general register read access. They cannot create or edit IDVS records, upload/delete documents, export the register or perform milestone actions merely because they participate in digital approval.
+- New IDVS records print a stage name only after that stage is signed; unsigned stages print **Pending**. Existing IDVS records keep their legacy printed signature snapshots.
 
 ## Calculations
 
@@ -70,7 +87,7 @@ Net payable  = verified subtotal + Σ(signed net-payable taxes) − disallowed �
 
 ## Entry, import, and output
 
-The full-page IDVS editor supports up to 500 worksheet lines, direct AG Grid cell editing, keyboard/paste entry, common and vendor-linked taxes, manual invoice-specific taxes, disallowed/advance adjustments, and payment-currency splits. Save creates a Draft; editing is locked after submission. Optimistic revision checks reject overwriting a draft changed in another session.
+The full-page IDVS editor supports up to 500 worksheet lines, direct AG Grid cell editing, keyboard/paste entry, common and vendor-linked taxes, manual invoice-specific taxes, disallowed/advance adjustments, digital sign-off assignments, and payment-currency splits. Save creates a Draft; editing is locked while digital approval is pending and after final digital approval. A returned IDVS is editable by the preparer, and an authorised configurator may reopen a digitally approved IDVS before the first milestone. Optimistic revision checks reject overwriting a draft changed in another session.
 
 **Saved IDVS & Tracking → Import XLSX / CSV** uses the shared spreadsheet preview and row-error flow. Repeat the invoice header on every line of a multi-line IDVS. Required columns are:
 
@@ -104,19 +121,23 @@ Draft
 
 Each transition records an action date, actor, optional remarks, and immutable workflow-history row. Dates cannot move backwards relative to the previous tracking milestone. Payment has its own capability and may be recorded only after EPICOR approval; its date cannot precede that approval.
 
+The first milestone submit is unlocked only when digital approval is `approved`. Invoices that existed before the digital workflow was introduced are marked `not_required` and continue through the unchanged milestone ladder without being forced through a new approval chain. Digital approval permissions and milestone permissions remain independent; the preparer usually holds the milestone grants.
+
 Normal deletion moves the IDVS to **Deleted Entries**. Restore returns it to the active register. Permanent deletion is available only there, behind `invoice-processing:permanent-delete` and an explicit confirmation. Deleted records remain readable for output/history but do not offer workflow or document mutations in the UI.
 
 ## Dashboard and permissions
 
-The dashboard includes workflow milestones, currency-separated financial totals, vendor exposure, own/JV/common block position, five due-date ageing buckets, overdue counts, attachment counts, and recent tracking activity. Paid is derived from the recorded paid date rather than replacing the underlying `approved` workflow status.
+The dashboard includes the commercial milestone pipeline, digital approval counts and pipeline, the caller's awaiting-action queue, an invoice stage register showing digital approval plus current stage/assignee plus milestone status, currency-separated financial totals, vendor exposure, own/JV/common block position, five due-date ageing buckets, overdue counts, attachment counts, and recent tracking/digital approval activity. Paid is derived from the recorded paid date rather than replacing the underlying `approved` workflow status. The register exposes the same separate digital and milestone states and supports approval-status, assigned-user and awaiting-my-action filters; exports include both states.
 
-Capabilities cover `read`, `create`, `update`, `delete`, `restore`, `permanent-delete`, `import`, `export`, `configure`, `submit`, `verify`, `epicor`, `approve`, `payment`, `document-upload`, `document-download`, and `document-delete`. The API enforces each capability and organization boundary independently; hiding a button is not the authorization control.
+Capabilities cover `read`, `create`, `update`, `delete`, `restore`, `permanent-delete`, `import`, `export`, `configure`, milestone `submit`, `verify`, `epicor`, `approve`, `payment`, digital `prepare`, `check`, `verify-approval`, `approve-approval`, `document-upload`, `document-download`, and `document-delete`. The API enforces each capability, assignment and organization boundary independently; hiding a button is not the authorization control. General register `read` does not imply document download, and a digital stage assignment does not imply register-wide read.
 
 ## Database and verification
 
-Migration `a1b2c3d4e5f6` adds the column-wise Invoice Processing tables and backfills all module permissions to existing owner roles without altering existing business records. Migration `b3c4d5e6f7a8` adds the day-count flag, line days, and sign-off signatory tables. Existing IDVS records keep the day count off, so their totals are unchanged. Migration `c1d2e3f4a5b6` adds the tax report/net-payable switches (configuration and per-IDVS snapshot), the `invoice_idvs.net_payable_amount` column, and `invoice_idvs.signature_space_mm` (default 15 mm). Every new switch defaults to on and `net_payable_amount` is backfilled from the stored adjusted verified amount, so existing IDVS records print and total exactly as before; the downgrade removes only those columns. API contract version is `0.6.0`.
+Migration `a1b2c3d4e5f6` adds the column-wise Invoice Processing tables and backfills all module permissions to existing owner roles without altering existing business records. Migration `b3c4d5e6f7a8` adds the day-count flag, line days, and legacy sign-off signatory tables. Existing IDVS records keep the day count off, so their totals are unchanged. Migration `c1d2e3f4a5b6` adds the tax report/net-payable switches (configuration and per-IDVS snapshot), the `invoice_idvs.net_payable_amount` column, and `invoice_idvs.signature_space_mm` (default 15 mm). Every new switch defaults to on and `net_payable_amount` is backfilled from the stored adjusted verified amount, so existing IDVS records print and total exactly as before; the downgrade removes only those columns.
 
-Each IDVS stores a snapshot of its sign-off names and designations. Deleting or renaming a signatory does not alter existing IDVS sign-offs. A deleted signatory is removed from new IDVS choices, and permanently removing it clears only the link, so the printed snapshot stays.
+Migration `f8a1c6d2e940` adds the digital approval state columns, `invoice_signoff_members`, `invoice_idvs_approvals` and `invoice_approval_events`, plus the four digital capabilities and their role mappings. Existing invoices are backfilled to `not_required`; new invoices default to `draft`. Legacy signatory/signature tables and rows are retained for history. API contract version is `0.35.0`.
+
+Each digital IDVS stores assigned-user ID, name, email and designation snapshots. Changing a user's category membership or designation does not alter an existing assignment; an authorised reassignment creates a new snapshot and an immutable approval event. Legacy IDVS records continue to render their stored manual signature snapshots.
 
 Focused regression coverage is in `backend/tests/test_invoice_processing.py`. It verifies workbook-equivalent calculations, term/due-date and FX splits, ordered transitions, payment chronology, import grouping and atomic errors, generated-document contracts, attachment size/disposition behavior, deleted-record safeguards, tenant isolation, independent RBAC capabilities, register-only versus report taxes (report total, IDVS amount and Net payable), and the validated signing space. The shared sheet model is rendered for real by `make ui-check`, which asserts the printed report omits register-only taxes, prints the common-scope text for an empty Block/Rig/Well, and keeps the blank signing row between the roles and the names. Run:
 
@@ -134,11 +155,11 @@ make graph
 
 ## Configuration uploads and saved block classification
 
-Locations, description categories, reusable descriptions and Sign-off signatories support CSV/XLSX bulk upload from their configuration tabs. Download a template, fill it, review the preview and import. `Name` is required. Signatories additionally require `Designation` and `Role` (`prepared`, `checked`, `verified`, `approved`). `Active` is optional and defaults to true. Non-signatory lists accept optional `Description`; reusable descriptions use that full service text, falling back to Name when blank. Duplicate names (or role/name pairs for signatories) reject the whole batch, including duplicates within the file. Existing entries are preserved; failed batches retain no rows or audit entries. All configuration imports require `invoice-processing:configure` and are workspace-scoped.
+Locations, description categories and reusable descriptions support CSV/XLSX bulk upload from their configuration tabs. Download a template, fill the rows, review the preview and import. `Name` is required; `Description` and `Active` are optional, with Active defaulting to true. Reusable descriptions use the full Description text, falling back to Name when blank. Duplicate names reject the whole batch, including duplicates within the file. Existing entries are preserved; failed batches retain no rows or audit entries. Digital approval categories are managed as workspace-user memberships rather than name-based spreadsheet rows. All configuration imports require `invoice-processing:configure` and are workspace-scoped.
 
-IDVS entry has a Block classification selector for Own or JV. Selecting a block/well preloads its configured classification; the invoice can override it and retain its saved value. Active and deleted registers filter by Own, JV, Common/no block or Unclassified blocks, combined with other filters. Invoice import accepts optional `Block Category` (`own` or `jv`). Dashboard block totals group by block and saved classification. The existing role-aware signatories and signing-space/report behavior remain authoritative.
+IDVS entry has a Block classification selector for Own or JV. Selecting a block/well preloads its configured classification; the invoice can override it and retain its saved value. Active and deleted registers filter by Own, JV, Common/no block or Unclassified blocks, combined with other filters. Invoice import accepts optional `Block Category` (`own` or `jv`). Dashboard block totals group by block and saved classification. Digital approval assignments and the signing-space/report behavior remain authoritative for new records; legacy signature snapshots remain unchanged.
 
-API contract `0.6.1` and migration `b2c3d4e5f6a7` follow main's `c1d2e3f4a5b6`; the migration adds only `invoice_descriptions` and preserves existing rows and signatories. Deploy the migration and API before the matching frontend. The Daily Cost footer no longer prints the “Prepared from saved Daily Cost Management records · all figures in …” sentence; its print timestamp remains.
+API contract `0.35.0` and migration `f8a1c6d2e940` are the current digital-approval contract; the earlier `b2c3d4e5f6a7` migration added only `invoice_descriptions` and preserved existing rows and signatories. Deploy the migration and API before the matching frontend. The Daily Cost footer no longer prints the “Prepared from saved Daily Cost Management records · all figures in …” sentence; its print timestamp remains.
 
 
 ## PO/SO schedule line items, IDVS report USD splits, and register additions/deductions

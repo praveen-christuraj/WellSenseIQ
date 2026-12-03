@@ -6,8 +6,12 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from fastapi.responses import Response as FileResponse
 
-from app.api.deps import Current, Db, require
+from app.api.deps import Current, Db, require, require_any
 from app.schemas.invoice_processing import (
+    InvoiceApprovalActionIn,
+    InvoiceApprovalCategoryIn,
+    InvoiceApprovalCategoryOut,
+    InvoiceApprovalQueueItem,
     InvoiceAttachmentOut,
     InvoiceBlockSettingIn,
     InvoiceBlockSettingOut,
@@ -30,8 +34,6 @@ from app.schemas.invoice_processing import (
     InvoicePaymentTermOut,
     InvoiceReference,
     InvoiceSave,
-    InvoiceSignatoryIn,
-    InvoiceSignatoryOut,
     InvoiceSummaryOut,
     InvoiceTaxConfigurationIn,
     InvoiceTaxConfigurationOut,
@@ -63,7 +65,7 @@ def configuration(db: Db, user: Current):
 
 @router.get("/dashboard", response_model=InvoiceDashboard, dependencies=[Depends(require("invoice-processing:read"))])
 def dashboard(db: Db, user: Current):
-    return service.dashboard_data(db, user.organization_id)
+    return service.dashboard_data(db, user.organization_id, user)
 
 
 # Configuration writes are deliberately separate from ordinary IDVS entry rights.
@@ -97,14 +99,13 @@ def update_exchange_rate(record_id: str, data: InvoiceExchangeRateIn, request: R
     return service.save_exchange_rate(db, user.organization_id, data, user, request, record_id)
 
 
-@router.post("/config/signatories", response_model=InvoiceSignatoryOut, status_code=201, dependencies=[Depends(require("invoice-processing:configure"))])
-def create_signatory(data: InvoiceSignatoryIn, request: Request, db: Db, user: Current):
-    return service.save_signatory(db, user.organization_id, data, user, request)
-
-
-@router.patch("/config/signatories/{record_id}", response_model=InvoiceSignatoryOut, dependencies=[Depends(require("invoice-processing:configure"))])
-def update_signatory(record_id: str, data: InvoiceSignatoryIn, request: Request, db: Db, user: Current):
-    return service.save_signatory(db, user.organization_id, data, user, request, record_id)
+@router.put(
+    "/config/approval-categories/{role}",
+    response_model=InvoiceApprovalCategoryOut,
+    dependencies=[Depends(require("invoice-processing:configure"))],
+)
+def configure_approval_category(role: str, data: InvoiceApprovalCategoryIn, request: Request, db: Db, user: Current):
+    return service.save_approval_category(db, user.organization_id, role, data, user, request)
 
 
 @router.put("/config/blocks/{block_id}", response_model=InvoiceBlockSettingOut, dependencies=[Depends(require("invoice-processing:configure"))])
@@ -161,13 +162,17 @@ def deleted_invoices(
 def invoices(
     db: Db, user: Current, status: str = "", vendor_id: str = "", block_id: str = "",
     rig_id: str = "", well_id: str = "", currency_code: str = "", location_id: str = "",
-    block_category: str = "", overdue: bool = False, date_field: str = "invoice_received_date",
+    block_category: str = "", overdue: bool = False, approval_status: str = "",
+    approval_user_id: str = "", awaiting_me: bool = False,
+    date_field: str = "invoice_received_date",
     date_from: date | None = Query(None, alias="from"), date_to: date | None = Query(None, alias="to"),
 ):
     return service.list_invoices(
         db, user.organization_id, status=status, vendor_id=vendor_id, block_id=block_id,
         rig_id=rig_id, well_id=well_id, currency_code=currency_code, location_id=location_id,
-        block_category=block_category, overdue=overdue, date_field=date_field, date_from=date_from, date_to=date_to,
+        block_category=block_category, overdue=overdue, approval_status=approval_status,
+        approval_user_id=approval_user_id, awaiting_me=awaiting_me, user=user,
+        date_field=date_field, date_from=date_from, date_to=date_to,
     )
 
 
@@ -176,9 +181,43 @@ def create_invoice(data: InvoiceSave, request: Request, db: Db, user: Current):
     return service.create_invoice(db, user.organization_id, data, user, request)
 
 
-@router.get("/invoices/{invoice_id}", response_model=InvoiceDetailOut, dependencies=[Depends(require("invoice-processing:read"))])
+@router.get(
+    "/invoices/{invoice_id}",
+    response_model=InvoiceDetailOut,
+    dependencies=[Depends(require_any(
+        "invoice-processing:read", "invoice-processing:prepare", "invoice-processing:check",
+        "invoice-processing:verify-approval", "invoice-processing:approve-approval",
+        "invoice-processing:configure",
+    ))],
+)
 def get_invoice(invoice_id: str, db: Db, user: Current):
-    return service.get_invoice(db, user.organization_id, invoice_id)
+    return service.get_invoice(db, user.organization_id, invoice_id, user)
+
+
+@router.get(
+    "/approvals",
+    response_model=list[InvoiceApprovalQueueItem],
+    dependencies=[Depends(require_any(
+        "invoice-processing:prepare", "invoice-processing:check",
+        "invoice-processing:verify-approval", "invoice-processing:approve-approval",
+        "invoice-processing:configure",
+    ))],
+)
+def approval_queue(db: Db, user: Current, scope: str = "pending"):
+    return service.approval_queue(db, user.organization_id, user, scope)
+
+
+@router.post(
+    "/invoices/{invoice_id}/approval",
+    response_model=InvoiceDetailOut,
+    dependencies=[Depends(require_any(
+        "invoice-processing:prepare", "invoice-processing:check",
+        "invoice-processing:verify-approval", "invoice-processing:approve-approval",
+        "invoice-processing:configure",
+    ))],
+)
+def approval_action(invoice_id: str, data: InvoiceApprovalActionIn, request: Request, db: Db, user: Current):
+    return service.apply_approval_action(db, user.organization_id, invoice_id, data, user, request)
 
 
 @router.put("/invoices/{invoice_id}", response_model=InvoiceDetailOut, dependencies=[Depends(require("invoice-processing:update"))])
@@ -244,7 +283,14 @@ async def upload_attachments(
     return [row.model_dump(mode="json") for row in rows]
 
 
-@router.get("/attachments/{attachment_id}/content", dependencies=[Depends(require("invoice-processing:document-download"))])
+@router.get(
+    "/attachments/{attachment_id}/content",
+    dependencies=[Depends(require_any(
+        "invoice-processing:document-download", "invoice-processing:prepare",
+        "invoice-processing:check", "invoice-processing:verify-approval",
+        "invoice-processing:approve-approval", "invoice-processing:configure",
+    ))],
+)
 def download_attachment(attachment_id: str, request: Request, db: Db, user: Current, inline: bool = False):
     row = service.download_attachment(db, user.organization_id, attachment_id, user, request)
     preview = inline and row.content_type == "application/pdf"

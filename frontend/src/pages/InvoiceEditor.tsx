@@ -11,7 +11,7 @@ import { useColorMode } from '../context/ThemeContext'
 import { gridThemeParams } from '../designSystem'
 import { api, body } from '../lib/api'
 import { addDays, calculateDraft, formatAmount, lineDayFactors, numeric, resolveExchangeRate } from '../lib/invoiceCalculations'
-import { MAX_ATTACHMENT_BYTES, SIGNATURE_LABELS, SIGNATURE_ROLES, SIGNATURE_SPACE, type InvoiceSignature, type SignatureRole, type ConfigItem, type InvoiceDetail, type InvoiceLine, type InvoicePaymentSplit, type InvoiceReference, type InvoiceSaveInput, type InvoiceTax, type OrderLineItemOption, type OrderOption, type PaymentTerm, type TaxDirection, type VendorOption } from '../lib/invoiceProcessing'
+import { MAX_ATTACHMENT_BYTES, SIGNATURE_LABELS, SIGNATURE_ROLES, SIGNATURE_SPACE, type ApprovalAssignment, type SignatureRole, type ConfigItem, type InvoiceDetail, type InvoiceLine, type InvoicePaymentSplit, type InvoiceReference, type InvoiceSaveInput, type InvoiceTax, type OrderLineItemOption, type OrderOption, type PaymentTerm, type TaxDirection, type VendorOption } from '../lib/invoiceProcessing'
 import { watTodayIso } from '../lib/time'
 
 ModuleRegistry.registerModules([AllCommunityModule])
@@ -26,7 +26,7 @@ type EditorForm = {
   field_name: string; phase: string; description_category_id: string; service_description: string; detailed_description: string
   concerned_person: string; service_from: string; service_to: string; currency_code: string; payment_term_id: string
   payment_tenure_days: string; disallowed_amount: string; advance_amount: string; remarks: string
-  day_count_enabled: boolean; signatures: Record<SignatureRole, string>; signature_space_mm: string
+  day_count_enabled: boolean; approvals: Record<SignatureRole, string>; signature_space_mm: string
 }
 // Blank verified days stay blank so they follow the invoice days, as the server does.
 const blankLine = (): EditorLine => ({ key: newKey(), description: '', invoice_quantity: '1', invoice_days: '1', invoice_unit_price: '0', verified_quantity: '1', verified_days: '', verified_unit_price: '0', remarks: '' })
@@ -38,19 +38,19 @@ const lineTotal = (line: EditorLine, side: 'invoice' | 'verified', dayCount: boo
     ? numeric(line.invoice_quantity) * days.invoice * numeric(line.invoice_unit_price)
     : numeric(line.verified_quantity) * days.verified * numeric(line.verified_unit_price)
 }
-const emptySignatures = (): Record<SignatureRole, string> => ({ prepared: '', checked: '', verified: '', approved: '' })
-const signatureMap = (signatures: InvoiceSignature[]): Record<SignatureRole, string> => {
-  const map = emptySignatures()
-  for (const item of signatures) if (item.signatory_id) map[item.role] = item.signatory_id
+const emptyApprovals = (): Record<SignatureRole, string> => ({ prepared: '', checked: '', verified: '', approved: '' })
+const approvalMap = (assignments: ApprovalAssignment[]): Record<SignatureRole, string> => {
+  const map = emptyApprovals()
+  for (const item of assignments) if (item.user_id) map[item.role] = item.user_id
   return map
 }
-const signatureChoices = (signatures: Record<SignatureRole, string>) => SIGNATURE_ROLES.flatMap(role => signatures[role] ? [{ role, signatory_id: signatures[role] }] : [])
+const approvalChoices = (approvals: Record<SignatureRole, string>) => SIGNATURE_ROLES.flatMap(role => approvals[role] ? [{ role, user_id: approvals[role] }] : [])
 const initialForm = (): EditorForm => ({
   idvs_number: '', idvs_date: today(), invoice_number: '', invoice_date: today(), invoice_received_date: today(),
   vendor_id: '', order_id: '', block_id: '', rig_id: '', well_id: '', location_id: '', field_name: '', phase: '',
   description_category_id: '', service_description: '', detailed_description: '', concerned_person: '', service_from: '', service_to: '',
   currency_code: '', payment_term_id: '', payment_tenure_days: '', disallowed_amount: '0', advance_amount: '0', remarks: '',
-  day_count_enabled: false, signatures: emptySignatures(), signature_space_mm: String(SIGNATURE_SPACE.default),
+  day_count_enabled: false, approvals: emptyApprovals(), signature_space_mm: String(SIGNATURE_SPACE.default),
 })
 const taxKey = (tax: InvoiceTax): EditorTax => ({ ...tax, key: tax.id ?? newKey() })
 const splitKey = (split: InvoicePaymentSplit): EditorSplit => ({ ...split, key: split.id ?? newKey() })
@@ -59,12 +59,13 @@ const autoTaxes = (reference: InvoiceReference, vendorId: string): EditorTax[] =
 export default function InvoiceEditor() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { can } = useAuth()
+  const { can, user } = useAuth()
   const { mode } = useColorMode()
   const gridRef = useRef<AgGridReact<EditorLine>>(null)
   const loadSequence = useRef(0)
-  // Sign-off selections as last loaded or saved; an unchanged selection is sent as null so stored snapshots are kept.
-  const signatureBaseline = useRef('[]')
+  // Digital sign-off assignments as last loaded or saved; unchanged selections are
+  // sent as null so the stored snapshots are preserved.
+  const approvalBaseline = useRef('[]')
   const [blockCategory, setBlockCategory] = useState<'own' | 'jv' | ''>('')
   const [reference, setReference] = useState<InvoiceReference | null>(null)
   const [form, setForm] = useState<EditorForm>(initialForm)
@@ -78,7 +79,6 @@ export default function InvoiceEditor() {
   const [dirty, setDirty] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [signatureSnapshots, setSignatureSnapshots] = useState<InvoiceSignature[]>([])
   const [extraOrderLines, setExtraOrderLines] = useState<OrderLineItemOption[]>([])
   const [poPickerOpen, setPoPickerOpen] = useState(false)
   const [poPickerSearch, setPoPickerSearch] = useState('')
@@ -99,7 +99,7 @@ export default function InvoiceEditor() {
       if (id) {
         const invoice = await api<InvoiceDetail>(`/invoice-processing/invoices/${id}`)
         if (sequence !== loadSequence.current) return
-        if (invoice.status !== 'draft') { navigate(`/invoice-processing/idvs/${id}/view`, { replace: true }); return }
+        if (invoice.status !== 'draft' || !invoice.can_edit) { navigate(`/invoice-processing/idvs/${id}/view`, { replace: true }); return }
         setRevision(invoice.revision)
         setBlockCategory(invoice.block_category)
         setForm({
@@ -112,16 +112,22 @@ export default function InvoiceEditor() {
           service_from: invoice.service_from ?? '', service_to: invoice.service_to ?? '', currency_code: invoice.currency_code,
           payment_term_id: invoice.payment_term_id ?? '', payment_tenure_days: String(invoice.payment_tenure_days),
           disallowed_amount: invoice.disallowed_amount, advance_amount: invoice.advance_amount, remarks: invoice.remarks,
-          day_count_enabled: invoice.day_count_enabled, signatures: signatureMap(invoice.signatures),
+          day_count_enabled: invoice.day_count_enabled, approvals: approvalMap(invoice.approval_assignments),
           signature_space_mm: String(invoice.signature_space_mm ?? SIGNATURE_SPACE.default),
         })
         setLines(invoice.lines.map(line => ({ ...line, key: line.id ?? newKey() })))
         setTaxes(invoice.taxes.map(taxKey)); setSplits(invoice.payment_splits.map(splitKey)); setCustomSplits(true)
-        setSignatureSnapshots(invoice.signatures); signatureBaseline.current = JSON.stringify(signatureChoices(signatureMap(invoice.signatures)))
+        approvalBaseline.current = JSON.stringify(approvalChoices(approvalMap(invoice.approval_assignments)))
       } else {
         const currency = refs.currencies.find(item => item.is_default)?.currency_code ?? refs.currencies[0]?.currency_code ?? ''
-        setForm(current => ({ ...current, currency_code: currency }))
-        setSplits(makeSplits(undefined, currency, refs)); setTaxes(autoTaxes(refs, '')); setSignatureSnapshots([]); signatureBaseline.current = '[]'
+        const preparedMember = refs.approval_categories
+          .find(category => category.signoff_role === 'prepared')?.members
+          .find(member => member.user_id === user?.id && member.is_active && member.has_permission)
+        setForm(current => ({
+          ...current, currency_code: currency,
+          approvals: { ...current.approvals, prepared: preparedMember?.user_id ?? '' },
+        }))
+        setSplits(makeSplits(undefined, currency, refs)); setTaxes(autoTaxes(refs, '')); approvalBaseline.current = '[]'
       }
       if (sequence === loadSequence.current) setDirty(false)
     } catch (caught) {
@@ -129,7 +135,7 @@ export default function InvoiceEditor() {
     } finally {
       if (sequence === loadSequence.current) setLoading(false)
     }
-  }, [id, navigate, makeSplits])
+  }, [id, navigate, makeSplits, user?.id])
   useEffect(() => {
     void load()
     return () => { loadSequence.current += 1 }
@@ -375,9 +381,9 @@ export default function InvoiceEditor() {
     setDirty(true); setNotice(`${matrix.length} spreadsheet row(s) pasted. Review the calculated columns before saving.`)
   }
 
-  const signaturesPayload = (): InvoiceSaveInput['signatures'] => {
-    const choice = signatureChoices(form.signatures)
-    return JSON.stringify(choice) === signatureBaseline.current ? null : choice
+  const approvalsPayload = (): InvoiceSaveInput['approvals'] => {
+    const choice = approvalChoices(form.approvals)
+    return JSON.stringify(choice) === approvalBaseline.current ? null : choice
   }
   const payload = (): InvoiceSaveInput => ({
     block_category: blockCategory,
@@ -392,7 +398,7 @@ export default function InvoiceEditor() {
     lines: lines.map(line => ({ po_line_item_id: line.po_line_item_id || null, description: line.description.trim(), invoice_quantity: line.invoice_quantity, invoice_days: blankToNull(line.invoice_days), invoice_unit_price: line.invoice_unit_price, verified_quantity: line.verified_quantity, verified_days: blankToNull(line.verified_days), verified_unit_price: line.verified_unit_price, remarks: line.remarks })),
     taxes: taxes.map(tax => ({ tax_configuration_id: tax.tax_configuration_id, tax_name: tax.tax_name, rate_percent: tax.rate_percent, direction: tax.direction, is_report_visible: tax.is_report_visible, is_net_payable: tax.is_net_payable })),
     payment_splits: splits.map(split => ({ currency_code: split.currency_code, percentage: split.percentage, exchange_rate: split.exchange_rate || null })),
-    signatures: signaturesPayload(),
+    approvals: approvalsPayload(),
     signature_space_mm: Math.min(SIGNATURE_SPACE.max, Math.max(SIGNATURE_SPACE.min, Math.round(numeric(form.signature_space_mm)))),
   })
   const validate = (): string => {
@@ -407,22 +413,32 @@ export default function InvoiceEditor() {
     if (totals.netPayableAmount < 0) return 'The net payable amount cannot be negative: register-only tax deductions and adjustments exceed the verified total.'
     return ''
   }
-  const save = async (redirect = true): Promise<boolean> => {
+  const save = async (redirect = true, submitForApproval = false): Promise<boolean> => {
     const problem = validate()
     if (problem) { setError(problem); return false }
+    if (submitForApproval && SIGNATURE_ROLES.some(role => !form.approvals[role])) {
+      setError('Assign Prepared By, Checked By, Verified By and Approved By before submitting for digital approval.')
+      return false
+    }
     setSaving(true); setError('')
     try {
       const saved = await api<InvoiceDetail>(editing ? `/invoice-processing/invoices/${id}` : '/invoice-processing/invoices', { method: editing ? 'PUT' : 'POST', body: body(payload()) })
       setDirty(false); setRevision(saved.revision)
+      if (submitForApproval) {
+        await api<InvoiceDetail>(`/invoice-processing/invoices/${saved.id}/approval`, {
+          method: 'POST', body: body({ action: 'submit', expected_revision: saved.revision }),
+        })
+      }
       if (redirect) navigate(`/invoice-processing/idvs/${saved.id}/view`, { replace: true })
       return true
     } catch (caught) { setError((caught as Error).message); return false }
     finally { setSaving(false) }
   }
+  const canSubmitPrepared = can('invoice-processing:prepare') && form.approvals.prepared === user?.id
   const guard = useUnsavedChangesGuard({ when: dirty && !saving, onSave: () => save(false), title: 'Leave this IDVS with unsaved changes?', message: 'Your commercial header, line edits, taxes or payment splits have not been saved. Save the draft before leaving, or discard your edits deliberately.' })
   if (loading) return <Box><PageHeading eyebrow="Invoice Processing" title={editing ? 'Edit IDVS' : 'New IDVS'} subtitle="Loading Master Data, operational scope and invoice configuration…"/><Typography color="text.secondary">Loading invoice workspace…</Typography></Box>
   return <Box sx={{ pb: 4 }}>
-    <PageHeading eyebrow="Invoice Processing / IDVS Entry" title={editing ? form.idvs_number || 'Edit IDVS' : 'Create IDVS'} subtitle="A spreadsheet-fast worksheet backed by Master Data, reusable vendor terms, configured taxes and server-verified calculations." meta={<><Tag tone="info">{editing ? `Revision ${revision}` : 'New draft'}</Tag>{form.currency_code && <Tag>{form.currency_code}</Tag>}{dueDate && <Tag tone="warning">Due {dueDate}</Tag>}</>} action={<Stack direction="row" gap={1} flexWrap="wrap"><Button variant="outlined" startIcon={<ArrowBack/>} onClick={() => navigate('/invoice-processing/register')}>Back to register</Button>{can('invoice-processing:configure') && <Button variant="outlined" startIcon={<SettingsOutlined/>} onClick={() => navigate('/invoice-processing/configuration')}>Configuration</Button>}<Button variant="contained" startIcon={<SaveOutlined/>} disabled={saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save draft'}</Button></Stack>}/>
+    <PageHeading eyebrow="Invoice Processing / IDVS Entry" title={editing ? form.idvs_number || 'Edit IDVS' : 'Create IDVS'} subtitle="A spreadsheet-fast worksheet backed by Master Data, reusable vendor terms, configured taxes and server-verified calculations." meta={<><Tag tone="info">{editing ? `Revision ${revision}` : 'New draft'}</Tag>{form.currency_code && <Tag>{form.currency_code}</Tag>}{dueDate && <Tag tone="warning">Due {dueDate}</Tag>}</>} action={<Stack direction="row" gap={1} flexWrap="wrap"><Button variant="outlined" startIcon={<ArrowBack/>} onClick={() => navigate('/invoice-processing/register')}>Back to register</Button>{can('invoice-processing:configure') && <Button variant="outlined" startIcon={<SettingsOutlined/>} onClick={() => navigate('/invoice-processing/configuration')}>Configuration</Button>}<Button variant="outlined" startIcon={<SaveOutlined/>} disabled={saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save draft'}</Button>{canSubmitPrepared && <Button variant="contained" startIcon={<SaveOutlined/>} disabled={saving} onClick={() => void save(true, true)}>{saving ? 'Saving…' : 'Save & submit for approval'}</Button>}</Stack>}/>
     {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}{notice && <Alert severity="info" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
     {!reference?.locations.length && <Alert severity="warning" sx={{ mb: 2 }}>Configure at least one Invoice Processing location before saving. Vendors, PO/SO, currencies and operational scope remain read-only references from their owning modules.</Alert>}
     <Box display="grid" gridTemplateColumns={{ xs: '1fr', xl: 'minmax(0,1fr) 285px' }} gap={2} alignItems="start">
@@ -486,22 +502,22 @@ export default function InvoiceEditor() {
           </TableBody></Table></TableContainer>
           <Stack direction="row" alignItems="center" gap={1} mt={1.5} flexWrap="wrap"><Button size="small" startIcon={<Add/>} onClick={() => { setSplits(current => [...current, { key: newKey(), currency_code: form.currency_code, percentage: '0', exchange_rate: '1' }]); setCustomSplits(true); setDirty(true) }}>Add split currency</Button><Tag tone={Math.abs(totals.splitPercentage - 100) < .000001 ? 'success' : 'error'}>Total {totals.splitPercentage}%</Tag><Typography variant="caption" color="text.secondary">A missing cross-currency rate is never silently treated as 1. On the generated IDVS report, all split portions are shown in USD as a reference for Accounts.</Typography></Stack>
         </SectionCard>
-        <SectionCard title="Sign-off" subtitle="Each role stores a snapshot of the signatory's name and designation when this IDVS is saved. Later changes to signatories do not alter it. The signing space is the blank gap printed between the role row and the names on the IDVS sheet.">
-          {!reference?.signatories.length && <Alert severity="info" sx={{ mb: 1.5 }}>No active signatories are configured yet. Add them under Invoice Configuration → Signatories.</Alert>}
+        <SectionCard title="Digital sign-off" subtitle="Assign workspace users to Prepared By, Checked By, Verified By and Approved By. The IDVS is signed stage-by-stage; names are printed only after the assigned user signs. One user may hold more than one stage. The preparer can reassign an unsigned stage later without resetting completed stages.">
+          {!reference?.approval_categories.some(category => category.members.some(member => member.is_active && member.has_permission)) && <Alert severity="info" sx={{ mb: 1.5 }}>No eligible users are configured yet. Add users to the four sign-off categories under Invoice Configuration and grant the matching permission in Roles.</Alert>}
           <Box display="grid" gridTemplateColumns={{ xs: '1fr', md: '220px 1fr' }} gap={1.5} alignItems="center" mb={2}>
             <TextField type="number" label="Signing space (mm)" value={form.signature_space_mm} onChange={e => patch('signature_space_mm', e.target.value)} inputProps={{ min: SIGNATURE_SPACE.min, max: SIGNATURE_SPACE.max, step: 1 }} helperText={`${SIGNATURE_SPACE.min}–${SIGNATURE_SPACE.max} mm; default ${SIGNATURE_SPACE.default} mm.`}/>
-            <Typography variant="caption" color="text.secondary">The blank space prints above the Prepared By / Checked By / Verified By / Approved By names on the IDVS sheet, so each signatory can sign the printed copy. Set 0 to print the names immediately under the roles.</Typography>
+            <Typography variant="caption" color="text.secondary">The blank space prints above the Prepared By / Checked By / Verified By / Approved By names on the IDVS sheet for a physical signature fallback. Set 0 to print the names immediately under the roles.</Typography>
           </Box>
           <Box display="grid" gridTemplateColumns="repeat(auto-fit,minmax(220px,1fr))" gap={1.5}>
             {SIGNATURE_ROLES.map(role => {
-              const selected = form.signatures[role]
-              const options = reference?.signatories.filter(item => item.signatory_role === role) ?? []
-              const snapshot = signatureSnapshots.find(item => item.role === role && !item.signatory_id)
-              return <TextField key={role} select label={SIGNATURE_LABELS[role]} value={selected} onChange={e => patch('signatures', { ...form.signatures, [role]: e.target.value })}
-                helperText={!selected && snapshot ? `Snapshot kept on this IDVS: ${snapshot.name}${snapshot.designation ? `, ${snapshot.designation}` : ''}. Choose a signatory to replace it.` : undefined}>
+              const selected = form.approvals[role]
+              const options = reference?.approval_categories.find(category => category.signoff_role === role)?.members.filter(member => member.is_active) ?? []
+              const selectedMember = options.find(item => item.user_id === selected)
+              return <TextField key={role} select label={SIGNATURE_LABELS[role]} value={selected} onChange={e => patch('approvals', { ...form.approvals, [role]: e.target.value })}
+                helperText={selected && !selectedMember ? 'The stored assignee is no longer active in this category. Choose a replacement.' : role === 'prepared' ? 'The preparer submits this IDVS for digital approval.' : undefined}>
                 <MenuItem value="">Not assigned</MenuItem>
-                {selected && !options.some(item => item.id === selected) && <MenuItem value={selected} disabled>Current signatory (no longer active)</MenuItem>}
-                {options.map(item => <MenuItem key={item.id} value={item.id}>{item.label}</MenuItem>)}
+                {selected && !options.some(item => item.user_id === selected) && <MenuItem value={selected} disabled>Current assignee (no longer active)</MenuItem>}
+                {options.map(item => <MenuItem key={item.user_id} value={item.user_id} disabled={!item.has_permission}>{item.label}{item.has_permission ? '' : ' · missing permission'}</MenuItem>)}
               </TextField>
             })}
           </Box>
@@ -516,8 +532,9 @@ export default function InvoiceEditor() {
           <Box><Typography fontSize={11} color="text.secondary">Due date</Typography><Typography fontWeight={750} fontSize={14}>{dueDate || 'Complete invoice date and tenure'}</Typography></Box>
           {splits.map((split, index) => <Box key={split.key} display="flex" justifyContent="space-between" gap={1}><Typography fontSize={11} color="text.secondary">{split.percentage}% · {split.currency_code}</Typography><Typography fontSize={11} fontWeight={700}>{formatAmount(totals.splitAmounts[index] ?? 0)}</Typography></Box>)}
         </Stack>
-        <Button fullWidth variant="contained" startIcon={<SaveOutlined/>} disabled={saving} onClick={() => void save()} sx={{ mt: 2.5 }}>{saving ? 'Saving…' : 'Save draft'}</Button>
-        <Typography variant="caption" color="text.secondary" display="block" mt={1.5}>Submit from the saved IDVS or tracking register. Supporting documents up to {Math.round(MAX_ATTACHMENT_BYTES / 1024 / 1024)} MB each can be added after saving.</Typography>
+        <Button fullWidth variant="outlined" startIcon={<SaveOutlined/>} disabled={saving} onClick={() => void save()} sx={{ mt: 2.5 }}>{saving ? 'Saving…' : 'Save draft'}</Button>
+        {canSubmitPrepared && <Button fullWidth variant="contained" startIcon={<SaveOutlined/>} disabled={saving} onClick={() => void save(true, true)} sx={{ mt: 1 }}>{saving ? 'Saving…' : 'Save & submit for approval'}</Button>}
+        <Typography variant="caption" color="text.secondary" display="block" mt={1.5}>The preparer submits the saved IDVS for digital checking. Supporting documents up to {Math.round(MAX_ATTACHMENT_BYTES / 1024 / 1024)} MB each can be added after saving.</Typography>
       </Paper>
     </Box>
     <FormDialog

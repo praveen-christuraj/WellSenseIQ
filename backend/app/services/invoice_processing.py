@@ -14,7 +14,7 @@ from typing import Any, Iterable
 
 from fastapi import HTTPException, Request, UploadFile
 from pydantic import ValidationError
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -31,9 +31,15 @@ from app.models import (
     Well,
 )
 from app.models.invoice_processing import (
+    APPROVAL_PENDING_STATUSES,
+    APPROVAL_ROLE_PERMISSIONS,
+    APPROVAL_STAGE_BY_STATUS,
+    APPROVAL_STATUSES,
     InvoiceDescription,
     SIGNATURE_ROLES,
     Invoice,
+    InvoiceApprovalAssignment,
+    InvoiceApprovalEvent,
     InvoiceAttachment,
     InvoiceBlockSetting,
     InvoiceDescriptionCategory,
@@ -43,8 +49,7 @@ from app.models.invoice_processing import (
     InvoicePaymentSplit,
     InvoicePaymentTerm,
     InvoicePaymentTermSplit,
-    InvoiceSignatory,
-    InvoiceSignature,
+    InvoiceSignoffMember,
     InvoiceTax,
     InvoiceTaxConfiguration,
     InvoiceVendorPaymentTerm,
@@ -54,6 +59,15 @@ from app.models.invoice_processing import (
 from app.schemas.invoice_processing import (
     InvoiceConfigImport,
     InvoiceAgeingRow,
+    InvoiceApprovalActionIn,
+    InvoiceApprovalAssignmentIn,
+    InvoiceApprovalAssignmentOut,
+    InvoiceApprovalCategoryIn,
+    InvoiceApprovalCategoryOut,
+    InvoiceApprovalEventOut,
+    InvoiceApprovalQueueItem,
+    InvoiceApprovalStageRow,
+    InvoiceApprovalUserOption,
     InvoiceAttachmentOut,
     InvoiceBlockDashboardRow,
     InvoiceBlockOption,
@@ -86,12 +100,9 @@ from app.schemas.invoice_processing import (
     InvoicePaymentTermSplitOut,
     InvoiceRecentActivity,
     InvoiceReference,
+    InvoiceUserOption,
     InvoiceRigOption,
     InvoiceSave,
-    InvoiceSignatoryIn,
-    InvoiceSignatoryOption,
-    InvoiceSignatoryOut,
-    InvoiceSignatureIn,
     InvoiceSignatureOut,
     InvoiceSummaryOut,
     InvoiceTaxConfigurationIn,
@@ -121,6 +132,21 @@ STATUS_LABELS = {
     "epicor_pending": "Received for EPICOR approval",
     "approved": "Approved in EPICOR",
     "paid": "Paid",
+}
+APPROVAL_LABELS = {
+    "draft": "Draft",
+    "pending_check": "Awaiting check",
+    "pending_verification": "Awaiting verification",
+    "pending_approval": "Awaiting approval",
+    "approved": "Digitally approved",
+    "returned": "Returned for correction",
+    "not_required": "Not required (legacy)",
+}
+APPROVAL_STAGE_LABELS = {
+    "prepared": "Prepared By",
+    "checked": "Checked By",
+    "verified": "Verified By",
+    "approved": "Approved By",
 }
 WORKFLOW = {
     "submit": ("draft", "submitted", "submitted_date"),
@@ -230,23 +256,151 @@ def _block_category_map(db: Session, organization_id: str) -> dict[str, str]:
     return {row.block_id: row.category for row in rows}
 
 
-def _sorted_signatories(rows: Iterable[InvoiceSignatory]) -> list[InvoiceSignatory]:
-    return sorted(rows, key=lambda row: (SIGNATURE_ROLES.index(row.signatory_role), row.full_name.lower()))
+def _is_owner(user: User) -> bool:
+    return any(role.is_owner for role in user.roles)
 
 
-def _signatory_out(row: InvoiceSignatory) -> InvoiceSignatoryOut:
-    return InvoiceSignatoryOut(
-        id=row.id, signatory_role=row.signatory_role, full_name=row.full_name, designation=row.designation,
-        is_active=row.is_active, is_deleted=row.is_deleted, deleted_at=row.deleted_at,
-        created_at=row.created_at, updated_at=row.updated_at,
+def _has_permission(user: User, key: str) -> bool:
+    return _is_owner(user) or any(
+        permission.key == key for role in user.roles for permission in role.permissions
     )
 
 
-def _signatory_option(row: InvoiceSignatory) -> InvoiceSignatoryOption:
-    return InvoiceSignatoryOption(
-        id=row.id, signatory_role=row.signatory_role, full_name=row.full_name, designation=row.designation,
-        label=f"{row.full_name} — {row.designation}" if row.designation else row.full_name,
+def _user_label(user: User) -> str:
+    return user.full_name or user.email
+
+
+def _member_label(name: str, designation: str, email: str = "") -> str:
+    suffix = designation or email
+    return f"{name} — {suffix}" if suffix else name
+
+
+def _approval_category_data(db: Session, organization_id: str) -> list[InvoiceApprovalCategoryOut]:
+    """Configured users for each digital sign-off category, in print order."""
+    members = db.scalars(
+        select(InvoiceSignoffMember).where(
+            InvoiceSignoffMember.organization_id == organization_id,
+            InvoiceSignoffMember.is_deleted.is_(False),
+        )
+    ).all()
+    users = {
+        user.id: user for user in db.scalars(
+            select(User).where(User.organization_id == organization_id)
+        ).all()
+    }
+    categories: list[InvoiceApprovalCategoryOut] = []
+    for role in SIGNATURE_ROLES:
+        options: list[InvoiceApprovalUserOption] = []
+        for member in sorted(
+            (item for item in members if item.signoff_role == role),
+            key=lambda item: (_user_label(users[item.user_id]).lower() if item.user_id in users else ""),
+        ):
+            user = users.get(member.user_id)
+            if user is None:
+                continue
+            options.append(InvoiceApprovalUserOption(
+                id=member.id, signoff_role=role, user_id=user.id, full_name=_user_label(user),
+                email=user.email, designation=member.designation, is_active=member.is_active and user.is_active,
+                has_permission=_has_permission(user, APPROVAL_ROLE_PERMISSIONS[role]),
+                label=_member_label(_user_label(user), member.designation, user.email),
+            ))
+        categories.append(InvoiceApprovalCategoryOut(
+            signoff_role=role, label=APPROVAL_STAGE_LABELS[role],
+            permission=APPROVAL_ROLE_PERMISSIONS[role], members=options,
+        ))
+    return categories
+
+
+def _user_options(db: Session, organization_id: str) -> list[InvoiceUserOption]:
+    users = db.scalars(
+        select(User).where(User.organization_id == organization_id, User.is_active.is_(True))
+        .order_by(User.full_name, User.email)
+    ).all()
+    return [
+        InvoiceUserOption(
+            id=user.id, full_name=_user_label(user), email=user.email,
+            is_active=user.is_active, label=_member_label(_user_label(user), "", user.email),
+        )
+        for user in users
+    ]
+
+
+def _assignment_out(row: InvoiceApprovalAssignment) -> InvoiceApprovalAssignmentOut:
+    return InvoiceApprovalAssignmentOut(
+        id=row.id, role=row.signoff_role, user_id=row.user_id, name=row.user_name,
+        email=row.user_email, designation=row.designation, status=row.status,
+        remarks=row.remarks, acted_at=row.acted_at,
     )
+
+
+def _event_timestamp(row: InvoiceApprovalEvent) -> datetime:
+    """SQLite reloads as naive; WAT-facing output needs an aware timestamp."""
+    timestamp = row.created_at
+    return timestamp.replace(tzinfo=timezone.utc) if timestamp.tzinfo is None else timestamp
+
+
+def _event_out(row: InvoiceApprovalEvent) -> InvoiceApprovalEventOut:
+    return InvoiceApprovalEventOut(
+        id=row.id, invoice_id=row.invoice_id, cycle=row.cycle, action=row.action,
+        signoff_role=row.signoff_role, from_status=row.from_status, to_status=row.to_status,
+        actor_name=row.actor_name, remarks=row.remarks, created_at=_event_timestamp(row),
+    )
+
+
+def _assignment_for(row: Invoice, role: str) -> InvoiceApprovalAssignment | None:
+    return next((item for item in row.approval_assignments if item.signoff_role == role), None)
+
+
+def _current_approval_role(row: Invoice) -> str | None:
+    if row.approval_status in APPROVAL_STAGE_BY_STATUS:
+        return APPROVAL_STAGE_BY_STATUS[row.approval_status]
+    if row.approval_status in {"draft", "returned"}:
+        return "prepared"
+    return None
+
+
+def _current_approval_assignment(row: Invoice) -> InvoiceApprovalAssignment | None:
+    role = _current_approval_role(row)
+    return _assignment_for(row, role) if role else None
+
+
+def _assignment_for_user(row: Invoice, user_id: str, role: str) -> InvoiceApprovalAssignment | None:
+    return next(
+        (item for item in row.approval_assignments
+         if item.signoff_role == role and item.user_id == user_id), None,
+    )
+
+
+def _can_access_invoice(row: Invoice, user: User) -> bool:
+    if _has_permission(user, "invoice-processing:read"):
+        return True
+    if _has_permission(user, "invoice-processing:configure"):
+        return True
+    # Assignment-scoped access is only for users who still hold the capability
+    # for at least one stage to which they are assigned on this IDVS.
+    return any(
+        item.user_id == user.id
+        and _has_permission(user, APPROVAL_ROLE_PERMISSIONS[item.signoff_role])
+        for item in row.approval_assignments
+    )
+
+
+def _can_access_assigned_documents(row: Invoice, user: User) -> bool:
+    """Document access granted by a stage assignment, never by register read."""
+    return any(
+        item.user_id == user.id
+        and _has_permission(user, APPROVAL_ROLE_PERMISSIONS[item.signoff_role])
+        for item in row.approval_assignments
+    )
+
+
+def _can_reassign_approval(row: Invoice, user: User) -> bool:
+    if _has_permission(user, "invoice-processing:configure"):
+        return True
+    if not _has_permission(user, "invoice-processing:prepare"):
+        return False
+    prepared = _assignment_for(row, "prepared")
+    return bool(prepared and prepared.user_id == user.id)
 
 
 def _order_line_option(item: PurchaseOrderLineItem) -> InvoiceOrderLineItemOption:
@@ -357,12 +511,6 @@ def reference_data(db: Session, organization_id: str) -> InvoiceReference:
             InvoiceExchangeRate.is_deleted.is_(False), InvoiceExchangeRate.is_active.is_(True),
         ).order_by(InvoiceExchangeRate.base_currency, InvoiceExchangeRate.quote_currency)
     ).all()
-    signatories = db.scalars(
-        select(InvoiceSignatory).where(
-            InvoiceSignatory.organization_id == organization_id,
-            InvoiceSignatory.is_deleted.is_(False), InvoiceSignatory.is_active.is_(True),
-        )
-    ).all()
     term_by_id = {term.id: term for term in terms}
     vendor_term = {
         link.vendor_id: link.term_id
@@ -406,7 +554,7 @@ def reference_data(db: Session, organization_id: str) -> InvoiceReference:
         payment_terms=[_term_out(row) for row in terms],
         taxes=[_tax_config_out(row) for row in taxes],
         exchange_rates=[_exchange_out(row) for row in exchange_rates],
-        signatories=[_signatory_option(row) for row in _sorted_signatories(signatories)],
+        approval_categories=_approval_category_data(db, organization_id),
     )
 
 
@@ -419,12 +567,12 @@ def configuration_data(db: Session, organization_id: str) -> InvoiceConfiguratio
     blocks = db.scalars(select(Block).where(Block.organization_id == organization_id, Block.is_deleted.is_(False)).order_by(Block.block_code)).all()
     vendors = db.scalars(select(Vendor).where(Vendor.organization_id == organization_id, Vendor.is_deleted.is_(False)).order_by(Vendor.vendor_code)).all()
     currencies = db.scalars(select(Currency).where(Currency.organization_id == organization_id, Currency.is_deleted.is_(False)).order_by(Currency.currency_code)).all()
-    signatories = db.scalars(select(InvoiceSignatory).where(InvoiceSignatory.organization_id == organization_id)).all()
     categories_by_block = _block_category_map(db, organization_id)
     term_by_id = {term.id: term for term in terms}
     vendor_term = {link.vendor_id: link.term_id for term in terms for link in term.vendor_links}
     return InvoiceConfiguration(
-        signatories=[_signatory_out(row) for row in _sorted_signatories(signatories)],
+        approval_categories=_approval_category_data(db, organization_id),
+        users=_user_options(db, organization_id),
         vendors=[InvoiceVendorOption(
             id=v.id, vendor_code=v.vendor_code, vendor_name=v.vendor_name, status=v.status,
             credit_terms_days=v.credit_terms_days, payment_term_id=vendor_term.get(v.id),
@@ -476,6 +624,118 @@ def _unique_name(
         raise HTTPException(409, f"{value} already exists in this workspace")
 
 
+def save_approval_category(
+    db: Session, organization_id: str, role: str, data: InvoiceApprovalCategoryIn,
+    user: User, request: Request | None,
+) -> InvoiceApprovalCategoryOut:
+    """Replace the users configured for one digital sign-off category.
+
+    Membership controls who may be selected on an IDVS; it does not grant the
+    capability. Existing IDVS assignments are snapshots and are not changed.
+    """
+    if role not in SIGNATURE_ROLES:
+        raise HTTPException(404, "Unknown digital sign-off category")
+    seen: set[str] = set()
+    for member in data.members:
+        if member.user_id in seen:
+            raise HTTPException(422, "A user can appear only once in a sign-off category")
+        seen.add(member.user_id)
+    users = {
+        item.id: item for item in db.scalars(
+            select(User).where(
+                User.organization_id == organization_id,
+                User.id.in_(seen), User.is_active.is_(True),
+            )
+        ).all()
+    } if seen else {}
+    if set(users) != seen:
+        raise HTTPException(422, "One or more selected users are not active in this workspace")
+    existing = {
+        item.user_id: item for item in db.scalars(
+            select(InvoiceSignoffMember).where(
+                InvoiceSignoffMember.organization_id == organization_id,
+                InvoiceSignoffMember.signoff_role == role,
+            )
+        ).all()
+    }
+    for user_id, member in list(existing.items()):
+        if user_id not in seen:
+            db.delete(member)
+    for member_in in data.members:
+        member = existing.get(member_in.user_id)
+        if member is None:
+            member = InvoiceSignoffMember(
+                organization_id=organization_id, user_id=member_in.user_id, signoff_role=role,
+                created_by=_actor(user), updated_by=_actor(user),
+            )
+            db.add(member)
+        member.designation = member_in.designation
+        member.is_active = member_in.is_active
+        member.is_deleted = False
+        member.deleted_at = None
+        member.updated_by = _actor(user)
+    db.flush()
+    audit.record(
+        db, organization_id=organization_id, actor=user, action="configure",
+        entity_type="invoice_signoff_category", entity_label=APPROVAL_STAGE_LABELS[role],
+        summary=f"Configured {APPROVAL_STAGE_LABELS[role]} with {len(data.members)} user(s)",
+        request=request,
+    )
+    _commit(db)
+    return next(item for item in _approval_category_data(db, organization_id) if item.signoff_role == role)
+
+
+def _eligible_assignee(db: Session, organization_id: str, role: str, user_id: str) -> User:
+    label = APPROVAL_STAGE_LABELS[role]
+    user = db.scalar(select(User).where(
+        User.id == user_id, User.organization_id == organization_id, User.is_active.is_(True),
+    ))
+    if user is None:
+        raise HTTPException(422, f"The selected {label} user is not active in this workspace")
+    member = db.scalar(select(InvoiceSignoffMember).where(
+        InvoiceSignoffMember.organization_id == organization_id,
+        InvoiceSignoffMember.user_id == user.id,
+        InvoiceSignoffMember.signoff_role == role,
+        InvoiceSignoffMember.is_deleted.is_(False),
+        InvoiceSignoffMember.is_active.is_(True),
+    ))
+    if member is None:
+        raise HTTPException(422, f"{user.full_name or user.email} is not configured under {label}")
+    required = APPROVAL_ROLE_PERMISSIONS[role]
+    if not _has_permission(user, required):
+        raise HTTPException(
+            422,
+            f"{user.full_name or user.email} needs {required} before they can be assigned as {label}",
+        )
+    return user
+
+
+def _assignment_rows(
+    db: Session, organization_id: str, items: list[Any], existing: list[InvoiceApprovalAssignment] | None = None,
+) -> list[InvoiceApprovalAssignment]:
+    """Validate assignments; a user may hold several roles on the same IDVS."""
+    previous = {item.signoff_role: item for item in (existing or [])}
+    rows: list[InvoiceApprovalAssignment] = []
+    seen_roles: set[str] = set()
+    for item in items:
+        if item.role in seen_roles:
+            raise HTTPException(422, "Each sign-off role can be assigned only once")
+        seen_roles.add(item.role)
+        user = _eligible_assignee(db, organization_id, item.role, item.user_id)
+        old = previous.get(item.role)
+        same_user = bool(old and old.user_id == user.id)
+        rows.append(InvoiceApprovalAssignment(
+            organization_id=organization_id, signoff_role=item.role, user_id=user.id,
+            user_name=_user_label(user), user_email=user.email,
+            designation=item.designation or (old.designation if same_user else ""),
+            status=old.status if same_user else "pending",
+            remarks=old.remarks if same_user else "",
+            acted_at=old.acted_at if same_user else None,
+            sort_order=SIGNATURE_ROLES.index(item.role),
+        ))
+    return rows
+
+
 def save_config_item(
     db: Session, organization_id: str, kind: str, data: InvoiceConfigItemIn,
     user: User, request: Request | None, record_id: str = "", *, commit: bool = True,
@@ -508,66 +768,18 @@ def save_config_item(
     return _config_item_out(row)
 
 
-def save_signatory(
-    db: Session, organization_id: str, data: InvoiceSignatoryIn,
-    user: User, request: Request | None, record_id: str = "", *, commit: bool = True,
-) -> InvoiceSignatoryOut:
-    row = db.scalar(select(InvoiceSignatory).where(
-        InvoiceSignatory.id == record_id, InvoiceSignatory.organization_id == organization_id,
-    )) if record_id else None
-    if record_id and row is None:
-        raise HTTPException(404, "Sign-off signatory not found")
-    label = SIGNATURE_LABELS[data.signatory_role]
-    duplicate = db.scalar(select(InvoiceSignatory.id).where(
-        InvoiceSignatory.organization_id == organization_id,
-        InvoiceSignatory.signatory_role == data.signatory_role,
-        func.lower(InvoiceSignatory.full_name) == data.full_name.lower(),
-        *([InvoiceSignatory.id != record_id] if record_id else []),
-    ))
-    if duplicate:
-        raise HTTPException(409, f"{data.full_name} is already listed under {label}")
-    if row is None:
-        row = InvoiceSignatory(organization_id=organization_id, created_by=_actor(user), updated_by=_actor(user))
-        db.add(row)
-    row.signatory_role = data.signatory_role
-    row.full_name = data.full_name
-    row.designation = data.designation
-    row.is_active = data.is_active
-    row.is_deleted = False
-    row.deleted_at = None
-    row.updated_by = _actor(user)
-    db.flush()
-    audit.record(
-        db, organization_id=organization_id, actor=user, action="update" if record_id else "create",
-        entity_type="invoice_signatory", entity_id=row.id, entity_label=data.full_name,
-        summary=f"{'Updated' if record_id else 'Created'} {label} signatory {data.full_name}"
-        f"{f' ({data.designation})' if data.designation else ''}", request=request,
-    )
-    if commit:
-        _commit(db)
-    return _signatory_out(row)
-
-
 def import_configuration(
     db: Session, organization_id: str, kind: str, data: InvoiceConfigImport,
     user: User, request: Request | None,
 ) -> InvoiceBulkActionOut:
-    if kind not in {*CONFIG_MODELS, "signatories"}:
+    if kind not in CONFIG_MODELS:
         raise HTTPException(404, "Unknown invoice configuration type")
     try:
         for number, item in enumerate(data.rows, 2):
             try:
-                if kind == "signatories":
-                    if not item.signatory_role or not item.designation:
-                        raise HTTPException(422, "Sign-off role and designation are required")
-                    save_signatory(db, organization_id, InvoiceSignatoryIn(
-                        signatory_role=item.signatory_role, full_name=item.name,
-                        designation=item.designation, is_active=item.is_active,
-                    ), user, request, commit=False)
-                else:
-                    save_config_item(db, organization_id, kind, InvoiceConfigItemIn(
-                        name=item.name, description=item.description, is_active=item.is_active,
-                    ), user, request, commit=False)
+                save_config_item(db, organization_id, kind, InvoiceConfigItemIn(
+                    name=item.name, description=item.description, is_active=item.is_active,
+                ), user, request, commit=False)
             except HTTPException as error:
                 raise HTTPException(error.status_code, f"Row {number}: {error.detail}") from error
         audit.record(db, organization_id=organization_id, actor=user, action="import",
@@ -771,7 +983,6 @@ def bulk_configuration(
         "payment-terms": InvoicePaymentTerm,
         "taxes": InvoiceTaxConfiguration,
         "exchange-rates": InvoiceExchangeRate,
-        "signatories": InvoiceSignatory,
     }
     model = models.get(kind)
     if model is None:
@@ -829,6 +1040,18 @@ def _attachment_out(row: InvoiceAttachment) -> InvoiceAttachmentOut:
         uploaded_by_name=row.uploaded_by_name, is_deleted=row.is_deleted, deleted_at=row.deleted_at,
         created_at=row.created_at, updated_at=row.updated_at,
     )
+
+
+def _summary_approval_fields(row: Invoice) -> dict[str, Any]:
+    current = _current_approval_assignment(row)
+    return {
+        "approval_status": row.approval_status,
+        "approval_cycle": row.approval_cycle,
+        "approval_submitted_at": row.approval_submitted_at,
+        "approval_completed_at": row.approval_completed_at,
+        "current_approval_role": current.signoff_role if current else None,
+        "current_approval_assignee": current.user_name if current else "",
+    }
 
 
 def _summary_out(row: Invoice) -> InvoiceSummaryOut:
@@ -892,6 +1115,7 @@ def _summary_out(row: Invoice) -> InvoiceSummaryOut:
         deductions_breakdown="; ".join(deductions_parts),
         net_payable_amount=row.net_payable_amount, difference_amount=row.difference_amount,
         status=row.status, display_status=display_status,
+        **_summary_approval_fields(row),
         is_overdue=not row.paid_date and row.due_date < _today(),
         submitted_date=row.submitted_date, sent_to_accounts_date=row.sent_to_accounts_date,
         epicor_received_date=row.epicor_received_date, epicor_approved_date=row.epicor_approved_date,
@@ -903,8 +1127,43 @@ def _summary_out(row: Invoice) -> InvoiceSummaryOut:
     )
 
 
-def _detail_out(row: Invoice) -> InvoiceDetailOut:
+def _detail_out(row: Invoice, user: User | None = None) -> InvoiceDetailOut:
     values = _summary_out(row).model_dump()
+    assignment_rows = sorted(row.approval_assignments, key=lambda item: item.sort_order)
+    if assignment_rows:
+        signatures = [InvoiceSignatureOut(
+            role=item.signoff_role, signatory_id=None, user_id=item.user_id,
+            name=item.user_name, designation=item.designation, status=item.status,
+            signed_at=item.acted_at, remarks=item.remarks,
+        ) for item in assignment_rows]
+    else:
+        # Legacy IDVS rows keep their manually selected printed snapshots.
+        signatures = [InvoiceSignatureOut(
+            role=item.signature_role, signatory_id=item.signatory_id, name=item.signatory_name,
+            designation=item.designation,
+        ) for item in row.signatures]
+    current_role = _current_approval_role(row)
+    current = _current_approval_assignment(row)
+    can_edit = bool(
+        user and _has_permission(user, "invoice-processing:update") and row.status == "draft"
+        and row.approval_status in {"draft", "returned", "not_required"}
+    )
+    can_submit = bool(
+        user and row.approval_status in {"draft", "returned"}
+        and current_role == "prepared" and current and current.user_id == user.id
+        and _has_permission(user, "invoice-processing:prepare")
+    )
+    can_act = bool(
+        user and row.approval_status in APPROVAL_PENDING_STATUSES and current
+        and current.user_id == user.id
+        and _has_permission(user, APPROVAL_ROLE_PERMISSIONS[current.signoff_role])
+    )
+    can_download = bool(
+        user and (
+            _has_permission(user, "invoice-processing:document-download")
+            or _can_access_assigned_documents(row, user)
+        )
+    )
     return InvoiceDetailOut(
         **values,
         lines=[InvoiceLineOut(
@@ -921,10 +1180,7 @@ def _detail_out(row: Invoice) -> InvoiceDetailOut:
             verified_total=line.verified_total, difference_amount=line.difference_amount,
             remarks=line.remarks, sort_order=line.sort_order,
         ) for line in row.lines],
-        signatures=[InvoiceSignatureOut(
-            role=item.signature_role, signatory_id=item.signatory_id, name=item.signatory_name,
-            designation=item.designation,
-        ) for item in row.signatures],
+        signatures=signatures,
         taxes=[InvoiceTaxOut(
             id=tax.id, tax_configuration_id=tax.tax_configuration_id, tax_name=tax.tax_name,
             rate_percent=tax.rate_percent, direction=tax.direction,
@@ -936,6 +1192,18 @@ def _detail_out(row: Invoice) -> InvoiceDetailOut:
             remarks=item.remarks, actor_name=item.actor_name, created_at=item.created_at,
         ) for item in row.history],
         attachments=[_attachment_out(item) for item in row.attachments],
+        approval_assignments=[_assignment_out(item) for item in assignment_rows],
+        approval_events=[_event_out(item) for item in sorted(
+            row.approval_events, key=lambda event: (_event_timestamp(event), event.id),
+        )],
+        can_edit=can_edit,
+        can_submit_approval=can_submit,
+        can_act_on_approval=can_act,
+        can_return_approval=can_act,
+        can_reassign_approval=bool(user and _can_reassign_approval(row, user)),
+        can_download_documents=can_download,
+        can_upload_documents=bool(user and _has_permission(user, "invoice-processing:document-upload")),
+        can_delete_documents=bool(user and _has_permission(user, "invoice-processing:document-delete")),
     )
 
 
@@ -1004,28 +1272,6 @@ def _line_days(item: InvoiceLineIn, day_count_enabled: bool) -> tuple[Decimal, D
     return invoice_days, verified_days
 
 
-def _signature_rows(db: Session, organization_id: str, items: list[InvoiceSignatureIn]) -> list[InvoiceSignature]:
-    """Snapshot the selected active signatories onto the IDVS, one row per sign-off role."""
-    rows: list[InvoiceSignature] = []
-    for item in items:
-        label = SIGNATURE_LABELS[item.role]
-        signatory = db.scalar(select(InvoiceSignatory).where(
-            InvoiceSignatory.id == item.signatory_id,
-            InvoiceSignatory.organization_id == organization_id,
-            InvoiceSignatory.is_deleted.is_(False), InvoiceSignatory.is_active.is_(True),
-        ))
-        if signatory is None:
-            raise HTTPException(422, f"The selected {label} signatory is not available in this workspace")
-        if signatory.signatory_role != item.role:
-            raise HTTPException(422, f"The selected signatory is not configured for {label}")
-        rows.append(InvoiceSignature(
-            organization_id=organization_id, signature_role=item.role, signatory_id=signatory.id,
-            signatory_name=signatory.full_name, designation=signatory.designation,
-            sort_order=SIGNATURE_ROLES.index(item.role),
-        ))
-    return rows
-
-
 def _write_invoice(
     db: Session, organization_id: str, data: InvoiceSave, user: User,
     request: Request | None, row: Invoice | None = None,
@@ -1034,6 +1280,11 @@ def _write_invoice(
     if row is not None:
         if row.status != "draft":
             raise HTTPException(409, "Only a Draft IDVS can be edited. Tracking milestones have their own dated actions")
+        if row.approval_status not in {"draft", "returned", "not_required"}:
+            raise HTTPException(
+                409,
+                "This IDVS is locked while digital approval is in progress or after it has been approved",
+            )
         if data.expected_revision is not None and data.expected_revision != row.revision:
             raise HTTPException(409, "This IDVS changed in another session. Reload it before saving your edits")
     vendor = _active(db, Vendor, data.vendor_id, organization_id, "vendor")
@@ -1141,8 +1392,7 @@ def _write_invoice(
         row.lines.clear()
         row.taxes.clear()
         row.payment_splits.clear()
-        if data.signatures is not None:
-            row.signatures.clear()
+        existing_assignments = list(row.approval_assignments)
         # Unique payment currencies must be deleted before their replacements
         # are inserted. History and attachments are deliberately not replaced.
         db.flush()
@@ -1248,8 +1498,35 @@ def _write_invoice(
             sort_order=index,
         ))
     row.payment_splits = new_splits
-    if data.signatures is not None:
-        row.signatures = _signature_rows(db, organization_id, data.signatures)
+    if creating:
+        provided = list(data.approvals or [])
+        provided_roles = {item.role for item in provided}
+        prepared_member = None
+        if "prepared" not in provided_roles and _has_permission(user, "invoice-processing:prepare"):
+            # Default Prepared By to the creator only when they are an active
+            # member of the category; otherwise the creator selects a preparer.
+            prepared_member = db.scalar(select(InvoiceSignoffMember).where(
+                InvoiceSignoffMember.organization_id == organization_id,
+                InvoiceSignoffMember.user_id == user.id,
+                InvoiceSignoffMember.signoff_role == "prepared",
+                InvoiceSignoffMember.is_deleted.is_(False),
+                InvoiceSignoffMember.is_active.is_(True),
+            ))
+            if prepared_member is not None:
+                provided.append(InvoiceApprovalAssignmentIn(
+                    role="prepared", user_id=user.id, designation=prepared_member.designation,
+                ))
+        if provided:
+            row.approval_assignments = _assignment_rows(db, organization_id, provided)
+    elif data.approvals is not None:
+        replacement = _assignment_rows(
+            db, organization_id, data.approvals, existing=existing_assignments,
+        )
+        # The (invoice_id, signoff_role) unique key must not see old and new
+        # rows in the same flush when an assignment is replaced.
+        row.approval_assignments.clear()
+        db.flush()
+        row.approval_assignments = replacement
     db.flush()
     totals = calculate_idvs(row.lines, row.taxes, row.payment_splits, data.disallowed_amount, data.advance_amount)
     if totals["invoice_total"] < 0 or totals["verified_total"] < 0:
@@ -1278,7 +1555,7 @@ def _write_invoice(
 def create_invoice(db: Session, organization_id: str, data: InvoiceSave, user: User, request: Request | None) -> InvoiceDetailOut:
     row = _write_invoice(db, organization_id, data, user, request)
     _commit(db)
-    return _detail_out(row)
+    return _detail_out(row, user)
 
 
 def _invoice_or_404(db: Session, organization_id: str, invoice_id: str, deleted: bool | None = False) -> Invoice:
@@ -1291,8 +1568,17 @@ def _invoice_or_404(db: Session, organization_id: str, invoice_id: str, deleted:
     return row
 
 
-def get_invoice(db: Session, organization_id: str, invoice_id: str) -> InvoiceDetailOut:
-    return _detail_out(_invoice_or_404(db, organization_id, invoice_id, deleted=None))
+def get_invoice(db: Session, organization_id: str, invoice_id: str, user: User) -> InvoiceDetailOut:
+    row = _invoice_or_404(db, organization_id, invoice_id, deleted=None)
+    if not _can_access_invoice(row, user):
+        raise HTTPException(403, "You are not assigned to this IDVS")
+    detail = _detail_out(row, user)
+    # Reassignment needs the eligible users, including for an assigned preparer
+    # who has no register-wide read access to the reference endpoint. Stage-only
+    # readers do not need the workspace user directory.
+    if detail.can_reassign_approval:
+        detail.approval_categories = _approval_category_data(db, organization_id)
+    return detail
 
 
 def update_invoice(
@@ -1302,13 +1588,295 @@ def update_invoice(
     row = _invoice_or_404(db, organization_id, invoice_id)
     _write_invoice(db, organization_id, data, user, request, row)
     _commit(db)
-    return _detail_out(row)
+    return _detail_out(row, user)
+
+
+# ---------------------------------------------------------------------------
+# Digital verification and approval
+# ---------------------------------------------------------------------------
+
+def _approval_event(
+    row: Invoice, user: User, action: str, *, role: str | None, from_status: str,
+    to_status: str, remarks: str = "",
+) -> None:
+    row.approval_events.append(InvoiceApprovalEvent(
+        organization_id=row.organization_id, cycle=row.approval_cycle, action=action,
+        signoff_role=role, from_status=from_status, to_status=to_status,
+        actor_user_id=user.id, actor_name=_actor(user), remarks=remarks,
+    ))
+
+
+def _stage_actor(row: Invoice, user: User) -> InvoiceApprovalAssignment:
+    """Return the caller's assignment for the currently pending stage."""
+    if row.approval_status not in APPROVAL_PENDING_STATUSES:
+        raise HTTPException(409, "This IDVS is not waiting for a digital approval action")
+    role = APPROVAL_STAGE_BY_STATUS[row.approval_status]
+    assignment = _assignment_for_user(row, user.id, role)
+    if assignment is None:
+        raise HTTPException(403, "This IDVS is not assigned to you for the current approval stage")
+    required = APPROVAL_ROLE_PERMISSIONS[role]
+    if not _has_permission(user, required):
+        raise HTTPException(403, f"Permission denied. This action needs {required}.")
+    return assignment
+
+
+def _validate_submission_assignments(db: Session, organization_id: str, row: Invoice) -> None:
+    assignments = {item.signoff_role: item for item in row.approval_assignments}
+    missing = [APPROVAL_STAGE_LABELS[role] for role in SIGNATURE_ROLES if role not in assignments]
+    if missing:
+        raise HTTPException(422, f"Assign {', '.join(missing)} before submitting for digital approval")
+    for role in SIGNATURE_ROLES:
+        assignment = assignments[role]
+        if not assignment.user_id:
+            raise HTTPException(422, f"Assign {APPROVAL_STAGE_LABELS[role]} before submitting")
+        _eligible_assignee(db, organization_id, role, assignment.user_id)
+
+
+def _reset_unsigned_stages(row: Invoice) -> None:
+    """Resubmission starts at Checked By; prepared remains the signed submitter."""
+    for assignment in row.approval_assignments:
+        if assignment.signoff_role == "prepared":
+            continue
+        assignment.status = "pending"
+        assignment.remarks = ""
+        assignment.acted_at = None
+
+
+def _submit_for_approval(
+    db: Session, row: Invoice, data: InvoiceApprovalActionIn, user: User, request: Request | None,
+) -> None:
+    if row.approval_status not in {"draft", "returned"}:
+        raise HTTPException(409, "This IDVS has already been submitted for digital approval")
+    prepared = _assignment_for_user(row, user.id, "prepared")
+    if prepared is None:
+        raise HTTPException(403, "Only the assigned Prepared By user can submit this IDVS")
+    if not _has_permission(user, "invoice-processing:prepare"):
+        raise HTTPException(403, "Permission denied. This action needs invoice-processing:prepare.")
+    _validate_submission_assignments(db, row.organization_id, row)
+    previous = row.approval_status
+    now = datetime.now(timezone.utc)
+    row.approval_cycle += 1
+    prepared.status = "signed"
+    prepared.remarks = data.remarks
+    prepared.acted_at = now
+    _reset_unsigned_stages(row)
+    row.approval_status = "pending_check"
+    row.approval_submitted_at = now
+    row.approval_completed_at = None
+    _approval_event(
+        row, user, "submitted", role="prepared", from_status=previous,
+        to_status=row.approval_status, remarks=data.remarks,
+    )
+    audit.record(
+        db, organization_id=row.organization_id, actor=user, action="approval_submit",
+        entity_type="invoice_idvs", entity_id=row.id, entity_label=row.idvs_number,
+        summary=f"Submitted {row.idvs_number} for digital checking", request=request,
+    )
+
+
+def _approve_stage(
+    db: Session, row: Invoice, data: InvoiceApprovalActionIn, user: User, request: Request | None,
+) -> None:
+    assignment = _stage_actor(row, user)
+    previous = row.approval_status
+    now = datetime.now(timezone.utc)
+    assignment.status = "signed"
+    assignment.remarks = data.remarks
+    assignment.acted_at = now
+    if assignment.signoff_role == "checked":
+        row.approval_status = "pending_verification"
+        action = "checked"
+        label = "Checked"
+    elif assignment.signoff_role == "verified":
+        row.approval_status = "pending_approval"
+        action = "verified"
+        label = "Verified"
+    else:
+        row.approval_status = "approved"
+        row.approval_completed_at = now
+        action = "approved"
+        label = "Approved"
+    _approval_event(
+        row, user, action, role=assignment.signoff_role, from_status=previous,
+        to_status=row.approval_status, remarks=data.remarks,
+    )
+    audit.record(
+        db, organization_id=row.organization_id, actor=user, action=f"approval_{action}",
+        entity_type="invoice_idvs", entity_id=row.id, entity_label=row.idvs_number,
+        summary=f"{label} {row.idvs_number}" + (f" — {data.remarks}" if data.remarks else ""),
+        request=request,
+    )
+
+
+def _return_stage(
+    db: Session, row: Invoice, data: InvoiceApprovalActionIn, user: User, request: Request | None,
+) -> None:
+    assignment = _stage_actor(row, user)
+    previous = row.approval_status
+    now = datetime.now(timezone.utc)
+    assignment.remarks = data.remarks
+    assignment.acted_at = now
+    row.approval_status = "returned"
+    row.approval_completed_at = None
+    _approval_event(
+        row, user, "returned", role=assignment.signoff_role, from_status=previous,
+        to_status="returned", remarks=data.remarks,
+    )
+    prepared = _assignment_for(row, "prepared")
+    recipient = prepared.user_name if prepared else "the preparer"
+    audit.record(
+        db, organization_id=row.organization_id, actor=user, action="approval_return",
+        entity_type="invoice_idvs", entity_id=row.id, entity_label=row.idvs_number,
+        summary=f"Returned {row.idvs_number} to {recipient} — {data.remarks}", request=request,
+    )
+
+
+def _reassign_stage(
+    db: Session, row: Invoice, data: InvoiceApprovalActionIn, user: User, request: Request | None,
+) -> None:
+    if not _can_reassign_approval(row, user):
+        raise HTTPException(403, "Only the assigned preparer or a configurator can reassign a sign-off stage")
+    if data.role is None or not data.user_id:
+        raise HTTPException(422, "Choose the sign-off role and the replacement user")
+    assignment = _assignment_for(row, data.role)
+    if assignment is None:
+        raise HTTPException(404, f"{APPROVAL_STAGE_LABELS[data.role]} is not assigned on this IDVS")
+    if assignment.status == "signed":
+        raise HTTPException(409, "A completed sign-off stage cannot be reassigned")
+    if data.role == "prepared" and row.approval_status not in {"draft", "returned"}:
+        raise HTTPException(409, "Prepared By can be reassigned only while the IDVS is a draft or returned")
+    replacement = _eligible_assignee(db, row.organization_id, data.role, data.user_id)
+    old_name = assignment.user_name or "Unassigned"
+    assignment.user_id = replacement.id
+    assignment.user_name = _user_label(replacement)
+    assignment.user_email = replacement.email
+    assignment.designation = data.designation
+    assignment.status = "pending"
+    assignment.remarks = ""
+    assignment.acted_at = None
+    note = f"Reassigned {APPROVAL_STAGE_LABELS[data.role]} from {old_name} to {assignment.user_name}"
+    if data.remarks:
+        note += f" — {data.remarks}"
+    _approval_event(
+        row, user, "reassigned", role=data.role, from_status=row.approval_status,
+        to_status=row.approval_status, remarks=note,
+    )
+    audit.record(
+        db, organization_id=row.organization_id, actor=user, action="approval_reassign",
+        entity_type="invoice_idvs", entity_id=row.id, entity_label=row.idvs_number,
+        summary=f"{row.idvs_number}: {note}", request=request,
+    )
+
+
+def _reopen_approval(
+    db: Session, row: Invoice, data: InvoiceApprovalActionIn, user: User, request: Request | None,
+) -> None:
+    if not _has_permission(user, "invoice-processing:configure"):
+        raise HTTPException(403, "Permission denied. This action needs invoice-processing:configure.")
+    if row.approval_status != "approved":
+        raise HTTPException(409, "Only a digitally approved IDVS can be reopened")
+    if row.status != "draft":
+        raise HTTPException(409, "The milestone workflow has already started; the approval cannot be reopened")
+    previous = row.approval_status
+    row.approval_status = "returned"
+    row.approval_completed_at = None
+    _approval_event(
+        row, user, "reopened", role="approved", from_status=previous,
+        to_status="returned", remarks=data.remarks,
+    )
+    audit.record(
+        db, organization_id=row.organization_id, actor=user, action="approval_reopen",
+        entity_type="invoice_idvs", entity_id=row.id, entity_label=row.idvs_number,
+        summary=f"Reopened the digital approval for {row.idvs_number}"
+        + (f" — {data.remarks}" if data.remarks else ""), request=request,
+    )
+
+
+def apply_approval_action(
+    db: Session, organization_id: str, invoice_id: str, data: InvoiceApprovalActionIn,
+    user: User, request: Request | None,
+) -> InvoiceDetailOut:
+    row = _invoice_or_404(db, organization_id, invoice_id)
+    if data.expected_revision is not None and data.expected_revision != row.revision:
+        raise HTTPException(409, "This IDVS changed in another session. Reload it before continuing")
+    if data.action == "submit":
+        _submit_for_approval(db, row, data, user, request)
+    elif data.action == "approve":
+        _approve_stage(db, row, data, user, request)
+    elif data.action == "return":
+        _return_stage(db, row, data, user, request)
+    elif data.action == "reassign":
+        _reassign_stage(db, row, data, user, request)
+    else:
+        _reopen_approval(db, row, data, user, request)
+    row.revision += 1
+    row.updated_by = _actor(user)
+    _commit(db)
+    return _detail_out(row, user)
+
+
+def approval_queue(
+    db: Session, organization_id: str, user: User, scope: str = "pending",
+) -> list[InvoiceApprovalQueueItem]:
+    if scope not in {"pending", "completed", "all"}:
+        raise HTTPException(422, "Unknown approval queue scope")
+    assigned_roles = [
+        role for role in SIGNATURE_ROLES
+        if _has_permission(user, APPROVAL_ROLE_PERMISSIONS[role])
+    ]
+    if not assigned_roles:
+        raise HTTPException(403, "You do not have a digital approval responsibility")
+    rows = db.execute(
+        select(InvoiceApprovalAssignment, Invoice)
+        .join(Invoice, Invoice.id == InvoiceApprovalAssignment.invoice_id)
+        .where(
+            InvoiceApprovalAssignment.organization_id == organization_id,
+            InvoiceApprovalAssignment.user_id == user.id,
+            InvoiceApprovalAssignment.signoff_role.in_(assigned_roles),
+            Invoice.organization_id == organization_id,
+            Invoice.is_deleted.is_(False),
+        )
+        .order_by(Invoice.created_at.desc(), InvoiceApprovalAssignment.sort_order)
+    ).all()
+    items: list[InvoiceApprovalQueueItem] = []
+    for assignment, invoice in rows:
+        current_role = _current_approval_role(invoice)
+        is_current = bool(
+            current_role == assignment.signoff_role
+            and (
+                assignment.status == "pending"
+                or (
+                    assignment.signoff_role == "prepared"
+                    and invoice.approval_status in {"draft", "returned"}
+                )
+            )
+        )
+        if scope == "pending" and not is_current:
+            continue
+        if scope == "completed" and assignment.status != "signed":
+            continue
+        current = _current_approval_assignment(invoice)
+        items.append(InvoiceApprovalQueueItem(
+            invoice_id=invoice.id, idvs_number=invoice.idvs_number,
+            invoice_number=invoice.invoice_number, vendor_name=invoice.vendor_name_snapshot,
+            currency_code=invoice.currency_code, invoice_total=invoice.invoice_total,
+            due_date=invoice.due_date, milestone_status=invoice.status,
+            display_status="paid" if invoice.paid_date else invoice.status,
+            approval_status=invoice.approval_status, current_role=current_role,
+            current_assignee=current.user_name if current else "",
+            assignment_role=assignment.signoff_role, assignment_status=assignment.status,
+            assignment_remarks=assignment.remarks, acted_at=assignment.acted_at,
+            is_current=is_current, created_at=invoice.created_at,
+        ))
+    return items
 
 
 def list_invoices(
     db: Session, organization_id: str, *, deleted: bool = False,
     status: str = "", vendor_id: str = "", block_id: str = "", rig_id: str = "", well_id: str = "",
     currency_code: str = "", location_id: str = "", overdue: bool = False, block_category: str = "",
+    approval_status: str = "", approval_user_id: str = "", awaiting_me: bool = False,
+    user: User | None = None,
     date_field: str = "invoice_received_date", date_from: date | None = None, date_to: date | None = None,
 ) -> list[InvoiceSummaryOut]:
     if date_from and date_to and date_to < date_from:
@@ -1321,6 +1889,38 @@ def list_invoices(
             query = query.where(Invoice.status == "approved", Invoice.paid_date.is_(None))
         else:
             query = query.where(Invoice.status == status, Invoice.paid_date.is_(None))
+    if approval_status:
+        if approval_status not in APPROVAL_STATUSES:
+            raise HTTPException(422, "Unknown digital approval status")
+        query = query.where(Invoice.approval_status == approval_status)
+    if approval_user_id:
+        query = query.where(Invoice.approval_assignments.any(
+            InvoiceApprovalAssignment.user_id == approval_user_id
+        ))
+    if awaiting_me:
+        if user is None:
+            raise HTTPException(401, "Authentication is required")
+        # "Awaiting me" means the IDVS is at the caller's assigned stage now,
+        # not merely that the caller appears somewhere in its sign-off chain.
+        current_stage = [
+            (Invoice.approval_status == status_value)
+            & Invoice.approval_assignments.any(and_(
+                InvoiceApprovalAssignment.signoff_role == role,
+                InvoiceApprovalAssignment.user_id == user.id,
+                InvoiceApprovalAssignment.status == "pending",
+            ))
+            for status_value, role in APPROVAL_STAGE_BY_STATUS.items()
+        ]
+        # Prepared By remains the actionable owner while a draft/returned IDVS
+        # is being corrected, even though the original submission signed it.
+        current_stage.append(
+            Invoice.approval_status.in_(("draft", "returned"))
+            & Invoice.approval_assignments.any(and_(
+                InvoiceApprovalAssignment.signoff_role == "prepared",
+                InvoiceApprovalAssignment.user_id == user.id,
+            ))
+        )
+        query = query.where(or_(*current_stage))
     for field, value in (
         ("vendor_id", vendor_id), ("block_id", block_id), ("rig_id", rig_id), ("well_id", well_id),
         ("currency_code", currency_code.upper()), ("location_id", location_id),
@@ -1361,6 +1961,11 @@ def transition_invoice(
     expected, target, date_field = WORKFLOW[data.action]
     if row.status != expected:
         raise HTTPException(409, f"{row.idvs_number} is {STATUS_LABELS.get(row.status, row.status)}; the next action is not {data.action.replace('_', ' ')}")
+    if data.action == "submit" and row.approval_status not in {"approved", "not_required"}:
+        raise HTTPException(
+            409,
+            "Complete the digital Prepared / Checked / Verified / Approved workflow before the first milestone",
+        )
     action_date = data.action_date or _today()
     previous_dates = [row.invoice_received_date, row.submitted_date, row.sent_to_accounts_date, row.epicor_received_date]
     earlier = max((value for value in previous_dates if value is not None), default=row.invoice_received_date)
@@ -1380,7 +1985,7 @@ def transition_invoice(
         summary=f"{STATUS_LABELS[target]} on {action_date}" + (f" — {data.remarks}" if data.remarks else ""), request=request,
     )
     _commit(db)
-    return _detail_out(row)
+    return _detail_out(row, user)
 
 
 def record_payment(
@@ -1408,7 +2013,7 @@ def record_payment(
         summary=(f"Payment recorded on {data.paid_date}; reference {data.payment_reference or 'not supplied'}" if data.paid_date else "Cleared the paid date"), request=request,
     )
     _commit(db)
-    return _detail_out(row)
+    return _detail_out(row, user)
 
 
 def bulk_invoices(
@@ -1558,7 +2163,7 @@ def _import_payloads(db: Session, organization_id: str, rows: list[InvoiceImport
                 payment_term_id=term.id if term else None, payment_tenure_days=tenure,
                 disallowed_amount=item.disallowed_amount or 0, advance_amount=item.advance_amount or 0,
                 remarks=item.remarks, day_count_enabled=day_count, lines=[line], taxes=None, payment_splits=None,
-                signatures=None, signature_space_mm=None,
+                approvals=None, signature_space_mm=None,
             )
             prepared.append((number, payload))
         except (ValueError, ValidationError, TypeError) as error:
@@ -1698,6 +2303,10 @@ def download_attachment(db: Session, organization_id: str, attachment_id: str, u
     ))
     if row is None:
         raise HTTPException(404, "Invoice attachment not found in this workspace")
+    if row.invoice.is_deleted:
+        raise HTTPException(404, "Invoice attachment not found in this workspace")
+    if not _has_permission(user, "invoice-processing:document-download") and not _can_access_assigned_documents(row.invoice, user):
+        raise HTTPException(403, "You do not have access to this IDVS document")
     audit.record(
         db, organization_id=organization_id, actor=user, action="document_download", entity_type="invoice_attachment",
         entity_id=row.id, entity_label=row.file_name, summary=f"Opened {row.file_name}", request=request,
@@ -1729,7 +2338,7 @@ def delete_attachment(db: Session, organization_id: str, attachment_id: str, use
 # Module dashboard (amounts grouped by currency)
 # ---------------------------------------------------------------------------
 
-def dashboard_data(db: Session, organization_id: str) -> InvoiceDashboard:
+def dashboard_data(db: Session, organization_id: str, user: User | None = None) -> InvoiceDashboard:
     rows = db.scalars(select(Invoice).where(
         Invoice.organization_id == organization_id, Invoice.is_deleted.is_(False),
     )).all()
@@ -1739,8 +2348,20 @@ def dashboard_data(db: Session, organization_id: str) -> InvoiceDashboard:
     blocks: dict[tuple[str, str, str], dict[str, Any]] = {}
     ageing_buckets = ("Current / not due", "1–30 days overdue", "31–60 days overdue", "61–90 days overdue", "Over 90 days overdue")
     ageing: dict[tuple[str, str], dict[str, Any]] = {}
+    approval_counts: dict[str, int] = defaultdict(int)
+    approval_stage_rows: list[InvoiceApprovalStageRow] = []
     today = _today()
     for row in rows:
+        approval_counts[row.approval_status] += 1
+        current = _current_approval_assignment(row)
+        approval_stage_rows.append(InvoiceApprovalStageRow(
+            invoice_id=row.id, idvs_number=row.idvs_number, invoice_number=row.invoice_number,
+            vendor_name=row.vendor_name_snapshot, currency_code=row.currency_code,
+            invoice_total=row.invoice_total, due_date=row.due_date,
+            approval_status=row.approval_status, current_role=_current_approval_role(row),
+            current_assignee=current.user_name if current else "", milestone_status=row.status,
+            display_status="paid" if row.paid_date else row.status,
+        ))
         display = "paid" if row.paid_date else row.status
         status_counts[display] += 1
         bucket = currencies.setdefault(row.currency_code, {
@@ -1814,6 +2435,20 @@ def dashboard_data(db: Session, organization_id: str) -> InvoiceDashboard:
         "receive_epicor": "Received for EPICOR approval", "approve_epicor": "Approved in EPICOR",
         "payment": "Paid date recorded",
     }
+    approval_events = db.scalars(select(InvoiceApprovalEvent).where(
+        InvoiceApprovalEvent.organization_id == organization_id,
+    ).order_by(InvoiceApprovalEvent.created_at.desc()).limit(10)).all()
+    approval_activity = []
+    for item in approval_events:
+        out = _event_out(item)
+        invoice = invoice_numbers.get(item.invoice_id)
+        out.idvs_number = invoice.idvs_number if invoice else "Deleted IDVS"
+        approval_activity.append(out)
+    can_have_queue = bool(user) and any(
+        _has_permission(user, APPROVAL_ROLE_PERMISSIONS[role]) for role in SIGNATURE_ROLES
+    )
+    awaiting_me_rows = approval_queue(db, organization_id, user, "pending") if can_have_queue and user else []
+    awaiting_me = len(awaiting_me_rows)
     return InvoiceDashboard(
         as_of=today, total_invoices=len(rows), draft_count=status_counts["draft"], submitted_count=status_counts["submitted"],
         sent_to_accounts_count=status_counts["sent_to_accounts"],
@@ -1825,7 +2460,17 @@ def dashboard_data(db: Session, organization_id: str) -> InvoiceDashboard:
         own_block_count=sum(row.block_category == "own" for row in rows),
         jv_block_count=sum(row.block_category == "jv" for row in rows),
         unclassified_block_count=sum(bool(row.block_id) and not row.block_category for row in rows),
+        approval_pending_check_count=approval_counts["pending_check"],
+        approval_pending_verification_count=approval_counts["pending_verification"],
+        approval_pending_approval_count=approval_counts["pending_approval"],
+        approval_returned_count=approval_counts["returned"],
+        approval_approved_count=approval_counts["approved"],
+        approval_awaiting_me_count=awaiting_me,
         status_counts=[InvoiceCountByStatus(status=key, label=STATUS_LABELS[key], count=status_counts[key]) for key in ("draft", "submitted", "sent_to_accounts", "epicor_pending", "approved", "paid")],
+        approval_status_counts=[InvoiceCountByStatus(status=key, label=APPROVAL_LABELS[key], count=approval_counts[key]) for key in APPROVAL_STATUSES],
+        approval_stage_rows=sorted(approval_stage_rows, key=lambda item: (item.due_date, item.idvs_number)),
+        approval_awaiting_me_rows=awaiting_me_rows,
+        recent_approval_activity=approval_activity,
         currency_totals=[InvoiceCurrencyTotals(currency_code=code, **values) for code, values in sorted(currencies.items())],
         vendor_rows=[InvoiceVendorDashboardRow(vendor_id=key[0], currency_code=key[1], **values) for key, values in sorted(vendors.items(), key=lambda pair: (-pair[1]["verified_total"], pair[1]["vendor_name"]))],
         block_rows=[InvoiceBlockDashboardRow(block_id=key[0], currency_code=key[1], **values) for key, values in sorted(blocks.items(), key=lambda pair: (-pair[1]["verified_total"], pair[1]["block_name"]))],

@@ -71,10 +71,8 @@ const configuration = {
     is_active: true, is_deleted: true,
   }],
   blocks: [],
-  signatories: [{
-    id: 'sig-deleted', signatory_role: 'prepared', full_name: 'Deleted signatory', designation: '',
-    is_active: true, is_deleted: true,
-  }],
+  approval_categories: [],
+  users: [],
 }
 const posted = []
 globalThis.fetch = async (path, init) => {

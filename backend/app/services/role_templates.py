@@ -105,6 +105,25 @@ _OPS_READ = (
     "dashboard:operations", "assistant:read",
 )
 
+# Invoice digital sign-off templates. The stage capabilities are separate from
+# milestone grants: only the preparer template normally receives milestone rights.
+_INVOICE_PREPARER = (
+    "invoice-processing:read", "invoice-processing:create", "invoice-processing:update",
+    "invoice-processing:prepare", "invoice-processing:export",
+    "invoice-processing:submit", "invoice-processing:verify", "invoice-processing:epicor",
+    "invoice-processing:approve", "invoice-processing:payment",
+    "invoice-processing:document-upload", "invoice-processing:document-download",
+)
+_INVOICE_CHECKER = (
+    "invoice-processing:check",
+)
+_INVOICE_VERIFIER = (
+    "invoice-processing:verify-approval",
+)
+_INVOICE_APPROVER = (
+    "invoice-processing:approve-approval",
+)
+
 _TEAM_HEAD = (
     "rig-well:read",
     "afe:read", "afe:export", "afe:review", "afe:approve",
@@ -185,6 +204,44 @@ TEMPLATES: tuple[RoleTemplate, ...] = (
             )),
             (FAMILY_SHARED, ("assistant:read",)),
         ),
+    ),
+    RoleTemplate(
+        key="invoice-preparer",
+        name="Invoice Preparer",
+        summary=(
+            "Creates and edits IDVS records, assigns the digital sign-off users and submits "
+            "Prepared By. Normally owns the milestone tracking grants as well; it does not "
+            "perform Checked By, Verified By or Approved By unless those are granted separately."
+        ),
+        capability_groups=((FAMILY_COSTING, _INVOICE_PREPARER),),
+    ),
+    RoleTemplate(
+        key="invoice-checker",
+        name="Invoice Checker",
+        summary=(
+            "Digital Checked By only. Opens IDVS records assigned to them, views supporting "
+            "documents, then approves the check or returns it with remarks. Cannot create or "
+            "edit IDVS records or run milestone actions."
+        ),
+        capability_groups=((FAMILY_COSTING, _INVOICE_CHECKER),),
+    ),
+    RoleTemplate(
+        key="invoice-verifier",
+        name="Invoice Verifier",
+        summary=(
+            "Digital Verified By only. Opens assigned IDVS records, views supporting documents, "
+            "then verifies or returns with remarks. Does not grant IDVS create/edit or milestone rights."
+        ),
+        capability_groups=((FAMILY_COSTING, _INVOICE_VERIFIER),),
+    ),
+    RoleTemplate(
+        key="invoice-approver",
+        name="Invoice Approver",
+        summary=(
+            "Digital Approved By only. Opens assigned IDVS records, views supporting documents, "
+            "then approves or returns with remarks. Does not grant IDVS create/edit or milestone rights."
+        ),
+        capability_groups=((FAMILY_COSTING, _INVOICE_APPROVER),),
     ),
     RoleTemplate(
         key="team-head",
