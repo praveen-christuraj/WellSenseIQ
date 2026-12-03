@@ -4,6 +4,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { useAuth } from './context/AuthContext'
 import PasswordChangeGate from './components/PasswordChangeGate'
 import { DASHBOARD_COMBINED, DASHBOARD_OPERATIONS, landingRoute } from './lib/moduleAccess'
+import { DIGITAL_APPROVAL_PERMISSIONS } from './lib/invoiceProcessing'
 
 const Layout = lazy(() => import('./components/Layout'))
 const Login = lazy(() => import('./pages/Login'))
@@ -53,6 +54,7 @@ const InvoiceProcessingDashboard = lazy(() => import('./pages/InvoiceProcessingD
 const InvoiceRegister = lazy(() => import('./pages/InvoiceRegister'))
 const InvoiceEditor = lazy(() => import('./pages/InvoiceEditor'))
 const InvoiceDetail = lazy(() => import('./pages/InvoiceDetail'))
+const InvoiceApprovals = lazy(() => import('./pages/InvoiceApprovals'))
 const InvoiceConfiguration = lazy(() => import('./pages/InvoiceConfiguration'))
 const CostingSets = lazy(() => import('./pages/CostingSets'))
 const Templates = lazy(() => import('./pages/Templates'))
@@ -194,8 +196,9 @@ export default function App() {
           <Route path="invoice-processing/register" element={<Guard permission="invoice-processing:read"><InvoiceRegister/></Guard>}/>
           <Route path="invoice-processing/deleted" element={<Guard permission="invoice-processing:read"><InvoiceRegister deletedView/></Guard>}/>
           <Route path="invoice-processing/configuration" element={<Guard permission="invoice-processing:configure"><InvoiceConfiguration/></Guard>}/>
+          <Route path="invoice-processing/approvals" element={<GuardAny permissions={[...DIGITAL_APPROVAL_PERMISSIONS]}><InvoiceApprovals/></GuardAny>}/>
           <Route path="invoice-processing/idvs/new" element={<Guard permission="invoice-processing:create"><InvoiceEditor/></Guard>}/>
-          <Route path="invoice-processing/idvs/:id/view" element={<Guard permission="invoice-processing:read"><InvoiceDetail/></Guard>}/>
+          <Route path="invoice-processing/idvs/:id/view" element={<GuardAny permissions={['invoice-processing:read', 'invoice-processing:configure', ...DIGITAL_APPROVAL_PERMISSIONS]}><InvoiceDetail/></GuardAny>}/>
           <Route path="invoice-processing/idvs/:id" element={<Guard permission="invoice-processing:update"><InvoiceEditor/></Guard>}/>
           <Route path="reports" element={<GuardAny permissions={['rig-well:read', 'afe:read', 'daily-cost:read', 'report-builder:read', 'custom-reports:read']}><Reports/></GuardAny>}/>
           <Route path="reports/builder" element={<GuardAny permissions={['report-builder:read', 'report-builder:create', 'report-builder:update']}><ReportBuilder/></GuardAny>}/>

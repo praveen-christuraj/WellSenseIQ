@@ -204,13 +204,17 @@ export function buildIdvsSheet(invoice: InvoiceDetail): IdvsSheet {
     verified: { start: verifiedStart, span: verifiedSideCount },
     approved: { start: differenceIndex, span: columns.length - differenceIndex },
   }
+  // New IDVS records carry user-based assignments: a name is printed only after
+  // that user has signed the digital stage. Legacy records keep their snapshots.
+  const hasDigital = invoice.approval_status !== 'not_required'
   const signatureBlocks = SIGNATURE_ROLES.map(role => {
     const saved = invoice.signatures.find(item => item.role === role)
+    const signed = saved?.status === 'signed'
     return {
       role,
       label: SIGNATURE_LABELS[role],
-      name: hasSaved ? saved?.name ?? '' : fallbackName[role],
-      designation: hasSaved ? saved?.designation ?? '' : '',
+      name: hasDigital ? (signed ? saved?.name ?? '' : 'Pending') : hasSaved ? saved?.name ?? '' : fallbackName[role],
+      designation: hasDigital ? (signed ? saved?.designation ?? '' : '') : hasSaved ? saved?.designation ?? '' : '',
       ...spans[role],
     }
   })

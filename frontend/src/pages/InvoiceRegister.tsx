@@ -10,7 +10,7 @@ import { useAuth } from '../context/AuthContext'
 import { api, body } from '../lib/api'
 import type { ImportRow } from '../lib/export'
 import { formatAmount, formatDate, numeric } from '../lib/invoiceCalculations'
-import { COMMON_SCOPE_LABEL, INVOICE_IMPORT_HEADERS, INVOICE_IMPORT_OPTIONAL, INVOICE_IMPORT_SAMPLE, INVOICE_STATUS_LABEL, WORKFLOW_ACTION, importInvoiceRow, type Invoice, type InvoiceImportResult, type InvoiceReference, type WorkflowAction } from '../lib/invoiceProcessing'
+import { APPROVAL_STATUS_LABEL, COMMON_SCOPE_LABEL, INVOICE_IMPORT_HEADERS, INVOICE_IMPORT_OPTIONAL, INVOICE_IMPORT_SAMPLE, INVOICE_STATUS_LABEL, SIGNATURE_LABELS, WORKFLOW_ACTION, importInvoiceRow, type ApprovalStatus, type Invoice, type InvoiceImportResult, type InvoiceReference, type WorkflowAction } from '../lib/invoiceProcessing'
 import { watTodayIso } from '../lib/time'
 
 const statusTone = (status: string): 'neutral' | 'success' | 'info' | 'warning' => status === 'paid' || status === 'approved' ? 'success' : status === 'submitted' || status === 'sent_to_accounts' ? 'info' : status === 'epicor_pending' ? 'warning' : 'neutral'
@@ -19,7 +19,7 @@ const today = () => watTodayIso()
 export default function InvoiceRegister({ deletedView = false }: { deletedView?: boolean }) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const { can } = useAuth()
+  const { can, user } = useAuth()
   const [rows, setRows] = useState<Invoice[]>([])
   const [reference, setReference] = useState<InvoiceReference | null>(null)
   const [showDeleted, setShowDeleted] = useState(deletedView)
@@ -28,6 +28,9 @@ export default function InvoiceRegister({ deletedView = false }: { deletedView?:
   const [notice, setNotice] = useState('')
   const [vendor, setVendor] = useState('')
   const [status, setStatus] = useState(searchParams.get('status') ?? '')
+  const [approvalStatus, setApprovalStatus] = useState(searchParams.get('approval_status') ?? '')
+  const [assignedUser, setAssignedUser] = useState('')
+  const [awaitingMe, setAwaitingMe] = useState(searchParams.get('awaiting_me') === 'true')
   const [blockCategory, setBlockCategory] = useState(searchParams.get('block_category') ?? '')
   const [block, setBlock] = useState('')
   const [currency, setCurrency] = useState('')
@@ -48,13 +51,16 @@ export default function InvoiceRegister({ deletedView = false }: { deletedView?:
   const query = useMemo(() => {
     const params = new URLSearchParams()
     if (vendor) params.set('vendor_id', vendor); if (status) params.set('status', status)
+    if (approvalStatus) params.set('approval_status', approvalStatus)
+    if (assignedUser) params.set('approval_user_id', assignedUser)
+    if (awaitingMe) params.set('awaiting_me', 'true')
     if (blockCategory) params.set('block_category', blockCategory)
     if (block) params.set('block_id', block); if (currency) params.set('currency_code', currency)
     if (location) params.set('location_id', location); if (dateFrom) params.set('from', dateFrom)
     if (dateTo) params.set('to', dateTo); params.set('date_field', dateField)
     if (overdue) params.set('overdue', 'true')
     return `?${params}`
-  }, [vendor, status, block, blockCategory, currency, location, dateField, dateFrom, dateTo, overdue])
+  }, [vendor, status, approvalStatus, assignedUser, awaitingMe, block, blockCategory, currency, location, dateField, dateFrom, dateTo, overdue])
   const load = useCallback(async () => {
     setLoading(true); setError(''); setSelected([])
     try {
@@ -68,8 +74,15 @@ export default function InvoiceRegister({ deletedView = false }: { deletedView?:
   }, [query, showDeleted]) // reference is deliberately loaded once per workspace page instance
   useEffect(() => { void load() }, [load])
   useEffect(() => { setShowDeleted(deletedView) }, [deletedView])
-  const resetFilters = () => { setVendor(''); setStatus(''); setBlock(''); setBlockCategory(''); setCurrency(''); setLocation(''); setDateFrom(''); setDateTo(''); setOverdue(false); setDateField('invoice_date') }
-  const filterActive = Boolean(vendor || status || blockCategory || block || currency || location || dateFrom || dateTo || overdue)
+  const resetFilters = () => { setVendor(''); setStatus(''); setApprovalStatus(''); setAssignedUser(''); setAwaitingMe(false); setBlock(''); setBlockCategory(''); setCurrency(''); setLocation(''); setDateFrom(''); setDateTo(''); setOverdue(false); setDateField('invoice_date') }
+  const filterActive = Boolean(vendor || status || approvalStatus || assignedUser || awaitingMe || blockCategory || block || currency || location || dateFrom || dateTo || overdue)
+  const approvalUsers = useMemo(() => {
+    const users = new Map<string, string>()
+    for (const category of reference?.approval_categories ?? []) {
+      for (const member of category.members) users.set(member.user_id, member.full_name || member.email)
+    }
+    return [...users].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label))
+  }, [reference])
   const openWorkflow = (targets: Invoice[], action: WorkflowAction | 'payment') => {
     setWorkflow({ rows: targets, action }); setActionDate(today()); setActionRemarks(''); setPaymentReference(''); setError('')
   }
@@ -160,7 +173,17 @@ export default function InvoiceRegister({ deletedView = false }: { deletedView?:
     { headerName: 'IDVS AMOUNT', field: 'adjusted_verified_amount', minWidth: 145, type: 'rightAligned', valueFormatter: p => formatAmount(p.value) },
     { headerName: 'NET PAYABLE', field: 'net_payable_amount', minWidth: 145, type: 'rightAligned', cellRenderer: (p: ICellRendererParams<Invoice>) => <Box height="100%" display="flex" alignItems="center" gap={.5}><Typography fontSize={12} fontWeight={700}>{formatAmount(p.value)}</Typography>{Math.abs(numeric(p.value) - numeric(p.data?.adjusted_verified_amount)) > 0.0000001 && <Tooltip title={`IDVS amount ${formatAmount(p.data?.adjusted_verified_amount)} · register-only taxes ${formatAmount(numeric(p.value) - numeric(p.data?.adjusted_verified_amount))}`}><Tag tone="warning">Adj.</Tag></Tooltip>}</Box> },
     { headerName: 'DUE DATE', field: 'due_date', minWidth: 125, valueFormatter: p => formatDate(p.value), cellRenderer: (p: ICellRendererParams<Invoice>) => <Box height="100%" display="flex" alignItems="center" gap={.5}><Typography fontSize={12} color={p.data?.is_overdue ? 'error.main' : 'text.primary'}>{formatDate(p.value)}</Typography>{p.data?.is_overdue && <Tag tone="error">Overdue</Tag>}</Box> },
-    { headerName: 'STATUS', field: 'display_status', minWidth: 190, cellRenderer: (p: ICellRendererParams<Invoice>) => <Box display="flex" height="100%" alignItems="center"><Tag tone={statusTone(p.value)}>{INVOICE_STATUS_LABEL[p.value as keyof typeof INVOICE_STATUS_LABEL]}</Tag></Box> },
+    { headerName: 'MILESTONE STATUS', field: 'display_status', minWidth: 190, valueFormatter: p => INVOICE_STATUS_LABEL[p.value as keyof typeof INVOICE_STATUS_LABEL], cellRenderer: (p: ICellRendererParams<Invoice>) => <Box display="flex" height="100%" alignItems="center"><Tag tone={statusTone(p.value)}>{INVOICE_STATUS_LABEL[p.value as keyof typeof INVOICE_STATUS_LABEL]}</Tag></Box> },
+    {
+      headerName: 'DIGITAL APPROVAL', field: 'approval_status', minWidth: 180,
+      valueFormatter: p => APPROVAL_STATUS_LABEL[p.value as ApprovalStatus],
+      cellRenderer: (p: ICellRendererParams<Invoice>) => <Tag tone={p.value === 'approved' ? 'success' : p.value === 'returned' ? 'error' : p.value === 'draft' || p.value === 'not_required' ? 'neutral' : 'warning'}>{APPROVAL_STATUS_LABEL[p.value as ApprovalStatus]}</Tag>,
+    },
+    {
+      headerName: 'CURRENT STAGE / ASSIGNEE', minWidth: 215,
+      valueGetter: p => p.data ? `${p.data.current_approval_role ? SIGNATURE_LABELS[p.data.current_approval_role] : p.data.approval_status === 'approved' ? 'Complete' : '—'}${p.data.current_approval_assignee ? ` · ${p.data.current_approval_assignee}` : ''}` : '',
+      cellRenderer: (p: ICellRendererParams<Invoice>) => <Box height="100%" display="flex" flexDirection="column" justifyContent="center"><Typography fontSize={12}>{p.data?.current_approval_role ? SIGNATURE_LABELS[p.data.current_approval_role] : p.data?.approval_status === 'approved' ? 'Digital approval complete' : '—'}</Typography><Typography fontSize={10} color="text.secondary">{p.data?.current_approval_assignee || '—'}</Typography></Box>,
+    },
     { headerName: 'SENT TO ACCOUNTS', field: 'sent_to_accounts_date', minWidth: 150, valueFormatter: p => formatDate(p.value) },
     { headerName: 'EPICOR RECEIVED', field: 'epicor_received_date', minWidth: 145, valueFormatter: p => formatDate(p.value) },
     { headerName: 'EPICOR APPROVED', field: 'epicor_approved_date', minWidth: 145, valueFormatter: p => formatDate(p.value) },
@@ -172,7 +195,7 @@ export default function InvoiceRegister({ deletedView = false }: { deletedView?:
       return <Stack direction="row" alignItems="center" height="100%" spacing={-.5}>
         <Tooltip title="Open IDVS"><IconButton size="small" onClick={() => navigate(`/invoice-processing/idvs/${row.id}/view`)}><VisibilityOutlined fontSize="small"/></IconButton></Tooltip>
         {!showDeleted && row.status === 'draft' && can('invoice-processing:update') && <Tooltip title="Edit draft"><IconButton size="small" onClick={() => navigate(`/invoice-processing/idvs/${row.id}`)}><EditOutlined fontSize="small"/></IconButton></Tooltip>}
-        {!showDeleted && next && !row.paid_date && can(next.permission) && <Tooltip title={next.label}><IconButton size="small" color="primary" onClick={() => openWorkflow([row], next.action)}><ArrowForward fontSize="small"/></IconButton></Tooltip>}
+        {!showDeleted && next && !row.paid_date && can(next.permission) && (next.action !== 'submit' || ['approved', 'not_required'].includes(row.approval_status)) && <Tooltip title={next.label}><IconButton size="small" color="primary" onClick={() => openWorkflow([row], next.action)}><ArrowForward fontSize="small"/></IconButton></Tooltip>}
         {!showDeleted && row.status === 'approved' && !row.paid_date && can('invoice-processing:payment') && <Tooltip title="Record paid date"><IconButton size="small" color="success" onClick={() => openWorkflow([row], 'payment')}><PaymentOutlined fontSize="small"/></IconButton></Tooltip>}
         {!showDeleted && can('invoice-processing:delete') && <Tooltip title="Delete"><IconButton size="small" onClick={() => setConfirm({ kind: 'delete', ids: [row.id] })}><DeleteOutline fontSize="small"/></IconButton></Tooltip>}
         {showDeleted && can('invoice-processing:restore') && <Tooltip title="Restore"><IconButton size="small" onClick={() => setConfirm({ kind: 'restore', ids: [row.id] })}><RestoreFromTrash fontSize="small"/></IconButton></Tooltip>}
@@ -193,7 +216,10 @@ export default function InvoiceRegister({ deletedView = false }: { deletedView?:
     <Paper variant="outlined" sx={{ p: 1.5 }}>
       <Box display="grid" gridTemplateColumns="repeat(auto-fit,minmax(145px,1fr))" gap={1.2}>
         <TextField select size="small" label="Vendor" value={vendor} onChange={e => setVendor(e.target.value)}><MenuItem value="">All vendors</MenuItem>{reference?.vendors.map(item => <MenuItem key={item.id} value={item.id}>{item.label}</MenuItem>)}</TextField>
-        <TextField select size="small" label="Status" value={status} onChange={e => setStatus(e.target.value)}><MenuItem value="">All statuses</MenuItem>{Object.entries(INVOICE_STATUS_LABEL).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
+        <TextField select size="small" label="Milestone status" value={status} onChange={e => setStatus(e.target.value)}><MenuItem value="">All milestones</MenuItem>{Object.entries(INVOICE_STATUS_LABEL).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
+        <TextField select size="small" label="Digital approval" value={approvalStatus} onChange={e => setApprovalStatus(e.target.value)}><MenuItem value="">All approval states</MenuItem>{Object.entries(APPROVAL_STATUS_LABEL).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
+        <TextField select size="small" label="Assigned user" value={assignedUser} onChange={e => setAssignedUser(e.target.value)}><MenuItem value="">Anyone</MenuItem>{approvalUsers.map(item => <MenuItem key={item.id} value={item.id}>{item.label}</MenuItem>)}</TextField>
+        {user && <TextField select size="small" label="My action" value={awaitingMe ? 'awaiting' : ''} onChange={e => setAwaitingMe(e.target.value === 'awaiting')}><MenuItem value="">All IDVS</MenuItem><MenuItem value="awaiting">Awaiting my action</MenuItem></TextField>}
         <TextField select size="small" label="Block classification" value={blockCategory} onChange={e => setBlockCategory(e.target.value)}><MenuItem value="">All classifications</MenuItem><MenuItem value="own">Own Blocks</MenuItem><MenuItem value="jv">JV Blocks</MenuItem><MenuItem value="common">Common / no block</MenuItem><MenuItem value="unclassified">Unclassified blocks</MenuItem></TextField>
         <TextField select size="small" label="Block" value={block} onChange={e => setBlock(e.target.value)}><MenuItem value="">All blocks / common</MenuItem>{reference?.blocks.map(item => <MenuItem key={item.id} value={item.id}>{item.label}</MenuItem>)}</TextField>
         <TextField select size="small" label="Currency" value={currency} onChange={e => setCurrency(e.target.value)}><MenuItem value="">All currencies</MenuItem>{reference?.currencies.map(item => <MenuItem key={item.currency_code} value={item.currency_code}>{item.currency_code} · {item.currency_name}</MenuItem>)}</TextField>
@@ -206,7 +232,7 @@ export default function InvoiceRegister({ deletedView = false }: { deletedView?:
       </Box>
     </Paper>
     {selected.length > 0 && <Paper variant="outlined" sx={{ px: 1.5, py: 1 }}><Stack direction="row" alignItems="center" gap={1} flexWrap="wrap"><Typography variant="body2" fontWeight={700}>{selected.length} selected</Typography>
-      {!showDeleted && selectedAction && can(selectedAction.permission) && <Button size="small" startIcon={<MoreTime/>} onClick={() => openWorkflow(selected, selectedAction.action)}>{selectedAction.label}</Button>}
+      {!showDeleted && selectedAction && can(selectedAction.permission) && (selectedAction.action !== 'submit' || selected.every(row => ['approved', 'not_required'].includes(row.approval_status))) && <Button size="small" startIcon={<MoreTime/>} onClick={() => openWorkflow(selected, selectedAction.action)}>{selectedAction.label}</Button>}
       {!showDeleted && canBulkPayment && can('invoice-processing:payment') && <Button size="small" startIcon={<PaymentOutlined/>} onClick={() => openWorkflow(selected, 'payment')}>Record paid date</Button>}
       {!showDeleted && can('invoice-processing:delete') && <Button color="error" size="small" onClick={() => setConfirm({ kind: 'delete', ids: selected.map(row => row.id) })}>Delete</Button>}
       {showDeleted && can('invoice-processing:restore') && <Button size="small" onClick={() => setConfirm({ kind: 'restore', ids: selected.map(row => row.id) })}>Restore</Button>}

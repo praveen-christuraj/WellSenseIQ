@@ -2,7 +2,7 @@ import { exportCsv, exportPdf, exportXlsx, type ExportColumn } from './export'
 import { formatAmount, formatPrecise } from './invoiceCalculations'
 import { buildIdvsSheet, type IdvsSheet, type SheetCell } from './idvsSheet'
 import { idvsSheet as sheetTokens } from '../designSystem'
-import { INVOICE_STATUS_LABEL, type Invoice, type InvoiceDashboard, type InvoiceDetail } from './invoiceProcessing'
+import { APPROVAL_STATUS_LABEL, INVOICE_STATUS_LABEL, SIGNATURE_LABELS, type Invoice, type InvoiceDashboard, type InvoiceDetail } from './invoiceProcessing'
 import { watNowFormatted } from './time'
 import { printable } from './printText'
 
@@ -24,7 +24,11 @@ export const invoiceExportColumns: ExportColumn<Invoice>[] = [
   { header: 'Disallowed', value: row => row.disallowed_amount }, { header: 'Advance', value: row => row.advance_amount },
   { header: 'Adjusted Payable', value: row => row.adjusted_verified_amount },
   { header: 'Net Payable', value: row => row.net_payable_amount }, { header: 'Payment Terms', value: row => row.payment_term_name },
-  { header: 'Due Date', value: row => row.due_date }, { header: 'Status', value: row => INVOICE_STATUS_LABEL[row.display_status] },
+  { header: 'Due Date', value: row => row.due_date },
+  { header: 'Digital Approval', value: row => APPROVAL_STATUS_LABEL[row.approval_status] },
+  { header: 'Current Approval Stage', value: row => row.current_approval_role ? SIGNATURE_LABELS[row.current_approval_role] : row.approval_status === 'approved' ? 'Complete' : '' },
+  { header: 'Current Approval Assignee', value: row => row.current_approval_assignee },
+  { header: 'Milestone Status', value: row => INVOICE_STATUS_LABEL[row.display_status] },
   { header: 'Submitted', value: row => row.submitted_date ?? '' }, { header: 'Sent to Accounts', value: row => row.sent_to_accounts_date ?? '' },
   { header: 'Received for EPICOR', value: row => row.epicor_received_date ?? '' }, { header: 'Approved in EPICOR', value: row => row.epicor_approved_date ?? '' },
   { header: 'Paid Date', value: row => row.paid_date ?? '' }, { header: 'Payment Reference', value: row => row.payment_reference },
@@ -212,7 +216,27 @@ export async function exportInvoiceDashboardPdf(data: InvoiceDashboard, selected
   autoTable(doc, { startY: 31, head: [['Active IDVS', 'Verification', 'EPICOR', 'Approved', 'Paid', 'Overdue', 'Attachments']], body: [[data.total_invoices, data.verification_count, data.epicor_count, data.approved_count, data.paid_count, data.overdue_count, data.attachment_count]], headStyles: { fillColor: [21, 81, 91] } })
   autoTable(doc, { startY: (doc as typeof doc & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7, head: [['Currency', 'IDVS', 'Invoice total', 'Verified total', 'IDVS amount', 'Net payable', 'Difference', 'Outstanding', 'Overdue']], body: data.currency_totals.map(row => [row.currency_code, row.invoice_count, row.invoice_total, row.verified_total, row.adjusted_verified_amount, row.net_payable_amount, row.difference_amount, row.outstanding_count, row.overdue_count]), headStyles: { fillColor: [21, 81, 91] } })
   const breakdownY = (doc as typeof doc & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7
-  autoTable(doc, { startY: breakdownY, head: [['Workflow status', 'Count']], body: data.status_counts.map(row => [row.label, row.count]), headStyles: { fillColor: [21, 81, 91] }, margin: { left: 14, right: 157 } })
-  autoTable(doc, { startY: breakdownY, head: [[`Vendor · ${selectedCurrency || 'none'}`, 'IDVS', 'Verified total']], body: data.vendor_rows.filter(row => row.currency_code === selectedCurrency).map(row => [row.vendor_name, row.invoice_count, formatAmount(row.verified_total)]), headStyles: { fillColor: [21, 81, 91] }, margin: { left: 151, right: 14 } })
+  autoTable(doc, { startY: breakdownY, head: [['Milestone status', 'Count']], body: data.status_counts.map(row => [row.label, row.count]), headStyles: { fillColor: [21, 81, 91] }, margin: { left: 14, right: 157 } })
+  autoTable(doc, { startY: breakdownY, head: [['Digital approval', 'Count']], body: data.approval_status_counts.map(row => [row.label, row.count]), headStyles: { fillColor: [21, 81, 91] }, margin: { left: 151, right: 14 } })
+  const stageY = (doc as typeof doc & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7
+  autoTable(doc, {
+    startY: stageY,
+    head: [['IDVS', 'Invoice', 'Vendor', 'Digital approval', 'Current stage', 'Assignee', 'Milestone', 'Due date', 'Currency', 'Invoice total']],
+    body: data.approval_stage_rows.map(row => [
+      row.idvs_number, row.invoice_number, row.vendor_name,
+      APPROVAL_STATUS_LABEL[row.approval_status],
+      row.current_role ? SIGNATURE_LABELS[row.current_role] : row.approval_status === 'approved' ? 'Complete' : '—',
+      row.current_assignee || '—', row.display_status.replace(/_/g, ' '), row.due_date,
+      row.currency_code, formatAmount(row.invoice_total),
+    ]),
+    headStyles: { fillColor: [21, 81, 91] }, styles: { fontSize: 7 },
+  })
+  const vendorY = (doc as typeof doc & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7
+  autoTable(doc, {
+    startY: vendorY,
+    head: [[`Vendor · ${selectedCurrency || 'none'}`, 'IDVS', 'Verified total']],
+    body: data.vendor_rows.filter(row => row.currency_code === selectedCurrency).map(row => [row.vendor_name, row.invoice_count, formatAmount(row.verified_total)]),
+    headStyles: { fillColor: [21, 81, 91] },
+  })
   doc.save('invoice-processing-dashboard.pdf')
 }

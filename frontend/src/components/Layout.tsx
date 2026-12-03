@@ -26,6 +26,7 @@ import { useColorMode } from '../context/ThemeContext'
 import NotificationBell from './NotificationBell'
 import { layout as shell } from '../designSystem'
 import { dashboardLinks } from '../lib/moduleAccess'
+import { DIGITAL_APPROVAL_PERMISSIONS } from '../lib/invoiceProcessing'
 
 type NavItem = { label: string; path: string; icon: typeof DashboardOutlined; permission?: string; anyOf?: string[]; requires?: string[] }
 type NavModule = { label: string; icon: typeof DashboardOutlined; items: NavItem[] }
@@ -45,6 +46,7 @@ const modules: NavModule[] = [
   { label: 'Invoices', icon: ReceiptLongOutlined, items: [
     { label: 'Dashboard', path: '/invoice-processing', icon: DashboardOutlined, permission: 'invoice-processing:read' },
     { label: 'New IDVS', path: '/invoice-processing/idvs/new', icon: PostAddOutlined, permission: 'invoice-processing:create' },
+    { label: 'My digital approvals', path: '/invoice-processing/approvals', icon: FactCheckOutlined, anyOf: [...DIGITAL_APPROVAL_PERMISSIONS] },
     { label: 'Saved IDVS & Tracking', path: '/invoice-processing/register', icon: ReceiptLongOutlined, permission: 'invoice-processing:read' },
     { label: 'Deleted Entries', path: '/invoice-processing/deleted', icon: DeleteOutlineRounded, permission: 'invoice-processing:read' },
     { label: 'Invoice Configuration', path: '/invoice-processing/configuration', icon: TuneRounded, permission: 'invoice-processing:configure' },

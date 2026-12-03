@@ -78,6 +78,8 @@ CAPABILITIES = {resource: actions for resource, actions in {
     "invoice-processing": (
         "read", "create", "update", "delete", "restore", "permanent-delete", "import", "export",
         "configure", "submit", "verify", "epicor", "approve", "payment",
+        # Digital IDVS sign-off is deliberately separate from milestone grants.
+        "prepare", "check", "verify-approval", "approve-approval",
         "document-upload", "document-download", "document-delete",
     ),
     # The in-application guide: read answers from memory and the workspace's own

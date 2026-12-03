@@ -11,6 +11,11 @@ from app.core.precision import Decimal3, Decimal3Days
 TaxDirection = Literal["addition", "deduction"]
 BlockCategory = Literal["own", "jv"]
 SignatureRole = Literal["prepared", "checked", "verified", "approved"]
+ApprovalStatus = Literal[
+    "draft", "pending_check", "pending_verification", "pending_approval",
+    "approved", "returned", "not_required",
+]
+ApprovalAction = Literal["submit", "approve", "return", "reassign", "reopen"]
 WorkflowAction = Literal["submit", "send_to_accounts", "receive_epicor", "approve_epicor"]
 ExportFormat = Literal["csv", "xlsx", "pdf"]
 MAX_MONEY = Decimal("9999999999999999.999")
@@ -49,13 +54,7 @@ class InvoiceConfigItemIn(_Strict):
 
 
 class InvoiceConfigImportRow(InvoiceConfigItemIn):
-    designation: str = Field(default="", max_length=150)
-    signatory_role: SignatureRole | None = None
-
-    @field_validator("designation", mode="before")
-    @classmethod
-    def trim_designation(cls, value: Any) -> Any:
-        return _trim(value)
+    """Spreadsheet row for module-owned configuration lists."""
 
 
 class InvoiceConfigImport(_Strict):
@@ -149,35 +148,45 @@ class InvoiceBlockSettingIn(_Strict):
     category: BlockCategory
 
 
-class InvoiceSignatoryIn(_Strict):
-    signatory_role: SignatureRole
-    full_name: str = Field(min_length=1, max_length=150)
+class InvoiceApprovalMemberIn(_Strict):
+    user_id: str = Field(min_length=1, max_length=36)
     designation: str = Field(default="", max_length=150)
     is_active: bool = True
 
-    @field_validator("full_name", "designation", mode="before")
+    @field_validator("designation", mode="before")
     @classmethod
     def trim(cls, value: Any) -> Any:
         return _trim(value)
 
 
-class InvoiceSignatoryOut(_Strict):
+class InvoiceApprovalCategoryIn(_Strict):
+    members: list[InvoiceApprovalMemberIn] = Field(default_factory=list, max_length=1000)
+
+
+class InvoiceApprovalUserOption(_Strict):
     id: str
-    signatory_role: SignatureRole
+    signoff_role: SignatureRole
+    user_id: str
     full_name: str
+    email: str
     designation: str
     is_active: bool
-    is_deleted: bool
-    deleted_at: datetime | None
-    created_at: datetime
-    updated_at: datetime
+    has_permission: bool
+    label: str
 
 
-class InvoiceSignatoryOption(_Strict):
+class InvoiceApprovalCategoryOut(_Strict):
+    signoff_role: SignatureRole
+    label: str
+    permission: str
+    members: list[InvoiceApprovalUserOption]
+
+
+class InvoiceUserOption(_Strict):
     id: str
-    signatory_role: SignatureRole
     full_name: str
-    designation: str
+    email: str
+    is_active: bool
     label: str
 
 
@@ -332,7 +341,7 @@ class InvoiceReference(_Strict):
     payment_terms: list[InvoicePaymentTermOut]
     taxes: list[InvoiceTaxConfigurationOut]
     exchange_rates: list[InvoiceExchangeRateOut]
-    signatories: list[InvoiceSignatoryOption]
+    approval_categories: list[InvoiceApprovalCategoryOut]
 
 
 class InvoiceConfiguration(_Strict):
@@ -345,7 +354,8 @@ class InvoiceConfiguration(_Strict):
     taxes: list[InvoiceTaxConfigurationOut]
     exchange_rates: list[InvoiceExchangeRateOut]
     blocks: list[InvoiceBlockSettingOut]
-    signatories: list[InvoiceSignatoryOut]
+    approval_categories: list[InvoiceApprovalCategoryOut]
+    users: list[InvoiceUserOption]
 
 
 class InvoiceLineIn(_Strict):
@@ -372,9 +382,15 @@ class InvoiceLineIn(_Strict):
         return _trim(value)
 
 
-class InvoiceSignatureIn(_Strict):
+class InvoiceApprovalAssignmentIn(_Strict):
     role: SignatureRole
-    signatory_id: str = Field(min_length=1, max_length=36)
+    user_id: str = Field(min_length=1, max_length=36)
+    designation: str = Field(default="", max_length=150)
+
+    @field_validator("designation", mode="before")
+    @classmethod
+    def trim(cls, value: Any) -> Any:
+        return _trim(value)
 
 
 class InvoiceTaxIn(_Strict):
@@ -438,8 +454,9 @@ class InvoiceSave(_Strict):
     lines: list[InvoiceLineIn] = Field(min_length=1, max_length=500)
     taxes: list[InvoiceTaxIn] | None = Field(default=None, max_length=50)
     payment_splits: list[InvoicePaymentSplitIn] | None = Field(default=None, max_length=10)
-    # None keeps the stored sign-off selections (used by spreadsheet re-imports); a list replaces them.
-    signatures: list[InvoiceSignatureIn] | None = Field(default=None, max_length=4)
+    # None keeps the stored digital approval assignments (used by spreadsheet
+    # re-imports); a list replaces the assignments while the IDVS is editable.
+    approvals: list[InvoiceApprovalAssignmentIn] | None = Field(default=None, max_length=4)
 
     @field_validator(
         "idvs_number", "invoice_number", "field_name", "phase", "service_description",
@@ -464,8 +481,8 @@ class InvoiceSave(_Strict):
                 raise ValueError("Payment splits cannot repeat a currency")
             if self.payment_splits and sum((item.percentage for item in self.payment_splits), Decimal("0")) != Decimal("100"):
                 raise ValueError("Payment split percentages must total exactly 100%")
-        if self.signatures is not None:
-            roles = [item.role for item in self.signatures]
+        if self.approvals is not None:
+            roles = [item.role for item in self.approvals]
             if len(roles) != len(set(roles)):
                 raise ValueError("Each sign-off role can be assigned only once")
         return self
@@ -496,8 +513,96 @@ class InvoicePaymentIn(_Strict):
 class InvoiceSignatureOut(_Strict):
     role: SignatureRole
     signatory_id: str | None
+    user_id: str | None = None
     name: str
     designation: str
+    status: str = "signed"
+    signed_at: datetime | None = None
+    remarks: str = ""
+
+
+class InvoiceApprovalAssignmentOut(_Strict):
+    id: str
+    role: SignatureRole
+    user_id: str | None
+    name: str
+    email: str
+    designation: str
+    status: str
+    remarks: str
+    acted_at: datetime | None
+
+
+class InvoiceApprovalEventOut(_Strict):
+    id: str
+    invoice_id: str | None = None
+    idvs_number: str = ""
+    cycle: int
+    action: str
+    signoff_role: SignatureRole | None
+    from_status: str
+    to_status: str
+    actor_name: str
+    remarks: str
+    created_at: datetime
+
+
+class InvoiceApprovalActionIn(_Strict):
+    action: ApprovalAction
+    remarks: str = Field(default="", max_length=1000)
+    role: SignatureRole | None = None
+    user_id: str | None = Field(default=None, max_length=36)
+    designation: str = Field(default="", max_length=150)
+    expected_revision: int | None = Field(default=None, ge=0)
+
+    @field_validator("remarks", "designation", mode="before")
+    @classmethod
+    def trim(cls, value: Any) -> Any:
+        return _trim(value)
+
+    @model_validator(mode="after")
+    def action_requirements(self):
+        if self.action == "return" and not self.remarks.strip():
+            raise ValueError("Remarks are required when returning an IDVS for correction")
+        if self.action == "reassign" and (not self.role or not self.user_id):
+            raise ValueError("Choose the sign-off role and the replacement user")
+        return self
+
+
+class InvoiceApprovalQueueItem(_Strict):
+    invoice_id: str
+    idvs_number: str
+    invoice_number: str
+    vendor_name: str
+    currency_code: str
+    invoice_total: Decimal
+    due_date: date
+    milestone_status: str
+    display_status: str
+    approval_status: ApprovalStatus
+    current_role: SignatureRole | None
+    current_assignee: str
+    assignment_role: SignatureRole
+    assignment_status: str
+    assignment_remarks: str
+    acted_at: datetime | None
+    is_current: bool
+    created_at: datetime
+
+
+class InvoiceApprovalStageRow(_Strict):
+    invoice_id: str
+    idvs_number: str
+    invoice_number: str
+    vendor_name: str
+    currency_code: str
+    invoice_total: Decimal
+    due_date: date
+    approval_status: ApprovalStatus
+    current_role: SignatureRole | None
+    current_assignee: str
+    milestone_status: str
+    display_status: str
 
 
 class InvoiceLineOut(_Strict):
@@ -633,6 +738,12 @@ class InvoiceSummaryOut(_Strict):
     difference_amount: Decimal
     status: str
     display_status: str
+    approval_status: ApprovalStatus
+    approval_cycle: int
+    approval_submitted_at: datetime | None
+    approval_completed_at: datetime | None
+    current_approval_role: SignatureRole | None
+    current_approval_assignee: str
     is_overdue: bool
     submitted_date: date | None
     sent_to_accounts_date: date | None
@@ -658,6 +769,17 @@ class InvoiceDetailOut(InvoiceSummaryOut):
     taxes: list[InvoiceTaxOut]
     history: list[InvoiceWorkflowHistoryOut]
     attachments: list[InvoiceAttachmentOut]
+    approval_assignments: list[InvoiceApprovalAssignmentOut]
+    approval_events: list[InvoiceApprovalEventOut]
+    approval_categories: list[InvoiceApprovalCategoryOut] = Field(default_factory=list)
+    can_edit: bool
+    can_submit_approval: bool
+    can_act_on_approval: bool
+    can_return_approval: bool
+    can_reassign_approval: bool
+    can_download_documents: bool
+    can_upload_documents: bool
+    can_delete_documents: bool
 
 
 class InvoiceImportRow(_Strict):
@@ -811,7 +933,17 @@ class InvoiceDashboard(_Strict):
     own_block_count: int
     jv_block_count: int
     unclassified_block_count: int
+    approval_pending_check_count: int
+    approval_pending_verification_count: int
+    approval_pending_approval_count: int
+    approval_returned_count: int
+    approval_approved_count: int
+    approval_awaiting_me_count: int
     status_counts: list[InvoiceCountByStatus]
+    approval_status_counts: list[InvoiceCountByStatus]
+    approval_stage_rows: list[InvoiceApprovalStageRow]
+    approval_awaiting_me_rows: list[InvoiceApprovalQueueItem]
+    recent_approval_activity: list[InvoiceApprovalEventOut]
     currency_totals: list[InvoiceCurrencyTotals]
     vendor_rows: list[InvoiceVendorDashboardRow]
     block_rows: list[InvoiceBlockDashboardRow]

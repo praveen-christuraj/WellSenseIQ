@@ -30,6 +30,12 @@ export const DASHBOARD_COSTING = 'dashboard:costing'
 export const DASHBOARD_OPERATIONS = 'dashboard:operations'
 export const DASHBOARD_COMBINED = 'dashboard:combined'
 
+/** Invoice-only roles have a real home that does not require a costing dashboard. */
+export const INVOICE_DIGITAL_ACCESS = [
+  'invoice-processing:prepare', 'invoice-processing:check',
+  'invoice-processing:verify-approval', 'invoice-processing:approve-approval',
+] as const
+
 type Can = (permission: string) => boolean
 
 export function canAny(can: Can, keys: readonly string[]): boolean {
@@ -77,6 +83,9 @@ export function legacyLandingRoute(can: Can): string {
   if (can('ops-master:read')) return '/operations/library'
   if (can('ops-settings:read')) return '/operations/settings'
   if (can('ops-doc:read')) return '/operations/documents'
+  if (canAny(can, INVOICE_DIGITAL_ACCESS)) return '/invoice-processing/approvals'
+  if (can('invoice-processing:read')) return '/invoice-processing'
+  if (can('invoice-processing:configure')) return '/invoice-processing/configuration'
   return can('users:read') ? '/users' : '/dashboard'
 }
 
