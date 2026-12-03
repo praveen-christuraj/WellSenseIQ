@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link as RouterLink, useSearchParams } from 'react-router-dom'
 import { AddRounded, DeleteOutlineRounded, EditOutlined, StarOutlineRounded } from '@mui/icons-material'
 import { Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, MenuItem, Paper, TextField, Typography } from '@mui/material'
@@ -26,6 +26,9 @@ export default function MasterDataRecords() {
   const moduleKey: MasterDataModuleKey = currentModule.key
   const [rows, setRows] = useState<MasterDataRecord[]>([])
   const [selectedRows, setSelectedRows] = useState<MasterDataRecord[]>([])
+  // A fast module switch can leave multiple list requests in flight. Only the
+  // newest response may replace the rows currently shown on screen.
+  const listRequest = useRef(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -45,16 +48,20 @@ export default function MasterDataRecords() {
   const [deleting, setDeleting] = useState(false)
 
   const load = useCallback(async () => {
+    const request = ++listRequest.current
     setLoading(true)
     setError('')
     try {
       const records = await api<MasterDataRecord[]>(`/master-data/${moduleKey}`)
+      if (request !== listRequest.current) return
       setRows(records)
       setSelectedRows([])
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not load master data')
+      if (request === listRequest.current) {
+        setError(caught instanceof Error ? caught.message : 'Could not load master data')
+      }
     } finally {
-      setLoading(false)
+      if (request === listRequest.current) setLoading(false)
     }
   }, [moduleKey])
 
@@ -100,19 +107,36 @@ export default function MasterDataRecords() {
       ...(currentModule.hasPolicyScope ? { policy_scope: form.policyScope } : {}),
     }
     try {
+      let saved: MasterDataRecord | null = null
       if (formMode === 'create') {
-        await api(`/master-data/${moduleKey}`, { method: 'POST', body: body(payload) })
-        setNotice(currencyModule && form.isDefault
-          ? `${form.code.trim().toUpperCase()} created and set as the default currency.`
+        saved = await api<MasterDataRecord>(`/master-data/${moduleKey}`, { method: 'POST', body: body(payload) })
+        setNotice(currencyModule && saved.is_default
+          ? `${saved.code} created and set as the default currency.`
           : `${currentModule.label} record created.`)
       } else if (formMode === 'edit' && formRecord) {
-        await api(`/master-data/${moduleKey}/${formRecord.id}`, { method: 'PATCH', body: body(payload) })
+        saved = await api<MasterDataRecord>(`/master-data/${moduleKey}/${formRecord.id}`, { method: 'PATCH', body: body(payload) })
         setNotice(currencyModule && defaultChanged
-          ? `${formRecord.code} ${form.isDefault ? 'is now the default currency.' : 'is no longer the default currency.'}`
+          ? `${saved.code} ${form.isDefault ? 'is now the default currency.' : 'is no longer the default currency.'}`
           : `${currentModule.label} record updated.`)
       }
+      if (saved) {
+        // The write response is the canonical saved row. Put it into the active
+        // table immediately rather than waiting for a follow-up list request.
+        // Invalidate any older GET so a slow response cannot erase the new row.
+        listRequest.current += 1
+        setRows(current => {
+          const exists = current.some(record => record.id === saved!.id)
+          const updated = current.map(record => {
+            if (record.id === saved!.id) return saved!
+            if (currencyModule && saved!.is_default) return { ...record, is_default: false }
+            return record
+          })
+          return exists ? updated : [saved!, ...updated]
+        })
+        setSelectedRows([])
+        setLoading(false)
+      }
       setFormMode(null)
-      await load()
     } catch (caught) {
       setFormError(caught instanceof Error ? caught.message : 'Could not save this record')
     } finally {

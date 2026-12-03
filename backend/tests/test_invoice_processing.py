@@ -142,6 +142,28 @@ def create_configuration(client, headers, vendor, block):
     return location, category, term.json()
 
 
+def test_master_data_uom_and_currency_are_visible_in_register_and_idvs_reference():
+    with TestClient(app) as client:
+        headers = login(client)
+        uom = client.post("/api/v1/master-data/uom", headers=headers, json={
+            "code": "bbl", "name": "Barrel", "symbol": "bbl",
+        })
+        currency = client.post("/api/v1/master-data/currencies", headers=headers, json={
+            "code": "idvs", "name": "IDVS Test Currency", "symbol": "¤",
+        })
+        assert uom.status_code == 201, uom.text
+        assert currency.status_code == 201, currency.text
+
+        uom_rows = client.get("/api/v1/master-data/uom", headers=headers)
+        currency_rows = client.get("/api/v1/master-data/currencies", headers=headers)
+        assert [row["code"] for row in uom_rows.json()] == ["BBL"]
+        assert [(row["code"], row["is_default"]) for row in currency_rows.json()] == [("IDVS", True)]
+
+        reference = client.get("/api/v1/invoice-processing/reference", headers=headers)
+        assert reference.status_code == 200, reference.text
+        assert [(row["currency_code"], row["is_default"]) for row in reference.json()["currencies"]] == [("IDVS", True)]
+
+
 def invoice_payload(vendor, order, block, rig, well, location, category, term):
     return {
         "idvs_date": "2026-01-03", "invoice_number": "INV-001", "invoice_date": "2026-01-01",
