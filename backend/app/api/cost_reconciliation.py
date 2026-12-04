@@ -6,7 +6,7 @@ import io
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 
-from app.api.deps import Current, Db, granted, require
+from app.api.deps import Current, Db, granted, owner, require
 from app.schemas.cost_reconciliation import (
     CostReconciliationBulkResult,
     CostReconciliationCreate,
@@ -58,9 +58,13 @@ IMPORT_TEMPLATE_COLUMNS = [
 ]
 
 
+def _has_permission(user: Current, key: str) -> bool:
+    return owner(user) or key in granted(user)
+
+
 @router.get("/reference", response_model=CostReconciliationReference, dependencies=[Depends(require("daily-cost:read"))])
 def get_reference(db: Db, user: Current) -> CostReconciliationReference:
-    return service.reference(db, user, can_link_invoices=granted(user, "invoice-processing:read"))
+    return service.reference(db, user, can_link_invoices=_has_permission(user, "invoice-processing:read"))
 
 
 @router.get("/workspace", response_model=CostReconciliationWorkspaceOut, dependencies=[Depends(require("daily-cost:read"))])
@@ -264,8 +268,8 @@ def create_entry(payload: CostReconciliationCreate, request: Request, db: Db, us
         db,
         user,
         payload,
-        can_finalize=granted(user, "daily-cost:reconcile-finalize"),
-        can_read_invoices=granted(user, "invoice-processing:read"),
+        can_finalize=_has_permission(user, "daily-cost:reconcile-finalize"),
+        can_read_invoices=_has_permission(user, "invoice-processing:read"),
         request=request,
     )
 
@@ -287,8 +291,8 @@ def update_entry(
         user,
         entry_id,
         payload,
-        can_finalize=granted(user, "daily-cost:reconcile-finalize"),
-        can_read_invoices=granted(user, "invoice-processing:read"),
+        can_finalize=_has_permission(user, "daily-cost:reconcile-finalize"),
+        can_read_invoices=_has_permission(user, "invoice-processing:read"),
         request=request,
     )
 
@@ -416,7 +420,7 @@ def import_reconciliations(
         db,
         user,
         payload,
-        can_finalize=granted(user, "daily-cost:reconcile-finalize"),
+        can_finalize=_has_permission(user, "daily-cost:reconcile-finalize"),
         request=request,
     )
 
