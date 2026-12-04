@@ -203,11 +203,23 @@ export default function CombinedDashboard() {
             <DatasetState kind="loading" title="Loading costing figures..." compact/>
           ) : (
             <Box sx={{ display: 'grid', gap: 1.25 }}>
-              <Box sx={{ display: 'grid', gap: 1.25, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)' } }}>
-                <StatCard label="Actual cost" value={formatKpiMoney(costingKpis?.actual_amount ?? null, currency)} hint="Submitted daily cost in range" title={isKpiCompacted(costingKpis?.actual_amount ?? null) ? `Exact: ${formatKpiMoneyFull(costingKpis?.actual_amount ?? null, currency)}` : undefined}/>
+              <Box sx={{ display: 'grid', gap: 1.25, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)' } }}>
+                <StatCard
+                  label="Actual cost"
+                  value={formatKpiMoney(costingKpis?.raw_actual_amount ?? costingKpis?.actual_amount ?? null, currency)}
+                  hint="Pure recorded daily cost"
+                  title={isKpiCompacted(costingKpis?.raw_actual_amount ?? costingKpis?.actual_amount ?? null) ? `Exact: ${formatKpiMoneyFull(costingKpis?.raw_actual_amount ?? costingKpis?.actual_amount ?? null, currency)}` : undefined}
+                />
+                <StatCard
+                  label="Reconciled cost"
+                  value={formatKpiMoney(costingKpis?.reconciled_amount ?? costingKpis?.actual_amount ?? null, currency)}
+                  tone={costingKpis?.has_any_reconciliation ? (Number(costingKpis.total_reconciliation_adjustment ?? 0) > 0 ? 'warning' : 'positive') : 'info'}
+                  hint={costingKpis?.has_any_reconciliation ? 'Includes Mud & S&C overlays' : 'No reconciliations applied'}
+                  title={isKpiCompacted(costingKpis?.reconciled_amount ?? costingKpis?.actual_amount ?? null) ? `Exact: ${formatKpiMoneyFull(costingKpis?.reconciled_amount ?? costingKpis?.actual_amount ?? null, currency)}` : undefined}
+                />
                 <StatCard label="Effective AFE" value={formatKpiMoney(costingKpis?.effective_afe_amount ?? null, currency)} hint="Authorised budget for the scope" title={isKpiCompacted(costingKpis?.effective_afe_amount ?? null) ? `Exact: ${formatKpiMoneyFull(costingKpis?.effective_afe_amount ?? null, currency)}` : undefined}/>
-                <StatCard label="Balance" value={formatKpiMoney(costingKpis?.afe_balance ?? null, currency)} tone={(Number(costingKpis?.afe_balance ?? 0)) < 0 ? 'error' : 'default'} hint="Effective AFE less actual" title={isKpiCompacted(costingKpis?.afe_balance ?? null) ? `Exact: ${formatKpiMoneyFull(costingKpis?.afe_balance ?? null, currency)}` : undefined}/>
-                <StatCard label="Actual / AFE" value={percent(costingKpis?.utilisation_percent ?? null)} tone={(Number(costingKpis?.utilisation_percent ?? 0)) > 100 ? 'error' : 'positive'} hint="Above 100% is an overrun"/>
+                <StatCard label="Balance" value={formatKpiMoney(costingKpis?.afe_balance ?? null, currency)} tone={(Number(costingKpis?.afe_balance ?? 0)) < 0 ? 'error' : 'default'} hint="Effective AFE less reconciled" title={isKpiCompacted(costingKpis?.afe_balance ?? null) ? `Exact: ${formatKpiMoneyFull(costingKpis?.afe_balance ?? null, currency)}` : undefined}/>
+                <StatCard label="Reconciled / AFE" value={percent(costingKpis?.utilisation_percent ?? null)} tone={(Number(costingKpis?.utilisation_percent ?? 0)) > 100 ? 'error' : 'positive'} hint="Above 100% is an overrun"/>
               </Box>
               {(costingData.excluded_entry_count > 0 || costingData.conversion_pending_afes > 0) ? (
                 <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>

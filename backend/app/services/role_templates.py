@@ -76,6 +76,16 @@ _COSTING_SENIOR = _COSTING_ENTRY + (
     "invoice-processing:read", "invoice-processing:export",
     "cost-intelligence:read", "cost-intelligence:export",
     "daily-cost:amend",
+    "daily-cost:reconcile", "daily-cost:reconcile-finalize",
+)
+_COSTING_RECONCILIATION = (
+    "rig-well:read",
+    "afe:read",
+    "daily-cost:read", "daily-cost:export", "daily-cost:import",
+    "daily-cost:reconcile", "daily-cost:reconcile-finalize",
+    "daily-cost:restore",
+    "invoice-processing:read",
+    "dashboard:costing",
 )
 _COSTING_READ = tuple(f"{resource}:{action}" for resource in (
     "rig-well", "afe", "daily-cost", "costing-sets", "template", "cost-intelligence", "custom-reports",
@@ -158,6 +168,18 @@ TEMPLATES: tuple[RoleTemplate, ...] = (
         ),
         capability_groups=(
             (FAMILY_COSTING, _COSTING_SENIOR),
+            (FAMILY_SHARED, ("assistant:read",)),
+        ),
+    ),
+    RoleTemplate(
+        key="cost-reconciliation-engineer",
+        name="Cost Reconciliation Engineer",
+        summary=(
+            "Reconciles Services & non-mud Consumables against proforma and actual vendor invoices "
+            "without editing submitted daily cost sheets. Includes read-only IDVS access for linking invoices."
+        ),
+        capability_groups=(
+            (FAMILY_COSTING, _COSTING_RECONCILIATION),
             (FAMILY_SHARED, ("assistant:read",)),
         ),
     ),

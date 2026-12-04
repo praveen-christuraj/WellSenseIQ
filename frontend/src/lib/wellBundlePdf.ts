@@ -642,8 +642,9 @@ export async function buildWellBundleDocument(
     subtitle: `${rigLabel ? `Rig ${rigLabel} · ` : ''}Scope: ${scopeLabel} · Period: ${periodLabel} · ${data.includeDraft ? 'Draft & submitted daily sheets' : 'Submitted daily sheets only'}`,
     kpis: [
       { label: 'Effective AFE', value: effectiveAfe > 0 ? dailyMoney(effectiveAfe, currency) : '—', hint: `${data.estimates.length} AFE(s) in scope` },
-      { label: 'Total Actual Cost', value: dailyMoney(totalActual, currency), hint: `${data.days.length} daily sheet(s)` },
-      { label: 'Actual / AFE %', value: utilPct, hint: '(Actual ÷ Effective AFE) × 100' },
+      { label: 'Actual Cost', value: dailyMoney(data.summary ? num(data.summary.totals.raw_actual ?? data.summary.totals.actual) : totalActual, currency), hint: `${data.days.length} daily sheet(s) · recorded` },
+      { label: 'Reconciled Cost', value: dailyMoney(totalActual, currency), hint: data.summary?.totals.has_any_reconciliation ? 'Includes Mud & S&C overlays' : 'No reconciliations applied' },
+      { label: 'Reconciled / AFE %', value: utilPct, hint: '(Reconciled ÷ Effective AFE) × 100' },
       { label: 'Remaining Balance', value: effectiveAfe > 0 ? dailyMoney(balance, currency) : '—', hint: balance < 0 ? 'Over effective AFE' : 'Within effective AFE' },
       ...(data.drill ? [
         {
@@ -888,8 +889,9 @@ export async function buildWellBundleDocument(
       const tanPlan = plannedFor('Tangibles')
       dcKpis.push(
         { label: 'Effective AFE', value: dailyMoney(effAfe, currency) },
-        { label: 'Actual Total', value: dailyMoney(actTot, currency) },
-        { label: 'Actual / AFE %', value: pctText(actTot, effAfe > 0 ? effAfe : null), hint: '(Actual ÷ AFE) × 100' },
+        { label: 'Actual Total', value: dailyMoney(num(t.raw_actual ?? t.actual), currency), hint: 'Recorded' },
+        { label: 'Reconciled Total', value: dailyMoney(actTot, currency), hint: t.has_any_reconciliation ? 'Includes Mud/S&C adj.' : 'No reconciliations applied' },
+        { label: 'Reconciled / AFE %', value: pctText(actTot, effAfe > 0 ? effAfe : null), hint: '(Reconciled ÷ AFE) × 100' },
         { label: 'Balance', value: dailyMoney(balTot, currency) },
         { label: 'Services Actual', value: dailyMoney(t.services, currency) },
         { label: 'Consumables Actual', value: dailyMoney(t.consumables, currency) },
@@ -972,8 +974,9 @@ export async function buildWellBundleDocument(
     const drillCurr = drillWell?.currency || currency
     const drillKpis: ReportKpi[] = drillWell ? [
       { label: 'Effective Plan', value: formatMoney(drillWell.effective_afe_amount, drillCurr) },
-      { label: 'Actual Cost', value: formatMoney(drillWell.actual_amount, drillCurr) },
-      { label: 'Actual / AFE %', value: pctText(drillWell.actual_amount, drillWell.effective_afe_amount), hint: '(Actual ÷ Plan) × 100' },
+      { label: 'Actual Cost', value: formatMoney(drillWell.raw_actual_amount ?? drillWell.actual_amount, drillCurr), hint: 'Recorded' },
+      { label: 'Reconciled Cost', value: formatMoney(drillWell.reconciled_amount ?? drillWell.actual_amount, drillCurr), hint: drillWell.has_any_reconciliation ? 'Includes Mud/S&C adj.' : 'No reconciliations applied' },
+      { label: 'Reconciled / AFE %', value: pctText(drillWell.actual_amount, drillWell.effective_afe_amount), hint: '(Reconciled ÷ Plan) × 100' },
       { label: 'Balance', value: formatMoney(drillWell.afe_balance, drillCurr) },
       { label: 'Planned Days', value: `${formatDays(drillWell.planned_days)} d` },
       { label: 'Actual Days', value: `${formatDays(drillWell.actual_days)} d`, hint: `NPT ${formatDays(drillWell.npt_days)} d · UPA ${formatDays(drillWell.upa_days)} d` },

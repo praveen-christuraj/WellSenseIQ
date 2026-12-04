@@ -28,6 +28,9 @@ export type IntelligenceForecast = {
 export type IntelligenceWell = {
   well_id: string; well_code: string; well_name: string; rig_code: string; status: string; currency: string
   afe_amount: number | null; actual_amount: number | null; utilisation_percent: number | null
+  raw_actual_amount?: number | null; reconciled_amount?: number | null
+  mud_reconciliation_adjustment?: number; cost_reconciliation_adjustment?: number
+  total_reconciliation_adjustment?: number; has_any_reconciliation?: boolean
   operational_amount?: number | null; tangible_amount?: number | null
   planned_days: number | null; actual_days: number | null; npt_amount: number | null; npt_share_percent: number | null
   upa_amount?: number | null; upa_share_percent?: number | null
@@ -36,7 +39,9 @@ export type IntelligenceWell = {
   summary: string; forecast: IntelligenceForecast; analysed: boolean
 }
 export type IntelligenceDay = {
-  cost_date: string; actual: number; operational?: number; tangibles?: number
+  cost_date: string; actual: number; raw_actual?: number | null
+  reconciliation_adjustment?: number; lump_sum_reconciliation_adjustment?: number
+  operational?: number; tangibles?: number
   services?: number; consumables?: number; other_expenses?: number; tangible_booking_day?: boolean
   cumulative: number; npt: number; baseline: number | null
   planned_cumulative: number | null; cusum_up: number | null; cusum_down: number | null; spike: boolean
@@ -79,6 +84,8 @@ export type IntelligenceOverview = {
   capabilities: { budget: boolean; actuals: boolean; plan: boolean; export: boolean }
   kpis: {
     wells: number; analysed_wells: number; afe_amount: number | null; actual_amount: number | null
+    raw_actual_amount?: number | null; reconciled_amount?: number | null
+    reconciliation_adjustment?: number; has_any_reconciliation?: boolean
     utilisation_percent?: number | null
     forecast_amount: number | null; forecast_variance: number | null; forecast_variance_percent: number | null
     amount_at_risk: number | null; critical: number; warning: number; info: number; wells_at_risk: number

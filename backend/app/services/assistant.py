@@ -2237,6 +2237,7 @@ def _default_ai_sources(question: str, permissions: set[str]) -> list[AssistantS
         (("invoice", "idvs", "epicor", "payable"), "invoice-processing:read", "Invoice Processing", "/invoice-processing"),
         (("fuel", "ago", "diesel", "rig saving"), "daily-cost:read", "Fuel Cost Register", "/daily-cost/fuel-cost-register"),
         (("mud", "obm", "wbm", "sobm", "bbl"), "daily-cost:read", "Mud Cost Analysis", "/daily-cost/mud-cost-analysis"),
+        (("reconcil", "proforma", "true-up", "true up", "credit note", "lump sum", "reconciled cost"), "daily-cost:read", "Cost Reconciliation", "/daily-cost/reconciliation"),
         (("lih", "lost in hole", "fish"), "daily-cost:read", "LIH Cost Register", "/daily-cost/lih-register"),
         (("ndt", "inspection", "backload"), "daily-cost:read", "NDT Inspection Register", "/daily-cost/ndt-inspections"),
         (("anomal", "spike", "drift", "health", "intelligence"), "cost-intelligence:read", "Cost Intelligence", "/reports/cost-intelligence"),

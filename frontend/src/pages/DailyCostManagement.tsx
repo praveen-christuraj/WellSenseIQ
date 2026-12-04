@@ -93,6 +93,7 @@ type RigGroupBucket = {
  */
 const SCOPED_REGISTERS: { label: string; path: string; icon: typeof WaterDropOutlined }[] = [
   { label: 'Mud cost analysis', path: '/daily-cost/mud-cost-analysis', icon: WaterDropOutlined },
+  { label: 'Cost Reconciliation', path: '/daily-cost/reconciliation', icon: FactCheckOutlined },
   { label: 'LIH Cost Register', path: '/daily-cost/lih-register', icon: PlaylistAddCheckRounded },
   { label: 'NDT Inspection Register', path: '/daily-cost/ndt-inspections', icon: FactCheckOutlined },
 ]
@@ -559,8 +560,14 @@ export default function DailyCostManagement() {
     { headerName: 'ACTUAL DEPTH (m)', field: 'actual_depth', minWidth: 140, valueFormatter: params => formatDepthMeters(params.data?.actual_depth, 'm') },
     { headerName: 'DAILY TOTAL', field: 'total_cost', minWidth: 150, valueFormatter: params => dailyMoney(String(params.value ?? '0'), params.data?.standard_currency) },
     {
-      headerName: 'CUMULATIVE TO DATE', field: 'cumulative_cost', minWidth: 175,
-      headerTooltip: 'Running actual cost of this well and AFE through and including the sheet date.',
+      headerName: 'CUMULATIVE ACTUAL', field: 'cumulative_raw_cost', minWidth: 170,
+      headerTooltip: 'Pure recorded running daily cost through this sheet date before reconciliations.',
+      valueGetter: params => params.data?.cumulative_raw_cost ?? params.data?.cumulative_cost ?? params.data?.total_cost ?? '0',
+      valueFormatter: params => dailyMoney(String(params.value ?? '0'), params.data?.standard_currency),
+    },
+    {
+      headerName: 'CUMULATIVE RECONCILED', field: 'cumulative_cost', minWidth: 185,
+      headerTooltip: 'Effective running reconciled cost through this sheet date (recorded + Mud + S&C overlays).',
       valueFormatter: params => dailyMoney(String(params.value ?? params.data?.total_cost ?? '0'), params.data?.standard_currency),
     },
     { headerName: 'USD TOTAL', field: 'total_cost_usd', minWidth: 150, valueFormatter: params => dailyMoney(String(params.value ?? params.data?.total_cost ?? '0'), 'USD') },

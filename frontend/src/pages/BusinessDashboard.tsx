@@ -560,10 +560,19 @@ export default function BusinessDashboard() {
       })
     }
     if (caps.actuals) {
-      columns.push({
-        headerName: 'ACTUAL AMOUNT', field: 'actual_amount', minWidth: 145, flex: 0.8,
-        valueFormatter: params => money(String(params.value ?? ''), currency),
-      })
+      columns.push(
+        {
+          headerName: 'ACTUAL COST', field: 'raw_actual_amount', minWidth: 140, flex: 0.75,
+          headerTooltip: 'Pure recorded daily cost before reconciliations.',
+          valueGetter: params => params.data?.raw_actual_amount ?? params.data?.actual_amount ?? '',
+          valueFormatter: params => money(String(params.value ?? ''), currency),
+        },
+        {
+          headerName: 'RECONCILED COST', field: 'actual_amount', minWidth: 150, flex: 0.8,
+          headerTooltip: 'Final effective cost after Mud and Services & Consumables reconciliations.',
+          valueFormatter: params => money(String(params.value ?? ''), currency),
+        },
+      )
     }
     if (caps.budget && caps.actuals) {
       columns.push({
@@ -690,7 +699,14 @@ export default function BusinessDashboard() {
       cellRenderer: (params: ICellRendererParams<DashboardRigRow>) => params.data && <Typography fontSize={12}>{decimal(params.data.npt_days, 2)} / {decimal(params.data.upa_days, 2)}</Typography>,
     })
     if (caps.budget) columns.push({ headerName: 'AFE AMOUNT', field: 'afe_amount', minWidth: 145, flex: 0.8, valueFormatter: params => money(String(params.value ?? ''), currency) })
-    if (caps.actuals) columns.push({ headerName: 'ACTUAL AMOUNT', field: 'actual_amount', minWidth: 145, flex: 0.8, valueFormatter: params => money(String(params.value ?? ''), currency) })
+    if (caps.actuals) columns.push(
+      {
+        headerName: 'ACTUAL COST', field: 'raw_actual_amount', minWidth: 140, flex: 0.75,
+        valueGetter: params => params.data?.raw_actual_amount ?? params.data?.actual_amount ?? '',
+        valueFormatter: params => money(String(params.value ?? ''), currency),
+      },
+      { headerName: 'RECONCILED COST', field: 'actual_amount', minWidth: 150, flex: 0.8, valueFormatter: params => money(String(params.value ?? ''), currency) },
+    )
     if (caps.budget && caps.actuals) columns.push({
       headerName: 'ACTUAL / AFE %', field: 'rig_id', minWidth: 125, flex: 0.65,
       valueGetter: params => actualVsAfePercent(params.data?.actual_amount, params.data?.effective_afe_amount ?? params.data?.afe_amount),
@@ -753,11 +769,30 @@ export default function BusinessDashboard() {
     caps.actuals && {
       key: 'actual',
       label: 'Actual cost',
-      value: formatKpiMoney(data!.kpis.actual_amount, currency),
-      hint: `${count(data!.kpis.wells_with_actuals)} wells tracked · ${compactMoney(data!.kpis.other_expenses_amount, currency)} other`,
+      value: formatKpiMoney(data!.kpis.raw_actual_amount ?? data!.kpis.actual_amount, currency),
+      hint: `${count(data!.kpis.wells_with_actuals)} wells · pure recorded daily sheets`,
       icon: <AccountBalanceWalletOutlined fontSize="small"/>,
-      tone: 'info' as const,
-      title: `Recorded daily cost in the selected currency, including other expenses.${isKpiCompacted(data!.kpis.actual_amount) ? ` Exact: ${formatKpiMoneyFull(data!.kpis.actual_amount, currency)}` : ''}`,
+      tone: 'default' as const,
+      title: `Pure recorded daily cost in the selected currency before mud or Services & Consumables reconciliations.${isKpiCompacted(data!.kpis.raw_actual_amount ?? data!.kpis.actual_amount) ? ` Exact: ${formatKpiMoneyFull(data!.kpis.raw_actual_amount ?? data!.kpis.actual_amount, currency)}` : ''}`,
+    },
+    caps.actuals && {
+      key: 'reconciled',
+      label: 'Reconciled cost',
+      value: formatKpiMoney(data!.kpis.reconciled_amount ?? data!.kpis.actual_amount, currency),
+      hint: data!.kpis.has_any_reconciliation
+        ? `Adj ${Number(data!.kpis.total_reconciliation_adjustment ?? 0) >= 0 ? '+' : '−'}${compactMoney(Math.abs(Number(data!.kpis.total_reconciliation_adjustment ?? 0)), currency)} (Mud + S&C) · drives balance & %`
+        : 'No reconciliations applied',
+      icon: <DownloadDoneRounded fontSize="small"/>,
+      tone: (
+        data!.kpis.has_any_reconciliation
+          ? Number(data!.kpis.total_reconciliation_adjustment ?? 0) > 0
+            ? 'warning'
+            : Number(data!.kpis.total_reconciliation_adjustment ?? 0) < 0
+              ? 'positive'
+              : 'info'
+          : 'info'
+      ) as 'info' | 'warning' | 'positive',
+      title: `Final effective cost (recorded daily + mud reconciliation + Services & Consumables reconciliation). All AFE balance and utilisation calculations use this figure.${isKpiCompacted(data!.kpis.reconciled_amount ?? data!.kpis.actual_amount) ? ` Exact: ${formatKpiMoneyFull(data!.kpis.reconciled_amount ?? data!.kpis.actual_amount, currency)}` : ''}`,
     },
     caps.budget && caps.actuals && {
       key: 'actual-vs-afe',

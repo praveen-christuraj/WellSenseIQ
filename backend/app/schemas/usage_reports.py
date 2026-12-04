@@ -170,6 +170,9 @@ class UsageMatrixOut(_Strict):
     well_totals: list[UsageWellCellOut] = Field(default_factory=list)
     grand_quantity: Decimal = Decimal("0")
     grand_amount: Decimal = Decimal("0")
+    grand_raw_amount: Decimal = Decimal("0")
+    grand_reconciliation_adjustment: Decimal = Decimal("0")
+    has_cost_reconciliation: bool = False
     grand_unplanned_amount: Decimal = Decimal("0")
     # True for reports that show the unplanned-section column and filter.
     unplanned_supported: bool = False
@@ -201,6 +204,8 @@ class NptUpaWellRow(_Strict):
     upa_amount: Decimal = Decimal("0")
     npt_amount: Decimal = Decimal("0")
     total_amount: Decimal = Decimal("0")
+    raw_total_amount: Decimal = Decimal("0")
+    reconciliation_adjustment: Decimal = Decimal("0")
     overallocated_dates: int = 0
 
 
@@ -231,6 +236,7 @@ class NptUpaReportOut(_Strict):
     entry_count: int = 0
     excluded_entry_count: int = 0
     overallocated_date_count: int = 0
+    has_cost_reconciliation: bool = False
 
 
 # ---------------------------------------------------------------------------

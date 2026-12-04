@@ -49,6 +49,7 @@ from app.schemas.casing_policy_report import (
     CurrencyAmountOut,
 )
 from app.services.afe import list_afes
+from app.services import cost_reconciliation as cost_reconciliation_service
 from app.services.daily_cost import _progress_planned_days, mud_reconciliation_overview, progress_days_for_wells
 
 ZERO = Decimal("0")
@@ -292,6 +293,18 @@ def comparison(
             db, organization_id, date_from=date_from, date_to=date_to, include_draft=include_draft,
         )
     } if (scope == "drilling" and wells) else {}
+    cost_recon_by_well: dict[str, list[Any]] = defaultdict(list)
+    if wells:
+        cr_ov = cost_reconciliation_service.cost_reconciliation_overview(
+            db,
+            organization_id,
+            scope=scope,
+            date_from=date_from,
+            date_to=date_to,
+            include_draft=include_draft,
+        )
+        for item in cr_ov.wells:
+            cost_recon_by_well[item.well_id].append(item)
 
     all_rows: list[CasingPolicyComparisonWellOut] = []
     for well in wells:
@@ -309,14 +322,25 @@ def comparison(
 
         planned_cost, pending = _planned_totals(afes_by_well.get(well.id, []), scope)
         bucket = entries.get((well.id, scope), {"actual": {}, "first": None, "last": None})
-        actual_cost = dict(bucket["actual"])
-        mud = mud_by_well.get(well.id)
-        if mud is not None and mud.has_mud_reconciliation and mud.currency:
-            _add(actual_cost, mud.currency, _dec(mud.mud_cost_adjustment))
+        raw_cost = dict(bucket["actual"])
         lih_cost = dict(lih_by_key.get((well.id, scope), {}))
         for currency, amount in lih_cost.items():
-            _add(actual_cost, currency, amount)
+            _add(raw_cost, currency, amount)
+        actual_cost = dict(raw_cost)
+        recon_adj_cost: dict[str, Decimal] = {}
+        mud = mud_by_well.get(well.id)
+        if mud is not None and mud.has_mud_reconciliation and mud.currency:
+            m_delta = _dec(mud.mud_cost_adjustment)
+            _add(actual_cost, mud.currency, m_delta)
+            _add(recon_adj_cost, mud.currency, m_delta)
         unplanned_cost = dict(unplanned_by_key.get((well.id, scope), {}))
+        for cr_item in cost_recon_by_well.get(well.id, []):
+            if cr_item.currency and cr_item.total_adjustment != 0:
+                cr_delta = _dec(cr_item.total_adjustment)
+                _add(actual_cost, cr_item.currency, cr_delta)
+                _add(recon_adj_cost, cr_item.currency, cr_delta)
+            if cr_item.currency and cr_item.unplanned_section_adjustment != 0:
+                _add(unplanned_cost, cr_item.currency, _dec(cr_item.unplanned_section_adjustment))
 
         rig = rigs.get(well.rig_id)
         if not show_daily:
@@ -339,6 +363,9 @@ def comparison(
             days_variance=_q3(_dec(actual_days) - planned_days) if actual_days is not None else None,
             planned_amounts=_amounts(planned_cost) if show_afe else None,
             actual_amounts=_amounts(actual_cost) if show_daily else None,
+            raw_actual_amounts=_amounts(raw_cost) if show_daily else None,
+            reconciled_amounts=_amounts(actual_cost) if show_daily else None,
+            reconciliation_adjustment_amounts=_amounts(recon_adj_cost) if show_daily else None,
             lih_amounts=_amounts(lih_cost) if show_daily else None,
             unplanned_amounts=_amounts(unplanned_cost) if show_daily else None,
             variance_amounts=_amounts(_variance(planned_cost, actual_cost)) if show_afe and show_daily else None,
@@ -400,6 +427,8 @@ def _summary(
     days_variance = sum((row.days_variance for row in actual_rows), ZERO) if actual_rows else None
     planned_cost: dict[str, Decimal] = {}
     actual_cost: dict[str, Decimal] = {}
+    raw_cost: dict[str, Decimal] = {}
+    recon_adj_cost: dict[str, Decimal] = {}
     lih_cost: dict[str, Decimal] = {}
     unplanned_cost: dict[str, Decimal] = {}
     for row in rows:
@@ -407,6 +436,10 @@ def _summary(
             _add(planned_cost, amount.currency, amount.amount)
         for amount in row.actual_amounts or []:
             _add(actual_cost, amount.currency, amount.amount)
+        for amount in row.raw_actual_amounts or []:
+            _add(raw_cost, amount.currency, amount.amount)
+        for amount in row.reconciliation_adjustment_amounts or []:
+            _add(recon_adj_cost, amount.currency, amount.amount)
         for amount in row.lih_amounts or []:
             _add(lih_cost, amount.currency, amount.amount)
         for amount in row.unplanned_amounts or []:
@@ -427,6 +460,9 @@ def _summary(
         average_actual_days=_q3(actual_days / len(actual_rows)) if actual_rows and actual_days is not None else None,
         planned_amounts=_amounts(planned_cost) if show_afe else None,
         actual_amounts=_amounts(actual_cost) if show_daily else None,
+        raw_actual_amounts=_amounts(raw_cost) if show_daily else None,
+        reconciled_amounts=_amounts(actual_cost) if show_daily else None,
+        reconciliation_adjustment_amounts=_amounts(recon_adj_cost) if show_daily else None,
         lih_amounts=_amounts(lih_cost) if show_daily else None,
         unplanned_amounts=_amounts(unplanned_cost) if show_daily else None,
         variance_amounts=_amounts(_variance(planned_cost, actual_cost)) if cost_visible else None,

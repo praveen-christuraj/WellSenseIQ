@@ -51,7 +51,8 @@ WORKFLOW_MAP = """WELLCOSTIQ WORKFLOW & CALCULATION RULES:
 4. Daily Cost Sheets (/daily-cost, capability daily-cost:read/write): Record one daily sheet per well, AFE, and cost date with lines classified under Services, Consumables, Tangibles, and Other Expenses, and activity classification Planned, UPA (Unplanned Activity), or NPT (Non-Productive Time). Draft sheets are editable; Submitted sheets lock edits until reopened. NPT and UPA days equal exact recorded NPT/UPA hours divided by 24. Actual elapsed days count from well Spud Date & Time (3 decimals), falling back to recorded sheet count when unspudded.
 5. Daily Entry Checks (/daily-cost, capability daily-cost:read/write): Statistical verification comparing each sheet line against neighbouring AFE sheets and workspace item profiles to catch mistyped digits (10x/100x slips), rate overrides, duplicate lines, unusual exchange rates, and depth discrepancies. Advisory only; reviewers can apply a correction or mark a line as reviewed with an audited note.
 6. Companion Operational Registers (capability daily-cost:read/write):
-   - Mud Cost (/daily-cost/mud-cost-analysis): Per-well, per-section mud volume balance (Opening + Receipts + Additions - Consumption/Losses + Others = Closing) and WBM/OBM/SOBM Cost/BBL reconciliation feeding AFE comparison totals.
+   - Mud Cost (/daily-cost/mud-cost-analysis): Per-well, per-section mud volume balance (Opening + Receipts + Additions - Consumption/Losses + Others = Closing) and WBM/OBM/SOBM Cost/BBL reconciliation feeding AFE comparison totals. ALL Mud Chemicals (planned and unplanned sections) are reconciled exclusively here.
+   - Cost Reconciliation (/daily-cost/reconciliation, capability daily-cost:read/reconcile/reconcile-finalize): Non-destructive invoice/commercial reconciliation overlay over submitted daily reports for Services (planned, unbudgeted, unplanned-section) and non-mud Consumables (Cement Additives, Fuel, Drill Bits — item or category level), supporting lump-sum, date-wise, invoice-only, and proforma-to-actual invoice updates without editing submitted daily cost sheets. All Mud Chemicals are rejected here (handled solely by Mud Cost Analysis).
    - Lost In Hole / LIH (/daily-cost/lih-register): Separate per-well downhole loss register; LIH cost is added to Actual Cost (Actual incl. LIH) and explicitly deducted from AFE available budget.
    - Fuel Cost (/daily-cost/fuel-cost-register): Rig-scoped daily fuel (AGO/Diesel) material balance (Rig engines + Company consumption lines, receipts, opening/closing stock & adjustments) plus separate Rig Saving litres never mixed into fuel stock consumption.
    - NDT Inspection (/daily-cost/ndt-inspections): Per-well/scope tubular & tool inspection register tracking quantities received, consumed, backloaded good, and backloaded bad.
@@ -328,13 +329,21 @@ def _single_well_block(summary: DailyCostWellSummary) -> str:
         f"Well {well.well_code} ({well.well_name}) | Rig: {well.rig_code} ({well.rig_name}) | Status: {well.status} | Plan: {well.config_status} | Currency: {cur or 'unset'}",
         f"  Effective AFE budget: {p}{_money(eff_afe)}"
         + (f" (SOW adjusted from original {p}{_money(t.planned)})" if t.has_adjustment and t.adjusted_planned is not None else ""),
-        f"  Actual cost{(' (mud-reconciled)' if t.has_mud_reconciliation else '')}: {p}{_money(t.actual)}",
+        f"  Recorded actual cost (unadjusted daily sheets): {p}{_money(t.raw_actual)}",
+        f"  Reconciled cost{(' (reconciled)' if t.has_any_reconciliation else ' (no reconciliations applied)')}: {p}{_money(t.actual)}",
         f"  LIH register cost: {p}{_money(t.lih_cost)} ({t.lih_entries} entries, {t.lih_line_count} lines) | Total cost incl. LIH: {p}{_money(t.actual_including_lih)}",
     ]
     if t.has_mud_reconciliation:
         lines.append(
             f"  Mud reconciliation detail: reconciled mud {p}{_money(t.comparison_mud_cost)} vs recorded mud chemicals {p}{_money(t.actual_mud_chemicals)} "
-            f"(adjustment: {_signed_money(cur, t.mud_cost_adjustment)}; unadjusted daily-sheet total: {p}{_money(t.raw_actual)})"
+            f"(adjustment: {_signed_money(cur, t.mud_cost_adjustment)})"
+        )
+    if t.has_cost_reconciliation:
+        lines.append(
+            f"  Services & Consumables reconciliation detail ({t.reconciled_items_count} item(s)): "
+            f"net adjustment {_signed_money(cur, t.cost_reconciliation_adjustment)} "
+            f"(Services {_signed_money(cur, t.service_reconciliation_adjustment)}, "
+            f"Consumables {_signed_money(cur, t.consumable_reconciliation_adjustment)})"
         )
     lines.extend(
         [
@@ -408,7 +417,8 @@ def build_well_comparison(
                 ["Consumables", f"{p}{_money(t.consumables)}"],
                 ["Tangibles", f"{p}{_money(t.tangibles)}"],
                 ["Other expenses", f"{p}{_money(t.other_expenses)}"],
-                ["Actual total (reconciled)" if t.has_mud_reconciliation else "Actual total", f"{p}{_money(t.actual)}"],
+                ["Recorded actual cost", f"{p}{_money(t.raw_actual)}"],
+                ["Reconciled cost", f"{p}{_money(t.actual)}"],
                 *(
                     [["LIH cost", f"{p}{_money(t.lih_cost)}"], ["Total cost (incl. LIH)", f"{p}{_money(total_with_lih)}"]]
                     if t.lih_cost > 0
@@ -458,15 +468,16 @@ def build_well_comparison(
 
         rows: list[list[str]] = [
             ["Effective AFE budget", f"{pa}{_money(afe_a)}", f"{pb}{_money(afe_b)}", diff_cell(afe_a, afe_b)],
-            ["Recorded actual cost", f"{pa}{_money(ta.actual)}", f"{pb}{_money(tb.actual)}", diff_cell(ta.actual, tb.actual)],
+            ["Recorded actual cost", f"{pa}{_money(ta.raw_actual)}", f"{pb}{_money(tb.raw_actual)}", diff_cell(ta.raw_actual, tb.raw_actual)],
+            ["Reconciled cost", f"{pa}{_money(ta.actual)}", f"{pb}{_money(tb.actual)}", diff_cell(ta.actual, tb.actual)],
         ]
         if any_lih:
             rows.append(["LIH register cost", f"{pa}{_money(ta.lih_cost)}", f"{pb}{_money(tb.lih_cost)}", diff_cell(ta.lih_cost, tb.lih_cost)])
             rows.append(["Total cost (incl. LIH)", f"{pa}{_money(tot_a)}", f"{pb}{_money(tot_b)}", diff_cell(tot_a, tot_b)])
         if ta.has_mud_reconciliation or tb.has_mud_reconciliation:
-            comp_a = ta.comparison_actual_including_lih if any_lih else (ta.comparison_actual or ta.actual)
-            comp_b = tb.comparison_actual_including_lih if any_lih else (tb.comparison_actual or tb.actual)
-            rows.append(["Mud-reconciled total", f"{pa}{_money(comp_a)}", f"{pb}{_money(comp_b)}", diff_cell(comp_a, comp_b)])
+            rows.append(["Mud reconciliation adj.", _signed_money(cur_a, ta.mud_cost_adjustment), _signed_money(cur_b, tb.mud_cost_adjustment), diff_cell(ta.mud_cost_adjustment, tb.mud_cost_adjustment)])
+        if ta.has_cost_reconciliation or tb.has_cost_reconciliation:
+            rows.append(["S&C reconciliation adj.", _signed_money(cur_a, ta.cost_reconciliation_adjustment), _signed_money(cur_b, tb.cost_reconciliation_adjustment), diff_cell(ta.cost_reconciliation_adjustment, tb.cost_reconciliation_adjustment)])
         used_diff = "—"
         if used_a is not None and used_b is not None:
             d_pct = used_a - used_b

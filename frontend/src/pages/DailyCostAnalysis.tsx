@@ -563,11 +563,33 @@ export default function DailyCostAnalysis() {
       {/* Which daily sheets of this well still carry a value that looks mistyped. */}
       {selectedWell && <WellEntryChecksCard wellId={selectedWell} refreshKey={summary}/>}
 
-      <Box display="grid" gap={1.3} mb={1.8} sx={{ gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)', lg: `repeat(${comparisonCardCount}, 1fr)` } }}>
+      <Box display="grid" gap={1.3} mb={1.8} sx={{ gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, 1fr)', lg: `repeat(${Math.min(comparisonCardCount + 1, 5)}, 1fr)` } }}>
         <StatCard label="AFE planned" value={<KpiMoney value={summary.totals.planned} currency={currency}/>} hint={`${summary.afes.length} AFE locked on this well`} icon={<AccountBalanceWalletOutlined fontSize="small"/>}/>
         {hasAdjustment && summary.totals.adjusted_planned != null && <StatCard label="Adjusted AFE" value={<KpiMoney value={summary.totals.adjusted_planned} currency={currency}/>} hint={`${summary.totals.adjusted_used_percent ?? '—'}% of the adjusted AFE spent`} icon={<AccountBalanceWalletOutlined fontSize="small"/>}/>}
-        <StatCard label="Actual to date" value={<KpiMoney value={summary.totals.actual} currency={currency}/>} hint={hasMudReconciliation ? `${summary.totals.used_percent}% of locked AFE · includes reconciled mud` : `${summary.totals.used_percent}% of the locked AFE`} icon={<TrendingUpRounded fontSize="small"/>}/>
-        <StatCard label="Actual / AFE %" value={`${Number(comparisonUsedPercent).toFixed(1)}%`} hint="(Actual cost ÷ AFE) × 100" tone={Number(comparisonUsedPercent) > 100 ? 'warning' : 'good'} icon={<CalculateOutlined fontSize="small"/>}/>
+        <StatCard
+          label="Actual cost"
+          value={<KpiMoney value={summary.totals.raw_actual ?? summary.totals.actual} currency={currency}/>}
+          hint="Pure recorded daily sheets"
+          icon={<TrendingUpRounded fontSize="small"/>}
+        />
+        <StatCard
+          label="Reconciled cost"
+          value={<KpiMoney value={summary.totals.reconciled_actual ?? summary.totals.comparison_actual ?? summary.totals.actual} currency={currency}/>}
+          hint={
+            summary.totals.has_any_reconciliation || hasMudReconciliation
+              ? `${summary.totals.used_percent}% of AFE · adj ${Number(summary.totals.total_reconciliation_adjustment ?? summary.totals.mud_cost_adjustment ?? 0) >= 0 ? '+' : ''}${dailyMoney(summary.totals.total_reconciliation_adjustment ?? summary.totals.mud_cost_adjustment ?? 0, currency)}`
+              : 'No reconciliations applied'
+          }
+          tone={
+            summary.totals.has_any_reconciliation || hasMudReconciliation
+              ? Number(summary.totals.total_reconciliation_adjustment ?? 0) > 0
+                ? 'warning'
+                : 'good'
+              : 'default'
+          }
+          icon={<CalculateOutlined fontSize="small"/>}
+        />
+        <StatCard label="Reconciled / AFE %" value={`${Number(comparisonUsedPercent).toFixed(1)}%`} hint="(Reconciled cost ÷ AFE) × 100" tone={Number(comparisonUsedPercent) > 100 ? 'warning' : 'good'} icon={<CalculateOutlined fontSize="small"/>}/>
         {hasMudReconciliation && <StatCard label="Mud reconciled" value={<KpiMoney value={summary.totals.comparison_mud_cost} currency={currency}/>} hint={`Recorded mud ${dailyMoney(summary.totals.actual_mud_chemicals, currency)} · unadjusted total ${dailyMoney(summary.totals.raw_actual ?? summary.totals.actual, currency)}`} icon={<CalculateOutlined fontSize="small"/>}/>}
         {lih && hasLih && <StatCard label="LIH cost (register)" value={<KpiMoney value={lih.total} currency={lih.currency}/>} hint={`${lih.entry_count} register day${lih.entry_count === 1 ? '' : 's'} · deducted from the AFE, added to actual`} tone="warning" icon={<ReportProblemOutlined fontSize="small"/>}/>}
         <StatCard label="Other expenses" value={<KpiMoney value={summary.totals.other_expenses} currency={currency}/>} hint="LIH and similar charges deducted from the AFE" tone={Number(summary.totals.other_expenses) > 0 ? 'warning' : 'default'} icon={<ReportProblemOutlined fontSize="small"/>}/>
@@ -715,6 +737,53 @@ export default function DailyCostAnalysis() {
               <td align="right">{dailyMoney(line.actual, currency)}</td>
               <td align="right">{Number(line.npt) > 0 ? dailyMoney(line.npt, currency) : '—'}</td>
               <td align="right">{Number(line.upa) > 0 ? dailyMoney(line.upa, currency) : '—'}</td>
+            </tr>)}</tbody>
+          </Box>
+        </Box>}
+      </Paper>}
+
+      {summary.cost_reconciliation && <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, mb: 1.8 }}>
+        <Box display="flex" justifyContent="space-between" alignItems="flex-start" gap={1} flexWrap="wrap" mb={1}>
+          <Box>
+            <Typography fontWeight={800} fontSize={15}>Services &amp; consumables cost reconciliation</Typography>
+            <Typography color="text.secondary" fontSize={11.5} mt={.25}>
+              Non-destructive invoice/commercial overlay over submitted daily reports (all Mud Chemicals remain in Mud Cost Analysis).
+              {summary.cost_reconciliation.available && ` Services Δ ${dailyMoney(summary.cost_reconciliation.services_adjustment, summary.cost_reconciliation.currency)} · Consumables Δ ${dailyMoney(summary.cost_reconciliation.consumables_adjustment, summary.cost_reconciliation.currency)} · Net ${dailyMoney(summary.cost_reconciliation.total_adjustment, summary.cost_reconciliation.currency)}.`}
+            </Typography>
+          </Box>
+          <Box display="flex" alignItems="center" gap={1}>
+            <Tag tone={summary.cost_reconciliation.available ? 'success' : 'info'}>
+              {summary.cost_reconciliation.available
+                ? `${summary.cost_reconciliation.total_items} reconciled (${summary.cost_reconciliation.finalized_items} finalized)`
+                : 'No reconciliations applied'}
+            </Tag>
+            <Button size="small" variant="outlined" component={RouterLink} to={`/daily-cost/reconciliation?wellId=${selectedWell}`}>
+              Manage
+            </Button>
+          </Box>
+        </Box>
+        {summary.cost_reconciliation.items.length > 0 && <Box sx={{ overflowX: 'auto' }}>
+          <Box component="table" sx={{
+            borderCollapse: 'collapse', width: '100%', minWidth: 880,
+            '& th': { textAlign: 'left', color: 'text.secondary', fontSize: 10, letterSpacing: .6, fontWeight: 800, px: 1, py: 0.9, borderBottom: '1px solid', borderColor: 'divider' },
+            '& td': { px: 1, py: 0.95, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12 },
+            '& th[align="right"], & td[align="right"]': { textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
+          }}>
+            <thead><tr><th>CODE</th><th>GROUP</th><th>ITEM</th><th>MODE</th><th>STAGE</th><th>STATUS</th><th align="right">RECORDED</th><th align="right">RECONCILED</th><th align="right">ADJUSTMENT</th></tr></thead>
+            <tbody>{summary.cost_reconciliation.items.map(item => <tr key={item.reconciliation_id}>
+              <td>{item.reconciliation_code}</td>
+              <td>{item.cost_group}</td>
+              <td>{item.item_code ? `${item.item_code} · ` : ''}{item.item_name}{item.is_invoice_only ? ' (invoice-only)' : ''}</td>
+              <td>{item.mode === 'date_wise' ? `Date-wise (${item.date_line_count ?? 0})` : 'Lump-sum'}</td>
+              <td>{item.invoice_stage || '—'}</td>
+              <td><Tag tone={item.status === 'finalized' ? 'success' : 'warning'}>{item.status}</Tag></td>
+              <td align="right">{dailyMoney(item.recorded_amount, summary.cost_reconciliation!.currency)}</td>
+              <td align="right"><strong>{dailyMoney(item.reconciled_amount, summary.cost_reconciliation!.currency)}</strong></td>
+              <td align="right">
+                <Typography fontSize={12} fontWeight={700} color={Number(item.adjustment) > 0 ? 'warning.main' : Number(item.adjustment) < 0 ? 'success.main' : 'text.secondary'}>
+                  {Number(item.adjustment) >= 0 ? '+' : ''}{dailyMoney(item.adjustment, summary.cost_reconciliation!.currency)}
+                </Typography>
+              </td>
             </tr>)}</tbody>
           </Box>
         </Box>}

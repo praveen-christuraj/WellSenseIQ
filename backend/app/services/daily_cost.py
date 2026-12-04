@@ -71,12 +71,14 @@ from app.schemas.daily_cost import (
     DailyCostRigLatest, DailyCostRigLatestOut,
     DailyCostWellOption, DailyCostWellProgress, DailyCostWellProgressReport,
     DailyCostMudReconciliation, DailyCostMudSectionReconciliation,
+    DailyCostReconciliationItem, DailyCostReconciliationSummary,
     DailyCostWellMudOverviewItem,
     DailyCostWellProgressUpdate, DailyCostWellSummary, DailyCostWellTotals,
     DailyCostForecast, DailyCostOutOfScope, DailyCostOutOfScopeLine, DailyCostCriteriaRow,
 )
 from app.services import afe as afe_service
 from app.services import audit
+from app.services import cost_reconciliation as cost_reconciliation_service
 from app.services import entry_checks
 from app.services import lih_cost as lih_cost_service
 from app.services import mud_cost as mud_cost_service
@@ -2890,13 +2892,55 @@ def resolve_actual_depths(
     return by_well_date_section, by_well_date, by_well_section
 
 
+def _recon_fact_to_union_row(fact: Any) -> dict[str, Any]:
+    return {
+        "cost_group": fact.cost_group,
+        "item_code": fact.item_code or "",
+        "item_name": fact.item_name or "",
+        "cost_date": fact.cost_date,
+        "entry_status": "submitted" if fact.status == "finalized" else "draft",
+        "section_code": fact.section_code or "",
+        "section_name": fact.section_name or "",
+        "phase_code": fact.phase_code or "",
+        "phase_name": fact.phase_name or "",
+        "activity_code": fact.activity_code or "",
+        "activity_name": fact.activity_name or "",
+        "sub_activity_code": fact.sub_activity_code or "",
+        "sub_activity_name": fact.sub_activity_name or "",
+        "sub_activity_party": fact.party_name or fact.vendor_name or "",
+        "vendor_code": fact.vendor_code or "",
+        "vendor_name": fact.vendor_name or "",
+        "party_name": fact.party_name or fact.vendor_name or "",
+        "classification": fact.classification or "Planned",
+        "service_group": fact.service_group or "",
+        "rate_source": "cost_reconciliation",
+        "currency": fact.standard_currency,
+        "exchange_rate": Decimal("1.000"),
+        "budget_key": fact.budget_key,
+        "quantity": Decimal("0.000"),
+        "amount": fact.delta_standard,
+        "standard_amount": fact.delta_standard,
+    }
+
+
 def _entry_out(
     entry: DailyCostEntry,
     *,
     day_depth: DailyCostSectionDepthOut | None = None,
     section_depths: list[DailyCostSectionDepthOut] | None = None,
     cumulative_cost: Decimal | None = None,
+    cumulative_raw_cost: Decimal | None = None,
+    reconciliation_adjustment: Decimal = Decimal("0"),
+    reconciliation_adjustment_usd: Decimal = Decimal("0"),
+    has_cost_reconciliation: bool = False,
+    has_any_reconciliation: bool = False,
 ) -> DailyCostEntryOut:
+    raw_total = Decimal(entry.total_cost)
+    raw_total_usd = Decimal(entry.total_cost_usd)
+    adj_std = _money(reconciliation_adjustment)
+    adj_usd = _money(reconciliation_adjustment_usd)
+    cum_val = _money(cumulative_cost if cumulative_cost is not None else Decimal("0"))
+    cum_raw = _money(cumulative_raw_cost if cumulative_raw_cost is not None else cum_val)
     return DailyCostEntryOut(
         id=entry.id,
         unplanned_services_total=entry.unplanned_services_total or Decimal("0"),
@@ -2929,7 +2973,7 @@ def _entry_out(
         consumables_total=Decimal(entry.consumables_total),
         tangibles_total=Decimal(entry.tangibles_total),
         other_expenses_total=Decimal(entry.other_expenses_total),
-        total_cost=Decimal(entry.total_cost),
+        total_cost=raw_total,
         upa_total=Decimal(entry.upa_total),
         npt_total=Decimal(entry.npt_total),
         usd_exchange_rate=Decimal(entry.usd_exchange_rate),
@@ -2937,7 +2981,7 @@ def _entry_out(
         consumables_total_usd=Decimal(entry.consumables_total_usd),
         tangibles_total_usd=Decimal(entry.tangibles_total_usd),
         other_expenses_total_usd=Decimal(entry.other_expenses_total_usd),
-        total_cost_usd=Decimal(entry.total_cost_usd),
+        total_cost_usd=raw_total_usd,
         upa_total_usd=Decimal(entry.upa_total_usd),
         npt_total_usd=Decimal(entry.npt_total_usd),
         actual_depth=day_depth.actual_depth if day_depth is not None else None,
@@ -2948,7 +2992,14 @@ def _entry_out(
         warning_count=entry.warning_count,
         # Filled by the register listing, which knows the running well/AFE total
         # through each sheet date. A single-sheet response leaves it unknown.
-        cumulative_cost=_money(cumulative_cost if cumulative_cost is not None else Decimal("0")),
+        cumulative_cost=cum_val,
+        cumulative_raw_cost=cum_raw,
+        reconciliation_adjustment=adj_std,
+        reconciliation_adjustment_usd=adj_usd,
+        reconciled_total_cost=_money(raw_total + adj_std),
+        reconciled_total_cost_usd=_money(raw_total_usd + adj_usd),
+        has_cost_reconciliation=has_cost_reconciliation or (adj_std != 0),
+        has_any_reconciliation=has_any_reconciliation or has_cost_reconciliation or (adj_std != 0) or (cum_val != cum_raw),
         is_deleted=entry.is_deleted,
         deleted_at=entry.deleted_at,
         created_by=entry.created_by,
@@ -2993,6 +3044,27 @@ def _club_scoped_service_rows(lines: list[DailyCostBudgetComparison]) -> list[Da
         current.actual_npt = _money(Decimal(current.actual_npt) + Decimal(row.actual_npt))
         current.balance = _money(Decimal(current.balance) + Decimal(row.balance))
         current.is_planned = current.is_planned or row.is_planned
+        if current.is_cost_reconciled or row.is_cost_reconciled:
+            cur_raw = (
+                Decimal(current.raw_actual_to_date)
+                if current.raw_actual_to_date is not None
+                else Decimal(current.actual_to_date) - Decimal(row.actual_to_date)
+            )
+            row_raw = Decimal(row.raw_actual_to_date) if row.raw_actual_to_date is not None else Decimal(row.actual_to_date)
+            current.raw_actual_to_date = _money(cur_raw + row_raw)
+            cur_raw_t = (
+                Decimal(current.raw_actual_today)
+                if current.raw_actual_today is not None
+                else Decimal(current.actual_today) - Decimal(row.actual_today)
+            )
+            row_raw_t = Decimal(row.raw_actual_today) if row.raw_actual_today is not None else Decimal(row.actual_today)
+            current.raw_actual_today = _money(cur_raw_t + row_raw_t)
+            current.is_cost_reconciled = True
+            current.cost_reconciliation_adjustment = _money(
+                Decimal(current.cost_reconciliation_adjustment) + Decimal(row.cost_reconciliation_adjustment)
+            )
+            modes = {m for m in (current.cost_reconciliation_mode, row.cost_reconciliation_mode) if m}
+            current.cost_reconciliation_mode = next(iter(modes)) if len(modes) == 1 else "mixed"
         current.club_count += 1
     for key in order:
         row = clubbed[key]
@@ -3704,6 +3776,48 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
         actual_by_class[(mud_reconciled_key[0], mud_reconciled_key[1], "Planned")] += reconciled_mud_for_afe
         actual_by_key_today[mud_reconciled_key] += reconciled_mud_today_for_afe
 
+    # ---- Services & non-mud Consumables Cost Reconciliation (overlay) --------
+    cost_recon = cost_reconciliation_service.resolve_well_cost_reconciliation(
+        db,
+        entry.organization_id,
+        entry.well_id,
+        afe_id=entry.afe_id,
+        date_to=as_of,
+        include_draft=True,
+    )
+    cost_recon_adj_by_key: dict[tuple[str, str], Decimal] = defaultdict(lambda: Decimal("0"))
+    cost_recon_modes_by_key: dict[tuple[str, str], set[str]] = defaultdict(set)
+    cost_recon_raw_by_key: dict[tuple[str, str], Decimal] = {}
+    cost_recon_raw_today_by_key: dict[tuple[str, str], Decimal] = {}
+    cost_recon_upa_delta = Decimal("0")
+    cost_recon_npt_delta = Decimal("0")
+    for fact in cost_recon.facts:
+        pair = (fact.cost_group, fact.budget_key)
+        if pair not in cost_recon_raw_by_key:
+            cost_recon_raw_by_key[pair] = _money(actual_by_key[pair])
+            cost_recon_raw_today_by_key[pair] = _money(actual_by_key_today[pair])
+        d_std = Decimal(fact.delta_standard)
+        actual_by_group[fact.cost_group] += d_std
+        cls_name = fact.classification or "Planned"
+        actual_by_group_class[(fact.cost_group, cls_name)] += d_std
+        actual_by_key[pair] += d_std
+        actual_by_class[(fact.cost_group, fact.budget_key, cls_name)] += d_std
+        if fact.cost_date == as_of:
+            actual_by_group_today[fact.cost_group] += d_std
+            actual_by_key_today[pair] += d_std
+        if cls_name == "UPA":
+            cost_recon_upa_delta += d_std
+        elif cls_name == "NPT":
+            cost_recon_npt_delta += d_std
+        cost_recon_adj_by_key[pair] += d_std
+        cost_recon_modes_by_key[pair].add(fact.mode)
+        if pair not in planned_keys and pair not in unplanned_meta:
+            unplanned_meta[pair] = (
+                fact.item_code or "",
+                fact.item_name or "Reconciled invoice item",
+                fact.service_group or "",
+            )
+
     comparison_lines: list[DailyCostBudgetComparison] = []
     section_labels, phase_labels = _scope_labels(entry.baseline)
     keys = set(planned_keys) | set(actual_by_key)
@@ -3727,6 +3841,9 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
             service_group = unplanned_live_groups.get(key, fallback_group)
             kind = "consumable_category" if key.endswith("consumable_category:Mud Chemicals") else key.split(":", 1)[0]
         is_mud_row = mud_reconciled_key == (group, key)
+        is_cr_row = (group, key) in cost_recon_adj_by_key
+        cr_modes = cost_recon_modes_by_key.get((group, key), set())
+        cr_mode_str = next(iter(cr_modes)) if len(cr_modes) == 1 else ("mixed" if cr_modes else "")
         comparison_lines.append(
             DailyCostBudgetComparison(
                 budget_key=key,
@@ -3750,7 +3867,15 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
                 phase_id=metadata.phase_id if metadata else None,
                 phase_label=phase_labels.get((metadata.section_id or "", metadata.phase_id or ""), "") if metadata else "",
                 is_mud_reconciled=is_mud_row,
-                raw_actual_to_date=_money(raw_mud_for_afe) if is_mud_row else None,
+                raw_actual_to_date=(
+                    _money(raw_mud_for_afe)
+                    if is_mud_row
+                    else (cost_recon_raw_by_key[(group, key)] if is_cr_row else None)
+                ),
+                is_cost_reconciled=is_cr_row,
+                cost_reconciliation_mode=cr_mode_str,
+                cost_reconciliation_adjustment=_money(cost_recon_adj_by_key[(group, key)]) if is_cr_row else Decimal("0"),
+                raw_actual_today=cost_recon_raw_today_by_key[(group, key)] if is_cr_row else None,
             )
         )
 
@@ -3774,7 +3899,10 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
     other_expenses_to_date = actual_by_group["Other Expenses"]
     planned_total = _money(sum(planned_by_group.values(), Decimal("0")))
     actual_to_date = _money(tracked_actual_to_date + other_expenses_to_date)
-    raw_actual_to_date = _money(actual_to_date - reconciled_mud_for_afe + covered_raw_mud_for_afe)
+    cost_recon_total_delta = _money(cost_recon.total_delta_standard)
+    raw_actual_to_date = _money(
+        actual_to_date - reconciled_mud_for_afe + covered_raw_mud_for_afe - cost_recon_total_delta
+    )
     comparison_mud_for_afe = (
         _money(actual_by_key[mud_reconciled_key])
         if mud_reconciled_key is not None
@@ -3789,8 +3917,14 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
     )
     afe_available = _money(planned_total - lih_to_date)
     actual_including_lih = _money(actual_to_date + lih_to_date)
-    upa = _money(sum((Decimal(row.standard_amount) for _, row in actual_all if row.classification == "UPA"), Decimal("0")))
-    npt = _money(sum((Decimal(row.standard_amount) for _, row in actual_all if row.classification == "NPT"), Decimal("0")))
+    upa = _money(
+        sum((Decimal(row.standard_amount) for _, row in actual_all if row.classification == "UPA"), Decimal("0"))
+        + cost_recon_upa_delta
+    )
+    npt = _money(
+        sum((Decimal(row.standard_amount) for _, row in actual_all if row.classification == "NPT"), Decimal("0"))
+        + cost_recon_npt_delta
+    )
     # An approved SOW adjustment revises the plan; the locked planned_total stays
     # the original AFE amount and the adjusted amount is reported alongside it.
     adjusted_total: Decimal | None = None
@@ -3826,6 +3960,14 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
         reconciled_mud_cost=reconciled_mud_for_afe,
         comparison_mud_cost=comparison_mud_for_afe,
         mud_cost_adjustment=_money(comparison_mud_for_afe - raw_mud_for_afe),
+        has_cost_reconciliation=bool(cost_recon.summaries),
+        has_any_reconciliation=bool(mud_reconciled_key is not None or cost_recon.summaries),
+        service_reconciliation_adjustment=_money(cost_recon.services_delta_standard),
+        consumable_reconciliation_adjustment=_money(cost_recon.consumables_delta_standard),
+        cost_reconciliation_adjustment=cost_recon_total_delta,
+        total_reconciliation_adjustment=_money((comparison_mud_for_afe - raw_mud_for_afe) + cost_recon_total_delta),
+        reconciled_actual_to_date=actual_to_date,
+        reconciled_items_count=len(cost_recon.summaries),
     )
 
 
@@ -3844,6 +3986,20 @@ def _other_expense_label(lines: Sequence[Any]) -> str:
 
 def _warnings(entry: DailyCostEntry, comparison: DailyCostComparison) -> list[DailyCostWarnings]:
     warnings: list[DailyCostWarnings] = []
+    if comparison.has_cost_reconciliation and comparison.cost_reconciliation_adjustment != 0:
+        sign = "+" if comparison.cost_reconciliation_adjustment > 0 else ""
+        warnings.append(
+            DailyCostWarnings(
+                code="cost-reconciled",
+                severity="info",
+                message=(
+                    f"Services & Consumables reconciliation applied ({comparison.reconciled_items_count} item(s)): "
+                    f"{sign}{entry.standard_currency} {comparison.cost_reconciliation_adjustment:,.3f}. "
+                    f"Submitted daily sheet lines remain unchanged; cumulative comparison uses reconciled cost "
+                    f"({entry.standard_currency} {comparison.actual_to_date:,.3f})."
+                ),
+            )
+        )
     if entry.other_expense_lines:
         warnings.append(
             DailyCostWarnings(
@@ -3920,11 +4076,30 @@ def get_day(
         val for (w_id, c_date, _sec), val in by_section.items()
         if w_id == entry.well_id and c_date == entry.cost_date
     ]
+    day_recon = cost_reconciliation_service.resolve_well_cost_reconciliation(
+        db,
+        organization_id,
+        entry.well_id,
+        afe_id=entry.afe_id,
+        date_from=entry.cost_date,
+        date_to=entry.cost_date,
+        include_draft=True,
+    )
     return DailyCostDayOut(
         entry=_entry_out(
             entry,
             day_depth=by_day.get((entry.well_id, entry.cost_date)),
             section_depths=sec_depths,
+            cumulative_cost=comparison.actual_to_date,
+            cumulative_raw_cost=(
+                comparison.raw_actual_to_date
+                if comparison.raw_actual_to_date is not None
+                else comparison.actual_to_date
+            ),
+            reconciliation_adjustment=day_recon.total_delta_standard,
+            reconciliation_adjustment_usd=day_recon.total_delta_usd,
+            has_cost_reconciliation=bool(day_recon.facts) or comparison.has_cost_reconciliation,
+            has_any_reconciliation=comparison.has_any_reconciliation,
         ),
         services=services,
         consumables=consumables,
@@ -4210,7 +4385,13 @@ def preview_day(
 # ---------------------------------------------------------------------------
 
 
-def _cumulative_cost_index(db: Session, organization_id: str) -> dict[tuple[str, str, date], Decimal]:
+def _cumulative_cost_index(
+    db: Session,
+    organization_id: str,
+    *,
+    raw_out: dict[tuple[str, str, date], Decimal] | None = None,
+    day_deltas_out: dict[tuple[str, str, date], tuple[Decimal, Decimal]] | None = None,
+) -> dict[tuple[str, str, date], Decimal]:
     """Running total cost per well + AFE through each cost date (active sheets)."""
     totals = db.execute(
         select(
@@ -4238,6 +4419,9 @@ def _cumulative_cost_index(db: Session, organization_id: str) -> dict[tuple[str,
             max_date_by_well[w_id] = cost_date
         afes_by_well[w_id].add(a_id)
         dates_by_well_afe[key].append(cost_date)
+
+    if raw_out is not None:
+        raw_out.update(index)
 
     if not max_date_by_well:
         return index
@@ -4356,6 +4540,36 @@ def _cumulative_cost_index(db: Session, organization_id: str) -> dict[tuple[str,
                             adj_d = resolved.afe_adjustment.get(a_id, Decimal("0"))
                             if adj_d != 0:
                                 index[(w_id, a_id, d)] = _money(index[(w_id, a_id, d)] + adj_d)
+
+    cost_recon = cost_reconciliation_service.resolve_portfolio_cost_reconciliation(
+        db,
+        organization_id,
+        well_ids=list(max_date_by_well.keys()),
+        include_draft=True,
+    )
+    if cost_recon.facts:
+        facts_by_wa: dict[tuple[str, str], list[tuple[date, Decimal, Decimal]]] = defaultdict(list)
+        for fact in cost_recon.facts:
+            key_wa = (str(fact.well_id), str(fact.afe_id))
+            d_std = Decimal(fact.delta_standard)
+            d_usd = Decimal(fact.delta_usd)
+            facts_by_wa[key_wa].append((fact.cost_date, d_std, d_usd))
+            if day_deltas_out is not None:
+                prev_s, prev_u = day_deltas_out.get((key_wa[0], key_wa[1], fact.cost_date), (Decimal("0"), Decimal("0")))
+                day_deltas_out[(key_wa[0], key_wa[1], fact.cost_date)] = (_money(prev_s + d_std), _money(prev_u + d_usd))
+        for key_wa, dates_list in dates_by_well_afe.items():
+            f_list = facts_by_wa.get(key_wa)
+            if not f_list:
+                continue
+            f_list.sort(key=lambda item: item[0])
+            f_idx = 0
+            running_adj = Decimal("0")
+            for d in sorted(dates_list):
+                while f_idx < len(f_list) and f_list[f_idx][0] <= d:
+                    running_adj += f_list[f_idx][1]
+                    f_idx += 1
+                if running_adj != 0:
+                    index[(key_wa[0], key_wa[1], d)] = _money(index[(key_wa[0], key_wa[1], d)] + running_adj)
     return index
 
 
@@ -4405,7 +4619,11 @@ def list_entries(
     sections_for_key: dict[tuple[str, date], list[DailyCostSectionDepthOut]] = defaultdict(list)
     for (w_id, c_date, _sec), val in by_section.items():
         sections_for_key[(w_id, c_date)].append(val)
-    cumulative = _cumulative_cost_index(db, organization_id)
+    raw_cumulative: dict[tuple[str, str, date], Decimal] = {}
+    day_recon_deltas: dict[tuple[str, str, date], tuple[Decimal, Decimal]] = {}
+    cumulative = _cumulative_cost_index(
+        db, organization_id, raw_out=raw_cumulative, day_deltas_out=day_recon_deltas,
+    )
     return [
         _entry_out(
             row,
@@ -4416,6 +4634,16 @@ def list_entries(
             cumulative_cost=cumulative.get(
                 (row.well_id, row.afe_id, row.cost_date), Decimal(row.total_cost)
             ),
+            cumulative_raw_cost=raw_cumulative.get(
+                (row.well_id, row.afe_id, row.cost_date), Decimal(row.total_cost)
+            ),
+            reconciliation_adjustment=day_recon_deltas.get(
+                (row.well_id, row.afe_id, row.cost_date), (Decimal("0"), Decimal("0"))
+            )[0],
+            reconciliation_adjustment_usd=day_recon_deltas.get(
+                (row.well_id, row.afe_id, row.cost_date), (Decimal("0"), Decimal("0"))
+            )[1],
+            has_cost_reconciliation=(row.well_id, row.afe_id, row.cost_date) in day_recon_deltas,
         )
         for row in rows
     ]
@@ -4501,7 +4729,11 @@ def latest_entry_per_rig(
     sections_for_key: dict[tuple[str, date], list[DailyCostSectionDepthOut]] = defaultdict(list)
     for (well_id, cost_date, _section_id), value in by_section.items():
         sections_for_key[(well_id, cost_date)].append(value)
-    cumulative = _cumulative_cost_index(db, organization_id)
+    raw_cumulative: dict[tuple[str, str, date], Decimal] = {}
+    day_recon_deltas: dict[tuple[str, str, date], tuple[Decimal, Decimal]] = {}
+    cumulative = _cumulative_cost_index(
+        db, organization_id, raw_out=raw_cumulative, day_deltas_out=day_recon_deltas,
+    )
 
     rows: list[DailyCostRigLatest] = []
     inactive: list[DailyCostRigLatest] = []
@@ -4510,6 +4742,9 @@ def latest_entry_per_rig(
         key=lambda row: (row.rig_code_snapshot, row.cost_date, row.daily_cost_code),
     ):
         age = (report_date - entry.cost_date).days
+        delta_pair = day_recon_deltas.get(
+            (entry.well_id, entry.afe_id, entry.cost_date), (Decimal("0"), Decimal("0"))
+        )
         row = DailyCostRigLatest(
             rig_id=entry.rig_id,
             rig_code=entry.rig_code_snapshot,
@@ -4521,6 +4756,12 @@ def latest_entry_per_rig(
                 cumulative_cost=cumulative.get(
                     (entry.well_id, entry.afe_id, entry.cost_date), Decimal(entry.total_cost)
                 ),
+                cumulative_raw_cost=raw_cumulative.get(
+                    (entry.well_id, entry.afe_id, entry.cost_date), Decimal(entry.total_cost)
+                ),
+                reconciliation_adjustment=delta_pair[0],
+                reconciliation_adjustment_usd=delta_pair[1],
+                has_cost_reconciliation=(entry.well_id, entry.afe_id, entry.cost_date) in day_recon_deltas,
             ),
             age_days=age,
         )
@@ -4797,9 +5038,17 @@ def overview(db: Session, organization_id: str, user: User) -> DailyCostOverview
         group_actual[(currency, "Tangibles")] += Decimal(row.tangibles_total)
         group_actual[(currency, "Other Expenses")] += Decimal(row.other_expenses_total)
 
+    raw_actual_by_currency: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    mud_adj_by_currency: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    cost_recon_adj_by_currency: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    for k_cur, v_amt in actual.items():
+        raw_actual_by_currency[k_cur] = v_amt
+
     today = date.today()
     start = today - timedelta(days=29)
     trend_mud_deltas: dict[tuple[date, str], Decimal] = defaultdict(lambda: Decimal("0"))
+    trend_upa_deltas: dict[tuple[date, str], Decimal] = defaultdict(lambda: Decimal("0"))
+    trend_npt_deltas: dict[tuple[date, str], Decimal] = defaultdict(lambda: Decimal("0"))
     tracked_well_ids = sorted({row.well_id for row in active})
     if tracked_well_ids:
         mud_wells = list(
@@ -4840,6 +5089,7 @@ def overview(db: Session, organization_id: str, user: User) -> DailyCostOverview
             if not resolved.available:
                 continue
             actual[w_cur] += resolved.adjustment
+            mud_adj_by_currency[w_cur] += resolved.adjustment
             group_actual[(w_cur, "Consumables")] += resolved.adjustment
             for aid, afe_adj in resolved.afe_adjustment.items():
                 b_id = baseline_by_afe.get(aid)
@@ -4849,9 +5099,36 @@ def overview(db: Session, organization_id: str, user: User) -> DailyCostOverview
                 if d >= start and d_adj != 0:
                     trend_mud_deltas[(d, w_cur)] += d_adj
 
-    currencies = sorted(set(planned) | set(actual))
+    # Services & non-mud Consumables cost reconciliation portfolio overlay
+    ov_recon = cost_reconciliation_service.resolve_portfolio_cost_reconciliation(
+        db, organization_id, include_draft=True,
+    )
+    for fact in ov_recon.facts:
+        f_cur = fact.standard_currency
+        d_std = Decimal(fact.delta_standard)
+        actual[f_cur] += d_std
+        cost_recon_adj_by_currency[f_cur] += d_std
+        group_actual[(f_cur, fact.cost_group)] += d_std
+        b_id = baseline_by_afe.get(fact.afe_id)
+        if b_id:
+            actual_by_baseline[b_id] += d_std
+        if fact.cost_date >= start and d_std != 0:
+            trend_mud_deltas[(fact.cost_date, f_cur)] += d_std
+            if fact.classification == "UPA":
+                trend_upa_deltas[(fact.cost_date, f_cur)] += d_std
+            elif fact.classification == "NPT":
+                trend_npt_deltas[(fact.cost_date, f_cur)] += d_std
+
+    currencies = sorted(set(planned) | set(actual) | set(raw_actual_by_currency))
     planned_out = {code: _money(planned[code]) for code in currencies}
     actual_out = {code: _money(actual[code]) for code in currencies}
+    raw_actual_out = {code: _money(raw_actual_by_currency[code]) for code in currencies}
+    mud_adj_out = {code: _money(mud_adj_by_currency[code]) for code in currencies}
+    cr_adj_out = {code: _money(cost_recon_adj_by_currency[code]) for code in currencies}
+    total_adj_out = {
+        code: _money(mud_adj_by_currency[code] + cost_recon_adj_by_currency[code])
+        for code in currencies
+    }
     remaining_out = {code: _money(planned[code] - actual[code]) for code in currencies}
     # The LIH Cost Register is reported apart: it is deducted from the AFE total,
     # not reconciled against a budget line.
@@ -4886,7 +5163,11 @@ def overview(db: Session, organization_id: str, user: User) -> DailyCostOverview
     }
     for key_dc, d_adj in trend_mud_deltas.items():
         cur_act, cur_upa, cur_npt = trend_map.get(key_dc, (Decimal("0"), Decimal("0"), Decimal("0")))
-        trend_map[key_dc] = (cur_act + d_adj, cur_upa, cur_npt)
+        trend_map[key_dc] = (
+            cur_act + d_adj,
+            cur_upa + trend_upa_deltas.get(key_dc, Decimal("0")),
+            cur_npt + trend_npt_deltas.get(key_dc, Decimal("0")),
+        )
     trend = [
         DailyCostTrendPoint(
             cost_date=d_val,
@@ -4901,7 +5182,7 @@ def overview(db: Session, organization_id: str, user: User) -> DailyCostOverview
     if _has_audit_access(user):
         rows = db.scalars(select(AuditLog).where(
             AuditLog.organization_id == organization_id,
-            AuditLog.entity_type.in_(("daily_cost", "daily_cost_line", "daily_cost_export")),
+            AuditLog.entity_type.in_(("daily_cost", "daily_cost_line", "daily_cost_export", "cost_reconciliation")),
         ).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(8)).all()
         recent = [{
             "id": row.id, "action": row.action, "entity_type": row.entity_type,
@@ -4910,10 +5191,16 @@ def overview(db: Session, organization_id: str, user: User) -> DailyCostOverview
     return DailyCostOverview(
         active_entries=len(active), deleted_entries=deleted_count,
         submitted_entries=sum(1 for row in active if row.status == "submitted"),
-draft_entries=sum(1 for row in active if row.status == "draft"),
+        draft_entries=sum(1 for row in active if row.status == "draft"),
         wells_tracked=len({row.well_id for row in active}), active_baselines=len(baselines),
         over_budget_afes=over_budget, total_planned_by_currency=planned_out,
-        actual_to_date_by_currency=actual_out, remaining_by_currency=remaining_out,
+        actual_to_date_by_currency=actual_out,
+        raw_actual_to_date_by_currency=raw_actual_out,
+        reconciled_to_date_by_currency=actual_out,
+        mud_adjustment_by_currency=mud_adj_out,
+        cost_reconciliation_adjustment_by_currency=cr_adj_out,
+        total_reconciliation_adjustment_by_currency=total_adj_out,
+        remaining_by_currency=remaining_out,
         lih_cost_by_currency={code: _money(value) for code, value in sorted(lih_out.items())},
         lih_entries=int(lih_entries_count or 0), lih_lines=int(lih_lines_count or 0),
         groups=groups, trend=trend, recent_activity=recent,
@@ -6303,6 +6590,24 @@ def well_cost_summary(
                 ))
 
     has_mud_reconciliation = bool(mud_resolved is not None and mud_resolved.available)
+    # ---- Services & non-mud Consumables cost reconciliation (overlay) -------
+    cost_recon = cost_reconciliation_service.resolve_well_cost_reconciliation(
+        db,
+        organization_id,
+        well_id,
+        scope=selected_scope,
+        currency=currency,
+        date_from=date_from,
+        date_to=date_to,
+        include_draft=include_draft,
+    )
+    has_cost_reconciliation = bool(cost_recon.summaries)
+    extra_factor_rows: list[dict[str, Any]] = []
+    if has_mud_reconciliation and mud_resolved is not None:
+        extra_factor_rows.extend(mud_resolved.factor_mud_rows)
+    if cost_recon.facts:
+        extra_factor_rows.extend(_recon_fact_to_union_row(f) for f in cost_recon.facts)
+
     if has_mud_reconciliation and mud_resolved is not None:
         lines = _line_union(
             organization_id,
@@ -6313,6 +6618,10 @@ def well_cost_summary(
             scope=selected_scope,
             exclude_mud_sections=mud_resolved.reconciled_section_keys,
         )
+    else:
+        lines = raw_lines
+
+    if extra_factor_rows or (has_mud_reconciliation and mud_resolved is not None):
         factor_lines = _line_union(
             organization_id,
             well_id,
@@ -6320,11 +6629,10 @@ def well_cost_summary(
             date_to=date_to,
             include_draft=include_draft,
             scope=selected_scope,
-            exclude_mud_sections=mud_resolved.reconciled_section_keys,
-            extra_mud_rows=mud_resolved.factor_mud_rows,
+            exclude_mud_sections=mud_resolved.reconciled_section_keys if (has_mud_reconciliation and mud_resolved is not None) else None,
+            extra_mud_rows=extra_factor_rows or None,
         )
     else:
-        lines = raw_lines
         factor_lines = raw_lines
 
     # Services split by the activity classification of each daily line. The cost
@@ -6353,9 +6661,21 @@ def well_cost_summary(
         ).all()
     ), Decimal("0")))
 
-    comparison_consumables = _money(raw_consumables - actual_mud_chemicals + comparison_mud_cost)
-    comparison_actual = _money(raw_actual_total - actual_mud_chemicals + comparison_mud_cost)
-    if has_mud_reconciliation:
+    raw_services = _money(services)
+    service_recon_adj = _money(cost_recon.services_delta_standard)
+    consumable_recon_adj = _money(cost_recon.consumables_delta_standard)
+    cost_recon_adj = _money(cost_recon.total_delta_standard)
+    mud_adj = _money(comparison_mud_cost - actual_mud_chemicals)
+    total_recon_adj = _money(mud_adj + cost_recon_adj)
+    has_any_reconciliation = has_mud_reconciliation or has_cost_reconciliation
+
+    comparison_services = _money(raw_services + service_recon_adj)
+    comparison_consumables = _money(
+        raw_consumables - actual_mud_chemicals + comparison_mud_cost + consumable_recon_adj
+    )
+    comparison_actual = _money(raw_actual_total + total_recon_adj)
+    if has_any_reconciliation:
+        services = comparison_services
         consumables = comparison_consumables
         actual_total = comparison_actual
     else:
@@ -6430,6 +6750,34 @@ def well_cost_summary(
                 "sheets": set(), "statuses": {"submitted"},
             })
             day["usd_total"] = Decimal(day.get("usd_total", Decimal("0"))) + usd_adj_val
+    raw_day_totals: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
+    for entry in windowed:
+        raw_day_totals[entry.cost_date] += Decimal(entry.total_cost)
+    day_recon_adj_map: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
+    day_lump_sum_adj_map: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
+    if has_mud_reconciliation and mud_resolved is not None:
+        for d_key, m_adj_val in mud_resolved.day_adjustment.items():
+            day_recon_adj_map[d_key] += Decimal(m_adj_val)
+    for fact in cost_recon.facts:
+        d_std = Decimal(fact.delta_standard)
+        d_usd = Decimal(fact.delta_usd)
+        if d_std == 0 and d_usd == 0 and fact.cost_date not in per_day:
+            continue
+        day = per_day.setdefault(fact.cost_date, {
+            "Services": Decimal("0"), "Consumables": Decimal("0"), "Tangibles": Decimal("0"),
+            "Other Expenses": Decimal("0"),
+            "UPA": Decimal("0"), "NPT": Decimal("0"), "usd_total": Decimal("0"),
+            "sheets": set(), "statuses": {"submitted" if fact.status == "finalized" else "draft"},
+        })
+        day[fact.cost_group] = Decimal(day[fact.cost_group]) + d_std
+        if fact.classification == "UPA":
+            day["UPA"] = Decimal(day["UPA"]) + d_std
+        elif fact.classification == "NPT":
+            day["NPT"] = Decimal(day["NPT"]) + d_std
+        day["usd_total"] = Decimal(day.get("usd_total", Decimal("0"))) + d_usd
+        day_recon_adj_map[fact.cost_date] += d_std
+        if fact.is_lump_sum:
+            day_lump_sum_adj_map[fact.cost_date] += d_std
     _, summary_day_depths, _ = resolve_actual_depths(
         db,
         organization_id,
@@ -6469,9 +6817,16 @@ def well_cost_summary(
             actual_depth=day_depth.actual_depth if day_depth is not None else None,
             total_usd=day_usd,
             cumulative_usd=cumulative_usd,
+            raw_total=_money(raw_day_totals.get(day_date, Decimal("0"))),
+            reconciliation_adjustment=_money(day_recon_adj_map.get(day_date, Decimal("0"))),
+            lump_sum_reconciliation_adjustment=_money(day_lump_sum_adj_map.get(day_date, Decimal("0"))),
+            reconciled_total=total,
         ))
 
     # ---- AFE positions -------------------------------------------------------
+    afe_cost_recon_map: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    for fact in cost_recon.facts:
+        afe_cost_recon_map[fact.afe_id] += Decimal(fact.delta_standard)
     positions: list[DailyCostAfePosition] = []
     for option in afe_options:
         entry_rows = [row for row in windowed if row.afe_id == option.id]
@@ -6486,7 +6841,8 @@ def well_cost_summary(
                 afe_mud_adj = mud_resolved.adjustment
             else:
                 afe_mud_adj = mud_resolved.afe_adjustment.get(option.id, Decimal("0"))
-        actual = _money(raw_afe_actual + afe_mud_adj)
+        afe_cr_adj = _money(afe_cost_recon_map.get(option.id, Decimal("0")))
+        actual = _money(raw_afe_actual + afe_mud_adj + afe_cr_adj)
         # total_cost already contains the other expenses, so the balance below is the
         # AFE total net of those deductions; the split is reported alongside it.
         other_for_afe = _money(sum((Decimal(row.other_expenses_total) for row in entry_rows), Decimal("0")))
@@ -6496,7 +6852,13 @@ def well_cost_summary(
         positions.append(DailyCostAfePosition(
             afe_id=option.id, afe_code=option.afe_code, afe_name=option.afe_name,
             afe_status=option.status, currency=option.standard_currency,
-            planned_total=_money(planned), actual=actual, other_expenses=other_for_afe,
+            planned_total=_money(planned), actual=actual,
+            raw_actual=raw_afe_actual,
+            reconciled_actual=actual,
+            mud_cost_adjustment=_money(afe_mud_adj),
+            cost_reconciliation_adjustment=afe_cr_adj,
+            total_reconciliation_adjustment=_money(afe_mud_adj + afe_cr_adj),
+            other_expenses=other_for_afe,
             lih_cost=lih_for_afe,
             actual_including_lih=_money(actual + lih_for_afe),
             afe_available=_money(planned - lih_for_afe),
@@ -6698,6 +7060,35 @@ def well_cost_summary(
             unplanned_codes[("Consumables", summary_mud_key)] = "BULK-MUD-CHEMICALS"
             unplanned_names[("Consumables", summary_mud_key)] = "Mud Chemicals"
 
+    summary_cr_adj: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    summary_cr_modes: dict[str, set[str]] = defaultdict(set)
+    summary_cr_raw: dict[str, Decimal] = {}
+    summary_cr_raw_today: dict[str, Decimal] = {}
+    for fact in cost_recon.facts:
+        f_key = fact.budget_key
+        if f_key not in summary_cr_raw:
+            summary_cr_raw[f_key] = _money(actual_by_key.get(f_key, Decimal("0")))
+            summary_cr_raw_today[f_key] = _money(actual_today_by_key.get(f_key, Decimal("0")))
+        d_std = Decimal(fact.delta_standard)
+        actual_by_key[f_key] = actual_by_key.get(f_key, Decimal("0")) + d_std
+        if report_day is not None and fact.cost_date == report_day:
+            actual_today_by_key[f_key] = _money(actual_today_by_key.get(f_key, Decimal("0")) + d_std)
+        cur_p, cur_u, cur_n = class_by_key.get(f_key, (Decimal("0"),) * 3)
+        if fact.classification == "UPA":
+            class_by_key[f_key] = (cur_p, cur_u + d_std, cur_n)
+        elif fact.classification == "NPT":
+            class_by_key[f_key] = (cur_p, cur_u, cur_n + d_std)
+        else:
+            class_by_key[f_key] = (cur_p + d_std, cur_u, cur_n)
+        group_by_key.setdefault(f_key, fact.cost_group)
+        if f_key not in planned_by_key:
+            g_pair = (fact.cost_group, f_key)
+            unplanned_codes.setdefault(g_pair, fact.item_code or "")
+            unplanned_names.setdefault(g_pair, fact.item_name or f"Reconciled {fact.cost_group.lower()}")
+            unplanned_groups.setdefault(g_pair, fact.service_group or "")
+        summary_cr_adj[f_key] += d_std
+        summary_cr_modes[f_key].add(fact.mode)
+
     unplanned_live_groups = _live_unplanned_service_groups(
         db, organization_id, (key for _, key in unplanned_groups)
     )
@@ -6721,6 +7112,9 @@ def well_cost_summary(
         actual_value = _money(actual_by_key.get(key, Decimal("0")))
         split_planned, split_upa, split_npt = class_by_key.get(key, (Decimal("0"),) * 3)
         is_mud_row = summary_mud_key == key
+        is_cr_row = key in summary_cr_adj
+        cr_modes = summary_cr_modes.get(key, set())
+        cr_mode_str = next(iter(cr_modes)) if len(cr_modes) == 1 else ("mixed" if cr_modes else "")
         budget_lines.append(DailyCostBudgetComparison(
             budget_key=key, cost_group=group, budget_kind=kind, item_code=code, item_name=name,
             service_group=service_group,
@@ -6735,12 +7129,45 @@ def well_cost_summary(
             actual_upa=_money(split_upa),
             actual_npt=_money(split_npt),
             is_mud_reconciled=is_mud_row,
-            raw_actual_to_date=actual_mud_chemicals if is_mud_row else None,
+            raw_actual_to_date=(
+                actual_mud_chemicals
+                if is_mud_row
+                else (summary_cr_raw[key] if is_cr_row else None)
+            ),
+            is_cost_reconciled=is_cr_row,
+            cost_reconciliation_mode=cr_mode_str,
+            cost_reconciliation_adjustment=_money(summary_cr_adj[key]) if is_cr_row else Decimal("0"),
+            raw_actual_today=summary_cr_raw_today[key] if is_cr_row else None,
         ))
 
     # ---- warnings and totals -------------------------------------------------
     warnings: list[DailyCostWarnings] = []
     warnings.extend(mud_warnings)
+    if has_cost_reconciliation:
+        if cost_recon_adj != 0:
+            sign = "+" if cost_recon_adj > 0 else ""
+            warnings.append(DailyCostWarnings(
+                code="cost-reconciled", severity="info",
+                message=(
+                    f"Services & Consumables reconciliation overlay applied across "
+                    f"{len(cost_recon.summaries)} item(s): {sign}{currency} {cost_recon_adj:,.3f} "
+                    f"(Services {currency} {service_recon_adj:,.3f} · Consumables {currency} {consumable_recon_adj:,.3f})."
+                ),
+            ))
+        draft_cr_count = sum(1 for s in cost_recon.summaries if s.status == "draft")
+        if include_draft and draft_cr_count:
+            warnings.append(DailyCostWarnings(
+                code="cost-reconciliation-draft", severity="info",
+                message=f"{draft_cr_count} draft cost reconciliation record(s) are included in reconciled figures.",
+            ))
+        if cost_recon.drift_count:
+            warnings.append(DailyCostWarnings(
+                code="cost-reconciliation-drift", severity="warning",
+                message=(
+                    f"{cost_recon.drift_count} reconciled item(s) have recorded daily cost drift since the "
+                    "reconciliation was saved. Review in Cost Reconciliation."
+                ),
+            ))
     if actual_total > planned_total and planned_total > 0:
         warnings.append(DailyCostWarnings(
             code="well-over-budget", severity="warning",
@@ -6853,12 +7280,23 @@ def well_cost_summary(
         spud_actual_days=spud_actual_days if spudded_rows else None,
         spud_days_variance=spud_days_variance if spudded_rows else None,
         raw_actual=raw_actual_total,
+        raw_services=raw_services,
         raw_consumables=_money(raw_consumables),
         raw_actual_including_lih=raw_actual_including_lih,
+        reconciled_actual=actual_total,
+        reconciled_actual_including_lih=actual_including_lih,
         actual_mud_chemicals=actual_mud_chemicals,
         reconciled_mud_cost=_money(reconciled_mud_cost),
         comparison_mud_cost=_money(comparison_mud_cost),
-        mud_cost_adjustment=_money(comparison_mud_cost - actual_mud_chemicals),
+        mud_cost_adjustment=mud_adj,
+        service_reconciliation_adjustment=service_recon_adj,
+        consumable_reconciliation_adjustment=consumable_recon_adj,
+        cost_reconciliation_adjustment=cost_recon_adj,
+        total_reconciliation_adjustment=total_recon_adj,
+        comparison_services=comparison_services,
+        has_cost_reconciliation=has_cost_reconciliation,
+        has_any_reconciliation=has_any_reconciliation,
+        reconciled_items_count=len(cost_recon.summaries),
         lih_cost=lih_total,
         lih_line_count=lih_lines,
         lih_entries=lih_entries,
@@ -7048,6 +7486,55 @@ def well_cost_summary(
             ),
         ))
 
+    cost_reconciliation_summary: DailyCostReconciliationSummary | None = None
+    if has_cost_reconciliation:
+        cost_reconciliation_summary = DailyCostReconciliationSummary(
+            available=True,
+            currency=currency,
+            services_adjustment=service_recon_adj,
+            consumables_adjustment=consumable_recon_adj,
+            total_adjustment=cost_recon_adj,
+            total_items=len(cost_recon.summaries),
+            draft_items=sum(1 for s in cost_recon.summaries if s.status == "draft"),
+            finalized_items=sum(1 for s in cost_recon.summaries if s.status == "finalized"),
+            proforma_pending_items=sum(
+                1 for s in cost_recon.summaries if s.invoice_stage in ("proforma", "revised_proforma")
+            ),
+            drift_items=cost_recon.drift_count,
+            items=[
+                DailyCostReconciliationItem(
+                    reconciliation_id=s.reconciliation_id,
+                    reconciliation_code=s.reconciliation_code,
+                    afe_id=s.afe_id,
+                    cost_group=s.cost_group,
+                    target_kind=s.target_kind,
+                    item_code=s.item_code,
+                    item_name=s.item_name,
+                    consumable_category=s.consumable_category,
+                    service_group=s.service_group,
+                    section_label=s.section_label,
+                    is_afe_planned=s.is_afe_planned,
+                    is_unplanned_section=s.is_unplanned_section,
+                    is_invoice_only=s.is_invoice_only,
+                    mode=s.mode,
+                    status=s.status,
+                    effective_date=s.effective_date,
+                    invoice_stage=s.invoice_stage,
+                    invoice_number=s.invoice_number,
+                    proforma_reference=s.proforma_reference,
+                    recorded_amount=_money(s.recorded_window_standard),
+                    reconciled_amount=_money(s.reconciled_window_standard),
+                    adjustment=_money(s.adjustment_window_standard),
+                    recorded_changed=s.recorded_changed,
+                    recorded_drift=_money(s.recorded_drift),
+                    date_line_count=s.date_line_count,
+                    remarks=s.remarks,
+                )
+                for s in cost_recon.summaries
+            ],
+            warnings=list(cost_recon.warnings),
+        )
+
     return DailyCostWellSummary(
         well=DailyCostWellHeader(
             id=well.id, well_code=well.well_code, well_name=well.well_name,
@@ -7057,7 +7544,9 @@ def well_cost_summary(
         from_date=date_from, to_date=date_to, as_of=max(days) if days else None,
         include_draft=include_draft, totals=totals, afes=positions, daily=daily,
         factors=factors, budget_lines=budget_lines, warnings=warnings,
-        progress=progress_rows, mud_cost=mud_reconciliation, lih_cost=lih_summary,
+        progress=progress_rows, mud_cost=mud_reconciliation,
+        cost_reconciliation=cost_reconciliation_summary,
+        lih_cost=lih_summary,
         forecast=forecast, out_of_scope=out_of_scope, criteria=criteria,
     )
 

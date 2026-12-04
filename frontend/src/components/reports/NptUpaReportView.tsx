@@ -109,6 +109,11 @@ export default function NptUpaReportView() {
         {report.overallocated_date_count} legacy well-date{report.overallocated_date_count === 1 ? '' : 's'} exceed 24 allocated hours after duplicate service charges are removed. Correct those daily sheets before treating their duration as MIS-ready.
       </Alert>
     ) : null}
+    {report?.has_cost_reconciliation ? (
+      <Alert severity="info" sx={{ mb: 1.5 }}>
+        Monetary NPT/UPA totals include active Services &amp; Consumables cost reconciliations (pro-rata where lump-sum is split proportionally). Allocated hours, days, and affected dates remain strictly from submitted daily sheets.
+      </Alert>
+    ) : null}
     {loading && !report ? (
       <Paper variant="outlined" sx={{ minHeight: 220, display: 'grid', placeItems: 'center', borderRadius: 1.5 }}>
         <CircularProgress size={28} />

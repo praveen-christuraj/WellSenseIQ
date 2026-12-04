@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api import afe, assistant, auth, audit, backup, business_dashboard, casing_policy_reports, cost_intelligence, costing_sets, daily_cost, database_browser, fuel_cost, invoice_processing, lih_cost, master_data, mud_cost, ndt_inspection, rbac, record_templates, report_builder, rig_well, security, service_master, sow_adjustment, usage_reports, vendor_master
+from app.api import afe, assistant, auth, audit, backup, business_dashboard, casing_policy_reports, cost_intelligence, cost_reconciliation, costing_sets, daily_cost, database_browser, fuel_cost, invoice_processing, lih_cost, master_data, mud_cost, ndt_inspection, rbac, record_templates, report_builder, rig_well, security, service_master, sow_adjustment, usage_reports, vendor_master
 from app.api.catalogue_items import ITEM_ROUTERS, catalogue_error_handler
 from app.api.catalogue_options import router as catalogue_options_router
 from app.bootstrap import bootstrap_admin
@@ -27,7 +27,7 @@ configure_logging()
 
 # Bumped when the API surface changes in a way a browser tab could notice; the
 # health probe and the error messages quote it so a stale deployment is obvious.
-API_VERSION = "0.35.0"
+API_VERSION = "0.36.0"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # Writes that authenticate with the refresh cookie are the only ones a cross-site
 # request could ride on; every other write needs a bearer token the browser does
@@ -184,6 +184,7 @@ app.include_router(rig_well.router, prefix="/api/v1")
 app.include_router(afe.router, prefix="/api/v1")
 app.include_router(sow_adjustment.router, prefix="/api/v1")
 app.include_router(daily_cost.router, prefix="/api/v1")
+app.include_router(cost_reconciliation.router, prefix="/api/v1")
 app.include_router(mud_cost.router, prefix="/api/v1")
 app.include_router(lih_cost.router, prefix="/api/v1")
 app.include_router(fuel_cost.router, prefix="/api/v1")

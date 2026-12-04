@@ -18,6 +18,7 @@ digraph WellSenseIQ {
   "backend/app/api/catalogue_items.py";
   "backend/app/api/catalogue_options.py";
   "backend/app/api/cost_intelligence.py";
+  "backend/app/api/cost_reconciliation.py";
   "backend/app/api/costing_sets.py";
   "backend/app/api/daily_cost.py";
   "backend/app/api/database_browser.py";
@@ -57,6 +58,7 @@ digraph WellSenseIQ {
   "backend/app/domain/activity_classification.py";
   "backend/app/domain/afe_costing.py";
   "backend/app/domain/cost_intelligence.py";
+  "backend/app/domain/cost_reconciliation.py";
   "backend/app/domain/entry_rules.py";
   "backend/app/domain/entry_statistics.py";
   "backend/app/domain/invoice_processing.py";
@@ -89,6 +91,7 @@ digraph WellSenseIQ {
   "backend/app/models/backup.py";
   "backend/app/models/catalogue.py";
   "backend/app/models/cost_intelligence.py";
+  "backend/app/models/cost_reconciliation.py";
   "backend/app/models/costing_set.py";
   "backend/app/models/daily_cost.py";
   "backend/app/models/entities.py";
@@ -117,6 +120,7 @@ digraph WellSenseIQ {
   "backend/app/schemas/casing_policy_report.py";
   "backend/app/schemas/catalogue.py";
   "backend/app/schemas/cost_intelligence.py";
+  "backend/app/schemas/cost_reconciliation.py";
   "backend/app/schemas/costing_set.py";
   "backend/app/schemas/daily_cost.py";
   "backend/app/schemas/database_browser.py";
@@ -154,6 +158,7 @@ digraph WellSenseIQ {
   "backend/app/services/console.py";
   "backend/app/services/cost_intelligence.py";
   "backend/app/services/cost_intelligence_ai.py";
+  "backend/app/services/cost_reconciliation.py";
   "backend/app/services/daily_cost.py";
   "backend/app/services/daily_cost_elapsed.py";
   "backend/app/services/database_browser.py";
@@ -261,6 +266,10 @@ digraph WellSenseIQ {
   "frontend/src/components/catalogue/PriceHistoryDialog.tsx";
   "frontend/src/components/catalogue/PricedItemFormDialog.tsx";
   "frontend/src/components/catalogue/ReviseRateDialog.tsx";
+  "frontend/src/components/cost-reconciliation/CostReconciliationDialog.tsx";
+  "frontend/src/components/cost-reconciliation/CostReconciliationHistoryDialog.tsx";
+  "frontend/src/components/cost-reconciliation/CostReconciliationPrintSheet.tsx";
+  "frontend/src/components/cost-reconciliation/DateWiseWorksheet.tsx";
   "frontend/src/components/costIntelligence/AiCostReviewPanel.tsx";
   "frontend/src/components/daily-cost/ActivityAllocationEditor.tsx";
   "frontend/src/components/daily-cost/BulkDailyCostPrintDialog.tsx";
@@ -302,6 +311,7 @@ digraph WellSenseIQ {
   "frontend/src/components/operations/VisualDepthControls.tsx";
   "frontend/src/components/operations/WellDiagram.tsx";
   "frontend/src/components/operations/WellPathPanel.tsx";
+  "frontend/src/components/operations/WellPathVisuals.tsx";
   "frontend/src/components/operations/WellSourceDialog.tsx";
   "frontend/src/components/operations/WellTrajectory.tsx";
   "frontend/src/components/operations/WellVisualInspectors.tsx";
@@ -374,6 +384,7 @@ digraph WellSenseIQ {
   "frontend/src/lib/chartExport.ts";
   "frontend/src/lib/chartInteraction.ts";
   "frontend/src/lib/costIntelligence.ts";
+  "frontend/src/lib/costReconciliation.ts";
   "frontend/src/lib/costingSets.ts";
   "frontend/src/lib/currency.ts";
   "frontend/src/lib/dailyAllocations.ts";
@@ -429,6 +440,7 @@ digraph WellSenseIQ {
   "frontend/src/pages/Consumables.tsx";
   "frontend/src/pages/ConsumptionLossesReport.tsx";
   "frontend/src/pages/CostIntelligence.tsx";
+  "frontend/src/pages/CostReconciliation.tsx";
   "frontend/src/pages/CostingSets.tsx";
   "frontend/src/pages/CustomReportViewer.tsx";
   "frontend/src/pages/CustomReports.tsx";
@@ -440,6 +452,7 @@ digraph WellSenseIQ {
   "frontend/src/pages/DatabaseTableView.tsx";
   "frontend/src/pages/DeletedMasterData.tsx";
   "frontend/src/pages/FuelCostRegister.tsx";
+  "frontend/src/pages/InvoiceApprovals.tsx";
   "frontend/src/pages/InvoiceConfiguration.tsx";
   "frontend/src/pages/InvoiceDetail.tsx";
   "frontend/src/pages/InvoiceEditor.tsx";
@@ -557,6 +570,9 @@ digraph WellSenseIQ {
   "backend/app/api/cost_intelligence.py" -> "backend/app/schemas/ai.py";
   "backend/app/api/cost_intelligence.py" -> "backend/app/schemas/cost_intelligence.py";
   "backend/app/api/cost_intelligence.py" -> "backend/app/services/__init__.py";
+  "backend/app/api/cost_reconciliation.py" -> "backend/app/api/deps.py";
+  "backend/app/api/cost_reconciliation.py" -> "backend/app/schemas/cost_reconciliation.py";
+  "backend/app/api/cost_reconciliation.py" -> "backend/app/services/__init__.py";
   "backend/app/api/costing_sets.py" -> "backend/app/api/deps.py";
   "backend/app/api/costing_sets.py" -> "backend/app/models/__init__.py";
   "backend/app/api/costing_sets.py" -> "backend/app/schemas/costing_set.py";
@@ -694,6 +710,7 @@ digraph WellSenseIQ {
   "backend/app/core/security.py" -> "backend/app/models/entities.py";
   "backend/app/core/units.py" -> "backend/app/core/precision.py";
   "backend/app/domain/afe_costing.py" -> "backend/app/core/precision.py";
+  "backend/app/domain/cost_reconciliation.py" -> "backend/app/core/precision.py";
   "backend/app/domain/entry_rules.py" -> "backend/app/core/precision.py";
   "backend/app/domain/entry_rules.py" -> "backend/app/domain/__init__.py";
   "backend/app/domain/invoice_processing.py" -> "backend/app/core/precision.py";
@@ -730,6 +747,7 @@ digraph WellSenseIQ {
   "backend/app/models/__init__.py" -> "backend/app/models/backup.py";
   "backend/app/models/__init__.py" -> "backend/app/models/catalogue.py";
   "backend/app/models/__init__.py" -> "backend/app/models/cost_intelligence.py";
+  "backend/app/models/__init__.py" -> "backend/app/models/cost_reconciliation.py";
   "backend/app/models/__init__.py" -> "backend/app/models/costing_set.py";
   "backend/app/models/__init__.py" -> "backend/app/models/daily_cost.py";
   "backend/app/models/__init__.py" -> "backend/app/models/entities.py";
@@ -760,6 +778,9 @@ digraph WellSenseIQ {
   "backend/app/models/catalogue.py" -> "backend/app/core/precision.py";
   "backend/app/models/catalogue.py" -> "backend/app/models/master_data.py";
   "backend/app/models/cost_intelligence.py" -> "backend/app/core/database.py";
+  "backend/app/models/cost_reconciliation.py" -> "backend/app/core/database.py";
+  "backend/app/models/cost_reconciliation.py" -> "backend/app/core/precision.py";
+  "backend/app/models/cost_reconciliation.py" -> "backend/app/models/rig_well.py";
   "backend/app/models/costing_set.py" -> "backend/app/core/database.py";
   "backend/app/models/costing_set.py" -> "backend/app/models/entities.py";
   "backend/app/models/daily_cost.py" -> "backend/app/core/database.py";
@@ -817,6 +838,8 @@ digraph WellSenseIQ {
   "backend/app/schemas/assistant.py" -> "backend/app/schemas/ai.py";
   "backend/app/schemas/casing_policy_report.py" -> "backend/app/schemas/afe.py";
   "backend/app/schemas/catalogue.py" -> "backend/app/core/precision.py";
+  "backend/app/schemas/cost_reconciliation.py" -> "backend/app/core/precision.py";
+  "backend/app/schemas/cost_reconciliation.py" -> "backend/app/domain/cost_reconciliation.py";
   "backend/app/schemas/daily_cost.py" -> "backend/app/core/precision.py";
   "backend/app/schemas/daily_cost.py" -> "backend/app/schemas/entry_check.py";
   "backend/app/schemas/fuel_cost.py" -> "backend/app/core/precision.py";
@@ -896,6 +919,7 @@ digraph WellSenseIQ {
   "backend/app/services/casing_policy_report.py" -> "backend/app/models/master_data.py";
   "backend/app/services/casing_policy_report.py" -> "backend/app/models/rig_well.py";
   "backend/app/services/casing_policy_report.py" -> "backend/app/schemas/casing_policy_report.py";
+  "backend/app/services/casing_policy_report.py" -> "backend/app/services/__init__.py";
   "backend/app/services/casing_policy_report.py" -> "backend/app/services/afe.py";
   "backend/app/services/casing_policy_report.py" -> "backend/app/services/daily_cost.py";
   "backend/app/services/catalogue.py" -> "backend/app/core/precision.py";
@@ -915,6 +939,10 @@ digraph WellSenseIQ {
   "backend/app/services/cost_intelligence_ai.py" -> "backend/app/models/__init__.py";
   "backend/app/services/cost_intelligence_ai.py" -> "backend/app/schemas/cost_intelligence.py";
   "backend/app/services/cost_intelligence_ai.py" -> "backend/app/services/__init__.py";
+  "backend/app/services/cost_reconciliation.py" -> "backend/app/domain/cost_reconciliation.py";
+  "backend/app/services/cost_reconciliation.py" -> "backend/app/models/__init__.py";
+  "backend/app/services/cost_reconciliation.py" -> "backend/app/schemas/cost_reconciliation.py";
+  "backend/app/services/cost_reconciliation.py" -> "backend/app/services/__init__.py";
   "backend/app/services/daily_cost.py" -> "backend/app/core/precision.py";
   "backend/app/services/daily_cost.py" -> "backend/app/core/time.py";
   "backend/app/services/daily_cost.py" -> "backend/app/core/units.py";
@@ -1107,6 +1135,7 @@ digraph WellSenseIQ {
   "backend/app/services/operations/seq_codes.py" -> "backend/app/models/operations.py";
   "backend/app/services/operations/seq_codes.py" -> "backend/app/services/audit.py";
   "backend/app/services/operations/seq_codes.py" -> "backend/app/services/operations/__init__.py";
+  "backend/app/services/operations/seq_codes.py" -> "backend/app/services/operations/plans.py";
   "backend/app/services/operations/sequence_policy.py" -> "backend/app/domain/operations/sequence.py";
   "backend/app/services/operations/sequence_policy.py" -> "backend/app/models/operations.py";
   "backend/app/services/operations/settings.py" -> "backend/app/models/__init__.py";
@@ -1184,6 +1213,7 @@ digraph WellSenseIQ {
   "frontend/src/App.tsx" -> "frontend/src/components/Layout.tsx";
   "frontend/src/App.tsx" -> "frontend/src/components/PasswordChangeGate.tsx";
   "frontend/src/App.tsx" -> "frontend/src/context/AuthContext.tsx";
+  "frontend/src/App.tsx" -> "frontend/src/lib/invoiceProcessing.ts";
   "frontend/src/App.tsx" -> "frontend/src/lib/moduleAccess.ts";
   "frontend/src/App.tsx" -> "frontend/src/pages/AfeEstimate.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/AfeManagement.tsx";
@@ -1199,6 +1229,7 @@ digraph WellSenseIQ {
   "frontend/src/App.tsx" -> "frontend/src/pages/Consumables.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/ConsumptionLossesReport.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/CostIntelligence.tsx";
+  "frontend/src/App.tsx" -> "frontend/src/pages/CostReconciliation.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/CostingSets.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/CustomReportViewer.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/CustomReports.tsx";
@@ -1210,6 +1241,7 @@ digraph WellSenseIQ {
   "frontend/src/App.tsx" -> "frontend/src/pages/DatabaseTableView.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/DeletedMasterData.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/FuelCostRegister.tsx";
+  "frontend/src/App.tsx" -> "frontend/src/pages/InvoiceApprovals.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/InvoiceConfiguration.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/InvoiceDetail.tsx";
   "frontend/src/App.tsx" -> "frontend/src/pages/InvoiceEditor.tsx";
@@ -1295,6 +1327,7 @@ digraph WellSenseIQ {
   "frontend/src/components/Layout.tsx" -> "frontend/src/designSystem.ts";
   "frontend/src/components/Layout.tsx" -> "frontend/src/lib/api.ts";
   "frontend/src/components/Layout.tsx" -> "frontend/src/lib/appInfo.ts";
+  "frontend/src/components/Layout.tsx" -> "frontend/src/lib/invoiceProcessing.ts";
   "frontend/src/components/Layout.tsx" -> "frontend/src/lib/moduleAccess.ts";
   "frontend/src/components/MasterDataTabs.tsx" -> "frontend/src/lib/masterData.ts";
   "frontend/src/components/NotificationBell.tsx" -> "frontend/src/lib/api.ts";
@@ -1467,6 +1500,17 @@ digraph WellSenseIQ {
   "frontend/src/components/catalogue/ReviseRateDialog.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/components/catalogue/ReviseRateDialog.tsx" -> "frontend/src/components/catalogue/MasterSelect.tsx";
   "frontend/src/components/catalogue/ReviseRateDialog.tsx" -> "frontend/src/lib/catalogue.ts";
+  "frontend/src/components/cost-reconciliation/CostReconciliationDialog.tsx" -> "frontend/src/components/Common.tsx";
+  "frontend/src/components/cost-reconciliation/CostReconciliationDialog.tsx" -> "frontend/src/components/cost-reconciliation/DateWiseWorksheet.tsx";
+  "frontend/src/components/cost-reconciliation/CostReconciliationDialog.tsx" -> "frontend/src/lib/costReconciliation.ts";
+  "frontend/src/components/cost-reconciliation/CostReconciliationDialog.tsx" -> "frontend/src/lib/time.ts";
+  "frontend/src/components/cost-reconciliation/CostReconciliationHistoryDialog.tsx" -> "frontend/src/components/Common.tsx";
+  "frontend/src/components/cost-reconciliation/CostReconciliationHistoryDialog.tsx" -> "frontend/src/lib/costReconciliation.ts";
+  "frontend/src/components/cost-reconciliation/CostReconciliationPrintSheet.tsx" -> "frontend/src/lib/appInfo.ts";
+  "frontend/src/components/cost-reconciliation/CostReconciliationPrintSheet.tsx" -> "frontend/src/lib/costReconciliation.ts";
+  "frontend/src/components/cost-reconciliation/CostReconciliationPrintSheet.tsx" -> "frontend/src/lib/time.ts";
+  "frontend/src/components/cost-reconciliation/DateWiseWorksheet.tsx" -> "frontend/src/lib/costReconciliation.ts";
+  "frontend/src/components/cost-reconciliation/DateWiseWorksheet.tsx" -> "frontend/src/lib/time.ts";
   "frontend/src/components/costIntelligence/AiCostReviewPanel.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/components/costIntelligence/AiCostReviewPanel.tsx" -> "frontend/src/components/assistant/AiStatusAlert.tsx";
   "frontend/src/components/costIntelligence/AiCostReviewPanel.tsx" -> "frontend/src/components/ui/SectionCard.tsx";
@@ -1632,10 +1676,14 @@ digraph WellSenseIQ {
   "frontend/src/components/operations/WellDiagram.tsx" -> "frontend/src/designSystem.ts";
   "frontend/src/components/operations/WellDiagram.tsx" -> "frontend/src/lib/operations.ts";
   "frontend/src/components/operations/WellDiagram.tsx" -> "frontend/src/lib/wellPath.ts";
-  "frontend/src/components/operations/WellPathPanel.tsx" -> "frontend/src/components/operations/WellDiagram.tsx";
-  "frontend/src/components/operations/WellPathPanel.tsx" -> "frontend/src/components/operations/WellVisualInspectors.tsx";
+  "frontend/src/components/operations/WellPathPanel.tsx" -> "frontend/src/components/operations/WellPathVisuals.tsx";
   "frontend/src/components/operations/WellPathPanel.tsx" -> "frontend/src/components/ui/SectionCard.tsx";
   "frontend/src/components/operations/WellPathPanel.tsx" -> "frontend/src/lib/operations.ts";
+  "frontend/src/components/operations/WellPathVisuals.tsx" -> "frontend/src/components/ui/VisualExpand.tsx";
+  "frontend/src/components/operations/WellPathVisuals.tsx" -> "frontend/src/context/ThemeContext.tsx";
+  "frontend/src/components/operations/WellPathVisuals.tsx" -> "frontend/src/designSystem.ts";
+  "frontend/src/components/operations/WellPathVisuals.tsx" -> "frontend/src/lib/operations.ts";
+  "frontend/src/components/operations/WellPathVisuals.tsx" -> "frontend/src/lib/wellPath.ts";
   "frontend/src/components/operations/WellSourceDialog.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/components/operations/WellSourceDialog.tsx" -> "frontend/src/lib/operations.ts";
   "frontend/src/components/operations/WellSourceDialog.tsx" -> "frontend/src/lib/wellPath.ts";
@@ -1771,6 +1819,7 @@ digraph WellSenseIQ {
   "frontend/src/lib/costIntelligence.ts" -> "frontend/src/lib/ai.ts";
   "frontend/src/lib/costIntelligence.ts" -> "frontend/src/lib/api.ts";
   "frontend/src/lib/costIntelligence.ts" -> "frontend/src/lib/currency.ts";
+  "frontend/src/lib/costReconciliation.ts" -> "frontend/src/lib/api.ts";
   "frontend/src/lib/currency.ts" -> "frontend/src/lib/precision.ts";
   "frontend/src/lib/dailyAllocations.ts" -> "frontend/src/lib/dailyCost.ts";
   "frontend/src/lib/dailyCost.ts" -> "frontend/src/lib/api.ts";
@@ -1986,6 +2035,19 @@ digraph WellSenseIQ {
   "frontend/src/pages/CostIntelligence.tsx" -> "frontend/src/lib/reportPdf.ts";
   "frontend/src/pages/CostIntelligence.tsx" -> "frontend/src/lib/rigWell.ts";
   "frontend/src/pages/CostIntelligence.tsx" -> "frontend/src/lib/time.ts";
+  "frontend/src/pages/CostReconciliation.tsx" -> "frontend/src/components/Common.tsx";
+  "frontend/src/pages/CostReconciliation.tsx" -> "frontend/src/components/DataTable.tsx";
+  "frontend/src/pages/CostReconciliation.tsx" -> "frontend/src/components/ImportDialog.tsx";
+  "frontend/src/pages/CostReconciliation.tsx" -> "frontend/src/components/cost-reconciliation/CostReconciliationDialog.tsx";
+  "frontend/src/pages/CostReconciliation.tsx" -> "frontend/src/components/cost-reconciliation/CostReconciliationHistoryDialog.tsx";
+  "frontend/src/pages/CostReconciliation.tsx" -> "frontend/src/components/cost-reconciliation/CostReconciliationPrintSheet.tsx";
+  "frontend/src/pages/CostReconciliation.tsx" -> "frontend/src/components/ui/Caution.tsx";
+  "frontend/src/pages/CostReconciliation.tsx" -> "frontend/src/components/ui/KpiMoney.tsx";
+  "frontend/src/pages/CostReconciliation.tsx" -> "frontend/src/components/ui/StatCard.tsx";
+  "frontend/src/pages/CostReconciliation.tsx" -> "frontend/src/context/AuthContext.tsx";
+  "frontend/src/pages/CostReconciliation.tsx" -> "frontend/src/lib/activeScope.ts";
+  "frontend/src/pages/CostReconciliation.tsx" -> "frontend/src/lib/costReconciliation.ts";
+  "frontend/src/pages/CostReconciliation.tsx" -> "frontend/src/lib/export.ts";
   "frontend/src/pages/CostingSets.tsx" -> "frontend/src/components/AdvancedItemSelector.tsx";
   "frontend/src/pages/CostingSets.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/pages/CostingSets.tsx" -> "frontend/src/components/DataTable.tsx";
@@ -2108,6 +2170,11 @@ digraph WellSenseIQ {
   "frontend/src/pages/FuelCostRegister.tsx" -> "frontend/src/lib/dailyCost.ts";
   "frontend/src/pages/FuelCostRegister.tsx" -> "frontend/src/lib/export.ts";
   "frontend/src/pages/FuelCostRegister.tsx" -> "frontend/src/lib/fuelCost.ts";
+  "frontend/src/pages/InvoiceApprovals.tsx" -> "frontend/src/components/Common.tsx";
+  "frontend/src/pages/InvoiceApprovals.tsx" -> "frontend/src/components/DataTable.tsx";
+  "frontend/src/pages/InvoiceApprovals.tsx" -> "frontend/src/lib/api.ts";
+  "frontend/src/pages/InvoiceApprovals.tsx" -> "frontend/src/lib/invoiceCalculations.ts";
+  "frontend/src/pages/InvoiceApprovals.tsx" -> "frontend/src/lib/invoiceProcessing.ts";
   "frontend/src/pages/InvoiceConfiguration.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/pages/InvoiceConfiguration.tsx" -> "frontend/src/components/DataTable.tsx";
   "frontend/src/pages/InvoiceConfiguration.tsx" -> "frontend/src/components/ImportDialog.tsx";
@@ -2396,6 +2463,7 @@ digraph WellSenseIQ {
   "frontend/src/pages/WellCostComparisonReport.tsx" -> "frontend/src/context/AuthContext.tsx";
   "frontend/src/pages/WellCostComparisonReport.tsx" -> "frontend/src/lib/afe.ts";
   "frontend/src/pages/WellCostComparisonReport.tsx" -> "frontend/src/lib/api.ts";
+  "frontend/src/pages/WellCostComparisonReport.tsx" -> "frontend/src/lib/costReconciliation.ts";
   "frontend/src/pages/WellCostComparisonReport.tsx" -> "frontend/src/lib/dailyCost.ts";
   "frontend/src/pages/WellCostComparisonReport.tsx" -> "frontend/src/lib/lihCost.ts";
   "frontend/src/pages/WellCostComparisonReport.tsx" -> "frontend/src/lib/rigWell.ts";

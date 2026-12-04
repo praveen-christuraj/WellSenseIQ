@@ -208,6 +208,13 @@ def _ledger_reconciliation_lines(
             extras.append(f"LIH={p}{t.lih_cost:,.3f} (total_incl_LIH={p}{t.actual_including_lih:,.3f})")
         if t.has_mud_reconciliation:
             extras.append(f"mud_reconciliation_adj={p}{t.mud_cost_adjustment:+,.3f}")
+        if t.has_cost_reconciliation:
+            extras.append(
+                f"cost_reconciliation_adj={p}{t.cost_reconciliation_adjustment:+,.3f} "
+                f"(services={p}{t.service_reconciliation_adjustment:+,.3f}, "
+                f"consumables={p}{t.consumable_reconciliation_adjustment:+,.3f}, "
+                f"items={t.reconciled_items_count})"
+            )
         if t.has_adjustment and t.adjusted_planned is not None:
             extras.append(f"SOW_revised_AFE={p}{t.adjusted_planned:,.3f} (orig {p}{t.planned:,.3f})")
         if unbudgeted:

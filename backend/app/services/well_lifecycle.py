@@ -46,7 +46,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.services import casing_policies
-from app.models import Afe, DailyCostEntry, Well
+from app.models import Afe, CostReconciliation, DailyCostEntry, Well
 from app.models.rig_well import (
     WELL_CLOSED_STATUSES,
     WELL_OPEN_STATUSES,
@@ -266,6 +266,19 @@ def _live_sheets(db: Session, well: Well, scope: str, *, status: str | None = No
     return int(db.scalar(statement) or 0)
 
 
+def _live_reconciliations(db: Session, well: Well, scope: str, *, status: str | None = None) -> int:
+    """Services & Consumables cost reconciliations of this scope not in Deleted Entries."""
+    statement = select(func.count(CostReconciliation.id)).where(
+        CostReconciliation.organization_id == well.organization_id,
+        CostReconciliation.well_id == well.id,
+        CostReconciliation.scope == scope,
+        CostReconciliation.is_deleted.is_(False),
+    )
+    if status:
+        statement = statement.where(CostReconciliation.status == status)
+    return int(db.scalar(statement) or 0)
+
+
 def _defer_blockers(db: Session, well: Well, scope: str) -> list[str]:
     """Evidence that the scope really ran, which makes 'never started' untrue.
 
@@ -276,6 +289,9 @@ def _defer_blockers(db: Session, well: Well, scope: str) -> list[str]:
     sheets = _live_sheets(db, well, scope)
     if sheets:
         blockers.append(f"{sheets} daily cost sheet{'s' if sheets != 1 else ''}")
+    reconciliations = _live_reconciliations(db, well, scope)
+    if reconciliations:
+        blockers.append(f"{reconciliations} cost reconciliation{'s' if reconciliations != 1 else ''}")
     if _spud_at(well, scope) is not None:
         blockers.append("a recorded spud date & time")
     return blockers
@@ -404,6 +420,16 @@ def apply_transition(
                     f"{'them' if drafts != 1 else 'it'} before marking the scope Completed."
                 ),
             )
+        draft_recons = _live_reconciliations(db, well, scope, status="draft")
+        if draft_recons:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"The {name} scope of {well.well_code} still has {draft_recons} cost "
+                    f"reconciliation{'s' if draft_recons != 1 else ''} in Draft. Finalize or delete "
+                    f"{'them' if draft_recons != 1 else 'it'} before marking the scope Completed."
+                ),
+            )
     status_before = well.scope_value(scope, "status")
     plan_before = well.scope_value(scope, "config_status")
     status_after = transition.to_status or status_before
@@ -489,3 +515,32 @@ def planning_blocker(well: Well, scope: str, purpose: str) -> str:
             f"Mark it as Configured in Rig & Well Management before {purpose}."
         )
     return ""
+
+
+def reconciliation_blocker(well: Well, scope: str, purpose: str) -> str:
+    """Why a well scope cannot accept Services & Consumables cost reconciliations.
+
+    Unlike new daily sheets, reconciliations are intentionally allowed in both
+    ``Active`` and ``Final review`` (so commercial invoices can be finalized
+    after operations close and before the scope is signed off). ``Upcoming``
+    and ``Completed`` scopes are blocked.
+    """
+    name = _scope_name(scope).lower()
+    status = well.scope_value(scope, "status")
+    if well.scope_is_deleted(scope):
+        return (
+            f"The {name} scope on well {well.well_code} is deleted. "
+            f"Restore or add it in Rig & Well Management before {purpose}."
+        )
+    if status == "upcoming":
+        return (
+            f"The {name} scope of {well.well_code} is still Upcoming. "
+            f"Start the scope and record daily cost sheets before {purpose}."
+        )
+    if status == "completed":
+        return (
+            f"The {name} scope of {well.well_code} is Completed and read-only. "
+            f"Return it to Final review in Rig & Well Management before {purpose}."
+        )
+    return ""
+

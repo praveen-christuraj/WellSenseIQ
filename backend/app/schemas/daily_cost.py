@@ -749,6 +749,11 @@ class DailyCostBudgetComparison(BaseModel):
     # reconciled mud cost in ``actual_to_date``, ``actual_prior`` and ``actual_today``.
     is_mud_reconciled: bool = False
     raw_actual_to_date: Decimal | None = None
+    # True when Services & Consumables Cost Reconciliation adjusts this row.
+    is_cost_reconciled: bool = False
+    cost_reconciliation_mode: str = ""
+    cost_reconciliation_adjustment: Decimal = Decimal("0")
+    raw_actual_today: Decimal | None = None
 
 
 class DailyCostComparison(BaseModel):
@@ -797,6 +802,15 @@ class DailyCostComparison(BaseModel):
     reconciled_mud_cost: Decimal = Decimal("0")
     comparison_mud_cost: Decimal = Decimal("0")
     mud_cost_adjustment: Decimal = Decimal("0")
+    # Services & non-mud Consumables Cost Reconciliation summary (excludes Mud Chemicals).
+    has_cost_reconciliation: bool = False
+    has_any_reconciliation: bool = False
+    service_reconciliation_adjustment: Decimal = Decimal("0")
+    consumable_reconciliation_adjustment: Decimal = Decimal("0")
+    cost_reconciliation_adjustment: Decimal = Decimal("0")
+    total_reconciliation_adjustment: Decimal = Decimal("0")
+    reconciled_actual_to_date: Decimal | None = None
+    reconciled_items_count: int = 0
 
 
 class DailyCostSectionDepthOut(BaseModel):
@@ -865,6 +879,13 @@ class DailyCostEntryOut(BaseModel):
     # Cumulative actual cost of this well + AFE through and including the sheet
     # date, so the register shows the running total beside the day's own cost.
     cumulative_cost: Decimal = Decimal("0")
+    cumulative_raw_cost: Decimal = Decimal("0")
+    reconciliation_adjustment: Decimal = Decimal("0")
+    reconciliation_adjustment_usd: Decimal = Decimal("0")
+    reconciled_total_cost: Decimal = Decimal("0")
+    reconciled_total_cost_usd: Decimal = Decimal("0")
+    has_cost_reconciliation: bool = False
+    has_any_reconciliation: bool = False
     is_deleted: bool
     deleted_at: datetime | None
     created_by: str
@@ -1032,6 +1053,9 @@ class DailyCostOverview(BaseModel):
     over_budget_afes: int
     total_planned_by_currency: dict[str, Decimal]
     actual_to_date_by_currency: dict[str, Decimal]
+    raw_actual_to_date_by_currency: dict[str, Decimal] = Field(default_factory=dict)
+    reconciled_to_date_by_currency: dict[str, Decimal] = Field(default_factory=dict)
+    cost_reconciliation_adjustment_by_currency: dict[str, Decimal] = Field(default_factory=dict)
     remaining_by_currency: dict[str, Decimal]
     # LIH Cost Register totals stay separate from the AFE/daily figures above.
     lih_cost_by_currency: dict[str, Decimal] = Field(default_factory=dict)
@@ -1079,6 +1103,9 @@ class DailyCostAfePosition(BaseModel):
     currency: str
     planned_total: Decimal
     actual: Decimal
+    raw_actual: Decimal = Decimal("0")
+    reconciled_actual: Decimal = Decimal("0")
+    cost_reconciliation_adjustment: Decimal = Decimal("0")
     other_expenses: Decimal
     # LIH register cost filed against this AFE, deducted explicitly from its total.
     lih_cost: Decimal = Decimal("0")
@@ -1105,6 +1132,9 @@ class DailyCostDailyRow(BaseModel):
     tangibles: Decimal
     other_expenses: Decimal
     total: Decimal
+    raw_total: Decimal = Decimal("0")
+    reconciliation_adjustment: Decimal = Decimal("0")
+    lump_sum_adjustment: Decimal = Decimal("0")
     upa: Decimal
     npt: Decimal
     cumulative: Decimal
@@ -1267,12 +1297,21 @@ class DailyCostWellTotals(BaseModel):
     # reconciliation is available, while ``raw_actual`` and ``raw_consumables``
     # retain the unadjusted daily-register sums for audit visibility.
     raw_actual: Decimal = Decimal("0")
+    raw_services: Decimal = Decimal("0")
     raw_consumables: Decimal = Decimal("0")
     raw_actual_including_lih: Decimal = Decimal("0")
     actual_mud_chemicals: Decimal = Decimal("0")
     reconciled_mud_cost: Decimal = Decimal("0")
     comparison_mud_cost: Decimal = Decimal("0")
     mud_cost_adjustment: Decimal = Decimal("0")
+    service_reconciliation_adjustment: Decimal = Decimal("0")
+    consumable_reconciliation_adjustment: Decimal = Decimal("0")
+    cost_reconciliation_adjustment: Decimal = Decimal("0")
+    total_reconciliation_adjustment: Decimal = Decimal("0")
+    comparison_services: Decimal | None = None
+    has_cost_reconciliation: bool = False
+    has_any_reconciliation: bool = False
+    reconciled_items_count: int = 0
     # LIH Cost Register: recorded separately, added to the actual cost and
     # deducted explicitly from the AFE amount in every comparison.
     lih_cost: Decimal = Decimal("0")
@@ -1431,6 +1470,8 @@ class DailyCostWellSummary(BaseModel):
     # Present when the well has daily cost sheets: the section-by-section
     # actual vs reconciled mud cost used by the final comparison.
     mud_cost: DailyCostMudReconciliation | None = None
+    # Present when Services & non-mud Consumables cost reconciliations exist.
+    cost_reconciliation: "DailyCostReconciliationSummary | None" = None
     # Present whenever the well has LIH register entries in the reported window.
     lih_cost: DailyCostLihSummary | None = None
     # What the current spend rate projects to, and how much of it is out of scope.
@@ -1438,6 +1479,54 @@ class DailyCostWellSummary(BaseModel):
     out_of_scope: DailyCostOutOfScope | None = None
     # Fine-grained section/phase/activity/classification cells for the criteria pivot.
     criteria: list[DailyCostCriteriaRow] = Field(default_factory=list)
+
+
+class DailyCostReconciliationItem(BaseModel):
+    """One active Services & non-mud Consumables reconciliation row in well cost summaries & prints."""
+
+    reconciliation_id: str
+    reconciliation_code: str
+    afe_id: str
+    cost_group: str
+    target_kind: str
+    item_code: str
+    item_name: str
+    consumable_category: str = ""
+    service_group: str = ""
+    section_label: str = ""
+    is_afe_planned: bool = True
+    is_unplanned_section: bool = False
+    is_invoice_only: bool = False
+    mode: str
+    status: str
+    effective_date: date
+    invoice_stage: str = ""
+    invoice_number: str = ""
+    proforma_reference: str = ""
+    recorded_amount: Decimal = Decimal("0")
+    reconciled_amount: Decimal = Decimal("0")
+    adjustment: Decimal = Decimal("0")
+    recorded_changed: bool = False
+    recorded_drift: Decimal = Decimal("0")
+    date_line_count: int = 0
+    remarks: str = ""
+
+
+class DailyCostReconciliationSummary(BaseModel):
+    """Summary of Services & non-mud Consumables reconciliations overlaid on a well's cost report."""
+
+    available: bool = False
+    currency: str = ""
+    services_adjustment: Decimal = Decimal("0")
+    consumables_adjustment: Decimal = Decimal("0")
+    total_adjustment: Decimal = Decimal("0")
+    total_items: int = 0
+    draft_items: int = 0
+    finalized_items: int = 0
+    proforma_pending_items: int = 0
+    drift_items: int = 0
+    items: list[DailyCostReconciliationItem] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class DailyCostWellMudOverviewItem(BaseModel):
@@ -1455,6 +1544,7 @@ class DailyCostWellMudOverviewItem(BaseModel):
     unplanned_mud_chemicals: Decimal = Decimal("0")
 
 
+DailyCostWellSummary.model_rebuild()
 DailyCostDayOut.model_rebuild()
 DailyCostPreviewOut.model_rebuild()
 

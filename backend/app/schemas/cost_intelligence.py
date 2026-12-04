@@ -55,6 +55,12 @@ class IntelligenceWell(BaseModel):
     currency: str = ""
     afe_amount: float | None = None
     actual_amount: float | None = None
+    raw_actual_amount: float | None = None
+    reconciled_amount: float | None = None
+    mud_reconciliation_adjustment: float = 0.0
+    cost_reconciliation_adjustment: float = 0.0
+    total_reconciliation_adjustment: float = 0.0
+    has_any_reconciliation: bool = False
     utilisation_percent: float | None = None
     operational_amount: float | None = None
     tangible_amount: float | None = None
@@ -80,6 +86,9 @@ class IntelligenceWell(BaseModel):
 class IntelligenceDay(BaseModel):
     cost_date: date
     actual: float
+    raw_actual: float | None = None
+    reconciliation_adjustment: float = 0.0
+    lump_sum_reconciliation_adjustment: float = 0.0
     operational: float = 0.0
     tangibles: float = 0.0
     services: float = 0.0
@@ -176,6 +185,10 @@ class IntelligenceKpis(BaseModel):
     analysed_wells: int = 0
     afe_amount: float | None = None
     actual_amount: float | None = None
+    raw_actual_amount: float | None = None
+    reconciled_amount: float | None = None
+    reconciliation_adjustment: float = 0.0
+    has_any_reconciliation: bool = False
     utilisation_percent: float | None = None
     forecast_amount: float | None = None
     forecast_variance: float | None = None

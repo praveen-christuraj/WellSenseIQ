@@ -183,11 +183,16 @@ export default function UsageReportShell({
   }, [report, reportKey, filters])
 
   const kpis: ReactNode = report ? (
-    <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' }} gap={1.4} mb={1.7}>
+    <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: `repeat(${costOnly ? 4 : 5}, minmax(0, 1fr))` }} gap={1.4} mb={1.7}>
       <Stat label={costOnly ? 'Cost lines' : 'Items'} value={String(report.rows.length)} note={`Distinct ${costOnly ? 'records' : 'catalogue items'} in the matrix`} />
       <Stat label="Wells with figures" value={String(wellsWithUsage)} note={`of ${report.wells.length} selected well${report.wells.length === 1 ? '' : 's'}`} />
-      {!costOnly && <Stat label="Total usage" value={formatQuantity(report.grand_quantity)} note="Summed per item unit of measure" />}
-      <Stat label="Total cost" value={<KpiMoney value={report.grand_amount} currency={report.currency}/>} note="Across every selected well and section" />
+      {!costOnly && <Stat label="Total usage" value={formatQuantity(report.grand_quantity)} note="Physical qty unchanged by reconciliation" />}
+      <Stat label="Actual cost" value={<KpiMoney value={report.grand_raw_amount ?? report.grand_amount} currency={report.currency}/>} note="Pure recorded daily sheets" />
+      <Stat
+        label="Reconciled cost"
+        value={<KpiMoney value={report.grand_amount} currency={report.currency}/>}
+        note={report.has_cost_reconciliation ? 'Includes S&C reconciliation overlay' : 'No reconciliations applied'}
+      />
     </Box>
   ) : null
 

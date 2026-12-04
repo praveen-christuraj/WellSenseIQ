@@ -137,6 +137,16 @@ export default function Reports() {
       </Box> : null}
 
       <Box display="grid" gap={1.5} sx={{ gridTemplateColumns: { xs: '1fr', lg: 'repeat(3, minmax(0, 1fr))' } }}>
+        {canReadDaily && <SectionCard
+          title="Cost Reconciliation Ledger"
+          subtitle="Non-destructive Services & Consumables invoice reconciliation over submitted daily reports (lump-sum, date-wise & proforma-to-actual)."
+          meta={<Tag tone="info">Reconciliation</Tag>}
+          action={<Button component={RouterLink} to="/daily-cost/reconciliation" size="small" variant="outlined">Open workspace</Button>}
+        >
+          <Typography fontSize={12} color="text.secondary" sx={{ lineHeight: 1.55 }}>
+            Compare pure recorded actuals against reconciled totals per well and AFE, inspect revision events, and print or export reconciliation audit schedules. All Mud Chemicals remain in Mud Cost Analysis.
+          </Typography>
+        </SectionCard>}
         {canReadDaily && canExportDaily && <SectionCard
           title="Consolidated Well PDF Bundle"
           subtitle="Export one continuous PDF dossier per well & scope (Drilling, Completion, or Both) combining all seven operational and cost reports."
