@@ -147,6 +147,9 @@ export interface UsageMatrix {
   well_totals: UsageWellCell[]
   grand_quantity: string
   grand_amount: string
+  grand_raw_amount?: string
+  grand_reconciliation_adjustment?: string
+  has_cost_reconciliation?: boolean
   grand_unplanned_amount: string
   unplanned_supported: boolean
   entry_count: number
@@ -172,6 +175,8 @@ export interface NptUpaWellRow {
   upa_amount: string
   npt_amount: string
   total_amount: string
+  raw_total_amount?: string
+  reconciliation_adjustment?: string
   overallocated_dates: number
 }
 export interface NptUpaDetailRow {
@@ -194,6 +199,7 @@ export interface NptUpaReport {
   date_from: string | null
   date_to: string | null
   include_draft: boolean
+  has_cost_reconciliation?: boolean
   wells: NptUpaWellRow[]
   detail: NptUpaDetailRow[]
   totals: NptUpaWellRow

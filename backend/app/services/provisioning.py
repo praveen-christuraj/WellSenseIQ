@@ -71,6 +71,10 @@ CAPABILITIES = {resource: actions for resource, actions in {
         # The Fuel Cost Register opening stock is a physical anchor; breaking the
         # carry-forward chain is separately grantable, like the mud correction.
         "fuel-opening-stock",
+        # Services & Consumables cost reconciliation overlays commercial invoice
+        # updates on top of immutable submitted daily sheets. Entry and final
+        # lock/reopen are separately grantable.
+        "reconcile", "reconcile-finalize",
     ),
     "mud-cost": ("opening-stock-update",),
     # Invoice Processing separates commercial entry, each verification stage,

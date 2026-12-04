@@ -1070,8 +1070,6 @@ export default function DailyCostSheet() {
   const savedOther = Number(entry.other_expenses_total)
   const workingOther = hasPreviewForEdits ? Number(preview?.other_expenses_total ?? savedOther) : savedOther
   const otherDelta = workingOther - savedOther
-  const trackedActualToDate = Number(day.comparison.tracked_actual_to_date)
-    + (hasPreviewForEdits ? workingAmount - savedAmount - otherDelta : 0)
   const otherToDate = Number(day.comparison.other_expenses_to_date) + otherDelta
   const otherItems = (hasPreviewForEdits ? preview?.other_expenses : day.other_expenses) ?? []
   const otherItemSummary = otherItems.length
@@ -1792,15 +1790,22 @@ export default function DailyCostSheet() {
           <Typography color="text.secondary" fontSize={11.5} mt={.3}>
             Category-level bulk allowances are intentionally matched against itemized actuals; balances update as the cost date advances.
             {day.comparison.has_mud_reconciliation && ` Mud Chemicals cumulative cost uses reconciled section mud cost (${dailyMoney(day.comparison.reconciled_mud_cost, standard)} vs recorded chemicals ${dailyMoney(day.comparison.actual_mud_chemicals, standard)}).`}
+            {day.comparison.has_cost_reconciliation && ` Services & Consumables reconciliation overlay active (${day.comparison.reconciled_items_count ?? 0} item(s), net ${Number(day.comparison.cost_reconciliation_adjustment ?? 0) >= 0 ? '+' : ''}${dailyMoney(day.comparison.cost_reconciliation_adjustment, standard)}). Submitted daily lines stay unchanged.`}
           </Typography>
         </Box>
-        {editable && <Button size="small" startIcon={<DownloadOutlined/>} onClick={exportTemplate}>Import template</Button>}
+        <Box display="flex" gap={1} alignItems="center">
+          <Button size="small" component={RouterLink} to={`/daily-cost/reconciliation?wellId=${day.entry.well_id}&afeId=${day.entry.afe_id}`}>
+            Cost Reconciliation
+          </Button>
+          {editable && <Button size="small" startIcon={<DownloadOutlined/>} onClick={exportTemplate}>Import template</Button>}
+        </Box>
       </Box>
-      <Box display="grid" gap={1} mb={1.5} sx={{ gridTemplateColumns: { xs: '1fr', sm: 'repeat(5, auto)' }, justifyContent: { sm: 'flex-end' }, alignItems: 'center' }}>
+      <Box display="grid" gap={1} mb={1.5} sx={{ gridTemplateColumns: { xs: '1fr', sm: 'repeat(6, auto)' }, justifyContent: { sm: 'flex-end' }, alignItems: 'center' }}>
         <Typography fontSize={11.5} color="text.secondary">Total AFE {dailyMoney(day.comparison.planned_total, standard)}</Typography>
-        <Typography fontSize={11.5} color="text.secondary">Less services, consumables &amp; tangibles {dailyMoney(trackedActualToDate, standard)}</Typography>
-        <Typography fontSize={11.5} fontWeight={700} color={otherToDate ? 'error.main' : 'text.secondary'}>Less other expenses {dailyMoney(otherToDate, standard)}</Typography>
-        <Typography fontSize={11.5} fontWeight={700} color={lihToDate ? 'error.main' : 'text.secondary'}>Less LIH cost {<KpiMoney value={lihToDate} currency={standard}/>}</Typography>
+        <Typography fontSize={11.5} color="text.secondary">Actual (recorded) {dailyMoney(day.comparison.raw_actual_to_date ?? day.comparison.actual_to_date, standard)}</Typography>
+        <Typography fontSize={11.5} fontWeight={700} color={day.comparison.has_any_reconciliation ? 'primary.main' : 'text.secondary'}>Reconciled {dailyMoney(day.comparison.reconciled_actual_to_date ?? day.comparison.actual_to_date, standard)}</Typography>
+        <Typography fontSize={11.5} fontWeight={700} color={otherToDate ? 'error.main' : 'text.secondary'}>Less other {dailyMoney(otherToDate, standard)}</Typography>
+        <Typography fontSize={11.5} fontWeight={700} color={lihToDate ? 'error.main' : 'text.secondary'}>Less LIH {<KpiMoney value={lihToDate} currency={standard}/>}</Typography>
         <Typography fontSize={12} fontWeight={800} color={remaining < 0 ? 'error.main' : 'success.main'}>AFE available {dailyMoney(remaining, standard)}</Typography>
       </Box>
       {Boolean(otherLineCount || day.other_expenses.length) && <Caution
@@ -1820,7 +1825,14 @@ export default function DailyCostSheet() {
             <TableCell><Typography fontSize={12} fontWeight={700}>{line.item_code || line.item_name || 'Unbudgeted actual'}</Typography><Typography fontSize={10.5} color="text.secondary">{line.item_name}{!line.is_planned ? ' · unplanned' : ''}</Typography></TableCell>
             <TableCell><Tag>{line.cost_group}</Tag></TableCell>
             <TableCell align="right">{dailyMoney(line.planned, standard)}</TableCell>
-            <TableCell align="right">{dailyMoney(line.actual_to_date, standard)}</TableCell>
+            <TableCell align="right">
+              {dailyMoney(line.actual_to_date, standard)}
+              {line.is_cost_reconciled && (
+                <Typography fontSize={10} color="primary.main">
+                  Reconciled ({line.cost_reconciliation_mode === 'date_wise' ? 'date-wise' : 'lump-sum'}) · rec {dailyMoney(line.raw_actual_to_date ?? '0', standard)}
+                </Typography>
+              )}
+            </TableCell>
             <TableCell align="right"><Typography fontSize={12} fontWeight={700} color={Number(line.balance) < 0 ? 'error.main' : 'success.main'}>{dailyMoney(line.balance, standard)}</Typography></TableCell>
           </TableRow>)}
             {!comparisonRows.length && <TableRow><TableCell colSpan={5} align="center"><Typography color="text.secondary" fontSize={12} py={2}>The AFE has no cost lines in its saved estimate.</Typography></TableCell></TableRow>}

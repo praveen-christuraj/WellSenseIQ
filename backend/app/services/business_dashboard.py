@@ -693,6 +693,15 @@ def dashboard(
     well_fx_to_selected: dict[str, Decimal] = {}
     excluded_entry_count = 0
     sheets_by_day: dict[date, int] = {}
+    well_mud_adj: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    well_svc_recon_adj: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    well_con_recon_adj: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    well_has_cost_recon: set[str] = set()
+    afe_mud_adj: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    afe_cost_recon_adj: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    daily_recon_adj: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
+    daily_lump_sum_adj: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
+    daily_raw_actual: dict[date, Decimal] = {}
     if caps.actuals and well_ids:
         for row in _entry_totals(
             db, organization_id, well_ids,
@@ -844,6 +853,9 @@ def dashboard(
         ).all():
             group_actual[str(group)] += Decimal(amount or 0)
 
+        # Snapshot raw recorded daily totals before applying mud or S&C overlays.
+        daily_raw_actual = {d_k: Decimal(d_v["actual"]) for d_k, d_v in daily_facts.items()}
+
         # Apply section-scoped mud reconciliation across per-well, per-AFE,
         # cost-group, section and daily dashboard aggregates.
         if per_well:
@@ -897,16 +909,21 @@ def dashboard(
                     sel_adj = _money(base_adj * fx_hint) if use_usd else base_adj
                     if afe_id in per_afe:
                         per_afe[afe_id]["total"] += sel_adj
+                        afe_mud_adj[afe_id] += sel_adj
                 else:
                     sel_adj = resolved.adjustment_usd if use_usd else resolved.adjustment
                     if len(resolved.afe_adjustment) <= 1 and sum(1 for a in afes if a.well_id == wid) == 1:
                         only_afe_id = next((a.id for a in afes if a.well_id == wid), "")
                         if only_afe_id and only_afe_id in per_afe:
                             per_afe[only_afe_id]["total"] += sel_adj
+                            afe_mud_adj[only_afe_id] += sel_adj
                     else:
                         for aid, a_adj in resolved.afe_adjustment.items():
                             if aid in per_afe:
-                                per_afe[aid]["total"] += _money(a_adj * fx_hint) if use_usd else a_adj
+                                a_sel = _money(a_adj * fx_hint) if use_usd else a_adj
+                                per_afe[aid]["total"] += a_sel
+                                afe_mud_adj[aid] += a_sel
+                well_mud_adj[wid] += sel_adj
                 w_bucket["consumables"] += sel_adj
                 w_bucket["total"] += sel_adj
                 group_actual["Consumables"] += sel_adj
@@ -949,6 +966,104 @@ def dashboard(
                         df["actual"] += d_delta
                         df["consumables"] += d_delta
                         df["operational"] = max(Decimal("0"), df["actual"] - df["tangibles"])
+                        daily_recon_adj[d_key] += d_delta
+
+    # ---- Services & non-mud Consumables Cost Reconciliation (overlay) --------
+    if caps.actuals and well_ids:
+        from app.services import cost_reconciliation as cost_reconciliation_service
+
+        dash_cr_scope = (
+            str(requested_afe.configuration_scope).lower()
+            if requested_afe is not None and requested_afe.configuration_scope
+            else (normalized_scope or None)
+        )
+        dash_cr = cost_reconciliation_service.resolve_portfolio_cost_reconciliation(
+            db,
+            organization_id,
+            well_ids=well_ids,
+            afe_id=afe_id or None,
+            scope=dash_cr_scope,
+            date_from=date_from,
+            date_to=date_to,
+            include_draft=include_draft,
+        )
+        for s_item in dash_cr.summaries:
+            if s_item.standard_currency == selected or selected == "USD":
+                well_has_cost_recon.add(s_item.well_id)
+        for fact in dash_cr.facts:
+            use_usd_f = selected == "USD" and fact.standard_currency != "USD"
+            if fact.standard_currency != selected and not use_usd_f:
+                continue
+            sel_delta = Decimal(fact.delta_usd) if use_usd_f else Decimal(fact.delta_standard)
+            wid = fact.well_id
+            w_bucket = per_well.setdefault(
+                wid,
+                {
+                    "total": Decimal("0"), "services": Decimal("0"), "consumables": Decimal("0"),
+                    "tangibles": Decimal("0"), "other": Decimal("0"), "npt": Decimal("0"),
+                    "upa": Decimal("0"), "first": fact.cost_date, "last": fact.cost_date,
+                    "recorded_days": 0, "sheets": 0, "draft_sheets": 0,
+                },
+            )
+            w_bucket["total"] += sel_delta
+            if fact.cost_group == "Services":
+                w_bucket["services"] += sel_delta
+                well_svc_recon_adj[wid] += sel_delta
+            else:
+                w_bucket["consumables"] += sel_delta
+                well_con_recon_adj[wid] += sel_delta
+            cls_name = fact.classification if fact.classification in ("Planned", "UPA", "NPT") else "Planned"
+            if cls_name == "NPT":
+                w_bucket["npt"] += sel_delta
+            elif cls_name == "UPA":
+                w_bucket["upa"] += sel_delta
+            a_bucket = per_afe.setdefault(
+                fact.afe_id,
+                {
+                    "total": Decimal("0"), "npt": Decimal("0"), "upa": Decimal("0"),
+                    "first": fact.cost_date, "last": fact.cost_date, "recorded_days": 0, "sheets": 0,
+                },
+            )
+            a_bucket["total"] += sel_delta
+            if cls_name == "NPT":
+                a_bucket["npt"] += sel_delta
+            elif cls_name == "UPA":
+                a_bucket["upa"] += sel_delta
+            afe_cost_recon_adj[fact.afe_id] += sel_delta
+            group_actual[fact.cost_group] += sel_delta
+            classification_amounts[cls_name] += sel_delta
+            if fact.hole_section_id:
+                sf = section_facts.setdefault(
+                    (wid, fact.hole_section_id),
+                    {
+                        "code": str(fact.section_code or ""),
+                        "name": str(fact.section_name or ""),
+                        "active_days": 0,
+                        "amount": Decimal("0"),
+                    },
+                )
+                sf["amount"] = Decimal(sf["amount"]) + sel_delta
+            df = daily_facts.setdefault(
+                fact.cost_date,
+                {
+                    "actual": Decimal("0"), "npt": Decimal("0"), "upa": Decimal("0"),
+                    "tangibles": Decimal("0"), "operational": Decimal("0"),
+                    "services": Decimal("0"), "consumables": Decimal("0"), "other_expenses": Decimal("0"),
+                },
+            )
+            df["actual"] += sel_delta
+            if fact.cost_group == "Services":
+                df["services"] += sel_delta
+            else:
+                df["consumables"] += sel_delta
+            if cls_name == "NPT":
+                df["npt"] += sel_delta
+            elif cls_name == "UPA":
+                df["upa"] += sel_delta
+            df["operational"] = max(Decimal("0"), df["actual"] - df["tangibles"])
+            daily_recon_adj[fact.cost_date] += sel_delta
+            if fact.is_lump_sum:
+                daily_lump_sum_adj[fact.cost_date] += sel_delta
 
     # ---- AFE totals by well and currency --------------------------------------
     afe_totals: dict[str, dict[str, Any]] = defaultdict(_empty_afe_bucket)
@@ -1006,6 +1121,20 @@ def dashboard(
             sow_revision=getattr(out, "sow_revision", None),
             effective_afe_amount=effective,
             actual_amount=actual,
+            raw_actual_amount=(
+                _money(actual - afe_mud_adj.get(afe.id, Decimal("0")) - afe_cost_recon_adj.get(afe.id, Decimal("0")))
+                if actual is not None else None
+            ),
+            reconciled_amount=actual,
+            mud_reconciliation_adjustment=_money(afe_mud_adj.get(afe.id, Decimal("0"))) or Decimal("0"),
+            cost_reconciliation_adjustment=_money(afe_cost_recon_adj.get(afe.id, Decimal("0"))) or Decimal("0"),
+            total_reconciliation_adjustment=(
+                _money(afe_mud_adj.get(afe.id, Decimal("0")) + afe_cost_recon_adj.get(afe.id, Decimal("0")))
+                or Decimal("0")
+            ),
+            has_any_reconciliation=bool(
+                afe_mud_adj.get(afe.id, Decimal("0")) != 0 or afe_cost_recon_adj.get(afe.id, Decimal("0")) != 0
+            ),
             afe_balance=balance,
             utilisation_percent=_percent(actual, effective) if actual is not None and effective else None,
             over_budget=bool(effective is not None and actual is not None and actual > effective),
@@ -1127,6 +1256,35 @@ def dashboard(
             utilisation_percent=_percent(actual_amount, effective) if actual_amount is not None and effective else None,
             over_budget=bool(balance is not None and balance < 0),
             actual_amount=actual_amount,
+            raw_actual_amount=(
+                _money(
+                    actual_amount
+                    - well_mud_adj.get(well.id, Decimal("0"))
+                    - well_svc_recon_adj.get(well.id, Decimal("0"))
+                    - well_con_recon_adj.get(well.id, Decimal("0"))
+                )
+                if actual_amount is not None else None
+            ),
+            reconciled_amount=actual_amount,
+            mud_reconciliation_adjustment=_money(well_mud_adj.get(well.id, Decimal("0"))) or Decimal("0"),
+            service_reconciliation_adjustment=_money(well_svc_recon_adj.get(well.id, Decimal("0"))) or Decimal("0"),
+            consumable_reconciliation_adjustment=_money(well_con_recon_adj.get(well.id, Decimal("0"))) or Decimal("0"),
+            cost_reconciliation_adjustment=(
+                _money(well_svc_recon_adj.get(well.id, Decimal("0")) + well_con_recon_adj.get(well.id, Decimal("0")))
+                or Decimal("0")
+            ),
+            total_reconciliation_adjustment=(
+                _money(
+                    well_mud_adj.get(well.id, Decimal("0"))
+                    + well_svc_recon_adj.get(well.id, Decimal("0"))
+                    + well_con_recon_adj.get(well.id, Decimal("0"))
+                )
+                or Decimal("0")
+            ),
+            has_cost_reconciliation=well.id in well_has_cost_recon,
+            has_any_reconciliation=bool(
+                well.id in well_has_cost_recon or well_mud_adj.get(well.id, Decimal("0")) != 0
+            ),
             services_amount=_money(actual_bucket["services"]) if actual_bucket else (_money(Decimal("0")) if caps.actuals else None),
             consumables_amount=_money(actual_bucket["consumables"]) if actual_bucket else (_money(Decimal("0")) if caps.actuals else None),
             tangibles_amount=_money(actual_bucket["tangibles"]) if actual_bucket else (_money(Decimal("0")) if caps.actuals else None),
@@ -1169,6 +1327,11 @@ def dashboard(
             afe_amount=_money(sum((row.afe_amount or Decimal("0") for row in rows), Decimal("0"))) if caps.budget else None,
             effective_afe_amount=_money(sum((row.effective_afe_amount or Decimal("0") for row in rows), Decimal("0"))) if caps.budget else None,
             actual_amount=_money(sum((row.actual_amount or Decimal("0") for row in rows), Decimal("0"))) if caps.actuals else None,
+            raw_actual_amount=_money(sum((row.raw_actual_amount or Decimal("0") for row in rows), Decimal("0"))) if caps.actuals else None,
+            reconciled_amount=_money(sum((row.reconciled_amount or Decimal("0") for row in rows), Decimal("0"))) if caps.actuals else None,
+            total_reconciliation_adjustment=(
+                _money(sum((row.total_reconciliation_adjustment for row in rows), Decimal("0"))) or Decimal("0")
+            ),
             afe_balance=_money(sum((row.afe_balance or Decimal("0") for row in rows), Decimal("0")))
             if caps.budget and caps.actuals else None,
             planned_depth=_money(sum((row.planned_depth or Decimal("0") for row in rows), Decimal("0"))) if caps.plan else None,
@@ -1187,6 +1350,14 @@ def dashboard(
     sow_adjusted_total = sum((row.sow_adjusted_amount or Decimal("0") for row in well_rows), Decimal("0"))
     effective_total = sum((row.effective_afe_amount or Decimal("0") for row in well_rows), Decimal("0"))
     actual_total = sum((row.actual_amount or Decimal("0") for row in well_rows), Decimal("0"))
+    raw_actual_total = sum((row.raw_actual_amount or Decimal("0") for row in well_rows), Decimal("0"))
+    mud_recon_total = sum((row.mud_reconciliation_adjustment for row in well_rows), Decimal("0"))
+    svc_recon_total = sum((row.service_reconciliation_adjustment for row in well_rows), Decimal("0"))
+    con_recon_total = sum((row.consumable_reconciliation_adjustment for row in well_rows), Decimal("0"))
+    cost_recon_total = svc_recon_total + con_recon_total
+    total_recon_total = mud_recon_total + cost_recon_total
+    any_cost_recon = any(row.has_cost_reconciliation for row in well_rows)
+    any_recon = any(row.has_any_reconciliation for row in well_rows)
     # All depths are standardized to metres (feet / 3.281), so totals always reconcile cleanly.
     depth_unit = "m" if well_rows else ""
     depths_comparable = True
@@ -1213,6 +1384,15 @@ def dashboard(
         sow_adjusted_amount=_money(sow_adjusted_total) if caps.budget and sow_adjusted_total else None,
         effective_afe_amount=_money(effective_total) if caps.budget else None,
         actual_amount=_money(actual_total) if caps.actuals else None,
+        raw_actual_amount=_money(raw_actual_total) if caps.actuals else None,
+        reconciled_amount=_money(actual_total) if caps.actuals else None,
+        mud_reconciliation_adjustment=_money(mud_recon_total) or Decimal("0"),
+        service_reconciliation_adjustment=_money(svc_recon_total) or Decimal("0"),
+        consumable_reconciliation_adjustment=_money(con_recon_total) or Decimal("0"),
+        cost_reconciliation_adjustment=_money(cost_recon_total) or Decimal("0"),
+        total_reconciliation_adjustment=_money(total_recon_total) or Decimal("0"),
+        has_cost_reconciliation=any_cost_recon,
+        has_any_reconciliation=any_recon,
         afe_balance=_money(effective_total - actual_total) if caps.budget and caps.actuals else None,
         utilisation_percent=_percent(actual_total, effective_total) if caps.budget and caps.actuals else None,
         npt_amount=_money(sum((row.npt_amount or Decimal("0") for row in well_rows), Decimal("0"))) if caps.actuals else None,
@@ -1299,6 +1479,9 @@ def dashboard(
             daily.append(DashboardDailyPoint(
                 cost_date=cost_day,
                 actual=_money(bucket["actual"]) or Decimal("0.00"),
+                raw_actual=_money(daily_raw_actual.get(cost_day, Decimal("0"))) or Decimal("0.00"),
+                reconciliation_adjustment=_money(daily_recon_adj.get(cost_day, Decimal("0"))) or Decimal("0.00"),
+                lump_sum_reconciliation_adjustment=_money(daily_lump_sum_adj.get(cost_day, Decimal("0"))) or Decimal("0.00"),
                 cumulative=_money(cumulative) or Decimal("0.00"),
                 npt=_money(bucket["npt"]) or Decimal("0.00"),
                 upa=_money(bucket["upa"]) or Decimal("0.00"),
@@ -1683,6 +1866,57 @@ def well_detail(
                         )
                     updated_acts.sort(key=lambda item: item.amount or Decimal("0"), reverse=True)
                     activities = updated_acts
+
+        # Apply Services & non-mud Consumables cost reconciliations to well_detail sections & activities.
+        from app.services import cost_reconciliation as cost_reconciliation_service
+
+        detail_cr = cost_reconciliation_service.resolve_well_cost_reconciliation(
+            db,
+            organization_id,
+            well_id,
+            scope=normalized_scope or None,
+            date_from=date_from,
+            date_to=date_to,
+            include_draft=include_draft,
+        )
+        if detail_cr.facts:
+            cr_act_deltas: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+            cr_act_total = Decimal("0")
+            for fact in detail_cr.facts:
+                use_usd_f = payload.currency == "USD" and fact.standard_currency != "USD"
+                if fact.standard_currency != payload.currency and not use_usd_f:
+                    continue
+                f_delta = Decimal(fact.delta_usd) if use_usd_f else Decimal(fact.delta_standard)
+                if fact.hole_section_id:
+                    if fact.hole_section_id in used:
+                        used[fact.hole_section_id][4] = Decimal(used[fact.hole_section_id][4] or 0) + f_delta
+                    elif f_delta != 0:
+                        used[fact.hole_section_id] = [
+                            fact.hole_section_id,
+                            str(fact.section_code or ""),
+                            str(fact.section_name or ""),
+                            0,
+                            f_delta,
+                        ]
+                if fact.activity_id:
+                    cr_act_deltas[fact.activity_id] += f_delta
+                cr_act_total += f_delta
+            if cr_act_deltas and activities:
+                base_act_total = sum((Decimal(a.amount or 0) for a in activities), Decimal("0"))
+                new_act_total = max(base_act_total + sum(cr_act_deltas.values(), Decimal("0")), Decimal("0"))
+                rebuilt_acts: list[DashboardActivityRow] = []
+                for act_row in activities:
+                    cur_amt = Decimal(act_row.amount or 0) + cr_act_deltas.get(act_row.activity_id or "", Decimal("0"))
+                    rebuilt_acts.append(
+                        act_row.model_copy(
+                            update={
+                                "amount": _money(cur_amt),
+                                "share": _percent(cur_amt, new_act_total) if new_act_total else None,
+                            }
+                        )
+                    )
+                rebuilt_acts.sort(key=lambda item: item.amount or Decimal("0"), reverse=True)
+                activities = rebuilt_acts
 
         total_section = sum((Decimal(values[4] or 0) for values in used.values()), Decimal("0"))
         from app.services.daily_cost import resolve_actual_depths

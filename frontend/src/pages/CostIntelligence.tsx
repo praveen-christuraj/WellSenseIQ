@@ -386,7 +386,8 @@ export default function CostIntelligence() {
         kpis: [
           { label: 'Health score', value: `${kpis.score} / 100`, hint: BAND_LABEL[kpis.band] },
           { label: 'Combined AFE', value: amount(kpis.afe_amount, currency) },
-          { label: 'Recorded cost', value: amount(kpis.actual_amount, currency) },
+          { label: 'Actual cost (recorded)', value: amount(kpis.raw_actual_amount ?? kpis.actual_amount, currency) },
+          { label: 'Reconciled cost', value: amount(kpis.reconciled_amount ?? kpis.actual_amount, currency) },
           { label: 'Actual / AFE %', value: utilPct != null ? `${utilPct.toFixed(1)}%` : '—', hint: '(Actual ÷ AFE) × 100' },
           { label: 'Forecast at completion', value: amount(kpis.forecast_amount, currency), hint: signedPercent(kpis.forecast_variance_percent) },
           { label: 'Cost above AFE', value: amount(kpis.amount_at_risk, currency), hint: 'Recorded or forecast' },
@@ -605,11 +606,22 @@ export default function CostIntelligence() {
         onReviewChange={setAiReview}
       />
 
-      <Box display="grid" gap={1.5} sx={{ gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(3, minmax(0, 1fr))', lg: 'repeat(6, minmax(0, 1fr))' }, mb: 2 }}>
+      <Box display="grid" gap={1.5} sx={{ gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))' }, mb: 2 }}>
         <StatCard label="Health score" value={`${kpis.score} / 100`} tone={kpis.band === 'good' ? 'positive' : kpis.band === 'watch' ? 'warning' : 'error'}
           hint="AFE-weighted average of the wells; 100 less 25 per critical, 10 per warning, 3 per note"/>
         <StatCard
-          label="Actual / AFE %"
+          label="Actual cost"
+          value={formatKpiMoney(kpis.raw_actual_amount ?? kpis.actual_amount, currency, 0)}
+          title={isKpiCompacted(kpis.raw_actual_amount ?? kpis.actual_amount) ? `Exact: ${formatKpiMoneyFull(kpis.raw_actual_amount ?? kpis.actual_amount, currency)}` : undefined}
+          hint="Pure recorded daily sheets"/>
+        <StatCard
+          label="Reconciled cost"
+          value={formatKpiMoney(kpis.reconciled_amount ?? kpis.actual_amount, currency, 0)}
+          tone={kpis.has_any_reconciliation ? ((kpis.reconciliation_adjustment ?? 0) > 0 ? 'warning' : 'positive') : 'info'}
+          title={isKpiCompacted(kpis.reconciled_amount ?? kpis.actual_amount) ? `Exact: ${formatKpiMoneyFull(kpis.reconciled_amount ?? kpis.actual_amount, currency)}` : undefined}
+          hint={kpis.has_any_reconciliation ? `${amount(kpis.actual_amount, currency)} of ${amount(kpis.afe_amount, currency)}` : 'No reconciliations applied'}/>
+        <StatCard
+          label="Reconciled / AFE %"
           value={(() => {
             const pct = kpis.utilisation_percent ?? (kpis.afe_amount && kpis.actual_amount != null ? (kpis.actual_amount / kpis.afe_amount) * 100 : null)
             return pct != null ? `${pct.toFixed(1)}%` : '—'

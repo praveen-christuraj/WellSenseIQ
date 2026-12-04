@@ -45,7 +45,7 @@ _LOOPBACK = {"127.0.0.1", "::1", "testclient"}
 #: is coarse.
 _COSTING_PREFIXES = (
     "/afe", "/daily-cost", "/rig-well", "/invoice-processing", "/costing-sets",
-    "/record-templates", "/master-data", "/sow-adjustment", "/mud-cost",
+    "/record-templates", "/master-data", "/sow-adjustment", "/mud-cost", "/cost-reconciliation",
     "/lih-cost", "/fuel-cost", "/ndt-inspections", "/cost-intelligence",
     "/report-builder", "/catalogue",
 )

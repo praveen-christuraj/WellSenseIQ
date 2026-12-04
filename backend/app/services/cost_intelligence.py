@@ -111,6 +111,7 @@ def _well_input(row, detail=None) -> domain.WellInput:
                 services=float(getattr(point, "services", 0) or 0),
                 consumables=float(getattr(point, "consumables", 0) or 0),
                 other_expenses=float(getattr(point, "other_expenses", 0) or 0),
+                lump_sum_reconciliation=float(getattr(point, "lump_sum_reconciliation_adjustment", 0) or 0),
             )
             for point in detail.daily
         )
@@ -203,6 +204,12 @@ def _well_out(row, analysis: domain.WellAnalysis, analysed: bool = True) -> Inte
         well_id=well.well_id, well_code=well.well_code, well_name=well.well_name, rig_code=row.rig_code,
         status=well.status, currency=well.currency, afe_amount=_round(well.afe_amount),
         actual_amount=_round(well.actual_amount),
+        raw_actual_amount=_round(_f(getattr(row, "raw_actual_amount", None)) if getattr(row, "raw_actual_amount", None) is not None else well.actual_amount),
+        reconciled_amount=_round(well.actual_amount),
+        mud_reconciliation_adjustment=_round(float(getattr(row, "mud_reconciliation_adjustment", 0) or 0)) or 0.0,
+        cost_reconciliation_adjustment=_round(float(getattr(row, "cost_reconciliation_adjustment", 0) or 0)) or 0.0,
+        total_reconciliation_adjustment=_round(float(getattr(row, "total_reconciliation_adjustment", 0) or 0)) or 0.0,
+        has_any_reconciliation=bool(getattr(row, "has_any_reconciliation", False)),
         utilisation_percent=_round(well.actual_amount / well.afe_amount * 100, 1)
         if well.afe_amount and well.actual_amount is not None else None,
         operational_amount=_round(operational_total),
@@ -267,6 +274,15 @@ def overview(
     budget, actuals = payload.capabilities.budget, payload.capabilities.actuals
     afe_total = sum(item.afe_amount or 0 for item in wells) if budget else None
     actual_total = sum(item.actual_amount or 0 for item in wells) if actuals else None
+    raw_actual_total = (
+        sum(
+            (item.raw_actual_amount if item.raw_actual_amount is not None else (item.actual_amount or 0))
+            for item in wells
+        )
+        if actuals else None
+    )
+    recon_adj_total = sum(item.total_reconciliation_adjustment for item in wells) if actuals else 0.0
+    any_recon = any(item.has_any_reconciliation for item in wells) if actuals else False
     # A well without a forecast contributes what it has spent (if it has
     # started) or its AFE (if it has not): the portfolio figure stays complete.
     forecast_total = None
@@ -289,6 +305,10 @@ def overview(
     kpis = IntelligenceKpis(
         wells=len(wells), analysed_wells=sum(1 for item in wells if item.analysed and item.recorded_days),
         afe_amount=_round(afe_total), actual_amount=_round(actual_total),
+        raw_actual_amount=_round(raw_actual_total),
+        reconciled_amount=_round(actual_total),
+        reconciliation_adjustment=_round(recon_adj_total) or 0.0,
+        has_any_reconciliation=any_recon,
         utilisation_percent=_round(actual_total / afe_total * 100, 1)
         if afe_total and actual_total is not None else None,
         forecast_amount=_round(forecast_total),
@@ -465,11 +485,22 @@ def well_detail(
     planned_daily = well.afe_amount / well.planned_days if well.afe_amount and well.planned_days else None
     days: list[IntelligenceDay] = []
     running = 0.0
+    raw_by_day = {pt.cost_date: pt for pt in detail.daily}
+    lump_sum_dates: list[date] = []
+    lump_sum_total = 0.0
     for index, day in enumerate(well.days):
         running += day.actual
+        src_pt = raw_by_day.get(day.cost_date)
+        ls_adj = float(getattr(src_pt, "lump_sum_reconciliation_adjustment", 0) or 0) if src_pt else 0.0
+        if ls_adj != 0:
+            lump_sum_dates.append(day.cost_date)
+            lump_sum_total += ls_adj
         days.append(IntelligenceDay(
             cost_date=day.cost_date,
             actual=round(day.actual, 3),
+            raw_actual=round(float(src_pt.raw_actual), 3) if (src_pt and src_pt.raw_actual is not None) else round(day.actual, 3),
+            reconciliation_adjustment=round(float(getattr(src_pt, "reconciliation_adjustment", 0) or 0), 3) if src_pt else 0.0,
+            lump_sum_reconciliation_adjustment=round(ls_adj, 3),
             operational=round(day.operational, 3),
             tangibles=round(day.tangibles, 3),
             services=round(day.services, 3),
@@ -506,6 +537,15 @@ def well_detail(
         notes.append(
             f"Tangibles ({domain.money(breakdown.unit_economics.tangible_actual, well.currency)}) booked on {booking_list} "
             "were separated from daily operational cost so end-of-scope tangible bookings do not trigger false spike or drift alerts."
+        )
+    if lump_sum_dates:
+        ls_list = ", ".join(item.isoformat() for item in lump_sum_dates[:5])
+        if len(lump_sum_dates) > 5:
+            ls_list += f" (+{len(lump_sum_dates) - 5} more)"
+        notes.append(
+            f"Lump-sum Services & Consumables reconciliation adjustment ({domain.money(lump_sum_total, well.currency)}) "
+            f"anchored on {ls_list} is included in total reconciled spend and forecasts, "
+            "and excluded from daily spike/CUSUM anomaly checks."
         )
     if not drift.available and well.days:
         notes.append(f"The trend check needs at least {domain.CUSUM_MIN_DAYS} recorded days; this well has {len(well.days)}.")

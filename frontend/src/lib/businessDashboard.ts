@@ -49,6 +49,15 @@ export type DashboardKpis = {
   sow_adjusted_amount: Money
   effective_afe_amount: Money
   actual_amount: Money
+  raw_actual_amount?: Money
+  reconciled_amount?: Money
+  mud_reconciliation_adjustment?: Money
+  service_reconciliation_adjustment?: Money
+  consumable_reconciliation_adjustment?: Money
+  cost_reconciliation_adjustment?: Money
+  total_reconciliation_adjustment?: Money
+  has_cost_reconciliation?: boolean
+  has_any_reconciliation?: boolean
   afe_balance: Money
   utilisation_percent: Money
   npt_amount: Money
@@ -96,6 +105,15 @@ export type DashboardWellRow = {
   utilisation_percent: Money
   over_budget: boolean
   actual_amount: Money
+  raw_actual_amount?: Money
+  reconciled_amount?: Money
+  mud_reconciliation_adjustment?: Money
+  service_reconciliation_adjustment?: Money
+  consumable_reconciliation_adjustment?: Money
+  cost_reconciliation_adjustment?: Money
+  total_reconciliation_adjustment?: Money
+  has_cost_reconciliation?: boolean
+  has_any_reconciliation?: boolean
   services_amount: Money
   consumables_amount: Money
   tangibles_amount: Money
@@ -134,6 +152,12 @@ export type DashboardAfeRow = {
   sow_revision: number | null
   effective_afe_amount: Money
   actual_amount: Money
+  raw_actual_amount?: Money
+  reconciled_amount?: Money
+  mud_reconciliation_adjustment?: Money
+  cost_reconciliation_adjustment?: Money
+  total_reconciliation_adjustment?: Money
+  has_any_reconciliation?: boolean
   afe_balance: Money
   utilisation_percent: Money
   over_budget: boolean
@@ -166,6 +190,9 @@ export type DashboardRigRow = {
   afe_amount: Money
   effective_afe_amount: Money
   actual_amount: Money
+  raw_actual_amount?: Money
+  reconciled_amount?: Money
+  total_reconciliation_adjustment?: Money
   afe_balance: Money
   planned_depth: Money
   actual_depth: Money
@@ -175,6 +202,9 @@ export type DashboardRigRow = {
 export type DashboardDailyPoint = {
   cost_date: string
   actual: string
+  raw_actual?: string | null
+  reconciliation_adjustment?: string
+  lump_sum_reconciliation_adjustment?: string
   cumulative: string
   npt: string
   upa: string

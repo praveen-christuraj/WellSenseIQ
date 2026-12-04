@@ -64,6 +64,11 @@ from app.models.record_template import (
     TemplateWellSection,
 )
 from app.models.mud_cost import MudCostEntry, MudCostEntryLine, MudCostSectionSetting
+from app.models.cost_reconciliation import (
+    CostReconciliation,
+    CostReconciliationDateLine,
+    CostReconciliationEvent,
+)
 from app.models.lih_cost import LihCostEntry, LihCostLine
 from app.models.fuel_cost import (
     FuelCompany,

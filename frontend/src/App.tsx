@@ -49,6 +49,7 @@ const DailyCostElapsedHours = lazy(() => import('./pages/DailyCostElapsedHours')
 const LihCostRegister = lazy(() => import('./pages/LihCostRegister'))
 const FuelCostRegister = lazy(() => import('./pages/FuelCostRegister'))
 const MudCostAnalysis = lazy(() => import('./pages/MudCostAnalysis'))
+const CostReconciliation = lazy(() => import('./pages/CostReconciliation'))
 const NdtInspectionRegister = lazy(() => import('./pages/NdtInspectionRegister'))
 const InvoiceProcessingDashboard = lazy(() => import('./pages/InvoiceProcessingDashboard'))
 const InvoiceRegister = lazy(() => import('./pages/InvoiceRegister'))
@@ -186,6 +187,7 @@ export default function App() {
           <Route path="daily-cost" element={<Guard permission="daily-cost:read"><DailyCostManagement/></Guard>}/>
           <Route path="daily-cost/entries/:entryId" element={<Guard permission="daily-cost:read"><DailyCostSheet/></Guard>}/>
           <Route path="daily-cost/mud-cost-analysis" element={<Guard permission="daily-cost:read"><MudCostAnalysis/></Guard>}/>
+          <Route path="daily-cost/reconciliation" element={<Guard permission="daily-cost:read"><CostReconciliation/></Guard>}/>
           <Route path="daily-cost/lih-register" element={<Guard permission="daily-cost:read"><LihCostRegister/></Guard>}/>
           <Route path="daily-cost/fuel-cost-register" element={<Guard permission="daily-cost:read"><FuelCostRegister/></Guard>}/>
           <Route path="daily-cost/ndt-inspections" element={<Guard permission="daily-cost:read"><NdtInspectionRegister/></Guard>}/>

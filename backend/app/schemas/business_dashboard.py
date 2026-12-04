@@ -89,6 +89,15 @@ class DashboardKpis(BaseModel):
     sow_adjusted_amount: Decimal | None = None
     effective_afe_amount: Decimal | None = None
     actual_amount: Decimal | None = None
+    raw_actual_amount: Decimal | None = None
+    reconciled_amount: Decimal | None = None
+    mud_reconciliation_adjustment: Decimal = Decimal("0")
+    service_reconciliation_adjustment: Decimal = Decimal("0")
+    consumable_reconciliation_adjustment: Decimal = Decimal("0")
+    cost_reconciliation_adjustment: Decimal = Decimal("0")
+    total_reconciliation_adjustment: Decimal = Decimal("0")
+    has_cost_reconciliation: bool = False
+    has_any_reconciliation: bool = False
     afe_balance: Decimal | None = None
     utilisation_percent: Decimal | None = None
     npt_amount: Decimal | None = None
@@ -141,6 +150,15 @@ class DashboardWellRow(BaseModel):
     over_budget: bool = False
     # Actuals (Daily Cost register)
     actual_amount: Decimal | None = None
+    raw_actual_amount: Decimal | None = None
+    reconciled_amount: Decimal | None = None
+    mud_reconciliation_adjustment: Decimal = Decimal("0")
+    service_reconciliation_adjustment: Decimal = Decimal("0")
+    consumable_reconciliation_adjustment: Decimal = Decimal("0")
+    cost_reconciliation_adjustment: Decimal = Decimal("0")
+    total_reconciliation_adjustment: Decimal = Decimal("0")
+    has_cost_reconciliation: bool = False
+    has_any_reconciliation: bool = False
     services_amount: Decimal | None = None
     consumables_amount: Decimal | None = None
     tangibles_amount: Decimal | None = None
@@ -179,6 +197,12 @@ class DashboardAfeRow(BaseModel):
     sow_revision: int | None = None
     effective_afe_amount: Decimal | None = None
     actual_amount: Decimal | None = None
+    raw_actual_amount: Decimal | None = None
+    reconciled_amount: Decimal | None = None
+    mud_reconciliation_adjustment: Decimal = Decimal("0")
+    cost_reconciliation_adjustment: Decimal = Decimal("0")
+    total_reconciliation_adjustment: Decimal = Decimal("0")
+    has_any_reconciliation: bool = False
     afe_balance: Decimal | None = None
     utilisation_percent: Decimal | None = None
     over_budget: bool = False
@@ -211,6 +235,9 @@ class DashboardRigRow(BaseModel):
     afe_amount: Decimal | None = None
     effective_afe_amount: Decimal | None = None
     actual_amount: Decimal | None = None
+    raw_actual_amount: Decimal | None = None
+    reconciled_amount: Decimal | None = None
+    total_reconciliation_adjustment: Decimal = Decimal("0")
     afe_balance: Decimal | None = None
     planned_depth: Decimal | None = None
     actual_depth: Decimal | None = None
@@ -220,6 +247,9 @@ class DashboardRigRow(BaseModel):
 class DashboardDailyPoint(BaseModel):
     cost_date: date
     actual: Decimal
+    raw_actual: Decimal | None = None
+    reconciliation_adjustment: Decimal = Decimal("0")
+    lump_sum_reconciliation_adjustment: Decimal = Decimal("0")
     cumulative: Decimal
     npt: Decimal = Decimal("0")
     upa: Decimal = Decimal("0")

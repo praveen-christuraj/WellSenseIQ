@@ -7,7 +7,7 @@
       "authenticated_dependency": false,
       "capabilities": [],
       "handler": "app.main.api_root",
-      "source_line": 204,
+      "source_line": 205,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -17,7 +17,7 @@
       "authenticated_dependency": false,
       "capabilities": [],
       "handler": "app.main.health",
-      "source_line": 216,
+      "source_line": 217,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1124,6 +1124,426 @@
       ],
       "handler": "app.api.cost_intelligence.well_detail",
       "source_line": 58,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cost-reconciliation/entries",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:read"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.get_entries",
+      "source_line": 155,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cost-reconciliation/entries",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:reconcile"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.create_entry",
+      "source_line": 256,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cost-reconciliation/entries/bulk-delete",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:reconcile"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.bulk_delete",
+      "source_line": 359,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cost-reconciliation/entries/bulk-finalize",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:reconcile-finalize"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.bulk_finalize",
+      "source_line": 340,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cost-reconciliation/entries/bulk-permanent-delete",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:permanent-delete"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.bulk_permanent_delete",
+      "source_line": 396,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cost-reconciliation/entries/bulk-restore",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:restore"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.bulk_restore",
+      "source_line": 377,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cost-reconciliation/entries/deleted",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:read"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.get_deleted_entries",
+      "source_line": 190,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cost-reconciliation/entries/preview",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:read"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.preview_entry",
+      "source_line": 251,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cost-reconciliation/entries/{entry_id}",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:reconcile"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.delete_entry",
+      "source_line": 349,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cost-reconciliation/entries/{entry_id}",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:read"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.get_entry",
+      "source_line": 246,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cost-reconciliation/entries/{entry_id}",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:reconcile"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.update_entry",
+      "source_line": 273,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cost-reconciliation/entries/{entry_id}/finalize",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:reconcile-finalize"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.finalize_entry",
+      "source_line": 296,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cost-reconciliation/entries/{entry_id}/permanent",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:permanent-delete"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.permanent_delete_entry",
+      "source_line": 386,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cost-reconciliation/entries/{entry_id}/reopen",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:reconcile-finalize"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.reopen_entry",
+      "source_line": 318,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cost-reconciliation/entries/{entry_id}/restore",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:restore"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.restore_entry",
+      "source_line": 368,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cost-reconciliation/export-audit",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:export"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.export_audit",
+      "source_line": 424,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cost-reconciliation/import",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:import"
+          ]
+        },
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:reconcile"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.import_reconciliations",
+      "source_line": 407,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cost-reconciliation/import-template",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:read"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.download_import_template",
+      "source_line": 222,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cost-reconciliation/invoices",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:read"
+          ]
+        },
+        {
+          "mode": "all",
+          "keys": [
+            "invoice-processing:read"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.get_well_invoices",
+      "source_line": 122,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cost-reconciliation/item-dates",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:read"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.get_item_dates",
+      "source_line": 87,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cost-reconciliation/ledger",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:read"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.get_date_ledger",
+      "source_line": 199,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cost-reconciliation/overview",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:read"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.get_overview",
+      "source_line": 136,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cost-reconciliation/reference",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:read"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.get_reference",
+      "source_line": 61,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cost-reconciliation/workspace",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:read"
+          ]
+        }
+      ],
+      "handler": "app.api.cost_reconciliation.get_workspace",
+      "source_line": 66,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {

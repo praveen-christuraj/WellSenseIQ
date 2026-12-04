@@ -14,7 +14,7 @@ import {
   AssessmentOutlined, LocalGasStationOutlined, ScienceOutlined, Inventory2Outlined, ScheduleRounded,
   FactCheckOutlined, SecurityRounded, NotificationsOutlined, TuneRounded, BackupOutlined, HomeOutlined,
   ReceiptLongOutlined, PostAddOutlined, ContentCopyOutlined, SupportAgentOutlined, TimelineOutlined, SearchRounded,
-  SpaceDashboardOutlined, HubOutlined,
+  SpaceDashboardOutlined, HubOutlined, BalanceOutlined,
 } from '@mui/icons-material'
 import Brand, { BrandIcon } from './Brand'
 import CommandSearch from './CommandSearch'
@@ -68,6 +68,7 @@ const modules: NavModule[] = [
   { label: 'Daily cost', icon: RequestQuoteOutlined, items: [
     { label: 'Daily cost register', path: '/daily-cost', icon: RequestQuoteOutlined, permission: 'daily-cost:read' },
     { label: 'Mud Cost Analysis', path: '/daily-cost/mud-cost-analysis', icon: WaterDropOutlined, permission: 'daily-cost:read' },
+    { label: 'Cost Reconciliation', path: '/daily-cost/reconciliation', icon: BalanceOutlined, permission: 'daily-cost:read' },
     { label: 'LIH Cost Register', path: '/daily-cost/lih-register', icon: PlaylistAddCheckRounded, permission: 'daily-cost:read' },
     { label: 'Fuel Cost Register', path: '/daily-cost/fuel-cost-register', icon: LocalGasStationOutlined, permission: 'daily-cost:read' },
     { label: 'NDT Inspection Register', path: '/daily-cost/ndt-inspections', icon: FactCheckOutlined, permission: 'daily-cost:read' },

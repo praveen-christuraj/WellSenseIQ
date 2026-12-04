@@ -17,6 +17,7 @@ shape (item rows, well columns, hole-section sub cells); NPT/UPA uses the same
 filters with classification days and costs.
 """
 from collections import defaultdict
+from types import SimpleNamespace
 from datetime import date
 from decimal import Decimal
 from typing import Any, Iterable
@@ -529,7 +530,67 @@ def _facts(
         scope=scope,
         currency=currency,
     )
-    return list(db.execute(select(subquery)).all())
+    rows: list[Any] = list(db.execute(select(subquery)).all())
+    if not well_ids:
+        return rows
+    from app.services import cost_reconciliation as cost_reconciliation_service
+
+    sel_cur = (currency or "USD").upper()
+    use_usd = sel_cur == "USD"
+    recon = cost_reconciliation_service.resolve_portfolio_cost_reconciliation(
+        db,
+        organization_id,
+        well_ids=well_ids,
+        scope=scope or None,
+        date_from=date_from,
+        date_to=date_to,
+        include_draft=include_draft,
+    )
+    for rf in recon.facts:
+        if rf.standard_currency.upper() != sel_cur and not use_usd:
+            continue
+        amt = Decimal(rf.delta_usd) if (use_usd and rf.standard_currency.upper() != "USD") else Decimal(rf.delta_standard)
+        if amt == 0:
+            continue
+        item_id_val = (
+            rf.service_id
+            if rf.cost_group == "Services"
+            else (rf.item_id or f"category:{rf.consumable_category or 'Consumables'}")
+        )
+        rows.append(
+            SimpleNamespace(
+                entry_id=f"recon:{rf.reconciliation_id}",
+                well_id=rf.well_id,
+                afe_id=rf.afe_id,
+                cost_date=rf.cost_date,
+                standard_currency=rf.standard_currency,
+                scope=rf.scope or "",
+                classification=rf.classification or "Planned",
+                activity_id=rf.activity_id or "",
+                hole_section_id=rf.hole_section_id or "",
+                phase_id=rf.phase_id or "",
+                sub_activity_id=rf.sub_activity_id or "",
+                section_code=rf.section_code or "",
+                section_name=rf.section_name or "",
+                vendor_id=rf.vendor_id or "",
+                vendor_code=rf.vendor_code or "",
+                vendor_name=rf.vendor_name or "",
+                party_name=rf.party_name or rf.vendor_name or "",
+                cost_group=rf.cost_group,
+                category=rf.consumable_category or "",
+                item_id=item_id_val,
+                item_code=rf.item_code or "",
+                item_name=rf.item_name or (rf.consumable_category or "Reconciled item"),
+                uom=rf.uom or "",
+                quantity=ZERO,
+                charging_basis="",
+                charge_category=rf.charge_category or "",
+                amount=amt,
+                unplanned=bool(rf.is_unplanned_section),
+                is_reconciliation=True,
+            )
+        )
+    return rows
 
 
 def _section_for_fact(
@@ -1021,6 +1082,13 @@ def matrix_report(
     ]
     result.grand_quantity = ZERO if cost_only else _qty(grand_qty)
     result.grand_amount = _money(grand_amount)
+    recon_adj = sum(
+        (Decimal(str(f.amount or 0)) for f in facts if getattr(f, "is_reconciliation", False)),
+        ZERO,
+    )
+    result.grand_reconciliation_adjustment = _money(recon_adj)
+    result.grand_raw_amount = _money(grand_amount - recon_adj)
+    result.has_cost_reconciliation = any(getattr(f, "is_reconciliation", False) for f in facts)
     result.grand_unplanned_amount = _money(grand_unplanned)
     return result
 
@@ -1087,28 +1155,36 @@ def npt_upa_report(
     allocation_hours: dict[AllocationKey, Decimal] = {}
     scopes_seen: dict[str, set[str]] = defaultdict(set)
     wells_with_facts: set[str] = set()
+    well_recon_adj: dict[str, Decimal] = defaultdict(lambda: ZERO)
+    has_any_cr = False
     for fact in facts:
+        is_rec = bool(getattr(fact, "is_reconciliation", False))
         classification = fact.classification or "Planned"
         if classification not in CLASSIFICATIONS:
             classification = "Planned"
-        affected_dates[fact.well_id][classification].add(fact.cost_date)
-        amounts[fact.well_id][classification] += Decimal(str(fact.amount or 0))
-        if fact.cost_group == "Services":
-            record_service_allocation(
-                allocation_hours,
-                well_id=fact.well_id,
-                cost_date=fact.cost_date,
-                classification=classification,
-                entry_id=fact.entry_id,
-                activity_id=fact.activity_id,
-                sub_activity_id=fact.sub_activity_id,
-                hole_section_id=fact.hole_section_id,
-                phase_id=fact.phase_id,
-                charging_basis=fact.charging_basis,
-                charge_category=fact.charge_category,
-                quantity_unit=fact.uom,
-                quantity=fact.quantity,
-            )
+        fact_amt = Decimal(str(fact.amount or 0))
+        amounts[fact.well_id][classification] += fact_amt
+        if is_rec:
+            has_any_cr = True
+            well_recon_adj[fact.well_id] += fact_amt
+        else:
+            affected_dates[fact.well_id][classification].add(fact.cost_date)
+            if fact.cost_group == "Services":
+                record_service_allocation(
+                    allocation_hours,
+                    well_id=fact.well_id,
+                    cost_date=fact.cost_date,
+                    classification=classification,
+                    entry_id=fact.entry_id,
+                    activity_id=fact.activity_id,
+                    sub_activity_id=fact.sub_activity_id,
+                    hole_section_id=fact.hole_section_id,
+                    phase_id=fact.phase_id,
+                    charging_basis=fact.charging_basis,
+                    charge_category=fact.charge_category,
+                    quantity_unit=fact.uom,
+                    quantity=fact.quantity,
+                )
         if fact.scope:
             scopes_seen[fact.well_id].add(fact.scope)
         wells_with_facts.add(fact.well_id)
@@ -1181,6 +1257,8 @@ def npt_upa_report(
             + amounts[well_id].get("UPA", ZERO)
             + amounts[well_id].get("NPT", ZERO)
         )
+        row.reconciliation_adjustment = _money(well_recon_adj.get(well_id, ZERO))
+        row.raw_total_amount = _money(row.total_amount - row.reconciliation_adjustment)
         row.overallocated_dates = overallocated_dates[well_id]
         well_rows.append(row)
 
@@ -1197,6 +1275,10 @@ def npt_upa_report(
     result.totals.total_amount = _money(sum(
         (Decimal(totals[classification]["amount"]) for classification in CLASSIFICATIONS), ZERO
     ))
+    total_cr_adj = _money(sum((well_recon_adj.get(wid, ZERO) for wid in column_well_ids), ZERO))
+    result.totals.reconciliation_adjustment = total_cr_adj
+    result.totals.raw_total_amount = _money(result.totals.total_amount - total_cr_adj)
+    result.has_cost_reconciliation = has_any_cr
     result.overallocated_date_count = sum(overallocated_dates.values())
     result.totals.overallocated_dates = result.overallocated_date_count
     result.wells = well_rows

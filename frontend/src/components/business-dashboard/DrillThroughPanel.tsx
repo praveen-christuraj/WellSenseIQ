@@ -194,7 +194,8 @@ export function DrillThroughPanel({ wellId, filters, onClose }: {
         { label: 'Cost sheets', value: decimal(well.sheets), hint: `${decimal(well.recorded_days)} recording days · ${decimal(well.draft_sheets)} draft` },
         { label: 'NPT / UPA days', value: `${decimal(well.npt_days, 3)} / ${decimal(well.upa_days, 3)}` },
         { label: 'AFE amount', value: money(well.afe_amount, currency), hint: well.afe_count ? `${well.afe_count} AFE` : 'No active AFE' },
-        { label: 'Actual cost', value: money(well.actual_amount, currency), hint: `${percent(well.utilisation_percent)} of the effective AFE` },
+        { label: 'Actual cost', value: money(well.raw_actual_amount ?? well.actual_amount, currency), hint: 'Pure recorded daily sheets' },
+        { label: 'Reconciled cost', value: money(well.reconciled_amount ?? well.actual_amount, currency), hint: well.has_any_reconciliation ? `${percent(well.utilisation_percent)} of effective AFE` : 'No reconciliations applied' },
         { label: 'Actual / AFE %', value: percent(well.utilisation_percent), hint: `${money(well.actual_amount, currency)} vs ${money(well.effective_afe_amount ?? well.afe_amount, currency)}` },
         { label: 'AFE balance', value: money(well.afe_balance, currency), hint: well.over_budget ? 'Over the effective AFE' : 'Remaining against the effective AFE' },
         { label: 'Depth progress', value: percent(well.depth_progress_percent), hint: `${decimal(well.actual_depth, 0)} of ${decimal(well.planned_depth, 0)} m` },
@@ -327,7 +328,8 @@ export function DrillThroughPanel({ wellId, filters, onClose }: {
           <Stat label="NPT / UPA days" value={`${decimal(detail.well.npt_days, 3)} / ${decimal(detail.well.upa_days, 3)}`} hint={`${money(detail.well.npt_amount, currency)} · ${money(detail.well.upa_amount, currency)}`}/>
           <Stat label="AFE amount" value={formatKpiMoney(detail.well.afe_amount, currency)} title={formatKpiMoneyFull(detail.well.afe_amount, currency)} hint={detail.well.afe_count ? `${detail.well.afe_count} AFE${detail.well.afe_count === 1 ? '' : 's'}` : 'No active AFE'}/>
           <Stat label="SOW adjusted" value={formatKpiMoney(detail.well.sow_adjusted_amount, currency)} title={formatKpiMoneyFull(detail.well.sow_adjusted_amount, currency)} hint={`Effective ${money(detail.well.effective_afe_amount, currency)}`}/>
-          <Stat label="Actual cost" value={formatKpiMoney(detail.well.actual_amount, currency)} title={formatKpiMoneyFull(detail.well.actual_amount, currency)} hint={`${percent(detail.well.utilisation_percent)} of the effective AFE`}/>
+          <Stat label="Actual cost" value={formatKpiMoney(detail.well.raw_actual_amount ?? detail.well.actual_amount, currency)} title={formatKpiMoneyFull(detail.well.raw_actual_amount ?? detail.well.actual_amount, currency)} hint="Pure recorded daily sheets"/>
+          <Stat label="Reconciled cost" value={formatKpiMoney(detail.well.reconciled_amount ?? detail.well.actual_amount, currency)} title={formatKpiMoneyFull(detail.well.reconciled_amount ?? detail.well.actual_amount, currency)} hint={detail.well.has_any_reconciliation ? `${percent(detail.well.utilisation_percent)} of effective AFE · includes Mud/S&C adj.` : 'No reconciliations applied'}/>
           <Stat label="Actual / AFE %" value={percent(detail.well.utilisation_percent)} hint="(Actual cost ÷ AFE) × 100"/>
           <Stat label="AFE balance" value={formatKpiMoney(detail.well.afe_balance, currency)} title={formatKpiMoneyFull(detail.well.afe_balance, currency)} hint={detail.well.over_budget ? 'Over the effective AFE' : 'Remaining against the effective AFE'}/>
           <Stat label="Services" value={formatKpiMoney(detail.well.services_amount, currency)} title={formatKpiMoneyFull(detail.well.services_amount, currency)} hint="Recorded actual"/>

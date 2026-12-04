@@ -168,6 +168,9 @@ export type DailyCostEntry = {
   depth_unit?: 'm'
   section_depths?: DailyCostSectionDepth[]
   rate_baseline_locked_at: string; budget_baseline_locked_at: string
+  cumulative_raw_cost?: string; reconciliation_adjustment?: string; reconciliation_adjustment_usd?: string
+  reconciled_total_cost?: string; reconciled_total_cost_usd?: string
+  has_cost_reconciliation?: boolean; has_any_reconciliation?: boolean
   warning_count: number; is_deleted: boolean; deleted_at: string | null
   created_by: string; updated_by: string; created_at: string; updated_at: string
 }
@@ -299,6 +302,10 @@ export type DailyCostComparisonLine = {
   /** True when `actual_to_date` already substitutes reconciled mud cost for reconciled sections. */
   is_mud_reconciled?: boolean
   raw_actual_to_date?: string | null
+  is_cost_reconciled?: boolean
+  cost_reconciliation_mode?: string
+  cost_reconciliation_adjustment?: string
+  raw_actual_today?: string | null
 }
 /**
  * `actual_to_date` covers all four groups, so `balance` is the AFE total less the
@@ -318,6 +325,14 @@ export type DailyCostComparison = {
   has_mud_reconciliation?: boolean
   actual_mud_chemicals?: string; reconciled_mud_cost?: string; mud_cost_adjustment?: string
   raw_actual_to_date?: string
+  has_cost_reconciliation?: boolean
+  has_any_reconciliation?: boolean
+  service_reconciliation_adjustment?: string
+  consumable_reconciliation_adjustment?: string
+  cost_reconciliation_adjustment?: string
+  total_reconciliation_adjustment?: string
+  reconciled_actual_to_date?: string
+  reconciled_items_count?: number
 }
 export type DailyCostWarning = { code: string; severity: 'info' | 'warning' | 'error'; message: string }
 /**
@@ -367,6 +382,11 @@ export type DailyCostOverview = {
   active_entries: number; deleted_entries: number; submitted_entries: number; draft_entries: number
   wells_tracked: number; active_baselines: number; over_budget_afes: number
   total_planned_by_currency: Record<string, string>; actual_to_date_by_currency: Record<string, string>
+  raw_actual_to_date_by_currency?: Record<string, string>
+  reconciled_to_date_by_currency?: Record<string, string>
+  mud_adjustment_by_currency?: Record<string, string>
+  cost_reconciliation_adjustment_by_currency?: Record<string, string>
+  total_reconciliation_adjustment_by_currency?: Record<string, string>
   remaining_by_currency: Record<string, string>
   lih_cost_by_currency?: Record<string, string>; lih_entries?: number; lih_lines?: number
   groups: { currency: string; cost_group: DailyCostGroup; planned: string; actual: string; balance: string }[]
@@ -533,6 +553,8 @@ export function saveFromDay(day: DailyCostDay): DailyCostSavePayload {
 export type DailyCostAfePosition = {
   afe_id: string; afe_code: string; afe_name: string; afe_status: string; currency: string
   planned_total: string; actual: string; other_expenses: string; balance: string; over_budget: boolean
+  raw_actual?: string; reconciled_actual?: string
+  mud_cost_adjustment?: string; cost_reconciliation_adjustment?: string; total_reconciliation_adjustment?: string
   /** LIH register cost deducted explicitly from this AFE's total. */
   lih_cost?: string; actual_including_lih?: string; afe_available?: string; balance_including_lih?: string
   sheets: number; days_recorded: number; first_day: string | null; last_day: string | null
@@ -548,6 +570,10 @@ export type DailyCostDailyRow = {
   actual_depth?: string | null
   total_usd?: string
   cumulative_usd?: string
+  raw_total?: string
+  reconciliation_adjustment?: string
+  lump_sum_reconciliation_adjustment?: string
+  reconciled_total?: string
 }
 export type DailyCostFactorRow = {
   key: string; code: string; name: string; detail: string; amount: string
@@ -588,7 +614,12 @@ export type DailyCostWellTotals = {
   comparison_actual: string | null; comparison_consumables: string | null
   comparison_balance: string | null; comparison_used_percent: string | null
   comparison_adjusted_balance: string | null; has_mud_reconciliation: boolean
-  raw_actual?: string; raw_consumables?: string; raw_actual_including_lih?: string
+  raw_actual?: string; raw_services?: string; raw_consumables?: string; raw_actual_including_lih?: string
+  reconciled_actual?: string; reconciled_actual_including_lih?: string
+  service_reconciliation_adjustment?: string; consumable_reconciliation_adjustment?: string
+  cost_reconciliation_adjustment?: string; total_reconciliation_adjustment?: string
+  comparison_services?: string
+  has_cost_reconciliation?: boolean; has_any_reconciliation?: boolean; reconciled_items_count?: number
   // LIH Cost Register: recorded separately, added to the actual cost and
   // deducted from the AFE amount in every comparison.
   lih_cost?: string; lih_line_count?: number; lih_entries?: number
@@ -634,6 +665,24 @@ export type DailyCostLihSummary = {
   deductions_by_afe: DailyCostLihDeduction[]; days: DailyCostLihDay[]
 }
 
+export type DailyCostReconciliationItem = {
+  reconciliation_id: string; reconciliation_code: string; afe_id: string; cost_group: string
+  target_kind: string; item_code: string; item_name: string; consumable_category?: string
+  service_group?: string; section_label?: string; is_afe_planned?: boolean
+  is_unplanned_section?: boolean; is_invoice_only?: boolean
+  mode: string; status: string; effective_date: string
+  invoice_stage?: string; invoice_number?: string; proforma_reference?: string
+  recorded_amount: string; reconciled_amount: string; adjustment: string
+  recorded_changed?: boolean; recorded_drift?: string; date_line_count?: number; remarks?: string
+}
+export type DailyCostReconciliationSummary = {
+  available: boolean; currency: string
+  services_adjustment: string; consumables_adjustment: string; total_adjustment: string
+  total_items: number; draft_items: number; finalized_items: number
+  proforma_pending_items: number; drift_items: number
+  items: DailyCostReconciliationItem[]; warnings: string[]
+}
+
 export type DailyCostWellSummary = {
   well: {
     id: string; well_code: string; well_name: string; rig_code: string; rig_name: string
@@ -648,6 +697,7 @@ export type DailyCostWellSummary = {
   warnings: DailyCostWarning[]
   progress: WellProgressScope[]
   mud_cost: DailyCostMudReconciliation | null
+  cost_reconciliation?: DailyCostReconciliationSummary | null
   lih_cost: DailyCostLihSummary | null
   forecast?: DailyCostForecast | null
   out_of_scope?: DailyCostOutOfScope | null

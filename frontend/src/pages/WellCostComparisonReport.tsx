@@ -10,6 +10,7 @@ import { useAuth } from '../context/AuthContext'
 import { api, body } from '../lib/api'
 import type { Afe } from '../lib/afe'
 import type { DailyCostEntry, DailyCostWellMudOverviewItem, WellProgressReport } from '../lib/dailyCost'
+import type { CostReconciliationOverviewOut, CostReconciliationOverviewWellOut } from '../lib/costReconciliation'
 import type { LihCostEntry } from '../lib/lihCost'
 import { formatDepth, type Well } from '../lib/rigWell'
 import { formatDepthMeters } from '../lib/units'
@@ -26,6 +27,7 @@ type CostRow = {
   afe_amount: string
   sow_adjustment: string
   actual_cost: string
+  reconciled_cost: string
   lih_cost: string
   actual_including_lih: string
   actual_usd: string
@@ -45,6 +47,7 @@ type CurrencyAmounts = Map<string, number>
 type Sources = {
   wells: Well[]; afes: Afe[]; entries: DailyCostEntry[]; lih: LihCostEntry[]
   progress: WellProgressReport[]; mudOverview: DailyCostWellMudOverviewItem[]
+  costReconOverview: CostReconciliationOverviewWellOut[]
 }
 
 function addAmount(amounts: CurrencyAmounts, currency: string, value: string | number | null | undefined) {
@@ -89,7 +92,7 @@ function StatCard({ label, value, note, icon }: { label: string; value: string; 
 
 export default function WellCostComparisonReport() {
   const { can } = useAuth()
-  const [sources, setSources] = useState<Sources>({ wells: [], afes: [], entries: [], lih: [], progress: [], mudOverview: [] })
+  const [sources, setSources] = useState<Sources>({ wells: [], afes: [], entries: [], lih: [], progress: [], mudOverview: [], costReconOverview: [] })
   const [loading, setLoading] = useState(true)
   const [loadErrors, setLoadErrors] = useState<string[]>([])
   const [refreshKey, setRefreshKey] = useState(0)
@@ -103,7 +106,7 @@ export default function WellCostComparisonReport() {
   const load = useCallback(async () => {
     setLoading(true)
     setLoadErrors([])
-    const [wellsResult, afesResult, entriesResult, lihResult, progressResult, mudResult] = await Promise.allSettled([
+    const [wellsResult, afesResult, entriesResult, lihResult, progressResult, mudResult, costReconResult] = await Promise.allSettled([
       api<Well[]>('/rig-well/wells'),
       canReadAfe ? api<Afe[]>('/afe/afes') : Promise.resolve([] as Afe[]),
       canReadDaily ? api<DailyCostEntry[]>('/daily-cost/entries') : Promise.resolve([] as DailyCostEntry[]),
@@ -114,6 +117,8 @@ export default function WellCostComparisonReport() {
       canReadDaily ? api<WellProgressReport[]>('/daily-cost/progress-overview') : Promise.resolve([] as WellProgressReport[]),
       // Section-scoped mud reconciliation adjustments per well.
       canReadDaily ? api<DailyCostWellMudOverviewItem[]>('/daily-cost/mud-reconciliation-overview', { silent: true }) : Promise.resolve([] as DailyCostWellMudOverviewItem[]),
+      // Services & consumables reconciliation adjustments per well.
+      canReadDaily ? api<CostReconciliationOverviewOut>('/cost-reconciliation/overview', { silent: true }) : Promise.resolve({ wells: [] } as CostReconciliationOverviewOut),
     ])
     const errors: string[] = []
     const wells = wellsResult.status === 'fulfilled' ? wellsResult.value : []
@@ -127,7 +132,8 @@ export default function WellCostComparisonReport() {
     const progress = progressResult.status === 'fulfilled' ? progressResult.value : []
     if (progressResult.status === 'rejected') errors.push(`Well progress days: ${progressResult.reason instanceof Error ? progressResult.reason.message : 'could not be loaded'}`)
     const mudOverview = mudResult.status === 'fulfilled' ? mudResult.value : []
-    setSources({ wells, afes, entries, lih, progress, mudOverview })
+    const costReconOverview = costReconResult.status === 'fulfilled' ? (costReconResult.value.wells ?? []) : []
+    setSources({ wells, afes, entries, lih, progress, mudOverview, costReconOverview })
     setLoadErrors(errors)
     setLoading(false)
   }, [canReadAfe, canReadDaily, refreshKey])
@@ -159,13 +165,21 @@ export default function WellCostComparisonReport() {
 
     const progressByWell = new Map(sources.progress.map(row => [row.well_id, row]))
     const mudByWell = new Map(sources.mudOverview.map(row => [row.well_id, row]))
+    const costReconByWell = new Map<string, CostReconciliationOverviewWellOut[]>()
+    for (const item of sources.costReconOverview) {
+      const list = costReconByWell.get(item.well_id) ?? []
+      list.push(item)
+      costReconByWell.set(item.well_id, list)
+    }
     return sources.wells.map(well => {
       const afes = afesByWell.get(well.id) ?? []
       const entries = actualByWell.get(well.id) ?? []
       const mudInfo = mudByWell.get(well.id)
+      const costReconItems = costReconByWell.get(well.id) ?? []
       const afeAmounts: CurrencyAmounts = new Map()
       const effectiveAmounts: CurrencyAmounts = new Map()
       const adjustmentAmounts: CurrencyAmounts = new Map()
+      const rawActualAmounts: CurrencyAmounts = new Map()
       const actualAmounts: CurrencyAmounts = new Map()
       let pendingConversion = false
       for (const afe of afes) {
@@ -182,10 +196,19 @@ export default function WellCostComparisonReport() {
           }
         }
       }
-      for (const entry of entries) addAmount(actualAmounts, entry.standard_currency, entry.total_cost)
+      for (const entry of entries) {
+        addAmount(rawActualAmounts, entry.standard_currency, entry.total_cost)
+        addAmount(actualAmounts, entry.standard_currency, entry.total_cost)
+      }
       if (mudInfo?.has_mud_reconciliation && mudInfo.currency) {
         addAmount(actualAmounts, mudInfo.currency, mudInfo.mud_cost_adjustment)
       }
+      for (const cr of costReconItems) {
+        if (cr.has_reconciliation && cr.currency) {
+          addAmount(actualAmounts, cr.currency, cr.total_adjustment)
+        }
+      }
+      const hasReconCost = costReconItems.some(c => c.has_reconciliation)
       const lihAmounts: CurrencyAmounts = new Map()
       for (const entry of lihByWell.get(well.id) ?? []) addAmount(lihAmounts, entry.currency, entry.total_cost)
 
@@ -199,7 +222,8 @@ export default function WellCostComparisonReport() {
           })
           .join(' · ')
         : '—'
-      const actualCost = amountText(actualAmounts, entries.length > 0)
+      const actualCost = amountText(rawActualAmounts, entries.length > 0)
+      const reconciledCost = amountText(actualAmounts, entries.length > 0 || hasReconCost || Boolean(mudInfo?.has_mud_reconciliation))
       const lihCost = amountText(lihAmounts, lihAmounts.size > 0)
       // Actual including LIH, per currency, for the comparison column.
       const combinedAmounts: CurrencyAmounts = new Map(actualAmounts)
@@ -224,6 +248,7 @@ export default function WellCostComparisonReport() {
       const firstDate = dates[0] ?? ''
       const totalUsd = entries.reduce((sum, entry) => sum + Number(entry.total_cost_usd ?? entry.total_cost ?? 0), 0)
         + (mudInfo?.has_mud_reconciliation ? Number(mudInfo.mud_cost_adjustment_usd ?? 0) : 0)
+        + costReconItems.reduce((sum, cr) => sum + (cr.has_reconciliation ? Number(cr.total_adjustment_usd ?? 0) : 0), 0)
       const latestDepthEntry = [...entries]
         .filter(entry => entry.actual_depth != null && entry.actual_depth !== '')
         .sort((a, b) => String(a.cost_date).localeCompare(String(b.cost_date)))
@@ -237,10 +262,11 @@ export default function WellCostComparisonReport() {
         afe_amount: canReadAfe ? afeAmount : 'Not available',
         sow_adjustment: canReadAfe ? sowAdjustment : 'Not available',
         actual_cost: canReadDaily ? actualCost : 'Not available',
+        reconciled_cost: canReadDaily ? reconciledCost : 'Not available',
         lih_cost: canReadDaily ? lihCost : 'Not available',
         actual_including_lih: canReadDaily ? actualIncludingLih : 'Not available',
         actual_usd: canReadDaily
-          ? entries.length > 0
+          ? (entries.length > 0 || hasReconCost || Boolean(mudInfo?.has_mud_reconciliation))
             ? `$${totalUsd.toLocaleString(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 })}`
             : '—'
           : 'Not available',
@@ -292,7 +318,8 @@ export default function WellCostComparisonReport() {
       headerName: 'SOW ADJ.', field: 'sow_adjustment', minWidth: 165,
       headerTooltip: 'Approved SOW adjustment (Adjusted AFE − Original AFE). A plus means scope was added.',
     },
-    { headerName: 'ACTUAL COST', field: 'actual_cost', minWidth: 190 },
+    { headerName: 'ACTUAL COST', field: 'actual_cost', minWidth: 185, headerTooltip: 'Pure recorded daily cost before reconciliations' },
+    { headerName: 'RECONCILED COST', field: 'reconciled_cost', minWidth: 195, headerTooltip: 'Final effective cost after Mud and Services & Consumables reconciliations' },
     {
       headerName: 'LIH COST', field: 'lih_cost', minWidth: 165,
       headerTooltip: 'LIH Cost Register cost: deducted from the AFE and added to the actual cost',

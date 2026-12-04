@@ -59,11 +59,12 @@ class DayCost:
     services: float = 0.0
     consumables: float = 0.0
     other_expenses: float = 0.0
+    lump_sum_reconciliation: float = 0.0
 
     @property
     def operational(self) -> float:
-        """Recurring daily operational spend excluding lump-sum tangible bookings."""
-        return max(0.0, self.actual - self.tangibles)
+        """Recurring daily operational spend excluding lump-sum tangible bookings and lump-sum reconciliations."""
+        return max(0.0, self.actual - self.tangibles - self.lump_sum_reconciliation)
 
 
 @dataclass(frozen=True)
