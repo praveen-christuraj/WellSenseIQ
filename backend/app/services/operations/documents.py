@@ -84,11 +84,9 @@ def upload_document(
 
     if len(file_name) > 255 or any(ord(c) < 32 for c in file_name):
         raise HTTPException(422, "Choose a filename of 255 characters or less without control characters.")
-    content_type = content_type[:100]
-    # Basic extension check
+    from app.core.file_safety import detected_mime
+    content_type = detected_mime(file_name, file_bytes)[:100]
     lower_name = file_name.lower()
-    if not any(lower_name.endswith(ext) for ext in (".pdf", ".xlsx", ".xls", ".xlsm", ".csv", ".docx")):
-        raise HTTPException(422, "Unsupported file type. Allowed: pdf, xlsx, xlsm, xls, csv, docx.")
 
     well, rig = resolve(db, organization_id, well_id, scope, rig_id)
     if document_type not in document_types(db, organization_id):
@@ -107,6 +105,8 @@ def upload_document(
     if existing:
         return existing, True, existing.id
 
+    from app.services.storage_quota import reserve_storage
+    reserve_storage(db, organization_id, len(file_bytes))
     doc = OpsDocument(
         organization_id=organization_id,
         well_id=well.id if well else None,
@@ -311,14 +311,12 @@ def page_image(
     # pypdf is a required extraction dependency, so page count remains available
     # even where the optional rasterizer is not installed. This lets the source
     # pane keep its pager honest without making rendering itself mandatory.
-    page_count = None
+    from app.core.pdf_safety import parse_pdf_bounded
     try:
-        from pypdf import PdfReader
-
-        page_count = len(PdfReader(BytesIO(bytes(content))).pages)
-    except Exception:
-        # Rendering below still supplies a reliable count when PyMuPDF is present.
-        pass
+        page_texts, _ = parse_pdf_bounded(bytes(content))
+        page_count = len(page_texts)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
 
     if page_count is not None and page_no > page_count:
         raise HTTPException(

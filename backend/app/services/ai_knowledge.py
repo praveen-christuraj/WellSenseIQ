@@ -62,7 +62,6 @@ def _workspace_dir(root: Path, workspace_id: str) -> Path:
 
 def build_index(source: Path, destination: Path) -> None:
     """Operator-only batch operation; the API never parses PDFs on request."""
-    from pypdf import PdfReader
 
     if not source.is_dir():
         raise ValueError(f"Not a PDF directory: {source}")
@@ -74,16 +73,17 @@ def build_index(source: Path, destination: Path) -> None:
     for pdf in files:
         if pdf.stat().st_size > MAX_PDF_BYTES:
             raise ValueError(f"{pdf.name}: exceeds the {MAX_PDF_BYTES // (1024 * 1024)} MiB PDF limit")
-        with pdf.open("rb") as handle:
-            reader = PdfReader(handle)
-            if reader.is_encrypted:
-                raise ValueError(f"{pdf.name}: encrypted PDFs are not supported")
-            pages_read += len(reader.pages)
-            if pages_read > MAX_PAGES:
-                raise ValueError(f"Reference library exceeds {MAX_PAGES} PDF pages")
-            scanned = sum(1 for page, obj in enumerate(reader.pages, start=1)
-                          if not _index_page(passages, pdf.name, page, obj.extract_text() or ""))
-            print(f"{pdf.name}: {len(reader.pages) - scanned} text page(s), {scanned} blank/image page(s) skipped")
+        from app.core.pdf_safety import parse_pdf_bounded
+        try:
+            page_texts, _boxes = parse_pdf_bounded(pdf.read_bytes())
+        except ValueError as error:
+            raise ValueError(f"{pdf.name}: {error}") from error
+        pages_read += len(page_texts)
+        if pages_read > MAX_PAGES:
+            raise ValueError(f"Reference library exceeds {MAX_PAGES} PDF pages")
+        scanned = sum(1 for page, text in enumerate(page_texts, start=1)
+                      if not _index_page(passages, pdf.name, page, text))
+        print(f"{pdf.name}: {len(page_texts) - scanned} text page(s), {scanned} blank/image page(s) skipped")
     if not passages:
         raise ValueError("No searchable text found. OCR image-only PDFs before indexing.")
     raw = json.dumps({"version": 1, "passages": [asdict(p) for p in passages]}, ensure_ascii=False).encode()

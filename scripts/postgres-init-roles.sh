@@ -14,6 +14,7 @@ fi
 
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
 BEGIN;
+\getenv db_name POSTGRES_DB
 \getenv app_password DB_APP_PASSWORD
 \getenv migration_password DB_MIGRATION_PASSWORD
 
@@ -24,8 +25,8 @@ ALTER ROLE wellcosting_app SET statement_timeout = '120s';
 ALTER ROLE wellcosting_app SET idle_in_transaction_session_timeout = '60s';
 ALTER ROLE wellcosting_app SET lock_timeout = '10s';
 
-REVOKE ALL ON DATABASE wellcosting FROM PUBLIC;
-GRANT CONNECT ON DATABASE wellcosting TO wellcosting_app, wellcosting_migrator;
+REVOKE ALL ON DATABASE :"db_name" FROM PUBLIC;
+GRANT CONNECT ON DATABASE :"db_name" TO wellcosting_app, wellcosting_migrator;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE, CREATE ON SCHEMA public TO wellcosting_migrator;
 GRANT USAGE ON SCHEMA public TO wellcosting_app;
@@ -35,7 +36,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE wellcosting_migrator IN SCHEMA public GRANT US
 -- New audit tables may use this schema in a separately designed migration.
 -- Existing public.audit_logs rows stay in place; the Alembic permission revision
 -- makes that table append-only without moving or rewriting any business data.
-CREATE SCHEMA IF NOT EXISTS audit;
+CREATE SCHEMA IF NOT EXISTS audit AUTHORIZATION wellcosting_migrator;
 GRANT USAGE, CREATE ON SCHEMA audit TO wellcosting_migrator;
 GRANT USAGE ON SCHEMA audit TO wellcosting_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE wellcosting_migrator IN SCHEMA audit GRANT SELECT, INSERT ON TABLES TO wellcosting_app;

@@ -24,7 +24,7 @@ from app.services import audit, ollama
 router = APIRouter(prefix="/assistant", tags=["In-application guide"])
 
 
-@router.get("/overview", response_model=AssistantOverview)
+@router.get("/overview", response_model=AssistantOverview, dependencies=[Depends(require("assistant:read"))])
 def overview(db: Db, user: Current) -> AssistantOverview:
     """Whether the guide is available, what is outstanding, and what to ask it."""
     return service.overview(db, user.organization_id, user)
@@ -40,7 +40,7 @@ def ai_status(probe: bool = Query(default=False)) -> AiConnectionStatus:
     return ollama.check_status(probe=probe)
 
 
-@router.post("/ask", response_model=AssistantAnswer)
+@router.post("/ask", response_model=AssistantAnswer, dependencies=[Depends(require("assistant:read"))])
 def ask(payload: AssistantAskIn, db: Db, user: Current, request: Request) -> AssistantAnswer:
     """Answer one question from constant memory, workspace figures, and optional LAN Ollama AI."""
     answer = service.ask(
@@ -71,7 +71,7 @@ def ask(payload: AssistantAskIn, db: Db, user: Current, request: Request) -> Ass
     return answer
 
 
-@router.get("/memory", response_model=list[AssistantMemoryOut])
+@router.get("/memory", response_model=list[AssistantMemoryOut], dependencies=[Depends(require("assistant:read"))])
 def list_memory(db: Db, user: Current) -> list[AssistantMemoryOut]:
     """The assistant's memory: shipped application knowledge plus workspace entries."""
     return service.list_memory(db, user.organization_id)
@@ -139,7 +139,7 @@ def delete_memory(memory_id: str, db: Db, user: Current, request: Request) -> No
     db.commit()
 
 
-@router.get("/history", response_model=list[AssistantConversationOut])
+@router.get("/history", response_model=list[AssistantConversationOut], dependencies=[Depends(require("assistant:read"))])
 def history(db: Db, user: Current, limit: int = Query(default=20, ge=1, le=40)) -> list[AssistantConversationOut]:
     """The caller's own recent questions, newest first."""
     return [

@@ -121,15 +121,31 @@ export default function CustomReportViewer() {
       } else {
         const all = await fetchAll()
         if (!all) return
+        if (all.stats?.truncated) {
+          throw new Error(`This result was truncated after ${all.stats.scanned?.toLocaleString() ?? '50,000'} scanned rows. Narrow the filters before exporting.`)
+        }
         const file = report.name.replace(/[^A-Za-z0-9 _-]/g, '-')
         const exportColumns: ExportColumn<Record<string, string>>[] = all.columns.map(column => ({ header: column.label, value: row => row[column.key] ?? '' }))
-        if (format === 'xlsx') await exportXlsx(`${file}.xlsx`, all.rows, exportColumns)
-        else await exportPdf(`${file}.pdf`, report.name, all.rows, exportColumns)
-        await api('/report-builder/export-audit', {
-          method: 'POST', silent: true,
-          body: body({ report_id: report.id, report_name: report.name, format, row_count: all.total_rows }),
+        const scanNote = `Exported ${all.rows.length.toLocaleString()} result rows; ${all.stats?.scanned?.toLocaleString() ?? all.rows.length.toLocaleString()} source rows scanned (${formatWatDateTime(new Date())} WAT).`
+        const exportedRows = [...all.rows, Object.fromEntries(all.columns.map((column, index) => [column.key, index === 0 ? scanNote : '']))]
+        const receipt = await api<{ receipt_id: string }>('/report-builder/export-receipts', {
+          method: 'POST', body: body({ report_id: report.id, format }),
         })
-        setNotice(`Exported ${all.total_rows.toLocaleString()} rows as ${format.toUpperCase()}.`)
+        try {
+          if (format === 'xlsx') await exportXlsx(`${file}.xlsx`, exportedRows, exportColumns)
+          else await exportPdf(`${file}.pdf`, report.name, exportedRows, exportColumns)
+          await api('/report-builder/export-audit', {
+            method: 'POST',
+            body: body({ receipt_id: receipt.receipt_id, report_id: report.id, format, row_count: all.total_rows, stage: 'client_generated' }),
+          })
+          setNotice(`Exported ${all.total_rows.toLocaleString()} rows as ${format.toUpperCase()}.`)
+        } catch (exportError) {
+          await api('/report-builder/export-audit', {
+            method: 'POST',
+            body: body({ receipt_id: receipt.receipt_id, report_id: report.id, format, row_count: 0, stage: 'client_failed' }),
+          }).catch(() => undefined)
+          throw exportError
+        }
       }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The export could not be produced')

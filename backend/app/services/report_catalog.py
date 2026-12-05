@@ -161,9 +161,9 @@ def _relations_for(info: TableInfo, browsable: dict) -> dict[str, Relation]:
     return relations
 
 
-def build_catalog(engine: Engine) -> dict[str, TableInfo]:
-    """Every reportable table in this workspace, keyed by table name."""
-    browsable = browsable_tables(engine)
+def build_catalog(engine: Engine, *, capabilities: set[str] | frozenset[str] = frozenset(), user_id: str | None = None) -> dict[str, TableInfo]:
+    """Only policy-approved tables and caller-scoped rows are reportable."""
+    browsable = browsable_tables(engine, capabilities=capabilities, user_id=user_id)
     catalog: dict[str, TableInfo] = {}
     for name, browsable_table in browsable.items():
         if len(catalog) >= MAX_TABLES:
@@ -183,8 +183,8 @@ def build_catalog(engine: Engine) -> dict[str, TableInfo]:
     return catalog
 
 
-def catalog_payload(engine: Engine) -> dict:
-    catalog = build_catalog(engine)
+def catalog_payload(engine: Engine, *, capabilities: set[str] | frozenset[str] = frozenset(), user_id: str | None = None) -> dict:
+    catalog = build_catalog(engine, capabilities=capabilities, user_id=user_id)
     groups: dict[str, list[str]] = {}
     for info in catalog.values():
         groups.setdefault(info.group, []).append(info.name)

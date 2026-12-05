@@ -82,16 +82,17 @@ export function WellPlanSectionViews({
     grid: { left: 48, right: 48, top: 26, bottom: 70 },
     tooltip: {
       trigger: 'item' as const,
+      renderMode: 'richText' as const,
       confine: true,
       formatter: (p: { data?: { chartRowId?: string; value?: number[] } }) => {
         const value = p.data?.value ?? [0, 0]
         const md = Number(p.data?.chartRowId ?? NaN)
         const here = interpolateAt(curve, Number.isFinite(md) ? md : null)
         return [
-          `<b>${fmtDepth(md, 1)} m MD</b>`,
+          `${fmtDepth(md, 1)} m MD`,
           `N ${fmtDepth(value[1])} m · E ${fmtDepth(value[0])} m`,
           here ? `TVD ${fmtDepth(here.tvd_m)} m` : '',
-        ].filter(Boolean).join('<br/>')
+        ].filter(Boolean).join('\n')
       },
     },
     xAxis: {
@@ -192,15 +193,16 @@ export function WellPlanSectionViews({
       ...base,
       tooltip: {
         trigger: 'item' as const,
+        renderMode: 'richText' as const,
         confine: true,
         formatter: (p: { data?: { chartRowId?: string; value?: number[] } }) => {
           const value = p.data?.value ?? [0, 0]
           const md = Number(p.data?.chartRowId ?? NaN)
           return [
-            `<b>${fmtDepth(md, 1)} m MD</b>`,
+            `${fmtDepth(md, 1)} m MD`,
             `TVD ${fmtDepth(value[1])} m`,
             `Vertical section ${fmtDepth(value[0])} m`,
-          ].join('<br/>')
+          ].join('\n')
         },
       },
       xAxis: {

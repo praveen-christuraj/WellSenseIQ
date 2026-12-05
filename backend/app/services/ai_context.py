@@ -317,18 +317,19 @@ def find_well_mentions(
     return ordered, unmatched[:4]
 
 
-def _single_well_block(summary: DailyCostWellSummary) -> str:
+def _single_well_block(summary: DailyCostWellSummary, capabilities: set[str] | frozenset[str] = frozenset()) -> str:
     well = summary.well
     t = summary.totals
     cur = t.currency or ""
     p = f"{cur} " if cur else ""
+    can_afe = _has_cap(capabilities, "afe:read")
     eff_afe = _effective_afe(summary)
     eff_bal = _effective_balance(summary)
     used_pct = _effective_used_pct(summary)
     lines = [
         f"Well {well.well_code} ({well.well_name}) | Rig: {well.rig_code} ({well.rig_name}) | Status: {well.status} | Plan: {well.config_status} | Currency: {cur or 'unset'}",
-        f"  Effective AFE budget: {p}{_money(eff_afe)}"
-        + (f" (SOW adjusted from original {p}{_money(t.planned)})" if t.has_adjustment and t.adjusted_planned is not None else ""),
+        *([f"  Effective AFE budget: {p}{_money(eff_afe)}"
+          + (f" (SOW adjusted from original {p}{_money(t.planned)})" if t.has_adjustment and t.adjusted_planned is not None else "")] if can_afe else []),
         f"  Recorded actual cost (unadjusted daily sheets): {p}{_money(t.raw_actual)}",
         f"  Reconciled cost{(' (reconciled)' if t.has_any_reconciliation else ' (no reconciliations applied)')}: {p}{_money(t.actual)}",
         f"  LIH register cost: {p}{_money(t.lih_cost)} ({t.lih_entries} entries, {t.lih_line_count} lines) | Total cost incl. LIH: {p}{_money(t.actual_including_lih)}",
@@ -345,21 +346,22 @@ def _single_well_block(summary: DailyCostWellSummary) -> str:
             f"(Services {_signed_money(cur, t.service_reconciliation_adjustment)}, "
             f"Consumables {_signed_money(cur, t.consumable_reconciliation_adjustment)})"
         )
+    if can_afe:
+        lines.append(f"  Remaining AFE balance: {p}{_money(eff_bal)} | Actual / AFE %: {_pct(used_pct)}")
     lines.extend(
         [
-            f"  Remaining AFE balance: {p}{_money(eff_bal)} | Actual / AFE %: {_pct(used_pct)}",
             f"  Cost groups: Services {p}{_money(t.services)}, Consumables {p}{_money(t.consumables)}, Tangibles {p}{_money(t.tangibles)}, Other Expenses {p}{_money(t.other_expenses)}",
             f"  Unplanned exposure: NPT {p}{_money(t.npt)}, UPA {p}{_money(t.upa)}",
             f"  Schedule & activity: {_days(_actual_days(summary))} actual days ({t.actual_days_basis or 'recorded'}) vs {_days(_effective_planned_days(summary))} planned days | Avg/day: {p}{_money(t.average_per_day)} | Sheets: {t.sheets} ({t.submitted_sheets} submitted, {t.draft_sheets} draft) | Period: {t.first_day or 'none'} to {t.last_day or 'none'}",
         ]
     )
-    if summary.afes:
+    if can_afe and summary.afes:
         afe_bits = [
             f"{a.afe_code} ({a.afe_status}, planned {a.currency} {_money(a.planned_total)}, actual {a.currency} {_money(a.actual)})"
             for a in summary.afes[:4]
         ]
         lines.append("  AFEs: " + "; ".join(afe_bits))
-    unbudgeted = [b for b in summary.budget_lines if not b.is_planned and b.actual_to_date > 0]
+    unbudgeted = [b for b in summary.budget_lines if can_afe and not b.is_planned and b.actual_to_date > 0]
     if unbudgeted:
         unbudgeted.sort(key=lambda item: item.actual_to_date, reverse=True)
         ub_bits = [f"{b.item_name} ({b.cost_group}: {p}{_money(b.actual_to_date)})" for b in unbudgeted[:4]]
@@ -374,8 +376,10 @@ def build_well_comparison(
     *,
     unmatched: Sequence[str] = (),
     all_well_labels: Sequence[str] = (),
+    capabilities: set[str] | frozenset[str] = frozenset(),
 ) -> WellComparisonResult:
     """Compute an exact head-to-head comparison for the supplied workspace wells."""
+    can_afe = _has_cap(capabilities, "afe:read")
     summaries = [
         daily_cost_service.well_cost_summary(db, organization_id, well.id, include_draft=True)
         for well in wells[:MAX_COMPARED_WELLS]
@@ -397,16 +401,18 @@ def build_well_comparison(
         used = _effective_used_pct(s)
         total_with_lih = t.actual_including_lih if t.lih_cost > 0 else t.actual
         lih_clause = f" (plus {p}{_money(t.lih_cost)} LIH = {p}{_money(total_with_lih)} total incl. LIH)" if t.lih_cost > 0 else ""
-        prose = (
-            f"{s.well.well_code} ({s.well.well_name}) has recorded actual cost of {p}{_money(t.actual)}{lih_clause} "
-            f"against an effective AFE budget of {p}{_money(eff_afe)} ({_pct(used)} used, {p}{_money(eff_bal)} remaining) "
-            f"across {t.sheets} daily cost sheet(s).{missing_note}"
-        )
+        afe_clause = (f"against an effective AFE budget of {p}{_money(eff_afe)} ({_pct(used)} used, {p}{_money(eff_bal)} remaining)"
+                      if can_afe else "AFE figures withheld (missing afe:read)")
+        prose = (f"{s.well.well_code} ({s.well.well_name}) has recorded actual cost of {p}{_money(t.actual)}{lih_clause} "
+                 f"{afe_clause} across {t.sheets} daily cost sheet(s).{missing_note}")
         facts = [
             AssistantFact(label=f"{s.well.well_code} actual cost", value=f"{p}{_money(t.actual)}", hint=s.well.well_name, route=f"/daily-cost/analysis/{s.well.id}", permission="daily-cost:read"),
-            AssistantFact(label=f"{s.well.well_code} AFE budget", value=f"{p}{_money(eff_afe)}", hint="SOW-adjusted" if t.has_adjustment else "Original AFE", route="/afe/register", permission="afe:read"),
-            AssistantFact(label="Remaining balance", value=f"{p}{_money(eff_bal)}", hint=f"Actual / AFE: {_pct(used)}", route=f"/daily-cost/analysis/{s.well.id}", permission="daily-cost:read"),
         ]
+        if can_afe:
+            facts.extend([
+                AssistantFact(label=f"{s.well.well_code} AFE budget", value=f"{p}{_money(eff_afe)}", hint="SOW-adjusted" if t.has_adjustment else "Original AFE", route="/afe/register", permission="afe:read"),
+                AssistantFact(label="Remaining balance", value=f"{p}{_money(eff_bal)}", hint=f"Actual / AFE: {_pct(used)}", route=f"/daily-cost/analysis/{s.well.id}", permission="afe:read"),
+            ])
         if t.lih_cost > 0:
             facts.append(AssistantFact(label="Total incl. LIH", value=f"{p}{_money(total_with_lih)}", hint=f"Includes {p}{_money(t.lih_cost)} LIH", route="/daily-cost/lih-register", permission="daily-cost:read"))
         table = AssistantTable(
@@ -434,7 +440,7 @@ def build_well_comparison(
             AssistantSource(label=f"{s.well.well_code} cost analysis", route=f"/daily-cost/analysis/{s.well.id}"),
             AssistantSource(label="Well cost comparison", route="/reports/well-cost-comparison"),
         ]
-        ctx = _single_well_block(s)
+        ctx = _single_well_block(s, capabilities)
         if missing_note:
             ctx += f"\nUNMATCHED WELL REFERENCES:{missing_note}"
         return WellComparisonResult(
@@ -467,7 +473,7 @@ def build_well_comparison(
             return _signed_money(ca, va - vb) if same_cur else "Different currencies"
 
         rows: list[list[str]] = [
-            ["Effective AFE budget", f"{pa}{_money(afe_a)}", f"{pb}{_money(afe_b)}", diff_cell(afe_a, afe_b)],
+            ["Effective AFE budget", f"{pa}{_money(afe_a)}" if can_afe else "—", f"{pb}{_money(afe_b)}" if can_afe else "—", diff_cell(afe_a, afe_b) if can_afe else "—"],
             ["Recorded actual cost", f"{pa}{_money(ta.raw_actual)}", f"{pb}{_money(tb.raw_actual)}", diff_cell(ta.raw_actual, tb.raw_actual)],
             ["Reconciled cost", f"{pa}{_money(ta.actual)}", f"{pb}{_money(tb.actual)}", diff_cell(ta.actual, tb.actual)],
         ]
@@ -475,9 +481,9 @@ def build_well_comparison(
             rows.append(["LIH register cost", f"{pa}{_money(ta.lih_cost)}", f"{pb}{_money(tb.lih_cost)}", diff_cell(ta.lih_cost, tb.lih_cost)])
             rows.append(["Total cost (incl. LIH)", f"{pa}{_money(tot_a)}", f"{pb}{_money(tot_b)}", diff_cell(tot_a, tot_b)])
         if ta.has_mud_reconciliation or tb.has_mud_reconciliation:
-            rows.append(["Mud reconciliation adj.", _signed_money(cur_a, ta.mud_cost_adjustment), _signed_money(cur_b, tb.mud_cost_adjustment), diff_cell(ta.mud_cost_adjustment, tb.mud_cost_adjustment)])
+            rows.append(["Mud reconciliation adj.", _signed_money(ca, ta.mud_cost_adjustment), _signed_money(cb, tb.mud_cost_adjustment), diff_cell(ta.mud_cost_adjustment, tb.mud_cost_adjustment)])
         if ta.has_cost_reconciliation or tb.has_cost_reconciliation:
-            rows.append(["S&C reconciliation adj.", _signed_money(cur_a, ta.cost_reconciliation_adjustment), _signed_money(cur_b, tb.cost_reconciliation_adjustment), diff_cell(ta.cost_reconciliation_adjustment, tb.cost_reconciliation_adjustment)])
+            rows.append(["S&C reconciliation adj.", _signed_money(ca, ta.cost_reconciliation_adjustment), _signed_money(cb, tb.cost_reconciliation_adjustment), diff_cell(ta.cost_reconciliation_adjustment, tb.cost_reconciliation_adjustment)])
         used_diff = "—"
         if used_a is not None and used_b is not None:
             d_pct = used_a - used_b
@@ -486,8 +492,8 @@ def build_well_comparison(
         day_diff_text = f"{'+' if day_diff > 0 else ''}{_days(day_diff)} d"
         rows.extend(
             [
-                ["Remaining AFE balance", f"{pa}{_money(bal_a)}", f"{pb}{_money(bal_b)}", diff_cell(bal_a, bal_b)],
-                ["Actual / AFE %", _pct(used_a), _pct(used_b), used_diff],
+                ["Remaining AFE balance", f"{pa}{_money(bal_a)}" if can_afe else "—", f"{pb}{_money(bal_b)}" if can_afe else "—", diff_cell(bal_a, bal_b) if can_afe else "—"],
+                ["Actual / AFE %", _pct(used_a) if can_afe else "—", _pct(used_b) if can_afe else "—", used_diff if can_afe else "—"],
                 ["Services", f"{pa}{_money(ta.services)}", f"{pb}{_money(tb.services)}", diff_cell(ta.services, tb.services)],
                 ["Consumables", f"{pa}{_money(ta.consumables)}", f"{pb}{_money(tb.consumables)}", diff_cell(ta.consumables, tb.consumables)],
                 ["Tangibles", f"{pa}{_money(ta.tangibles)}", f"{pb}{_money(tb.tangibles)}", diff_cell(ta.tangibles, tb.tangibles)],
@@ -525,39 +531,35 @@ def build_well_comparison(
             top_group, top_gap = max(group_deltas, key=lambda item: abs(item[1]))
             if top_gap != 0:
                 driver_sentence = f" Largest variance driver: {top_group} ({_signed_money(ca, top_gap)})."
-            prose = (
-                f"{a.well.well_code} ({a.well.well_name}) {label_metric} is {pa}{_money(tot_a)} "
-                f"(AFE {pa}{_money(afe_a)}, {_pct(used_a)} used), compared with "
-                f"{b.well.well_code} ({b.well.well_name}) at {pb}{_money(tot_b)} "
-                f"(AFE {pb}{_money(afe_b)}, {_pct(used_b)} used) — {relation}.{driver_sentence}{missing_note}"
-            )
+            afe_a_text = f"(AFE {pa}{_money(afe_a)}, {_pct(used_a)} used)" if can_afe else "(AFE figures withheld)"
+            afe_b_text = f"(AFE {pb}{_money(afe_b)}, {_pct(used_b)} used)" if can_afe else "(AFE figures withheld)"
+            prose = (f"{a.well.well_code} ({a.well.well_name}) {label_metric} is {pa}{_money(tot_a)} {afe_a_text}, compared with "
+                     f"{b.well.well_code} ({b.well.well_name}) at {pb}{_money(tot_b)} {afe_b_text} — {relation}.{driver_sentence}{missing_note}")
             diff_fact_value = _signed_money(ca, delta)
             diff_fact_hint = f"{a.well.well_code} minus {b.well.well_code}{pct_vs_b}"
             footer_text = f"All amounts in {ca}; includes submitted and draft daily sheets."
         else:
-            prose = (
-                f"{a.well.well_code} ({a.well.well_name}) {label_metric} is {pa}{_money(tot_a)} "
-                f"(AFE {pa}{_money(afe_a)}, {_pct(used_a)} used), while "
-                f"{b.well.well_code} ({b.well.well_name}) is {pb}{_money(tot_b)} "
-                f"(AFE {pb}{_money(afe_b)}, {_pct(used_b)} used). Because the two wells report in different currencies "
-                f"({ca or 'unset'} vs {cb or 'unset'}), monetary totals are kept separate without unverified conversion.{missing_note}"
-            )
+            afe_a_text = f"(AFE {pa}{_money(afe_a)}, {_pct(used_a)} used)" if can_afe else "(AFE figures withheld)"
+            afe_b_text = f"(AFE {pb}{_money(afe_b)}, {_pct(used_b)} used)" if can_afe else "(AFE figures withheld)"
+            prose = (f"{a.well.well_code} ({a.well.well_name}) {label_metric} is {pa}{_money(tot_a)} {afe_a_text}, while "
+                     f"{b.well.well_code} ({b.well.well_name}) is {pb}{_money(tot_b)} {afe_b_text}. Because the two wells report in different currencies "
+                     f"({ca or 'unset'} vs {cb or 'unset'}), monetary totals are kept separate without unverified conversion.{missing_note}")
             diff_fact_value = f"{ca or '—'} vs {cb or '—'}"
-            diff_fact_hint = f"Actual / AFE delta: {used_diff}"
+            diff_fact_hint = f"Actual / AFE delta: {used_diff}" if can_afe else "Currency comparison; AFE figures withheld"
             footer_text = "Currencies differ between wells; direct cash differences are omitted until expressed in one currency."
 
         facts = [
             AssistantFact(
                 label=f"{a.well.well_code} total cost",
                 value=f"{pa}{_money(tot_a)}",
-                hint=f"{a.well.well_name} · {_pct(used_a)} of AFE",
+                hint=f"{a.well.well_name} · {_pct(used_a)} of AFE" if can_afe else a.well.well_name,
                 route=f"/daily-cost/analysis/{a.well.id}",
                 permission="daily-cost:read",
             ),
             AssistantFact(
                 label=f"{b.well.well_code} total cost",
                 value=f"{pb}{_money(tot_b)}",
-                hint=f"{b.well.well_name} · {_pct(used_b)} of AFE",
+                hint=f"{b.well.well_name} · {_pct(used_b)} of AFE" if can_afe else b.well.well_name,
                 route=f"/daily-cost/analysis/{b.well.id}",
                 permission="daily-cost:read",
             ),
@@ -568,20 +570,20 @@ def build_well_comparison(
                 route="/reports/well-cost-comparison",
                 permission="daily-cost:read",
             ),
-            AssistantFact(
+            *([AssistantFact(
                 label=f"{a.well.well_code} balance",
                 value=f"{pa}{_money(bal_a)}",
                 hint=f"AFE {pa}{_money(afe_a)}",
                 route=f"/daily-cost/analysis/{a.well.id}",
-                permission="daily-cost:read",
+                permission="afe:read",
             ),
             AssistantFact(
                 label=f"{b.well.well_code} balance",
                 value=f"{pb}{_money(bal_b)}",
                 hint=f"AFE {pb}{_money(afe_b)}",
                 route=f"/daily-cost/analysis/{b.well.id}",
-                permission="daily-cost:read",
-            ),
+                permission="afe:read",
+            )] if can_afe else []),
         ]
         table = AssistantTable(
             title=f"Well cost comparison · {a.well.well_code} vs {b.well.well_code}",
@@ -602,13 +604,13 @@ def build_well_comparison(
         ]
         ctx_lines = [
             f"EXACT PAIRWISE WELL COMPARISON ({a.well.well_code} vs {b.well.well_code}):",
-            _single_well_block(a),
-            _single_well_block(b),
+            _single_well_block(a, capabilities),
+            _single_well_block(b, capabilities),
             "  Computed deltas (" + f"{a.well.well_code} minus {b.well.well_code}" + "): "
             + (
                 f"Recorded actual {diff_cell(ta.actual, tb.actual)}, Total incl. LIH {diff_cell(tot_a, tot_b)}, "
-                f"AFE budget {diff_cell(afe_a, afe_b)}, Balance {diff_cell(bal_a, bal_b)}, "
-                f"Services {diff_cell(ta.services, tb.services)}, Consumables {diff_cell(ta.consumables, tb.consumables)}, "
+                + (f"AFE budget {diff_cell(afe_a, afe_b)}, Balance {diff_cell(bal_a, bal_b)}, " if can_afe else "AFE figures withheld. ")
+                + f"Services {diff_cell(ta.services, tb.services)}, Consumables {diff_cell(ta.consumables, tb.consumables)}, "
                 f"Tangibles {diff_cell(ta.tangibles, tb.tangibles)}, Other {diff_cell(ta.other_expenses, tb.other_expenses)}, "
                 f"NPT {diff_cell(ta.npt, tb.npt)}, UPA {diff_cell(ta.upa, tb.upa)}, Actual/AFE {used_diff}, Days {day_diff_text}."
                 if same_cur
@@ -644,11 +646,11 @@ def build_well_comparison(
                 f"{s.well.well_code} · {s.well.well_name}",
                 s.well.rig_code,
                 s.well.status.replace("_", " ").title(),
-                f"{p}{_money(_effective_afe(s))}",
+                f"{p}{_money(_effective_afe(s))}" if can_afe else "—",
                 f"{p}{_money(total_cost)}",
                 f"{p}{_money(t.lih_cost)}",
-                f"{p}{_money(_effective_balance(s))}",
-                _pct(_effective_used_pct(s)),
+                f"{p}{_money(_effective_balance(s))}" if can_afe else "—",
+                _pct(_effective_used_pct(s)) if can_afe else "—",
                 f"{p}{_money(t.npt)}",
                 f"{_days(_actual_days(s))} / {_days(_effective_planned_days(s))}",
             ]
@@ -678,8 +680,8 @@ def build_well_comparison(
         )
         prose = (
             f"Compared {len(summaries)} wells ({cur}): {top.well.well_code} has the highest total cost at {p}{_money(top_val)} "
-            f"({_pct(_effective_used_pct(top))} of AFE) and {low.well.well_code} has the lowest at {p}{_money(low_val)} "
-            f"({_pct(_effective_used_pct(low))} of AFE); spread is {p}{_money(top_val - low_val)} and combined spend is {p}{_money(combined)}.{missing_note}"
+            f"({(_pct(_effective_used_pct(top)) + ' of AFE') if can_afe else 'AFE withheld'}) and {low.well.well_code} has the lowest at {p}{_money(low_val)} "
+            f"({(_pct(_effective_used_pct(low)) + ' of AFE') if can_afe else 'AFE withheld'}); spread is {p}{_money(top_val - low_val)} and combined spend is {p}{_money(combined)}.{missing_note}"
         )
     else:
         prose = (
@@ -689,7 +691,7 @@ def build_well_comparison(
 
     table = AssistantTable(
         title=f"Multi-well cost comparison ({len(summaries)} wells)",
-        columns=["Well", "Rig", "Status", "AFE Budget", "Total Cost", "LIH", "Remaining", "Actual / AFE %", "NPT", "Days"],
+        columns=["Well", "Rig", "Status", "AFE Budget" if can_afe else "AFE Budget (restricted)", "Total Cost", "LIH", "Remaining" if can_afe else "Restricted", "Actual / AFE %" if can_afe else "Restricted", "NPT", "Days"],
         rows=matrix_rows,
         numeric=[3, 4, 5, 6, 7, 8, 9],
         footer=f"Total Cost includes LIH where recorded; includes draft sheets.{missing_note}".strip(),
@@ -698,7 +700,7 @@ def build_well_comparison(
         AssistantSource(label=f"{s.well.well_code} analysis", route=f"/daily-cost/analysis/{s.well.id}")
         for s in summaries[:3]
     ]
-    ctx = "MULTI-WELL COMPARISON:\n" + "\n".join(_single_well_block(s) for s in summaries)
+    ctx = "MULTI-WELL COMPARISON:\n" + "\n".join(_single_well_block(s, capabilities) for s in summaries)
     if missing_note:
         ctx += f"\nUNMATCHED WELL REFERENCES:{missing_note}"
     return WellComparisonResult(
@@ -1091,10 +1093,11 @@ def build_assistant_dossier(
             eff_bal = _effective_balance(ws)
             used = _effective_used_pct(ws)
             lih_note = f", LIH={p}{_money(t.lih_cost)}, total_incl_LIH={p}{_money(t.actual_including_lih)}" if t.lih_cost > 0 else ""
+            afe_metrics = (f"AFE={p}{_money(eff_afe)} | balance={p}{_money(eff_bal)} | used={_pct(used)} | "
+                           if _has_cap(capabilities, "afe:read") else "AFE figures withheld | ")
             reg_lines.append(
                 f"- {well.well_code} ({well.well_name}) | rig={ws.well.rig_code} | status={well.status} | "
-                f"AFE={p}{_money(eff_afe)} | actual={p}{_money(t.actual)}{lih_note} | balance={p}{_money(eff_bal)} | "
-                f"used={_pct(used)} | svc={p}{_money(t.services)}, cons={p}{_money(t.consumables)}, tang={p}{_money(t.tangibles)}, "
+                f"{afe_metrics}actual={p}{_money(t.actual)}{lih_note} | svc={p}{_money(t.services)}, cons={p}{_money(t.consumables)}, tang={p}{_money(t.tangibles)}, "
                 f"other={p}{_money(t.other_expenses)} | NPT={p}{_money(t.npt)}, UPA={p}{_money(t.upa)} | "
                 f"days={_days(_actual_days(ws))}/{_days(_effective_planned_days(ws))} | sheets={t.sheets}"
             )
@@ -1102,7 +1105,8 @@ def build_assistant_dossier(
                 cur,
                 {"afe": Decimal("0"), "actual": Decimal("0"), "lih": Decimal("0"), "total": Decimal("0"), "npt": Decimal("0"), "upa": Decimal("0")},
             )
-            bucket["afe"] += eff_afe
+            if _has_cap(capabilities, "afe:read"):
+                bucket["afe"] += eff_afe
             bucket["actual"] += t.actual
             bucket["lih"] += t.lih_cost
             bucket["total"] += t.actual_including_lih
@@ -1110,8 +1114,9 @@ def build_assistant_dossier(
             bucket["upa"] += t.upa
         for cur, agg in sorted(portfolio_by_cur.items()):
             label_cur = "" if cur == "UNSET" else f"{cur} "
+            afe_total = f"AFE={label_cur}{_money(agg['afe'])}, " if _has_cap(capabilities, "afe:read") else "AFE withheld, "
             reg_lines.append(
-                f"Portfolio total ({cur}): AFE={label_cur}{_money(agg['afe'])}, recorded_actual={label_cur}{_money(agg['actual'])}, "
+                f"Portfolio total ({cur}): {afe_total}recorded_actual={label_cur}{_money(agg['actual'])}, "
                 f"LIH={label_cur}{_money(agg['lih'])}, total_incl_LIH={label_cur}{_money(agg['total'])}, "
                 f"NPT={label_cur}{_money(agg['npt'])}, UPA={label_cur}{_money(agg['upa'])}."
             )

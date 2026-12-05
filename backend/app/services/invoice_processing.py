@@ -2245,7 +2245,7 @@ def audit_export(
 # Supporting documents (25 MB per file, database-backed)
 # ---------------------------------------------------------------------------
 
-async def upload_attachments(
+def upload_attachments(
     db: Session, organization_id: str, invoice_id: str, files: list[UploadFile],
     label: str, notes: str, user: User, request: Request | None,
 ) -> list[InvoiceAttachmentOut]:
@@ -2266,7 +2266,7 @@ async def upload_attachments(
         suffix = Path(file_name).suffix.lower()
         if not file_name or suffix not in ALLOWED_ATTACHMENT_EXTENSIONS:
             raise HTTPException(422, f"{file_name or 'This file'} has an unsupported file type")
-        content = await upload.read(MAX_ATTACHMENT_BYTES + 1)
+        content = upload.file.read(MAX_ATTACHMENT_BYTES + 1)
         if not content:
             raise HTTPException(422, f"{file_name} is empty")
         if len(content) > MAX_ATTACHMENT_BYTES:
@@ -2275,7 +2275,10 @@ async def upload_attachments(
         if checksum in existing_checksums or checksum in batch_checksums:
             raise HTTPException(409, f"{file_name} is already attached to this IDVS")
         batch_checksums.add(checksum)
-        content_type = (upload.content_type or mimetypes.guess_type(file_name)[0] or "application/octet-stream")[:120]
+        from app.services.storage_quota import reserve_storage
+        reserve_storage(db, organization_id, len(content))
+        from app.core.file_safety import detected_mime
+        content_type = detected_mime(file_name, content)[:120]
         row = InvoiceAttachment(
             organization_id=organization_id, invoice_id=invoice.id, file_name=file_name,
             content_type=content_type, size_bytes=len(content), checksum_sha256=checksum,

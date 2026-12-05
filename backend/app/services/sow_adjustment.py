@@ -585,6 +585,7 @@ def create_well_plan_adjustment(
         reason=data.reason.strip(),
         sow_summary=data.sow_summary.strip(),
         created_by=_actor_name(user),
+        created_by_user_id=user.id,
     )
     db.add(row)
     db.flush()
@@ -683,6 +684,11 @@ def _set_well_plan_status(
     well = db.get(Well, row.well_id)
     label = f"{well.well_code if well else row.well_id} {row.configuration_scope} Rev {row.revision_number}"
     if status == "approved":
+        is_owner = any(role.is_owner for role in user.roles)
+        creator_id = row.created_by_user_id
+        is_creator = creator_id == user.id if creator_id else row.created_by == _actor_name(user)
+        if is_creator and not is_owner:
+            raise HTTPException(status_code=403, detail="The person who created this plan adjustment cannot approve it.")
         if row.status != "draft":
             raise HTTPException(status_code=409, detail="Only a draft plan adjustment can be approved")
         # Approval is the moment the revision becomes the effective plan, so the
@@ -1450,6 +1456,7 @@ def create_afe_adjustment(
         adjusted_tangibles_total=adjusted_tangibles,
         adjusted_total=adjusted_total,
         created_by=_actor_name(user),
+        created_by_user_id=user.id,
     )
     db.add(row)
     db.flush()
@@ -1671,6 +1678,11 @@ def _set_afe_adjustment_status(
     afe = db.get(Afe, row.afe_id)
     well = db.get(Well, row.well_id)
     if status == "approved":
+        is_owner = any(role.is_owner for role in user.roles)
+        creator_id = row.created_by_user_id
+        is_creator = creator_id == user.id if creator_id else row.created_by == _actor_name(user)
+        if is_creator and not is_owner:
+            raise HTTPException(status_code=403, detail="The person who created this SOW adjustment cannot approve it.")
         if row.status != "draft":
             raise HTTPException(status_code=409, detail="Only a draft SOW adjustment can be approved")
         if row.original_total is None:

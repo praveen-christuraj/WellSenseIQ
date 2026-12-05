@@ -9,10 +9,25 @@ const ROOT = '/api/v1'
 // API contract. A lower server version means the frontend was deployed before
 // its API and must not disguise missing routes or old KPI semantics as a missing
 // business record.
-export const REQUIRED_API_VERSION = '0.36.0'
+export const REQUIRED_API_VERSION = '0.38.0'
 let accessToken: string | null = null
 let refreshing: Promise<boolean> | null = null
-export const setAccessToken = (value: string | null) => { accessToken = value }
+let lastSharedRenewal = 0
+const authChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('wcp-auth') : null
+authChannel?.addEventListener('message', (event: MessageEvent<{ type?: string; token?: string }>) => {
+  if (event.data?.type === 'access-token' && typeof event.data.token === 'string') {
+    accessToken = event.data.token
+    lastSharedRenewal = Date.now()
+  } else if (event.data?.type === 'signed-out') {
+    accessToken = null
+    window.dispatchEvent(new Event('session-expired'))
+  }
+})
+export const setAccessToken = (value: string | null) => {
+  accessToken = value
+  if (value) authChannel?.postMessage({ type: 'access-token', token: value })
+  else authChannel?.postMessage({ type: 'signed-out' })
+}
 export const getAccessToken = () => accessToken
 
 // Requests carry an optional `action` (what the user was doing) and `silent`.
@@ -22,9 +37,30 @@ export const getAccessToken = () => accessToken
 export type ApiOptions = RequestInit & { action?: string; silent?: boolean }
 
 async function renew(): Promise<boolean> {
-  if (!refreshing) refreshing = fetch(`${ROOT}/auth/refresh`, { method: 'POST', credentials: 'include' })
-    .then(async r => { if (!r.ok) return false; accessToken = (await r.json()).access_token; return true })
-    .catch(() => false).finally(() => { refreshing = null })
+  if (!refreshing) {
+    const renewOnce = async () => {
+      const observedRenewal = lastSharedRenewal
+      const rotate = async () => {
+        // A sibling tab may already have rotated the shared HttpOnly cookie while
+        // this request waited for the origin-wide lock. Reuse its in-memory token.
+        await new Promise(resolve => setTimeout(resolve, 0))
+        if (lastSharedRenewal > observedRenewal && accessToken) return true
+        const response = await fetch(`${ROOT}/auth/refresh`, { method: 'POST', credentials: 'include' })
+        if (!response.ok) return false
+        const token = String((await response.json()).access_token ?? '')
+        if (!token) return false
+        accessToken = token
+        lastSharedRenewal = Date.now()
+        authChannel?.postMessage({ type: 'access-token', token })
+        return true
+      }
+      try {
+        const lockManager = typeof navigator !== 'undefined' ? navigator.locks : undefined
+        return lockManager ? await lockManager.request('wcp-auth-refresh', rotate) : await rotate()
+      } catch { return false }
+    }
+    refreshing = renewOnce().finally(() => { refreshing = null })
+  }
   return refreshing
 }
 

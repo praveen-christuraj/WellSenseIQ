@@ -4,9 +4,6 @@ import math
 import re
 from datetime import datetime, time, timedelta
 from decimal import Decimal
-from io import BytesIO
-
-from pypdf import PdfReader
 
 from app.core.precision import rounded
 from app.domain.operations.durations import (
@@ -363,20 +360,13 @@ def _status_block(header: str, label: str, next_pattern: str) -> str:
 
 
 def parse_pdf(content, fallback_day=None):
-    reader = PdfReader(BytesIO(content))
-    if reader.is_encrypted:
-        raise ValueError("Password required. Provide an unencrypted PDF copy.")
-    if len(reader.pages) > 80:
-        raise ValueError("Split the PDF into individual daily reports (80 pages maximum).")
-    pages = []
-    source_boxes_by_page: dict[int, dict[tuple[str, str], str]] = {}
-    for page_no, page in enumerate(reader.pages, 1):
-        text = page.extract_text(extraction_mode="layout", layout_mode_space_vertically=False)
-        if len(text) > 500_000:
-            raise ValueError("Page exceeds the safe text limit.")
-        pages.append(text)
-        if any(TIME_ROW.match(line) for line in text.splitlines()):
-            source_boxes_by_page[page_no] = _source_row_boxes(page)
+    from app.core.pdf_safety import parse_pdf_bounded
+    pages, boxes = parse_pdf_bounded(content)
+    source_boxes_by_page: dict[int, dict[tuple[str, str], str]] = {
+        page_no: boxes[page_no - 1]
+        for page_no, text in enumerate(pages, 1)
+        if page_no <= len(boxes) and any(TIME_ROW.match(line) for line in text.splitlines()) and boxes[page_no - 1]
+    }
     header = pages[0] if pages else ""
     full_text = "\n".join(pages)
     # Pages whose printed 23:59 close was read as the day boundary (one note each).

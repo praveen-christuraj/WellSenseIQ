@@ -275,11 +275,11 @@ def export_audit(data: InvoiceExportAudit, request: Request, db: Db, user: Curre
 
 # Supporting-document custody.
 @router.post("/invoices/{invoice_id}/attachments", response_model=list[InvoiceAttachmentOut], status_code=201, dependencies=[Depends(require("invoice-processing:document-upload"))])
-async def upload_attachments(
+def upload_attachments(
     invoice_id: str, request: Request, db: Db, user: Current,
     files: list[UploadFile] = File(...), label: str = Form(""), notes: str = Form(""),
 ):
-    rows = await service.upload_attachments(db, user.organization_id, invoice_id, files, label, notes, user, request)
+    rows = service.upload_attachments(db, user.organization_id, invoice_id, files, label, notes, user, request)
     return [row.model_dump(mode="json") for row in rows]
 
 
@@ -293,13 +293,21 @@ async def upload_attachments(
 )
 def download_attachment(attachment_id: str, request: Request, db: Db, user: Current, inline: bool = False):
     row = service.download_attachment(db, user.organization_id, attachment_id, user, request)
-    preview = inline and row.content_type == "application/pdf"
+    from app.core.file_safety import detected_mime
+    try:
+        media_type = detected_mime(row.file_name, row.content)
+    except HTTPException:
+        media_type = "application/octet-stream"
+    preview = inline and media_type == "application/pdf"
     disposition = "inline" if preview else "attachment"
     encoded = quote(row.file_name)
-    return FileResponse(
-        content=row.content, media_type=row.content_type,
-        headers={"Content-Disposition": f"{disposition}; filename=\"{encoded}\"; filename*=UTF-8''{encoded}"},
-    )
+    headers = {
+        "Content-Disposition": f"{disposition}; filename=\"{encoded}\"; filename*=UTF-8''{encoded}",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if preview:
+        headers["Content-Security-Policy"] = "sandbox"
+    return FileResponse(content=row.content, media_type=media_type, headers=headers)
 
 
 @router.delete("/attachments/{attachment_id}", status_code=204, dependencies=[Depends(require("invoice-processing:document-delete"))])

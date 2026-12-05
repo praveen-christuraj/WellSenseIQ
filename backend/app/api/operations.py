@@ -350,7 +350,7 @@ def document_page(
 
 
 @router.post("/documents/upload", response_model=OpsDocumentOut, dependencies=[Depends(require("ops-doc:upload"))])
-async def upload_document(
+def upload_document(
     request: Request,
     db: Db,
     user: Current,
@@ -363,7 +363,7 @@ async def upload_document(
     report_no_text: str = Form("", max_length=50),
     notes: str = Form("", max_length=1000),
 ):
-    content = await file.read(docs_svc.upload_limit(db, user.organization_id) + 1)
+    content = file.file.read(docs_svc.upload_limit(db, user.organization_id) + 1)
     doc_date = None
     if document_date:
         try:

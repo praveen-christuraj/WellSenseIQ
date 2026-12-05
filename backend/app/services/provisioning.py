@@ -48,7 +48,7 @@ CAPABILITIES = {resource: actions for resource, actions in {
         "read", "create", "update", "delete", "restore", "permanent-delete", "import", "export",
         # Well plan SOW adjustments revise planned days without rewriting the
         # configured plan. Kept separate from ordinary configuration edits.
-        "plan-adjust",
+        "plan-adjust", "plan-approve",
         # Rolling a well scope or its plan back one step (Configured -> Draft,
         # Active -> Upcoming, Final review -> Active, Completed -> Final review).
         # Separate from "update" so undoing a sign-off can be granted on its own.

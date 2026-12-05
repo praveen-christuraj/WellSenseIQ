@@ -40,6 +40,10 @@ jobs:
           "$RUNNER_TEMP/security-tools/bin/python" -m pip install --require-hashes -r backend/requirements-tools.txt
       - name: Audit production Python dependencies
         run: '"$RUNNER_TEMP/security-tools/bin/pip-audit" -r backend/requirements.txt -f json -o pip-audit-report.json'
+      - name: Audit Python development and tooling dependencies
+        run: |
+          "$RUNNER_TEMP/security-tools/bin/pip-audit" -r backend/requirements-dev.txt -f json -o pip-audit-dev-report.json
+          "$RUNNER_TEMP/security-tools/bin/pip-audit" -r backend/requirements-tools.txt -f json -o pip-audit-tools-report.json
       - name: Static security analysis
         run: '"$RUNNER_TEMP/security-tools/bin/bandit" -r backend/app -l'
       - name: Capture all static findings, including scoped reviewed suppressions
@@ -51,9 +55,21 @@ jobs:
           name: python-security-reports
           path: |
             pip-audit-report.json
+            pip-audit-dev-report.json
+            pip-audit-tools-report.json
             bandit-results.json
           retention-days: 14
       - run: sh -n backend/start-hosted.sh
+      - name: Require a single Alembic migration head
+        working-directory: backend
+        run: |
+          python - <<'PY'
+          from alembic.config import Config
+          from alembic.script import ScriptDirectory
+          heads = ScriptDirectory.from_config(Config("alembic.ini")).get_heads()
+          print(f"Alembic heads: {heads}")
+          assert len(heads) == 1, f"Expected exactly one Alembic head, found {len(heads)}"
+          PY
       - run: python -m pytest -q
         working-directory: backend
 
@@ -125,9 +141,16 @@ jobs:
           test "$(docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" exec -T web id -u)" -ne 0
           docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" exec -T web nginx -t
           curl --fail --silent http://127.0.0.1:8080/api/health
-          curl --fail --silent --head http://127.0.0.1:8080/ | grep -i '^Strict-Transport-Security: max-age=31536000; includeSubDomains'
+          ! curl --fail --silent --head http://127.0.0.1:8080/ | grep -qi '^Strict-Transport-Security:'
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' --request TRACE http://127.0.0.1:8080/api/v1/auth/login)" = 403
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Host: invalid.example' http://127.0.0.1:8080/)" = 000
+      - name: Verify API entrypoint is included and executable
+        run: docker run --rm --entrypoint sh "wellcostiq-api:ci-$GITHUB_SHA" -c 'test -x /app/start-hosted.sh && head -n 1 /app/start-hosted.sh'
+      - name: Verify HTTPS-only web headers in a dedicated build
+        run: |
+          docker build -f frontend/Dockerfile --build-arg NGINX_HTTPS_ENABLED=true -t wellcostiq-web:https-check frontend
+          docker run --rm --entrypoint nginx wellcostiq-web:https-check -T 2>&1 | grep -F 'Strict-Transport-Security: max-age=31536000; includeSubDomains'
+          docker run --rm --entrypoint nginx wellcostiq-web:https-check -T 2>&1 | grep -F 'upgrade-insecure-requests'
       - name: Record built image identifiers
         run: |
           docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "wellcostiq-api:ci-$GITHUB_SHA" > api-image-identifier.txt

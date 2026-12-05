@@ -199,7 +199,8 @@ def _ledger_reconciliation_lines(
         t = summary.totals
         cur = t.currency or ""
         p = f"{cur} " if cur else ""
-        unbudgeted = [b for b in summary.budget_lines if not b.is_planned and b.actual_to_date > 0]
+        can_afe = _has_cap(capabilities, "afe:read")
+        unbudgeted = [b for b in summary.budget_lines if can_afe and not b.is_planned and b.actual_to_date > 0]
         unbudgeted_total = sum((b.actual_to_date for b in unbudgeted), start=0)
         extras: list[str] = []
         if t.draft_sheets > 0:
@@ -215,7 +216,7 @@ def _ledger_reconciliation_lines(
                 f"consumables={p}{t.consumable_reconciliation_adjustment:+,.3f}, "
                 f"items={t.reconciled_items_count})"
             )
-        if t.has_adjustment and t.adjusted_planned is not None:
+        if can_afe and t.has_adjustment and t.adjusted_planned is not None:
             extras.append(f"SOW_revised_AFE={p}{t.adjusted_planned:,.3f} (orig {p}{t.planned:,.3f})")
         if unbudgeted:
             top_ub = ", ".join(
@@ -224,13 +225,14 @@ def _ledger_reconciliation_lines(
             )
             extras.append(f"unbudgeted_lines={len(unbudgeted)} totalling {p}{unbudgeted_total:,.3f} [{top_ub}]")
         if summary.warnings:
-            extras.append(
-                "warnings="
-                + "; ".join(
+            visible_warnings = [w for w in summary.warnings if can_afe or not any(
+                token in (w.message if hasattr(w, "message") else str(w)).lower() for token in ("afe", "budget", "unbudgeted")
+            )]
+            if visible_warnings:
+                extras.append("warnings=" + "; ".join(
                     f"[{w.severity}] {w.message}" if hasattr(w, "message") else str(w)
-                    for w in summary.warnings[:2]
-                )
-            )
+                    for w in visible_warnings[:2]
+                ))
         if extras:
             lines.append(f"- {well_code}: " + " | ".join(extras))
     return lines
