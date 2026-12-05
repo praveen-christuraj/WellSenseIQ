@@ -84,6 +84,7 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
 }) {
   const { can } = useAuth()
   const canAdjust = can('rig-well:plan-adjust')
+  const canApprove = can('rig-well:plan-approve')
   const keyCounter = useRef(0)
   const nextRowKey = () => `row-${++keyCounter.current}`
   const [scope, setScope] = useState<AdjustmentScope>(initialScope ?? 'drilling')
@@ -555,8 +556,8 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
                 </Typography>}
                 {canAdjust && <Box display="flex" gap={1} mt={1.2} flexWrap="wrap">
                   {adjustment.status === 'draft' && <Button size="small" variant="outlined" onClick={() => startEdit(adjustment)}>Edit draft</Button>}
-                  {adjustment.status === 'draft' && <Button size="small" variant="contained" onClick={() => { setDecision({ adjustment, action: 'approve' }); setRemarks(''); setDecisionError('') }}>Approve</Button>}
-                  {adjustment.status !== 'void' && <Button size="small" variant="outlined" color="error" onClick={() => { setDecision({ adjustment, action: 'void' }); setRemarks(''); setDecisionError('') }}>Void</Button>}
+                  {adjustment.status === 'draft' && canApprove && <Button size="small" variant="contained" onClick={() => { setDecision({ adjustment, action: 'approve' }); setRemarks(''); setDecisionError('') }}>Approve</Button>}
+                  {adjustment.status !== 'void' && canApprove && <Button size="small" variant="outlined" color="error" onClick={() => { setDecision({ adjustment, action: 'void' }); setRemarks(''); setDecisionError('') }}>Void</Button>}
                 </Box>}
               </Box>)}
           </>}

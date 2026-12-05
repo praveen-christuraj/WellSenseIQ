@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Alert, Box, Button, CircularProgress, Paper, Stack, Typography } from '@mui/material'
+import { Alert, Box, Button, CircularProgress, FormControlLabel, Paper, Stack, Switch, Typography } from '@mui/material'
 import {
   AddRounded, ArrowForwardRounded, ContentCopyRounded, DeleteOutlineRounded, EditOutlined,
   PlayArrowRounded, PublishOutlined, RefreshRounded, UnpublishedOutlined, VisibilityOutlined,
@@ -32,6 +32,7 @@ export default function ReportBuilder() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [scope, setScope] = useState<'all' | 'mine' | 'shared'>('all')
+  const [includeDrafts, setIncludeDrafts] = useState(true)
   const [versions, setVersions] = useState<{ report: ReportDefinition; items: ReportVersion[] } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<ReportDefinition | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
@@ -42,7 +43,7 @@ export default function ReportBuilder() {
     setError('')
     try {
       const [list, starterList] = await Promise.all([
-        api<ReportDefinitionList>(`/report-builder/definitions?scope=${scope}`),
+        api<ReportDefinitionList>(`/report-builder/definitions?scope=${scope}&include_drafts=${includeDrafts}`),
         api<{ items: Starter[] }>('/report-builder/starters'),
       ])
       setDefinitions(list)
@@ -52,7 +53,7 @@ export default function ReportBuilder() {
     } finally {
       setBusy(false)
     }
-  }, [scope])
+  }, [scope, includeDrafts])
 
   useEffect(() => { void load() }, [load])
 
@@ -181,6 +182,11 @@ export default function ReportBuilder() {
           <Button key={value} size="small" variant={scope === value ? 'contained' : 'outlined'} onClick={() => setScope(value)}>{label}</Button>)}
       </Box>
       <Box flex={1}/>
+      <FormControlLabel
+        control={<Switch size="small" checked={includeDrafts} onChange={event => setIncludeDrafts(event.target.checked)} />}
+        label="Include Drafts"
+        sx={{ mr: 0, '& .MuiFormControlLabel-label': { fontSize: 12 } }}
+      />
       <Typography color="text.secondary" fontSize={12}>{counts.published ?? 0} published · {counts.draft ?? 0} draft</Typography>
     </Paper>
 

@@ -232,11 +232,17 @@ class ReportFromStarterIn(_Strict):
     name: str = Field(default="", max_length=160)
 
 
+class ReportExportStartIn(_Strict):
+    report_id: str = Field(min_length=1, max_length=36)
+    format: Literal["xlsx", "pdf"]
+
+
 class ReportExportAuditIn(_Strict):
-    report_id: str = Field(default="", max_length=36)
-    report_name: str = Field(max_length=160)
-    format: Literal["csv", "xlsx", "pdf"]
+    receipt_id: str = Field(min_length=1, max_length=36)
+    report_id: str = Field(min_length=1, max_length=36)
+    format: Literal["xlsx", "pdf"]
     row_count: int = Field(ge=0, le=10_000_000)
+    stage: Literal["client_generated", "client_failed"] = "client_generated"
 
 
 class ReportVersionDetail(BaseModel):

@@ -9,7 +9,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import case, select, update
 
 from app.api.deps import Current, Db, granted, owner
 from app.core.config import get_settings
@@ -25,7 +25,7 @@ from app.core.security import (
     verify_password,
 )
 from app.core.time import as_utc, utcnow
-from app.models import Organization, RefreshSession, User
+from app.models import Organization, PasswordResetRequest, RefreshSession, User
 from app.schemas.rbac import LoginInput, MeOut, UserOut
 from app.services import audit, password_policy, workflow
 
@@ -73,15 +73,19 @@ def _session_facts(user: User) -> dict[str, object]:
 def _trim_sessions(db: Db, user: User, *, keep: int | None = None) -> None:
     """Keep at most MAX_ACTIVE_SESSIONS live refresh sessions per account.
 
-    Expired and revoked tombstones are purged at the same time; keeping every
-    rotated row forever would turn a security improvement into unbounded storage.
+    Revocation tombstones are retained for a bounded replay-detection window.
     """
     limit = get_settings().max_active_sessions
     now = utcnow()
     live: list[RefreshSession] = []
     for session in list(user.sessions):
         expires_at = as_utc(session.expires_at)
-        if session.revoked_at is not None or (expires_at and expires_at <= now):
+        revoked_at = as_utc(session.revoked_at)
+        replay_cutoff = now - timedelta(hours=get_settings().refresh_replay_window_hours)
+        if revoked_at is not None:
+            if revoked_at < replay_cutoff:
+                db.delete(session)
+        elif expires_at and expires_at <= now:
             db.delete(session)
         else:
             live.append(session)
@@ -113,17 +117,23 @@ def login(data: LoginInput, request: Request, response: Response, db: Db):
         raise HTTPException(401, "Invalid credentials")
 
     locked_until = as_utc(user.locked_until)
-    if locked_until and locked_until > utcnow():
+    if user.admin_locked_at is not None or (locked_until and locked_until > utcnow()):
         audit.record(db, organization_id=org.id, actor=user, action="login_blocked", entity_type="auth",
                      entity_label=user.email, summary="Sign-in refused: account temporarily locked", request=request)
         db.commit()
         raise HTTPException(429, "Too many attempts. Try again later.")
 
     if not verify_password(data.password, user.password_hash):
-        user.failed_logins += 1
-        if user.failed_logins >= settings.max_failed_logins:
-            user.locked_until = utcnow() + timedelta(minutes=settings.lockout_minutes)
-            user.failed_logins = 0
+        now = utcnow()
+        threshold_reached = User.failed_logins + 1 >= settings.max_failed_logins
+        lock_deadline = now + timedelta(minutes=settings.lockout_minutes)
+        updated = db.execute(
+            update(User).where(User.id == user.id).values(
+                failed_logins=case((threshold_reached, 0), else_=User.failed_logins + 1),
+                locked_until=case((threshold_reached, lock_deadline), else_=User.locked_until),
+            ).returning(User.failed_logins, User.locked_until).execution_options(synchronize_session=False)
+        ).one()
+        user.failed_logins, user.locked_until = updated
         audit.record(db, organization_id=org.id, actor=user, action="login_failed", entity_type="auth",
                      entity_label=user.email, summary="Sign-in failed: incorrect password", request=request)
         db.commit()
@@ -199,11 +209,11 @@ def refresh(request: Request, response: Response, db: Db):
         raise HTTPException(401, "Session expired")
 
     new_token, new_session = new_refresh_session(user.id)
+    session.revoked_at = utcnow()
+    session.replaced_by_hash = new_session.token_hash
     _trim_sessions(db, user, keep=1)
     db.add(new_session)
     db.flush()
-    session.revoked_at = utcnow()
-    session.replaced_by_hash = new_session.token_hash
     db.commit()
     set_cookie(response, new_token)
     return {
@@ -222,7 +232,8 @@ def logout(request: Request, response: Response, db: Db):
         if actor:
             audit.record(db, organization_id=actor.organization_id, actor=actor, action="logout", entity_type="auth",
                          entity_label=actor.email, summary="Signed out", request=request)
-        db.delete(session)
+        session.revoked_at = utcnow()
+        session.replaced_by_hash = None
         db.commit()
     clear_cookie(response)
 
@@ -273,6 +284,11 @@ def change_password(data: PasswordChange, request: Request, user: Current, db: D
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     user.token_version += 1
+    for reset in db.scalars(select(PasswordResetRequest).where(
+        PasswordResetRequest.user_id == user.id, PasswordResetRequest.status == "approved"
+    )).all():
+        reset.status = "expired"
+        reset.reset_token_hash = None
     # End all sessions, including the current one. Client signs in again.
     for session in list(user.sessions):
         db.delete(session)

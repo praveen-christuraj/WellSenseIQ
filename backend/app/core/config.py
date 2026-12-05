@@ -171,6 +171,7 @@ class Settings(BaseSettings):
     password_reset_minutes: int = 30
     secure_cookies: bool = False
     max_active_sessions: int = 10
+    refresh_replay_window_hours: int = 24
 
     # Password lifecycle. ``password_max_age_days=0`` disables age expiry, which is
     # only appropriate where an external identity provider enforces rotation.
@@ -206,6 +207,8 @@ class Settings(BaseSettings):
     cache_reference_seconds: int = 120
     cache_well_path_seconds: int = 60
 
+    # Per-workspace aggregate attachment storage quota, configurable at deployment.
+    workspace_storage_limit_mb: int = 5120
     # Vendors/PO-SO attachments are stored in the workspace database; this caps one file.
     document_max_size_mb: int = 15
     cors_origins: str = "http://localhost:5173"

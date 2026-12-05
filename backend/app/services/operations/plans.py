@@ -264,7 +264,7 @@ def replace_items(db, org, plan_id, items, user, request):
         entity_type="ops_plan",
         entity_id=plan.id,
         entity_label=plan.label,
-        summary=f"Saved {len(rows)} timeline items ({hours} planned hours)",
+        summary=f"Saved {len(existing)} timeline items ({hours} planned hours)",
         request=request,
     )
     db.commit()
@@ -303,7 +303,7 @@ def _write_items(db, org, plan, items, existing, user, request):
         entity_type="ops_plan",
         entity_id=plan.id,
         entity_label=plan.label,
-        summary=f"Saved {len(rows)} timeline items ({hours} planned hours)",
+        summary=f"Saved {len(existing)} timeline items ({hours} planned hours)",
         request=request,
     )
     db.commit()

@@ -33,13 +33,28 @@ def upgrade() -> None:
 
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'wellcosting_app')
                AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'wellcosting_migrator') THEN
-                CREATE SCHEMA IF NOT EXISTS audit;
-                GRANT USAGE, CREATE ON SCHEMA audit TO wellcosting_migrator;
-                GRANT USAGE ON SCHEMA audit TO wellcosting_app;
-                ALTER DEFAULT PRIVILEGES FOR ROLE wellcosting_migrator IN SCHEMA audit
-                    GRANT SELECT, INSERT ON TABLES TO wellcosting_app;
-                ALTER DEFAULT PRIVILEGES FOR ROLE wellcosting_migrator IN SCHEMA audit
-                    GRANT USAGE, SELECT ON SEQUENCES TO wellcosting_app;
+                IF to_regnamespace('audit') IS NULL
+                   AND has_database_privilege(current_user, current_database(), 'CREATE') THEN
+                    EXECUTE 'CREATE SCHEMA audit AUTHORIZATION wellcosting_migrator';
+                ELSIF to_regnamespace('audit') IS NULL THEN
+                    RAISE NOTICE 'Schema audit is absent; a DBA must bootstrap it with AUTHORIZATION wellcosting_migrator before audit grants can be applied';
+                END IF;
+                IF to_regnamespace('audit') IS NOT NULL
+                   AND EXISTS (
+                       SELECT 1 FROM pg_namespace n
+                       WHERE n.nspname = 'audit'
+                         AND (n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+                              OR pg_has_role(current_user, n.nspowner, 'USAGE'))
+                   ) THEN
+                    GRANT USAGE, CREATE ON SCHEMA audit TO wellcosting_migrator;
+                    GRANT USAGE ON SCHEMA audit TO wellcosting_app;
+                    ALTER DEFAULT PRIVILEGES FOR ROLE wellcosting_migrator IN SCHEMA audit
+                        GRANT SELECT, INSERT ON TABLES TO wellcosting_app;
+                    ALTER DEFAULT PRIVILEGES FOR ROLE wellcosting_migrator IN SCHEMA audit
+                        GRANT USAGE, SELECT ON SEQUENCES TO wellcosting_app;
+                ELSE
+                    RAISE NOTICE 'The current migrator does not own schema audit; a DBA must grant ownership or bootstrap schema audit for wellcosting_migrator';
+                END IF;
             END IF;
         END
         $$;

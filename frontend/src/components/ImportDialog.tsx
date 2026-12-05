@@ -5,7 +5,7 @@ import { FormDialog } from './Common'
 import { downloadTemplate, parseImportFile, type ImportRow } from '../lib/export'
 
 // Standard import flow for list pages: xlsx/csv file, row preview, row-level errors near the source.
-export function ImportDialog({ open, onClose, title, subtitle, headers, optionalHeaders = [], headerAliases, sample, templateName, onRows }: {
+export function ImportDialog({ open, onClose, title, subtitle, headers, optionalHeaders = [], headerAliases, sample, templateName, maskedHeaders = ['password', 'temporary_password', 'temp_password', 'secret', 'api_key', 'token'], onRows }: {
   open: boolean
   onClose: () => void
   title: string
@@ -16,6 +16,7 @@ export function ImportDialog({ open, onClose, title, subtitle, headers, optional
   headerAliases?: Record<string,string>
   sample?: ImportRow
   templateName: string
+  maskedHeaders?: string[]
   onRows: (rows: ImportRow[]) => Promise<string[]>
 }) {
   const [fileName, setFileName] = useState('')
@@ -24,6 +25,14 @@ export function ImportDialog({ open, onClose, title, subtitle, headers, optional
   const [busy, setBusy] = useState(false)
   const [parsing, setParsing] = useState(false)
   const displayHeaders = [...headers, ...optionalHeaders.filter(header => !headers.includes(header))]
+  const masked = (header: string) => maskedHeaders.some(name => name.toLowerCase() === header.toLowerCase())
+  const scrubErrors = (messages: string[]) => messages.map(message => {
+    let safe = message
+    for (const row of rows) for (const [key, value] of Object.entries(row)) {
+      if (masked(key) && value) safe = safe.split(String(value)).join('••••••••')
+    }
+    return safe
+  })
 
   const reset = () => { setFileName(''); setRows([]); setErrors([]); setBusy(false); setParsing(false) }
   const close = () => { if (!busy) { reset(); onClose() } }
@@ -52,10 +61,10 @@ export function ImportDialog({ open, onClose, title, subtitle, headers, optional
     setBusy(true); setErrors([])
     try {
       const problems = await onRows(rows)
-      if (problems.length) setErrors(problems)
+      if (problems.length) setErrors(scrubErrors(problems))
       else { reset(); onClose() }
     } catch (e) {
-      setErrors([(e as Error).message])
+      setErrors(scrubErrors([(e as Error).message]))
     } finally { setBusy(false) }
   }
 
@@ -74,7 +83,7 @@ export function ImportDialog({ open, onClose, title, subtitle, headers, optional
       {rows.length > 0 && <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, maxHeight: 260, overflow: 'auto' }}>
         <Table size="small" stickyHeader>
           <TableHead><TableRow>{displayHeaders.map(h => <TableCell key={h} sx={{ fontWeight: 800, fontSize: 11, bgcolor: 'background.paper' }}>{h}{optionalHeaders.includes(h) ? ' (optional)' : ''}</TableCell>)}</TableRow></TableHead>
-          <TableBody>{rows.slice(0, 50).map((row, i) => <TableRow key={i}>{displayHeaders.map(h => <TableCell key={h} sx={{ fontSize: 12, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{row[h] || '—'}</TableCell>)}</TableRow>)}</TableBody>
+          <TableBody>{rows.slice(0, 50).map((row, i) => <TableRow key={i}>{displayHeaders.map(h => <TableCell key={h} sx={{ fontSize: 12, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{masked(h) ? (row[h] ? '••••••••' : '— (empty)') : (row[h] || '—')}</TableCell>)}</TableRow>)}</TableBody>
         </Table>
         {rows.length > 50 && <Typography fontSize={11} color="text.secondary" sx={{ p: 1.2 }}>Preview shows the first 50 of {rows.length} rows.</Typography>}
       </Box>}

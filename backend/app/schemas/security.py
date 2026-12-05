@@ -77,6 +77,7 @@ class SecurityUserOut(BaseModel):
     is_active: bool
     failed_logins: int
     locked_until: datetime | None
+    admin_locked_at: datetime | None = None
     must_change_password: bool
     password_changed_at: datetime | None
     password_expires_at: datetime | None = None

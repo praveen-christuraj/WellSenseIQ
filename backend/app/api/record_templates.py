@@ -9,6 +9,7 @@ the same record it would have been.
 
 import csv
 import io
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
@@ -32,7 +33,7 @@ router = APIRouter(prefix="/record-templates", tags=["Reusable Templates"])
 def list_templates(
     db: Db,
     user: Current,
-    kind: str = Query(default="", max_length=20),
+    kind: Literal["", "afe", "well", "daily-cost"] = Query(default=""),
     deleted: bool = False,
 ) -> list[TemplateSummaryOut]:
     """Every template this user can use: their own plus what the workspace shares."""
@@ -40,7 +41,7 @@ def list_templates(
 
 
 @router.get("/export", dependencies=[Depends(require("template:export"))])
-def export_templates(db: Db, user: Current, kind: str = Query(default="", max_length=20)) -> Response:
+def export_templates(db: Db, user: Current, kind: Literal["", "afe", "well", "daily-cost"] = Query(default="")) -> Response:
     """The template library as a CSV, one row per line, for review outside the app."""
     rows = svc.export_rows(db, user, kind)
     # One header list for every kind, so the three exports open in the same way.

@@ -649,20 +649,8 @@ SIGNATURES = (
 
 
 def _sniff_document_type(content: bytes, filename: str) -> str:
-    for signature, mime in SIGNATURES:
-        if content.startswith(signature):
-            return mime
-    lowered = filename.lower()
-    if content.startswith(b"PK\x03\x04"):
-        if lowered.endswith(".docx"):
-            return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        if lowered.endswith(".xlsx"):
-            return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    if lowered.endswith(".csv"):
-        return "text/csv"
-    if lowered.endswith(".txt"):
-        return "text/plain"
-    return "application/octet-stream"
+    from app.core.file_safety import detected_mime
+    return detected_mime(filename, content)
 
 def _content_disposition(disposition: str, filename: str) -> str:
     ascii_name = re.sub(r"[\"\\\r\n]", "_", filename.encode("ascii", "ignore").decode()) or "attachment"
@@ -693,6 +681,8 @@ def _store_document(
     )
     if duplicate is not None:
         raise ValueError(f"An identical file is already attached as '{duplicate.file_name}'")
+    from app.services.storage_quota import reserve_storage
+    reserve_storage(db, order.organization_id, len(content))
     document = OrderDocument(
         organization_id=order.organization_id,
         order_id=order.id,
@@ -3540,7 +3530,7 @@ def permanently_delete_order_line_item(
     response_model=DocumentUploadResult,
     dependencies=[Depends(require("master-data:document-upload"))],
 )
-async def bulk_upload_documents(
+def bulk_upload_documents(
     request: Request,
     db: Db,
     user: Current,
@@ -3679,7 +3669,7 @@ def list_documents(order_id: str, db: Db, user: Current, include_deleted: bool =
     status_code=201,
     dependencies=[Depends(require("master-data:document-upload"))],
 )
-async def upload_documents(
+def upload_documents(
     order_id: str,
     request: Request,
     db: Db,
@@ -3923,6 +3913,8 @@ def permanently_delete_document(document_id: str, request: Request, db: Db, user
         ),
         request=request,
     )
+    from app.services.storage_quota import release_storage
+    release_storage(db, document.organization_id, document.size_bytes)
     db.delete(document)
     _commit(db)
     return None

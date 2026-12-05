@@ -9,10 +9,11 @@ import secrets
 from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 
 from app.api.deps import Current, Db, granted, owner, require, require_any
 from app.core.config import get_settings
+from app.core.time import wat_day_bounds_utc
 from app.core.request_security import client_ip, throttle
 from app.models import (
     Announcement, Organization, PasswordResetRequest, RefreshSession, Role, User,
@@ -126,6 +127,9 @@ def recovery_account(db: Db, organization: str, email: str) -> tuple[Organizatio
 
 
 def issue_code(db: Db, row: PasswordResetRequest, reviewer: User, notes: str) -> tuple[str, datetime]:
+    account = db.scalar(select(User).where(User.id == row.user_id).with_for_update())
+    if not account or not account.is_active or account.admin_locked_at is not None:
+        raise HTTPException(409, "This account is inactive or administratively locked; no reset code can be issued.")
     # One live code per account: issuing a new one retires any earlier code that
     # was never used, so a code lost in transit cannot be redeemed later.
     for earlier in db.scalars(select(PasswordResetRequest).where(
@@ -161,9 +165,10 @@ def active_session_count(db: Db, user_ids: list[str]) -> dict[str, int]:
     """Live refresh sessions per account, counted in one grouped query."""
     if not user_ids:
         return {}
+    now = utcnow()
     rows = db.execute(
         select(RefreshSession.user_id, func.count(RefreshSession.id))
-        .where(RefreshSession.user_id.in_(user_ids))
+        .where(RefreshSession.user_id.in_(user_ids), RefreshSession.revoked_at.is_(None), RefreshSession.expires_at > now)
         .group_by(RefreshSession.user_id)
     ).all()
     return {row[0]: row[1] for row in rows}
@@ -173,7 +178,7 @@ def security_user_out(db: Db, target: User, sessions: dict[str, int] | None = No
     counts = sessions if sessions is not None else active_session_count(db, [target.id])
     return SecurityUserOut(
         id=target.id, full_name=target.full_name, email=target.email, is_active=target.is_active,
-        failed_logins=target.failed_logins, locked_until=target.locked_until,
+        failed_logins=target.failed_logins, locked_until=target.locked_until, admin_locked_at=target.admin_locked_at,
         must_change_password=target.must_change_password, password_changed_at=target.password_changed_at,
         password_expires_at=effective_expiry(target), password_expired=password_is_expired(target),
         password_days_remaining=password_days_remaining(target),
@@ -185,7 +190,7 @@ def security_user_out(db: Db, target: User, sessions: dict[str, int] | None = No
 
 def is_locked(user: User) -> bool:
     until = aware(user.locked_until)
-    return bool(until and until > utcnow())
+    return user.admin_locked_at is not None or bool(until and until > utcnow())
 
 
 # ---------------------------------------------------------------------------
@@ -216,9 +221,10 @@ def forgot_password(data: ForgotPasswordIn, request: Request, db: Db):
             )
             db.add(row)
             db.flush()
-            audit.record(db, organization_id=org.id, actor=user, action="request", entity_type="password_reset",
-                         entity_id=row.id, entity_label=row.request_number,
-                         summary="Requested administrator-approved password reset", request=request)
+            audit.record(db, organization_id=org.id, actor=None, actor_email="", actor_name="System",
+                         action="request", entity_type="password_reset", entity_id=row.id,
+                         entity_label=row.request_number,
+                         summary=f"Unauthenticated recovery request for {user.email}", request=request)
         # Asked for on every request, not only the first: `create_task` returns
         # the open task when there is one, and opens (and announces) a new one
         # when the earlier task was closed or cancelled while the request was
@@ -230,7 +236,7 @@ def forgot_password(data: ForgotPasswordIn, request: Request, db: Db):
             description=row.reason or "The user cannot access their account and requested a password reset.",
             task_type="password_reset", required_permission="security:password-reset", priority="high",
             entity_type="password_reset", entity_id=row.id, entity_label=row.request_number,
-            action_path="/security", actor=user, notify_path="/security",
+            action_path="/security", actor=None, notify_path="/security",
         )
     db.commit()
     return {"message": PUBLIC_RESET_MESSAGE}
@@ -240,6 +246,10 @@ def forgot_password(data: ForgotPasswordIn, request: Request, db: Db):
 def reset_password(data: ResetPasswordIn, request: Request, response: Response, db: Db):
     throttle(db, request, "reset-password", get_settings().password_reset_attempt_limit)
     org, user = recovery_account(db, data.organization, str(data.email))
+    if user:
+        user = db.scalar(select(User).where(User.id == user.id).with_for_update())
+    if user and (not user.is_active or user.admin_locked_at is not None):
+        raise HTTPException(409, "This account cannot redeem a reset code. Contact a workspace administrator.")
     row = db.scalar(select(PasswordResetRequest).where(
         PasswordResetRequest.organization_id == org.id,
         PasswordResetRequest.user_id == user.id,
@@ -286,16 +296,19 @@ def security_overview(db: Db, user: Current):
     users = list(db.scalars(select(User).where(User.organization_id == org)).all())
     pending = db.scalar(select(func.count(PasswordResetRequest.id)).where(
         PasswordResetRequest.organization_id == org, PasswordResetRequest.status == "pending")) or 0
+    now = utcnow()
     awaiting = db.scalar(select(func.count(PasswordResetRequest.id)).where(
-        PasswordResetRequest.organization_id == org, PasswordResetRequest.status == "approved")) or 0
+        PasswordResetRequest.organization_id == org, PasswordResetRequest.status == "approved",
+        PasswordResetRequest.reset_token_expires_at > now)) or 0
     completed = db.scalar(select(func.count(PasswordResetRequest.id)).where(
         PasswordResetRequest.organization_id == org, PasswordResetRequest.status == "completed",
         PasswordResetRequest.completed_at >= cutoff)) or 0
     announcements = db.scalar(select(func.count(Announcement.id)).where(
         Announcement.organization_id == org, Announcement.created_at >= cutoff)) or 0
+    can_queue = owner(user) or bool(granted(user) & {"security:read", "security:password-reset"})
     recent_rows = db.scalars(select(PasswordResetRequest).where(
         PasswordResetRequest.organization_id == org
-    ).order_by(PasswordResetRequest.requested_at.desc()).limit(5)).all()
+    ).order_by(PasswordResetRequest.requested_at.desc()).limit(5)).all() if can_queue else []
     by_id = {item.id: item for item in users}
     return SecurityOverview(
         users=len(users), active_users=sum(1 for item in users if item.is_active),
@@ -323,10 +336,11 @@ def list_reset_requests(
         statement = statement.where(PasswordResetRequest.status == request_status)
     if user_id:
         statement = statement.where(PasswordResetRequest.user_id == user_id)
-    if date_from:
-        statement = statement.where(PasswordResetRequest.requested_at >= datetime.combine(date_from, time.min, tzinfo=timezone.utc))
-    if date_to:
-        statement = statement.where(PasswordResetRequest.requested_at < datetime.combine(date_to, time.max, tzinfo=timezone.utc))
+    start, end = wat_day_bounds_utc(date_from, date_to)
+    if start:
+        statement = statement.where(PasswordResetRequest.requested_at >= start)
+    if end:
+        statement = statement.where(PasswordResetRequest.requested_at < end)
     rows = db.scalars(statement.order_by(PasswordResetRequest.requested_at.desc())).all()
     users = {item.id: item for item in db.scalars(select(User).where(User.organization_id == user.organization_id)).all()}
     results = [reset_out(row, users[row.user_id]) for row in rows if row.user_id in users]
@@ -501,7 +515,8 @@ def lock_user(user_id: str, data: SecurityActionIn, request: Request, db: Db, us
     if target.id == user.id:
         raise HTTPException(409, "You cannot lock your own account.")
     ensure_can_act_on(target, user, "lock")
-    target.locked_until = utcnow() + timedelta(days=365 * LOCK_YEARS)
+    target.admin_locked_at = utcnow()
+    target.locked_until = None
     target.failed_logins = 0
     revoked = revoke_sessions(db, target)
     audit.record(db, organization_id=user.organization_id, actor=user, action="lock", entity_type="user",
@@ -518,6 +533,7 @@ def unlock_user(user_id: str, request: Request, db: Db, user: Current):
     ensure_can_act_on(target, user, "unlock")
     target.failed_logins = 0
     target.locked_until = None
+    target.admin_locked_at = None
     audit.record(db, organization_id=user.organization_id, actor=user, action="unlock", entity_type="user",
                  entity_id=target.id, entity_label=target.email, summary=f"Unlocked account {target.email}", request=request)
     db.commit()
@@ -572,11 +588,13 @@ def bulk_account_action(data: SecurityBulkIn, request: Request, db: Db, user: Cu
                 severity="warning", notification_type="security", actor=user,
             )
         elif data.action == "lock":
-            target.locked_until = utcnow() + timedelta(days=365 * LOCK_YEARS)
+            target.admin_locked_at = utcnow()
+            target.locked_until = None
             target.failed_logins = 0
             revoke_sessions(db, target)
         else:
             target.locked_until = None
+            target.admin_locked_at = None
             target.failed_logins = 0
         affected += 1
         names.append(target.email)
@@ -599,6 +617,7 @@ def notification_filters(user: User, *, status_filter: str, severity: str, notif
     where = [
         UserNotification.organization_id == user.organization_id,
         UserNotification.recipient_user_id == user.id,
+        UserNotification.dismissed_at.is_(None),
     ]
     if status_filter == "unread":
         where.append(UserNotification.read_at.is_(None))
@@ -646,12 +665,14 @@ def notifications(
     unread = db.scalar(select(func.count(UserNotification.id)).where(
         UserNotification.organization_id == user.organization_id,
         UserNotification.recipient_user_id == user.id,
+        UserNotification.dismissed_at.is_(None),
         UserNotification.read_at.is_(None),
     )) or 0
     counts = {
         key: db.scalar(select(func.count(UserNotification.id)).where(
             UserNotification.organization_id == user.organization_id,
             UserNotification.recipient_user_id == user.id,
+            UserNotification.dismissed_at.is_(None),
             UserNotification.severity == key,
             UserNotification.read_at.is_(None),
         )) or 0
@@ -662,7 +683,7 @@ def notifications(
 
 @router.get("/notifications/overview", response_model=NotificationOverview)
 def notification_overview(db: Db, user: Current):
-    scope = (UserNotification.organization_id == user.organization_id, UserNotification.recipient_user_id == user.id)
+    scope = (UserNotification.organization_id == user.organization_id, UserNotification.recipient_user_id == user.id, UserNotification.dismissed_at.is_(None))
     total = db.scalar(select(func.count(UserNotification.id)).where(*scope)) or 0
     unread = db.scalar(select(func.count(UserNotification.id)).where(*scope, UserNotification.read_at.is_(None))) or 0
     by_severity = {key: db.scalar(select(func.count(UserNotification.id)).where(*scope, UserNotification.severity == key)) or 0
@@ -746,7 +767,7 @@ def list_announcements(db: Db, user: Current, page: int = Query(1, ge=1), page_s
             select(UserNotification.announcement_id, func.count(UserNotification.id))
             .where(UserNotification.organization_id == user.organization_id,
                    UserNotification.announcement_id.in_([item.id for item in rows] or [""]),
-                   UserNotification.read_at.is_not(None))
+                   UserNotification.first_read_at.is_not(None))
             .group_by(UserNotification.announcement_id)
         ).all()
     }
@@ -775,20 +796,26 @@ def recall_announcement(announcement_id: str, request: Request, db: Db, user: Cu
     for row in db.scalars(select(UserNotification).where(
         UserNotification.organization_id == user.organization_id,
         UserNotification.announcement_id == item.id,
-        UserNotification.read_at.is_(None),
+        UserNotification.first_read_at.is_(None),
+        UserNotification.dismissed_at.is_(None),
     )).all():
-        db.delete(row)
+        row.dismissed_at = utcnow()
         removed += 1
     item.recalled_at = utcnow()
     item.recalled_by_user_id = user.id
     audit.record(db, organization_id=user.organization_id, actor=user, action="recall", entity_type="notification",
                  entity_id=item.id, entity_label=item.title,
                  summary=f"Recalled announcement '{item.title}'; {removed} unread copy(ies) withdrawn", request=request)
+    sender = db.get(User, item.created_by_user_id) if item.created_by_user_id else None
+    read_count = db.scalar(select(func.count(UserNotification.id)).where(
+        UserNotification.announcement_id == item.id, UserNotification.first_read_at.is_not(None)
+    )) or 0
     db.commit()
     return AnnouncementOut(
         id=item.id, title=item.title, message=item.message, severity=item.severity, action_path=item.action_path,
         audience=item.audience, audience_label=item.audience_label, recipient_count=item.recipient_count,
-        created_by_name=user.full_name, created_at=item.created_at, recalled_at=item.recalled_at, read_count=0,
+        created_by_name=sender.full_name if sender else "System", created_at=item.created_at,
+        recalled_at=item.recalled_at, read_count=read_count,
     )
 
 
@@ -801,6 +828,7 @@ def read_all_notifications(db: Db, user: Current):
     )).all()
     stamp = utcnow()
     for row in rows:
+        row.first_read_at = row.first_read_at or stamp
         row.read_at = stamp
     db.commit()
 
@@ -814,6 +842,7 @@ def read_notifications(data: NotificationIdsIn, db: Db, user: Current):
     )).all()
     stamp = utcnow()
     for row in rows:
+        row.first_read_at = row.first_read_at or stamp
         row.read_at = row.read_at or stamp
     db.commit()
 
@@ -839,7 +868,9 @@ def read_notification(notification_id: str, db: Db, user: Current):
     ))
     if not row:
         raise HTTPException(404, "That notification is not in your inbox. It may have been recalled — refresh the list.")
-    row.read_at = row.read_at or utcnow()
+    stamp = utcnow()
+    row.first_read_at = row.first_read_at or stamp
+    row.read_at = row.read_at or stamp
     db.commit()
 
 
@@ -865,7 +896,7 @@ def dismiss_notification(notification_id: str, db: Db, user: Current):
     ))
     if not row:
         raise HTTPException(404, "That notification is not in your inbox. It may already have been dismissed.")
-    db.delete(row)
+    row.dismissed_at = utcnow()
     db.commit()
 
 
@@ -894,7 +925,8 @@ def task_out(db: Db, row: WorkflowTask, viewer: User) -> TaskOut:
 
 def can_manage_task(user: User, row: WorkflowTask) -> bool:
     keys = granted(user)
-    return owner(user) or "tasks:manage" in keys or row.assignee_user_id == user.id or row.created_by_user_id == user.id or (row.required_permission and row.required_permission in keys)
+    creator_can_manage = row.created_by_user_id == user.id and row.task_type != "password_reset"
+    return owner(user) or "tasks:manage" in keys or row.assignee_user_id == user.id or creator_can_manage or (row.required_permission and row.required_permission in keys)
 
 
 def task_visibility(user: User):
@@ -902,7 +934,10 @@ def task_visibility(user: User):
     if owner(user) or "tasks:manage" in granted(user):
         return []
     keys = list(granted(user))
-    conditions = [WorkflowTask.assignee_user_id == user.id, WorkflowTask.created_by_user_id == user.id]
+    conditions = [
+        WorkflowTask.assignee_user_id == user.id,
+        and_(WorkflowTask.created_by_user_id == user.id, WorkflowTask.task_type != "password_reset"),
+    ]
     if keys:
         conditions.append(WorkflowTask.required_permission.in_(keys))
     return [or_(*conditions)]

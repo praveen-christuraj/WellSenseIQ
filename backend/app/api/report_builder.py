@@ -14,18 +14,20 @@ Per-report grants narrow those capabilities further. A design that cannot be
 seen answers 404, so the builder never leaks another user's report names.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from sqlalchemy import select, update
 
 from app.api.deps import Current, Db, granted, owner as is_owner, require, require_any
-from app.models import ReportDefinition, ReportDefinitionVersion
+from app.models import ExportEvent, ReportDefinition, ReportDefinitionVersion
 from app.schemas.report_builder import (
     ReportDefinitionIn,
     ReportDefinitionList,
     ReportDefinitionOut,
     ReportExportAuditIn,
+    ReportExportStartIn,
     ReportFromStarterIn,
     ReportGrantOut,
     ReportPublishIn,
@@ -38,6 +40,7 @@ from app.services import audit
 from app.services import report_engine as engine
 from app.services import report_store as store
 from app.services.report_catalog import catalog_payload, build_catalog
+from app.services.database_browser import TABLE_ACCESS_POLICY
 
 router = APIRouter(prefix="/report-builder", tags=["Report Builder"])
 
@@ -47,6 +50,13 @@ DESIGNER_ANY = ("report-builder:read", "report-builder:create", "report-builder:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _table_caps(user: Current) -> set[str]:
+    caps = set(granted(user))
+    if is_owner(user):
+        caps.update(TABLE_ACCESS_POLICY.values())
+    return caps
 
 
 def _perform(error: engine.ReportError) -> HTTPException:
@@ -120,13 +130,13 @@ def _run_payload(payload: ReportRunIn) -> dict:
 
 
 @router.get("/catalog", dependencies=[Depends(require_any(*DESIGNER_ANY))])
-def catalog(db: Db) -> dict:
-    return catalog_payload(db.get_bind())
+def catalog(db: Db, user: Current) -> dict:
+    return catalog_payload(db.get_bind(), capabilities=_table_caps(user), user_id=user.id)
 
 
 @router.get("/catalog/{table_name}", dependencies=[Depends(require_any(*DESIGNER_ANY))])
-def catalog_table(table_name: str, db: Db) -> dict:
-    catalog_index = build_catalog(db.get_bind())
+def catalog_table(table_name: str, db: Db, user: Current) -> dict:
+    catalog_index = build_catalog(db.get_bind(), capabilities=_table_caps(user), user_id=user.id)
     info = catalog_index.get(table_name)
     if info is None:
         raise HTTPException(404, "That table is not available for reports in this workspace.")
@@ -140,7 +150,7 @@ def lookups(db: Db, user: Current) -> dict:
 
 @router.get("/starters", dependencies=[Depends(require_any(*DESIGNER_ANY))])
 def starters(db: Db, user: Current) -> dict:
-    catalog_index = build_catalog(db.get_bind())
+    catalog_index = build_catalog(db.get_bind(), capabilities=_table_caps(user), user_id=user.id)
     items = []
     for design in engine.starter_designs():
         info = catalog_index.get(design["source_table"])
@@ -171,7 +181,7 @@ def formula_help() -> dict:
 @router.post("/validate", dependencies=[Depends(require_any(*DESIGNER_ANY))])
 def validate(payload: ReportDefinitionIn, db: Db, user: Current) -> dict:
     try:
-        design = engine.validate_definition(db, _design(payload), user.organization_id)
+        design = engine.validate_definition(db, _design(payload), user.organization_id, _table_caps(user), user.id)
     except engine.ReportError as error:
         return {"valid": False, "problems": [error.detail], "design": None}
     return {"valid": True, "problems": [], "design": design}
@@ -183,9 +193,9 @@ def preview(payload: dict, db: Db, user: Current) -> ReportRunOut:
     raw = payload.get("design") if isinstance(payload, dict) and "design" in payload else payload
     params = payload.get("params") if isinstance(payload, dict) else {}
     try:
-        design = engine.validate_definition(db, raw or {}, user.organization_id)
-        params = {**(params or {}), "page": 1, "page_size": min(25, int((params or {}).get("page_size") or 25))}
-        result = engine.run_report(db, design, params, user.organization_id)
+        design = engine.validate_definition(db, raw or {}, user.organization_id, _table_caps(user), user.id)
+        params = {**(params or {}), "all_rows": False, "page": 1, "page_size": min(25, int((params or {}).get("page_size") or 25))}
+        result = engine.run_report(db, design, params, user.organization_id, _table_caps(user), user.id)
     except engine.ReportError as error:
         raise _perform(error) from error
     return ReportRunOut(**result)
@@ -201,12 +211,15 @@ def list_definitions(
     db: Db,
     user: Current,
     scope: str = Query(default="all", pattern="^(all|mine|shared)$"),
+    include_drafts: bool = Query(default=True),
     q: str = Query(default="", max_length=120),
 ) -> ReportDefinitionList:
     rows = store.visible_definitions(db, user.organization_id, user)
     mine = [record for record in rows if store.is_creator(record, user)]
     shared = [record for record in rows if not store.is_creator(record, user)]
     chosen = mine if scope == "mine" else shared if scope == "shared" else rows
+    if not include_drafts:
+        chosen = [record for record in chosen if record.status != "draft"]
     needle = q.strip().lower()
     if needle:
         chosen = [
@@ -228,7 +241,7 @@ def list_definitions(
 @router.post("/definitions", response_model=ReportDefinitionOut, status_code=201, dependencies=[Depends(require("report-builder:create"))])
 def create_definition(payload: ReportDefinitionIn, request: Request, db: Db, user: Current) -> ReportDefinitionOut:
     try:
-        design = engine.validate_definition(db, _design(payload), user.organization_id)
+        design = engine.validate_definition(db, _design(payload), user.organization_id, _table_caps(user), user.id)
         record = store.create_definition(db, user.organization_id, user, design)
     except engine.ReportError as error:
         db.rollback()
@@ -247,7 +260,7 @@ def create_from_starter(payload: ReportFromStarterIn, request: Request, db: Db, 
     if payload.name.strip():
         design = {**design, "name": payload.name.strip()}
     try:
-        design = engine.validate_definition(db, design, user.organization_id)
+        design = engine.validate_definition(db, design, user.organization_id, _table_caps(user), user.id)
         record = store.create_from_starter(db, user.organization_id, user, design)
     except engine.ReportError as error:
         db.rollback()
@@ -268,7 +281,7 @@ def update_definition(definition_id: str, payload: ReportDefinitionIn, request: 
     if not store.can_edit(record, user):
         raise HTTPException(403, "You can see this report but not redesign it. Ask its owner for edit access.")
     try:
-        design = engine.validate_definition(db, _design(payload), user.organization_id)
+        design = engine.validate_definition(db, _design(payload), user.organization_id, _table_caps(user), user.id)
         record = store.update_definition(db, record, design, user)
     except engine.ReportError as error:
         db.rollback()
@@ -360,13 +373,17 @@ def run_definition(definition_id: str, payload: ReportRunIn, request: Request, d
     record = _get_visible(db, user, definition_id)
     if not _can_run_design(record, user):
         raise HTTPException(403, "You can see this report but not run it.")
+    if payload.all_rows and not is_owner(user) and "custom-reports:export" not in granted(user):
+        raise HTTPException(403, "Export permission is required to retrieve all report rows.")
     try:
-        design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id)
-        result = engine.run_report(db, design, _run_payload(payload), user.organization_id)
+        design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id, _table_caps(user), user.id)
+        result = engine.run_report(db, design, _run_payload(payload), user.organization_id, _table_caps(user), user.id)
     except engine.ReportError as error:
         raise _perform(error) from error
+    if payload.all_rows and result.get("stats", {}).get("truncated"):
+        raise HTTPException(422, "This report exceeds the 50,000-row scan limit and would produce an incomplete export. Narrow the date range or filters before exporting.")
     store.record_run(db, record)
-    _audit(db, user, "report_run", record, f"Ran “{record.name}” ({result['total_rows']:,} rows)", request)
+    _audit(db, user, "report_export" if payload.all_rows else "report_run", record, f"Ran “{record.name}” ({result['total_rows']:,} rows)", request)
     db.commit()
     return ReportRunOut(**result)
 
@@ -400,18 +417,22 @@ def get_my_report(definition_id: str, db: Db, user: Current) -> ReportDefinition
 @router.post("/my-reports/{definition_id}/run", response_model=ReportRunOut, dependencies=[Depends(require("custom-reports:read"))])
 def run_my_report(definition_id: str, payload: ReportRunIn, request: Request, db: Db, user: Current) -> ReportRunOut:
     record = _get_runnable(db, user, definition_id)
+    if payload.all_rows and not is_owner(user) and "custom-reports:export" not in granted(user):
+        raise HTTPException(403, "Export permission is required to retrieve all report rows.")
     try:
-        design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id)
-        result = engine.run_report(db, design, _run_payload(payload), user.organization_id)
+        design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id, _table_caps(user), user.id)
+        result = engine.run_report(db, design, _run_payload(payload), user.organization_id, _table_caps(user), user.id)
     except engine.ReportError as error:
         raise _perform(error) from error
+    if payload.all_rows and result.get("stats", {}).get("truncated"):
+        raise HTTPException(422, "This report exceeds the 50,000-row scan limit and would produce an incomplete export. Narrow the date range or filters before exporting.")
     store.record_run(db, record)
-    _audit(db, user, "report_run", record, f"Ran published report “{record.name}” ({result['total_rows']:,} rows)", request)
+    _audit(db, user, "report_export" if payload.all_rows else "report_run", record, f"Ran published report “{record.name}” ({result['total_rows']:,} rows)", request)
     db.commit()
     return ReportRunOut(**result)
 
 
-@router.get("/my-reports/{definition_id}/export.csv", dependencies=[Depends(require("custom-reports:export"))])
+@router.get("/my-reports/{definition_id}/export.csv", dependencies=[Depends(require("custom-reports:read")), Depends(require("custom-reports:export"))])
 def export_csv(
     definition_id: str,
     request: Request,
@@ -433,7 +454,7 @@ def export_csv(
     except ValueError:
         raise HTTPException(422, "The filter answers could not be read. Reload the report and try again.")
     try:
-        design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id)
+        design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id, _table_caps(user), user.id)
         result = engine.run_report(
             db, design,
             {
@@ -441,16 +462,24 @@ def export_csv(
                 "search": search, "all_rows": True, "page": 1, "page_size": engine.MAX_PAGE_SIZE,
             },
             user.organization_id,
+            _table_caps(user),
+            user.id,
         )
     except engine.ReportError as error:
         raise _perform(error) from error
-    if result["total_rows"] > engine.EXPORT_CAP:
+    if result.get("stats", {}).get("truncated") or result["total_rows"] > engine.EXPORT_CAP:
         raise HTTPException(
             422,
             f"This report matches {result['total_rows']:,} rows, above the {engine.EXPORT_CAP:,}-row download limit. "
             "Narrow the date range or filters.",
         )
     payload = engine.export_csv(design, result, record.name)
+    db.add(ExportEvent(
+        organization_id=user.organization_id, actor_user_id=user.id,
+        entity_type="report_builder", entity_id=record.id, entity_label=record.name,
+        format="csv", row_count=result["total_rows"], stage="server_generated",
+        completed_at=datetime.now(timezone.utc),
+    ))
     store.record_run(db, record)
     _audit(db, user, "report_export", record, f"Exported “{record.name}” as CSV ({result['total_rows']:,} rows)", request)
     db.commit()
@@ -465,18 +494,65 @@ def export_csv(
     )
 
 
+@router.post("/export-receipts", dependencies=[Depends(require("custom-reports:export"))])
+def start_export_receipt(payload: ReportExportStartIn, db: Db, user: Current) -> dict:
+    """Create a server-labelled pending receipt before a browser creates a file."""
+    record = _get_runnable(db, user, payload.report_id)
+    try:
+        engine.validate_definition(
+            db, engine.definition_from_record(record), user.organization_id, _table_caps(user), user.id
+        )
+    except engine.ReportError as error:
+        raise _perform(error) from error
+    receipt = ExportEvent(
+        organization_id=user.organization_id, actor_user_id=user.id,
+        entity_type="report_builder", entity_id=record.id, entity_label=record.name,
+        format=payload.format, row_count=0, stage="requested",
+    )
+    db.add(receipt)
+    db.flush()
+    db.commit()
+    return {"receipt_id": receipt.id, "report_id": record.id, "report_name": record.name}
+
+
 @router.post("/export-audit", status_code=204, dependencies=[Depends(require("custom-reports:export"))])
 def export_audit(payload: ReportExportAuditIn, request: Request, db: Db, user: Current) -> None:
-    """Record a client-side XLSX/PDF export of a report result."""
-    if payload.report_id:
-        record = db.get(ReportDefinition, payload.report_id)
-        if record is None or record.organization_id != user.organization_id or not store.can_view(record, user):
-            raise HTTPException(404, "That report is not available to you.")
-    entity_id = payload.report_id or None
+    """Finalize a pending browser export receipt; never trust the posted report label."""
+    receipt = db.scalar(
+        select(ExportEvent).where(
+            ExportEvent.id == payload.receipt_id,
+            ExportEvent.organization_id == user.organization_id,
+            ExportEvent.actor_user_id == user.id,
+            ExportEvent.entity_type == "report_builder",
+            ExportEvent.entity_id == payload.report_id,
+            ExportEvent.stage == "requested",
+        )
+    )
+    if receipt is None or receipt.format != payload.format:
+        raise HTTPException(409, "The export receipt is missing, expired, or already finalized. Start a new export.")
+    record = db.get(ReportDefinition, receipt.entity_id)
+    if record is None or record.organization_id != user.organization_id:
+        raise HTTPException(404, "That report is no longer available.")
+    finalized_at = datetime.now(timezone.utc)
+    finalized = db.execute(
+        update(ExportEvent)
+        .where(
+            ExportEvent.id == receipt.id,
+            ExportEvent.organization_id == user.organization_id,
+            ExportEvent.actor_user_id == user.id,
+            ExportEvent.stage == "requested",
+        )
+        .values(stage=payload.stage, row_count=payload.row_count, completed_at=finalized_at)
+    )
+    if finalized.rowcount != 1:
+        raise HTTPException(409, "This export receipt was already finalized. Start a new export.")
     audit.record(
         db, organization_id=user.organization_id, actor=user, action="report_export",
-        entity_type="report_builder", entity_id=entity_id, entity_label=payload.report_name[:160],
-        summary=f"Exported “{payload.report_name}” as {payload.format.upper()} ({payload.row_count:,} rows)",
+        entity_type="report_builder", entity_id=record.id, entity_label=record.name,
+        summary=(
+            f"{'Exported' if payload.stage == 'client_generated' else 'Failed to generate'} “{record.name}” "
+            f"as {receipt.format.upper()} ({payload.row_count:,} rows) [{payload.stage}]"
+        ),
         request=request,
     )
     db.commit()

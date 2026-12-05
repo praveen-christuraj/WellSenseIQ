@@ -35,6 +35,7 @@ import contextlib
 import base64
 import gzip
 import hashlib
+import hmac
 import io
 import json
 import logging
@@ -42,6 +43,8 @@ import math
 import binascii
 import os
 import shutil
+import stat
+import tempfile
 import threading
 import time
 from datetime import date, datetime, time as datetime_time, timedelta, timezone
@@ -49,12 +52,13 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import Boolean, Date, DateTime, Float, Integer, Numeric, String, Time, delete, func, select, text
+from sqlalchemy import Boolean, Date, DateTime, Float, Integer, Numeric, String, Time, delete, func, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.database import SessionLocal, engine as default_engine
+from app.core.version import API_VERSION
 from app.core.migrations import current_revision
 from app.models import (
     BackupJob,
@@ -67,7 +71,7 @@ from app.models import (
     User,
 )
 from app.services import audit
-from app.services.database_browser import browsable_tables, module_group, reflect
+from app.services.database_browser import _scope_for, browsable_tables, module_group, reflect
 
 log = logging.getLogger("app.backup")
 
@@ -96,6 +100,7 @@ EXCLUDED_PREFIXES = ("backup_",)
 #   is never allowed to rewrite which workspace it belongs to.
 PRESERVED_TABLES = frozenset({"audit_logs", "organizations"}) | CREDENTIAL_TABLES
 PENDING_REQUEST_STATUSES = ("pending_approval", "approved", "validation_running", "validated", "restore_running")
+PROTECTED_REQUEST_STATUSES = PENDING_REQUEST_STATUSES + ("validation_failed", "restore_failed")
 RUNNING_JOB_STATUSES = ("pending", "running")
 SCHEDULE_MODES = ("minutes", "hours", "daily", "weekly")
 
@@ -130,9 +135,13 @@ def folder_name(settings: BackupSettings | None, slug: str) -> str:
     return candidate.replace(" ", "-")[:80] or "workspace"
 
 
-def archive_directory(settings: BackupSettings | None, slug: str) -> Path:
+def archive_directory(settings: BackupSettings | None, slug: str, organization_id: str) -> Path:
     root = backup_root()
-    directory = (root / folder_name(settings, slug)).resolve()
+    # New archives are rooted under immutable tenant identity. Existing file_path
+    # values remain readable and are never relocated by this code.
+    workspace_root = root / "workspaces" / str(UUID(organization_id))
+    label = folder_name(settings, slug)
+    directory = (workspace_root / label).resolve()
     if root != directory and root not in directory.parents:
         raise BackupError(422, "The backup folder must stay inside the configured backup root.")
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -162,12 +171,103 @@ def ensure_within_root(path: Path) -> Path:
     return resolved
 
 
+def open_archive_read(path: Path):
+    """Open a regular archive through no-follow directory descriptors (TOCTOU-safe)."""
+    safe = ensure_within_root(path)
+    root = backup_root()
+    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
+        handle = safe.open("rb")
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            handle.close()
+            raise BackupError(422, "The backup file must be a regular file.")
+        return handle
+    relative = safe.relative_to(root)
+    current = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW)
+    try:
+        parts = relative.parts
+        if not parts:
+            raise BackupError(422, "The backup path is invalid.")
+        for part in parts[:-1]:
+            child = os.open(part, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW, dir_fd=current)
+            os.close(current)
+            current = child
+        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=current)
+    finally:
+        os.close(current)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise BackupError(422, "The backup file must be a regular file.")
+    return os.fdopen(fd, "rb")
+
+
+def unlink_archive(path: Path, *, missing_ok: bool = True) -> None:
+    """Unlink under the configured root without following a swapped symlink."""
+    safe = ensure_within_root(path)
+    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
+        safe.unlink(missing_ok=missing_ok)
+        return
+    root = backup_root()
+    relative = safe.relative_to(root)
+    current = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW)
+    try:
+        for part in relative.parts[:-1]:
+            child = os.open(part, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW, dir_fd=current)
+            os.close(current)
+            current = child
+        try:
+            os.unlink(relative.parts[-1], dir_fd=current)
+        except FileNotFoundError:
+            if not missing_ok:
+                raise
+    finally:
+        os.close(current)
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as handle:
+    with open_archive_read(path) as handle:
         for block in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+@contextlib.contextmanager
+def verified_archive_snapshot(path: Path, expected_checksums: tuple[str, ...]):
+    """Copy a no-follow opened archive into a private snapshot while hashing it.
+
+    Restore parsing uses this exact snapshot, not a path reopened after checksum
+    verification, closing the hash/parse TOCTOU window without loading the archive
+    into memory.
+    """
+    staging = backup_root() / ".restore-staging"
+    staging.mkdir(mode=0o700, exist_ok=True)
+    try:
+        staging.chmod(0o700)
+    except OSError:
+        pass
+    fd, name = tempfile.mkstemp(prefix="restore-", suffix=".archive", dir=staging)
+    snapshot = Path(name)
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with os.fdopen(fd, "wb") as target, open_archive_read(path) as source:
+            while block := source.read(1024 * 1024):
+                size += len(block)
+                if size > ARCHIVE_POLICY.compressed_bytes:
+                    raise _invalid_archive()
+                digest.update(block)
+                target.write(block)
+            target.flush()
+            os.fsync(target.fileno())
+        actual = digest.hexdigest()
+        if not expected_checksums or any(not hmac.compare_digest(actual, expected) for expected in expected_checksums):
+            raise BackupError(409, "The archive changed after approval or validation.")
+        yield snapshot
+    finally:
+        try:
+            unlink_archive(snapshot, missing_ok=True)
+        except (BackupError, OSError):
+            log.warning("Could not safely remove restore snapshot %s", snapshot)
 
 
 def as_utc(value: datetime | None) -> datetime | None:
@@ -243,11 +343,28 @@ def get_or_create_settings(db: Session, organization_id: str) -> BackupSettings:
 
 
 def ensure_no_job_running(db: Session, organization_id: str) -> None:
+    now = datetime.now(timezone.utc)
     running = db.scalar(
         select(BackupJob)
         .where(BackupJob.organization_id == organization_id, BackupJob.status.in_(RUNNING_JOB_STATUSES))
         .order_by(BackupJob.created_at.desc())
     )
+    lease_deadline = (as_utc(running.lease_expires_at) if running else None)
+    if running and lease_deadline is None:
+        lease_deadline = (as_utc(running.started_at or running.created_at) or now) + timedelta(hours=24)
+    if running and lease_deadline <= now:
+        running.status = "failed"
+        running.completed_at = now
+        running.lease_expires_at = None
+        running.error_message = "The backup worker lease expired before the job completed."
+        running.updated_at = now
+        audit.record(
+            db, organization_id=organization_id, actor=None, action="backup_worker_expired",
+            entity_type="backup", entity_id=running.id, entity_label=running.backup_number,
+            summary=f"Marked backup {running.backup_number} failed after its worker lease expired",
+        )
+        db.commit()
+        running = None
     if running:
         raise BackupError(409, f"Backup {running.backup_number} is still {running.status}. Wait for it to finish before starting another.")
 
@@ -281,7 +398,7 @@ def backup_plan(db: Session, scope: str, organization_id: str) -> dict[str, Plan
     bind = db.get_bind()
     if scope == "workspace":
         plan: dict[str, PlanTable] = {}
-        for name, browsable in browsable_tables(bind).items():
+        for name, browsable in browsable_tables(bind, internal=True).items():
             if name in EXCLUDED_TABLES or name in PRESERVED_TABLES or name.startswith(EXCLUDED_PREFIXES):
                 continue
             plan[name] = PlanTable(name, browsable.table, browsable.scope, browsable.group, browsable.scope_label)
@@ -441,6 +558,7 @@ def write_archive(
     partial_path = ensure_within_root(final_path.with_name(final_path.name + ".partial"))
     order = table_order(plan)
     metadata = _archive_metadata(db, job.scope, organization_id)
+    metadata["compression"] = "gzip" if compress else "none"
     metadata["tables"] = [
         {
             "name": name,
@@ -488,13 +606,27 @@ def write_archive(
                 text.flush()
                 text.detach()
                 stream.close()
-        partial_path.replace(final_path)
+        try:
+            os.link(partial_path, final_path, follow_symlinks=False)
+        except FileExistsError as error:
+            raise BackupError(409, "An archive already exists at this unique destination.") from error
+        except OSError as error:
+            if error.errno not in {errno.EPERM, errno.EOPNOTSUPP, errno.ENOTSUP}:
+                raise
+            # Filesystems without hardlinks still publish only to a non-existing name.
+            fd = os.open(final_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            with os.fdopen(fd, "wb") as target, open_archive_read(partial_path) as source:
+                shutil.copyfileobj(source, target)
+        unlink_archive(partial_path)
         try:
             final_path.chmod(0o600)
         except OSError:
             pass
     except Exception:
-        partial_path.unlink(missing_ok=True)
+        try:
+            unlink_archive(partial_path, missing_ok=True)
+        except (BackupError, OSError):
+            log.warning("Could not safely remove partial archive %s", partial_path)
         raise
     return {
         "counts": counts,
@@ -554,7 +686,12 @@ def _archive_records(path: Path):
     budget = min(policy.expanded_bytes, max(size, 1) * policy.expansion_ratio)
     expanded = 0
     try:
-        with gzip.open(path, "rb") as stream:
+        with open_archive_read(path) as raw:
+            magic = raw.read(2)
+            raw.seek(0)
+            if magic not in (b"\x1f\x8b", b"{\""):
+                raise _invalid_archive()
+            stream = gzip.GzipFile(fileobj=raw, mode="rb") if magic == b"\x1f\x8b" else raw
             for index in range(policy.records + 1):
                 ceiling = policy.manifest_bytes if index == 0 else policy.record_bytes
                 line = stream.readline(min(ceiling, budget - expanded) + 1)
@@ -567,6 +704,10 @@ def _archive_records(path: Path):
                                     parse_constant=lambda value: (_ for _ in ()).throw(_invalid_archive()))
                 if not isinstance(record, dict):
                     raise _invalid_archive()
+                if index == 0 and record.get("type") == "manifest":
+                    declared = record.get("compression")
+                    if declared not in (None, "gzip", "none") or (declared == "gzip") != (magic == b"\x1f\x8b"):
+                        raise _invalid_archive()
                 yield record
     except (OSError, EOFError, UnicodeError, ValueError, RecursionError, zlib.error) as error:
         raise _invalid_archive() from error
@@ -579,6 +720,7 @@ def _validate_manifest(manifest: dict) -> dict:
             or manifest.get("scope") not in ("workspace", "full")
             or not isinstance(manifest.get("organization"), dict)
             or not isinstance(manifest["organization"].get("id"), str)
+            or not manifest["organization"].get("id", "").strip()
             or not isinstance(manifest.get("schema_revision"), str)):
         raise _invalid_archive()
     tables = manifest.get("tables")
@@ -689,6 +831,105 @@ def _row_counts(db: Session, plan: dict[str, PlanTable], organization_id: str) -
     return counts
 
 
+def _assert_archive_ownership(path: Path, scanned: dict, plan: dict[str, PlanTable], organization_id: str, scope: str, db: Session) -> None:
+    """Prove every archived row and FK belongs to the target workspace before writes."""
+    if scope != "workspace":
+        return
+    if not organization_id or scanned["manifest"].get("organization", {}).get("id") != organization_id:
+        raise BackupError(403, "This archive belongs to a different workspace.")
+    order = table_order(plan)
+    position = {name: index for index, name in enumerate(order)}
+    metadata = reflect(db.get_bind())
+    trusted: dict[str, set[object]] = {}
+    # Existing parent records excluded from workspace archives (notably users and
+    # organizations) are trusted only when their own FK scope resolves to this org.
+    for name, table in metadata.tables.items():
+        if name in plan:
+            continue
+        scoped = _scope_for(table)
+        if scoped is None or not table.primary_key.columns:
+            continue
+        predicate, _label = scoped
+        pk = list(table.primary_key.columns)[0]
+        trusted[name] = set(db.scalars(select(pk).where(predicate(organization_id))).all())
+    archived_keys: dict[str, set[object]] = {}
+    for name in scanned["tables"]:
+        plan_table = plan.get(name)
+        if not plan_table or not plan_table.primary_key:
+            continue
+        pk_name = plan_table.primary_key[0]
+        archived_keys[name] = set()
+    # First pass establishes keys only for directly tenant-owned tables and validates
+    # their organization_id values. This lets child references be checked without
+    # retaining the full archive payload in memory.
+    with contextlib.closing(_archive_records(path)) as stream:
+        next(stream, None)
+        for record in stream:
+            if record.get("type") != "table":
+                continue
+            name = record["table"]
+            table = plan[name].table
+            pk_name = plan[name].primary_key[0] if plan[name].primary_key else None
+            for row in record["rows"]:
+                if "organization_id" in table.c and row.get("organization_id") != organization_id:
+                    raise BackupError(422, f"Archive row in {name} is missing or belongs to another workspace.")
+                if pk_name and row.get(pk_name) is not None:
+                    archived_keys[name].add(row[pk_name])
+    for name, keys in archived_keys.items():
+        if name in plan and "organization_id" in plan[name].table.c:
+            trusted[name] = keys
+    # The second pass validates FK chains in parent-first order. Archives produced
+    # by WellSenseIQ are already written in this deterministic order.
+    seen_order = -1
+    completed: set[str] = set()
+    current_name: str | None = None
+    with contextlib.closing(_archive_records(path)) as stream:
+        next(stream, None)
+        for record in stream:
+            if record.get("type") != "table":
+                continue
+            name = record["table"]
+            table = plan[name].table
+            index = position.get(name, -1)
+            if name != current_name:
+                if name in completed or index < seen_order:
+                    raise BackupError(422, "Archive table order is invalid for safe workspace restoration.")
+                current_name = name
+                seen_order = index
+                completed.add(name)
+            pk_name = plan[name].primary_key[0] if plan[name].primary_key else None
+            directly_scoped = "organization_id" in table.c
+            constraints = [constraint for constraint in table.foreign_key_constraints if len(constraint.columns) == 1]
+            for row in record["rows"]:
+                valid_ref = False
+                for constraint in constraints:
+                    local = list(constraint.columns)[0]
+                    remote = list(constraint.elements)[0].column
+                    parent_name = remote.table.name
+                    if row.get(local.name) is None:
+                        continue
+                    allowed = trusted.get(parent_name, set())
+                    if parent_name == name and pk_name:
+                        allowed = archived_keys.get(name, set())
+                    if parent_name in plan:
+                        if row[local.name] not in allowed:
+                            if parent_name not in completed:
+                                raise BackupError(422, "Archive child rows appear before their workspace-scoped parent rows.")
+                            raise BackupError(422, f"Archive row in {name} references data outside this workspace.")
+                        valid_ref = True
+                    elif allowed:
+                        if row[local.name] not in allowed:
+                            raise BackupError(422, f"Archive row in {name} references data outside this workspace.")
+                        valid_ref = True
+                if not directly_scoped and not valid_ref:
+                    # Some line tables have multiple foreign keys; one tenant-scoped
+                    # parent is sufficient to establish ownership, but every FK that
+                    # points into a workspace table is checked above.
+                    raise BackupError(422, f"Workspace ownership cannot be established for archive rows in {name}.")
+                if pk_name and row.get(pk_name) is not None:
+                    trusted.setdefault(name, set()).add(row[pk_name])
+
+
 def _replace_workspace_rows(
     db: Session,
     path: Path,
@@ -699,8 +940,11 @@ def _replace_workspace_rows(
     """Delete the covered rows and re-insert them from the archive, in one transaction."""
     scanned = scan_archive(path)
     _validate_archive_plan(scanned, plan)
+    _assert_archive_ownership(path, scanned, plan, organization_id, scope, db)
+    manifest_names = [entry.get("name") for entry in scanned["manifest"].get("tables") or []]
+    archive_names = set(manifest_names)
     order = table_order(plan)
-    replaceable = {name: plan[name] for name in order if name not in PRESERVED_TABLES}
+    replaceable = {name: plan[name] for name in order if name not in PRESERVED_TABLES and name in archive_names}
     _defer_foreign_keys(db)
     # Children first on the way out.
     for name in reversed(order):
@@ -713,7 +957,6 @@ def _replace_workspace_rows(
         db.execute(statement)
 
     # Parents first on the way in; validation completed before the first delete.
-    manifest_names = [entry.get("name") for entry in scanned["manifest"].get("tables") or []]
     insertion_order = [name for name in order if name in manifest_names and name in replaceable]
     insertion_order += [name for name in manifest_names if name in replaceable and name not in insertion_order]
 
@@ -735,6 +978,8 @@ def _replace_workspace_rows(
                 rows = []
                 for raw in record.get("rows") or []:
                     row = {}
+                    if "organization_id" in columns and raw.get("organization_id") != organization_id:
+                        raise BackupError(422, f"Archive row in {name} is missing or belongs to another workspace.")
                     for key, value in raw.items():
                         column = columns.get(key)
                         # Unknown columns are a shape change, not a crash: skip them.
@@ -753,6 +998,8 @@ def _replace_workspace_rows(
         # Apply the self-referencing values now that every row of the table exists.
         for plan_table, key_values, deferred in pending_self_references:
             condition = [plan_table.table.c[key] == value for key, value in key_values.items()]
+            if plan_table.scope is not None:
+                condition.append(plan_table.scope(organization_id))
             if condition:
                 db.execute(plan_table.table.update().where(*condition).values(**deferred))
     except BackupError:
@@ -774,12 +1021,19 @@ def restore_archive(
     organization_id: str,
     *,
     dry_run: bool,
+    archive_path: Path | None = None,
 ) -> dict:
     """Apply ``job``'s archive, or prove it applies and roll the attempt back."""
-    path = ensure_within_root(Path(job.file_path))
+    path = ensure_within_root(archive_path or Path(job.file_path))
     if not path.exists():
         raise BackupError(404, "The backup file is missing from the server, so it cannot be restored.")
     scope = job.scope
+    if job.compression not in {"gzip", "none"}:
+        raise BackupError(422, "The registered archive compression is unsupported.")
+    with open_archive_read(path) as compression_probe:
+        is_gzip = compression_probe.read(2) == b"\x1f\x8b"
+    if (job.compression == "gzip") != is_gzip:
+        raise BackupError(422, "The archive compression does not match its register.")
     if scope == "full" and organization_count(db) > 1:
         raise BackupError(409, "This deployment holds more than one workspace, so a full-database restore is refused here.")
     plan = backup_plan(db, scope, organization_id)
@@ -788,7 +1042,7 @@ def restore_archive(
     if archive_scope != scope:
         raise BackupError(422, f"This archive was taken with {archive_scope} scope, but the backup record says {scope}.")
     archive_org = (manifest.get("organization") or {}).get("id")
-    if scope == "workspace" and archive_org and archive_org != organization_id:
+    if scope == "workspace" and archive_org != organization_id:
         raise BackupError(403, "This archive belongs to another workspace and cannot be restored here.")
     before = _row_counts(db, plan, organization_id)
     if dry_run:
@@ -796,14 +1050,18 @@ def restore_archive(
         try:
             applied = _replace_workspace_rows(db, path, plan, organization_id, scope)
             db.flush()
+            if db.get_bind().dialect.name == "sqlite":
+                violations = db.execute(text("PRAGMA foreign_key_check")).all()
+                if violations:
+                    raise BackupError(422, "The dry-run restore produced foreign-key violations and was rolled back.")
         finally:
             savepoint.rollback()
             db.expire_all()
         return {"dry_run": True, "before": before, "applied": applied}
 
     applied = _replace_workspace_rows(db, path, plan, organization_id, scope)
-    db.commit()
-    db.expire_all()
+    # The caller owns the transaction so restored rows, request state and audit
+    # facts can commit atomically.
     return {"dry_run": False, "before": before, "applied": applied}
 
 
@@ -836,11 +1094,13 @@ def create_job(
         scope=scope,
         trigger_source=trigger_source,
         status="pending",
+        lease_expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+        heartbeat_at=datetime.now(timezone.utc),
         description=description.strip()[:500],
         requested_by_user_id=user.id if user else None,
         requested_by_display=display_name(user),
         organization_slug=workspace_slug(db, organization_id),
-        app_version="0.2.0",
+        app_version=API_VERSION,
         schema_revision=current_revision(db.get_bind()) or "",
     )
     db.add(job)
@@ -854,11 +1114,15 @@ def execute_job(db: Session, job: BackupJob, *, user: User | None = None, settin
     settings = settings or db.scalar(select(BackupSettings).where(BackupSettings.organization_id == organization_id))
     slug = workspace_slug(db, organization_id)
     try:
-        directory = archive_directory(settings, slug)
+        directory = archive_directory(settings, slug, organization_id)
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        file_name = f"{job.backup_number}_{timestamp}{ARCHIVE_SUFFIX}"
+        compress = bool(settings.compression_enabled if settings else True)
+        suffix = ".jsonl.gz" if compress else ".jsonl"
+        file_name = f"{job.backup_number}_{timestamp}_{job.id[:8]}{suffix}"
         job.status = "running"
         job.started_at = datetime.now(timezone.utc)
+        job.heartbeat_at = job.started_at
+        job.lease_expires_at = job.started_at + timedelta(hours=24)
         job.file_name = file_name
         job.file_path = str(directory / file_name)
         job.file_size_bytes = 0
@@ -872,9 +1136,12 @@ def execute_job(db: Session, job: BackupJob, *, user: User | None = None, settin
         db.commit()
 
         plan = backup_plan(db, job.scope, organization_id)
-        result = write_archive(db, job, plan, organization_id, compress=bool(settings.compression_enabled if settings else True))
+        result = write_archive(db, job, plan, organization_id, compress=compress)
+        job.compression = "gzip" if compress else "none"
         job.status = "completed"
         job.completed_at = datetime.now(timezone.utc)
+        job.lease_expires_at = None
+        job.heartbeat_at = job.completed_at
         job.file_size_bytes = result["file_size"]
         job.checksum_sha256 = result["checksum"]
         job.table_count = result["tables"]
@@ -907,14 +1174,19 @@ def execute_job(db: Session, job: BackupJob, *, user: User | None = None, settin
     except Exception as error:  # a failed archive must leave an inspectable record
         log.exception("Backup %s failed", job.backup_number)
         if job.file_path:
-            Path(job.file_path).unlink(missing_ok=True)
-            Path(job.file_path + ".partial").unlink(missing_ok=True)
+            for candidate in (Path(job.file_path), Path(job.file_path + ".partial")):
+                try:
+                    unlink_archive(candidate, missing_ok=True)
+                except (BackupError, OSError):
+                    log.warning("Could not safely clean backup artifact %s", candidate)
         db.rollback()
         job = db.get(BackupJob, job.id)
         if job is None:
             raise
         job.status = "failed"
         job.completed_at = datetime.now(timezone.utc)
+        job.lease_expires_at = None
+        job.heartbeat_at = job.completed_at
         job.error_message = str(getattr(error, "detail", error))[:2000]
         if settings:
             settings.next_run_at = calculate_next_run(settings, datetime.now(timezone.utc))
@@ -975,7 +1247,7 @@ def _protected_job_ids(db: Session, organization_id: str) -> set[str]:
     rows = db.scalars(
         select(BackupRestoreRequest.backup_job_id).where(
             BackupRestoreRequest.organization_id == organization_id,
-            BackupRestoreRequest.status.in_(PENDING_REQUEST_STATUSES),
+            BackupRestoreRequest.status.in_(PROTECTED_REQUEST_STATUSES),
         )
     ).all()
     return {row for row in rows if row}
@@ -986,13 +1258,27 @@ def cleanup(db: Session, organization_id: str, user: User | None, *, dry_run: bo
     settings = get_or_create_settings(db, organization_id)
     cutoff = datetime.now(timezone.utc) - timedelta(days=max(1, int(settings.retention_days)))
     completed = list(db.scalars(
-        select(BackupJob)
-        .where(BackupJob.organization_id == organization_id, BackupJob.status.in_(["completed", "failed", "checksum_mismatch"]))
+        select(BackupJob).where(BackupJob.organization_id == organization_id,
+                                BackupJob.status.in_(["completed", "failed", "checksum_mismatch"]))
         .order_by(BackupJob.created_at.desc())
     ).all())
     protected = _protected_job_ids(db, organization_id)
-    keep_always = set(job.id for job in completed[: max(1, int(settings.keep_minimum))])
+    usable = []
+    for job in completed:
+        if job.status != "completed" or not job.file_path:
+            continue
+        try:
+            if not job.checksum_sha256:
+                continue
+            actual = sha256_file(Path(job.file_path))
+            if hmac.compare_digest(actual, job.checksum_sha256):
+                usable.append(job)
+        except (BackupError, OSError):
+            continue
+    usable.sort(key=lambda job: (job.checksum_verified_at is not None, as_utc(job.created_at) or datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
+    keep_always = {job.id for job in usable[:max(1, int(settings.keep_minimum))]}
     deleted: list[str] = []
+    failed_deletions: list[str] = []
     freed = 0
     for job in completed:
         if job.id in protected or job.id in keep_always or job.retention_hold:
@@ -1007,9 +1293,11 @@ def cleanup(db: Session, organization_id: str, user: User | None, *, dry_run: bo
                 if safe.exists():
                     freed += safe.stat().st_size
                     if not dry_run:
-                        safe.unlink()
+                        unlink_archive(safe)
             except (BackupError, OSError):
                 log.warning("Could not remove archive %s", job.file_path)
+                failed_deletions.append(job.backup_number)
+                continue
         deleted.append(job.backup_number)
         if not dry_run:
             db.delete(job)
@@ -1019,7 +1307,8 @@ def cleanup(db: Session, organization_id: str, user: User | None, *, dry_run: bo
             entity_type="backup", entity_label="Retention",
             summary=(
                 f"Retention removed {len(deleted)} archive(s), freeing {freed:,} bytes "
-                f"(retention {settings.retention_days} days, keep at least {settings.keep_minimum})"
+                f"(retention {settings.retention_days} days, keep at least {settings.keep_minimum}); "
+                f"{len(failed_deletions)} file deletion(s) failed and remain registered"
             ),
         )
         db.commit()
@@ -1027,6 +1316,8 @@ def cleanup(db: Session, organization_id: str, user: User | None, *, dry_run: bo
         "deleted_jobs": deleted,
         "deleted_count": len(deleted),
         "freed_bytes": freed,
+        "failed_deletions": failed_deletions,
+        "failed_deletion_count": len(failed_deletions),
         "kept_count": len(completed) - len(deleted),
         "retention_days": settings.retention_days,
         "keep_minimum": settings.keep_minimum,
@@ -1046,6 +1337,11 @@ def create_restore_request(
         raise BackupError(404, "That backup does not belong to this workspace.")
     if job.status != "completed":
         raise BackupError(409, "Only a completed, verified backup can be restored.")
+    if not job.checksum_sha256 or not job.file_path:
+        raise BackupError(409, "This backup has no recorded checksum or file path and cannot be restored.")
+    current_sha256 = sha256_file(ensure_within_root(Path(job.file_path)))
+    if not hmac.compare_digest(current_sha256, job.checksum_sha256):
+        raise BackupError(409, "This backup no longer matches its recorded checksum; verify it before requesting a restore.")
     existing = db.scalar(
         select(BackupRestoreRequest).where(
             BackupRestoreRequest.organization_id == organization_id,
@@ -1060,6 +1356,7 @@ def create_restore_request(
         request_number=next_number(db, BackupRestoreRequest, BackupRestoreRequest.request_number, organization_id, "BRR"),
         backup_job_id=job.id,
         backup_number=job.backup_number,
+        archive_sha256=job.checksum_sha256,
         scope=job.scope,
         status="pending_approval",
         reason=reason.strip()[:1000],
@@ -1086,6 +1383,16 @@ def review_restore_request(
         raise BackupError(409, f"Request {request.request_number} is {request.status.replace('_', ' ')} and cannot be reviewed again.")
     if request.requested_by_user_id == user.id:
         raise BackupError(403, "A restore request must be approved by someone other than the person who raised it.")
+    if approve:
+        job = db.get(BackupJob, request.backup_job_id)
+        if job is None or job.organization_id != request.organization_id or not job.file_path or not job.checksum_sha256:
+            raise BackupError(409, "The backup register is unavailable or incomplete; this restore cannot be approved.")
+        actual = sha256_file(ensure_within_root(Path(job.file_path)))
+        if not hmac.compare_digest(actual, job.checksum_sha256) or (
+            request.archive_sha256 and not hmac.compare_digest(actual, request.archive_sha256)
+        ):
+            raise BackupError(409, "This archive changed after the request was raised; reject it and create a new restore request.")
+        request.archive_sha256 = actual
     request.status = "approved" if approve else "rejected"
     request.reviewed_by_user_id = user.id
     request.reviewed_by_display = display_name(user)
@@ -1118,12 +1425,33 @@ def cancel_restore_request(db: Session, request: BackupRestoreRequest, user: Use
     return request
 
 
+def _recover_expired_restore_request(db: Session, request: BackupRestoreRequest) -> None:
+    if request.status not in {"validation_running", "restore_running"}:
+        return
+    now = datetime.now(timezone.utc)
+    deadline = as_utc(request.lease_expires_at)
+    if deadline is None:
+        deadline = (as_utc(request.updated_at) or now) + timedelta(hours=24)
+    if deadline > now:
+        return
+    was_restore = request.status == "restore_running"
+    request.status = "restore_failed" if was_restore else "validation_failed"
+    request.lease_expires_at = None
+    request.heartbeat_at = now
+    request.updated_at = now
+    request.error_message = "The restore worker lease expired before the operation completed."
+    db.commit()
+
+
 def validate_restore_request(db: Session, request: BackupRestoreRequest, user: User) -> BackupValidation:
+    _recover_expired_restore_request(db, request)
     if request.status not in {"approved", "validated", "validation_failed"}:
         raise BackupError(409, "Approve the request before validating it.")
     job = db.get(BackupJob, request.backup_job_id)
     if job is None or job.organization_id != request.organization_id:
-        raise BackupError(404, "The backup for this request no longer exists.")
+        raise BackupError(404, "The backup for this request no longer exists in this workspace.")
+    if not job.file_path or not job.checksum_sha256:
+        raise BackupError(409, "The backup register is incomplete and cannot be validated for restore.")
     validation = BackupValidation(
         organization_id=request.organization_id,
         validation_number=next_number(db, BackupValidation, BackupValidation.validation_number, request.organization_id, "BRV"),
@@ -1136,6 +1464,8 @@ def validate_restore_request(db: Session, request: BackupRestoreRequest, user: U
         started_at=datetime.now(timezone.utc),
     )
     request.status = "validation_running"
+    request.lease_expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
+    request.heartbeat_at = datetime.now(timezone.utc)
     request.updated_at = datetime.now(timezone.utc)
     db.add(validation)
     db.commit()
@@ -1143,18 +1473,29 @@ def validate_restore_request(db: Session, request: BackupRestoreRequest, user: U
     try:
         path = ensure_within_root(Path(job.file_path))
         checksum = sha256_file(path)
-        validation.checksum_matched = checksum == job.checksum_sha256
+        validation.verified_sha256 = checksum
+        validation.checksum_matched = (
+            bool(request.archive_sha256)
+            and hmac.compare_digest(checksum, request.archive_sha256)
+            and hmac.compare_digest(checksum, job.checksum_sha256)
+        )
         if not validation.checksum_matched:
-            raise BackupError(422, "The archive no longer matches the checksum recorded when it was produced.")
+            raise BackupError(422, "The archive no longer matches the checksum recorded when restore was requested.")
         scanned = scan_archive(path, expected_counts=None)
+        with open_archive_read(path) as compression_probe:
+            is_gzip = compression_probe.read(2) == b"\x1f\x8b"
+        if job.compression in {"gzip", "none"} and (job.compression == "gzip") != is_gzip:
+            raise BackupError(422, "The archive compression does not match its registered format.")
         manifest = scanned["manifest"]
         if manifest.get("scope") != job.scope:
             raise BackupError(422, "The archive's scope does not match the backup register.")
         if job.scope == "workspace" and (manifest.get("organization") or {}).get("id") != request.organization_id:
             raise BackupError(403, "The archive belongs to a different workspace.")
         plan = backup_plan(db, job.scope, request.organization_id)
+        _assert_archive_ownership(path, scanned, plan, request.organization_id, job.scope, db)
         missing_tables = [name for name in scanned["counts"] if name not in plan]
         live_counts = _row_counts(db, plan, request.organization_id)
+        live_only_tables = sorted(set(plan) - set(scanned["counts"]))
         changed: list[str] = []
         for name, archive_rows in sorted(scanned["counts"].items()):
             if name in missing_tables:
@@ -1171,18 +1512,38 @@ def validate_restore_request(db: Session, request: BackupRestoreRequest, user: U
                 database_rows=database_rows,
                 status=status,
             ))
+        for name in live_only_tables:
+            db.add(BackupValidationTable(
+                organization_id=request.organization_id,
+                validation_id=validation.id,
+                table_name=name,
+                archive_rows=0,
+                database_rows=live_counts.get(name, 0),
+                status="live_only",
+            ))
         # A dry run deletes and re-inserts inside a savepoint, then rolls it back:
         # the strongest proof we can give without touching a single stored row.
         result = restore_archive(db, job, request.organization_id, dry_run=True)
+        locked_request = db.scalar(
+            select(BackupRestoreRequest)
+            .where(BackupRestoreRequest.id == request.id)
+            .with_for_update()
+        )
+        if locked_request is None or locked_request.status != "validation_running":
+            raise BackupError(409, "The restore request was cancelled or changed while validation was running.")
+        request = locked_request
         validation.dry_run_performed = True
         validation.table_count = len(scanned["counts"])
         validation.row_count = scanned["total_rows"]
         validation.missing_tables = ", ".join(missing_tables)[:2000]
+        validation.live_only_tables = ", ".join(live_only_tables)[:2000]
         validation.changed_tables = ", ".join(changed)[:2000]
-        validation.status = "passed_with_warnings" if (missing_tables or changed) else "passed"
+        validation.status = "passed_with_warnings" if (missing_tables or changed or live_only_tables) else "passed"
         validation.completed_at = datetime.now(timezone.utc)
         request.status = "validated"
         request.validated_at = validation.completed_at
+        request.lease_expires_at = None
+        request.heartbeat_at = datetime.now(timezone.utc)
         request.updated_at = datetime.now(timezone.utc)
         audit.record(
             db, organization_id=request.organization_id, actor=user, action="restore_validate",
@@ -1201,8 +1562,17 @@ def validate_restore_request(db: Session, request: BackupRestoreRequest, user: U
         validation.status = "failed"
         validation.completed_at = datetime.now(timezone.utc)
         validation.error_message = str(getattr(error, "detail", error))[:2000]
-        request = db.get(BackupRestoreRequest, request.id) or request
+        request = db.scalar(
+            select(BackupRestoreRequest)
+            .where(BackupRestoreRequest.id == request.id)
+            .with_for_update()
+        )
+        if request is None or request.status != "validation_running":
+            db.commit()
+            raise BackupError(409, "The restore request was cancelled or changed while validation was running.") from error
         request.status = "validation_failed"
+        request.lease_expires_at = None
+        request.heartbeat_at = datetime.now(timezone.utc)
         request.updated_at = datetime.now(timezone.utc)
         audit.record(
             db, organization_id=request.organization_id, actor=user, action="restore_validate_failed",
@@ -1214,11 +1584,13 @@ def validate_restore_request(db: Session, request: BackupRestoreRequest, user: U
 
 
 def execute_restore_request(
-    db: Session, request: BackupRestoreRequest, user: User, *, confirmation_text: str, remarks: str
+    db: Session, request: BackupRestoreRequest, user: User, *, confirmation_text: str,
+    preserve_live_only_tables: bool = False, remarks: str,
 ) -> BackupRestoreRequest:
+    _recover_expired_restore_request(db, request)
     job = db.get(BackupJob, request.backup_job_id)
-    if job is None:
-        raise BackupError(404, "The backup for this request no longer exists.")
+    if job is None or job.organization_id != request.organization_id:
+        raise BackupError(404, "The backup for this request no longer exists in this workspace.")
     if request.status not in {"validated", "restore_failed"}:
         raise BackupError(409, "The request must be approved and validated before a restore can run.")
     latest = db.scalar(
@@ -1228,9 +1600,51 @@ def execute_restore_request(
     )
     if latest is None or latest.status not in {"passed", "passed_with_warnings"}:
         raise BackupError(409, "There is no passing validation for this request. Validate it again first.")
+    if latest.live_only_tables and not preserve_live_only_tables:
+        raise BackupError(
+            409,
+            "This archive predates live tables that would be preserved: "
+            f"{latest.live_only_tables}. Review the validation and explicitly confirm preservation before running.",
+        )
+    if not request.archive_sha256 or not latest.verified_sha256 or not job.checksum_sha256:
+        raise BackupError(409, "This restore request has no checksum snapshot. Create a new request and validate it again.")
+    current_sha256 = sha256_file(ensure_within_root(Path(job.file_path)))
+    if (
+        not hmac.compare_digest(current_sha256, request.archive_sha256)
+        or not hmac.compare_digest(current_sha256, latest.verified_sha256)
+        or not hmac.compare_digest(current_sha256, job.checksum_sha256)
+    ):
+        raise BackupError(409, "The archive changed after approval or validation. Validate a new restore request before continuing.")
     expected = f"{RESTORE_CONFIRM_PREFIX} {job.backup_number}"
     if (confirmation_text or "").strip() != expected:
         raise BackupError(422, f"Type exactly “{expected}” to confirm this restore.")
+
+    # Claim the request before doing slow work. The conditional update is
+    # atomic on SQLite and PostgreSQL, and blocks duplicate executors/cancel.
+    now = datetime.now(timezone.utc)
+    claimed = db.execute(
+        update(BackupRestoreRequest)
+        .where(
+            BackupRestoreRequest.id == request.id,
+            BackupRestoreRequest.organization_id == request.organization_id,
+            BackupRestoreRequest.status.in_(["validated", "restore_failed"]),
+        )
+        .values(
+            status="restore_running",
+            lease_expires_at=now + timedelta(hours=24),
+            heartbeat_at=now,
+            execution_remarks=remarks.strip()[:1000],
+            updated_at=now,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount != 1:
+        db.rollback()
+        raise BackupError(409, "Another restore operation is already running or the request changed.")
+    db.commit()
+    request = db.get(BackupRestoreRequest, request.id)
+    if request is None:
+        raise BackupError(404, "The restore request no longer exists.")
 
     # A safety archive of the current state is produced (and committed) before
     # anything is replaced, so the restore itself can be undone.
@@ -1245,23 +1659,42 @@ def execute_restore_request(
     )
     db.commit()
     safety = execute_job(db, safety, user=user, settings=settings)
+    request = db.scalar(
+        select(BackupRestoreRequest)
+        .where(BackupRestoreRequest.id == request.id)
+        .with_for_update()
+    )
+    if request is None or request.status != "restore_running":
+        raise BackupError(409, "The restore request changed while the safety backup was running.")
     request.pre_restore_backup_number = safety.backup_number if safety.status == "completed" else ""
+    if safety.status != "completed":
+        request.status = "restore_failed"
+        request.lease_expires_at = None
+        request.heartbeat_at = datetime.now(timezone.utc)
+        request.error_message = "The automatic pre-restore safety backup failed, so the restore was not started."
+        request.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        raise BackupError(409, request.error_message)
     request.status = "restore_running"
+    request.lease_expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
+    request.heartbeat_at = datetime.now(timezone.utc)
     request.execution_remarks = remarks.strip()[:1000]
     request.updated_at = datetime.now(timezone.utc)
     db.commit()
-    if safety.status != "completed":
-        request.status = "restore_failed"
-        request.error_message = "The automatic pre-restore safety backup failed, so the restore was not started."
-        db.commit()
-        raise BackupError(409, request.error_message)
-
     # The restore may replace (or remove) the acting account itself, so the audit
     # facts are captured now rather than read from an ORM object that may vanish.
     actor_id, actor_email, actor_name = user.id, user.email, user.full_name
     try:
-        result = restore_archive(db, job, request.organization_id, dry_run=False)
+        with verified_archive_snapshot(
+            Path(job.file_path),
+            (request.archive_sha256, latest.verified_sha256, job.checksum_sha256),
+        ) as snapshot_path:
+            result = restore_archive(
+                db, job, request.organization_id, dry_run=False, archive_path=snapshot_path,
+            )
         request.status = "restored"
+        request.lease_expires_at = None
+        request.heartbeat_at = datetime.now(timezone.utc)
         # The archive may predate the acting account, so the FK is only kept when
         # that account still exists; the readable name is always preserved.
         request.executed_by_user_id = actor_id if db.get(User, actor_id) else None
@@ -1286,6 +1719,8 @@ def execute_restore_request(
         db.rollback()
         request = db.get(BackupRestoreRequest, request.id) or request
         request.status = "restore_failed"
+        request.lease_expires_at = None
+        request.heartbeat_at = datetime.now(timezone.utc)
         request.error_message = str(getattr(error, "detail", error))[:2000]
         request.executed_by_user_id = actor_id if db.get(User, actor_id) else None
         request.executed_by_display = actor_name or actor_email
@@ -1324,20 +1759,23 @@ def validation_tables(db: Session, validation_id: str) -> list[BackupValidationT
 
 def readiness(db: Session, organization_id: str) -> dict:
     settings = get_or_create_settings(db, organization_id)
-    jobs = list(db.scalars(
-        select(BackupJob).where(BackupJob.organization_id == organization_id).order_by(BackupJob.created_at.desc()).limit(200)
-    ).all())
-    completed = [job for job in jobs if job.status == "completed"]
-    latest = completed[0] if completed else None
+    total_count = int(db.scalar(select(func.count(BackupJob.id)).where(BackupJob.organization_id == organization_id)) or 0)
+    completed_filter = (BackupJob.organization_id == organization_id, BackupJob.status == "completed")
+    completed_count = int(db.scalar(select(func.count(BackupJob.id)).where(*completed_filter)) or 0)
+    total_size = int(db.scalar(select(func.coalesce(func.sum(BackupJob.file_size_bytes), 0)).where(*completed_filter)) or 0)
+    latest = db.scalar(select(BackupJob).where(*completed_filter).order_by(BackupJob.created_at.desc()).limit(1))
+    recent_failures = db.scalars(select(BackupJob.status).where(
+        BackupJob.organization_id == organization_id, BackupJob.status.in_(["failed", "checksum_mismatch"])
+    ).order_by(BackupJob.created_at.desc()).limit(10)).all()
     now = datetime.now(timezone.utc)
     warnings: list[str] = []
     directory_ok = True
     directory = ""
     try:
-        directory = str(archive_directory(settings, workspace_slug(db, organization_id)))
-        probe = Path(directory) / ".write-probe"
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink()
+        directory = str(archive_directory(settings, workspace_slug(db, organization_id), organization_id))
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, prefix=".probe-", delete=True) as probe:
+            probe.write("ok")
+            probe.flush()
     except Exception as error:
         directory_ok = False
         warnings.append(f"The backup folder is not writable ({error}).")
@@ -1355,10 +1793,10 @@ def readiness(db: Session, organization_id: str) -> dict:
     open_requests = int(db.scalar(
         select(func.count()).select_from(BackupRestoreRequest).where(
             BackupRestoreRequest.organization_id == organization_id,
-            BackupRestoreRequest.status.in_(PENDING_REQUEST_STATUSES),
+            BackupRestoreRequest.status.in_(PROTECTED_REQUEST_STATUSES),
         )
     ) or 0)
-    failed_recently = [job for job in jobs[:10] if job.status == "failed"]
+    failed_recently = list(recent_failures)
     return {
         "directory": directory,
         "directory_writable": directory_ok,
@@ -1368,11 +1806,11 @@ def readiness(db: Session, organization_id: str) -> dict:
         "retention_days": settings.retention_days,
         "keep_minimum": settings.keep_minimum,
         "scope": settings.scope,
-        "backup_count": len(jobs),
-        "completed_count": len(completed),
+        "backup_count": total_count,
+        "completed_count": completed_count,
         "open_restore_requests": open_requests,
         "failed_recently": len(failed_recently),
-        "total_size_bytes": sum(job.file_size_bytes for job in completed),
+        "total_size_bytes": total_size,
         "latest_backup": latest,
         "warnings": warnings,
     }
@@ -1459,15 +1897,17 @@ def import_archive(db: Session, *, organization_id: str, source: Path, file_name
     """Register a previously downloaded archive so it can be validated and restored."""
     manifest = read_manifest(source)
     if manifest.get("scope") == "workspace" and (manifest.get("organization") or {}).get("id") != organization_id:
-        source.unlink(missing_ok=True)
+        unlink_archive(source, missing_ok=True)
         raise BackupError(403, "This archive belongs to a different workspace.")
     if manifest.get("scope") == "full" and organization_count(db) > 1:
-        source.unlink(missing_ok=True)
+        unlink_archive(source, missing_ok=True)
         raise BackupError(409, "Full-database archives can only be imported into a single-workspace deployment.")
     scanned = scan_archive(source)
-    _validate_archive_plan(scanned, backup_plan(db, manifest["scope"], organization_id))
+    plan = backup_plan(db, manifest["scope"], organization_id)
+    _validate_archive_plan(scanned, plan)
+    _assert_archive_ownership(source, scanned, plan, organization_id, manifest["scope"], db)
     settings = db.scalar(select(BackupSettings).where(BackupSettings.organization_id == organization_id))
-    directory = archive_directory(settings, workspace_slug(db, organization_id))
+    directory = archive_directory(settings, workspace_slug(db, organization_id), organization_id)
     # The header describes every table in the archive, including the empty ones,
     # so the imported job reports the same shape as the backup it came from.
     described: list[tuple[str, int]] = [
@@ -1483,17 +1923,19 @@ def import_archive(db: Session, *, organization_id: str, source: Path, file_name
     )
     job.status = "running"
     job.started_at = datetime.now(timezone.utc)
-    job.file_name = f"{job.backup_number}_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}.jsonl.gz"[:255]
+    suffix = ".jsonl.gz" if manifest.get("compression", "gzip") == "gzip" else ".jsonl"
+    job.compression = manifest.get("compression", "gzip")
+    job.file_name = f"{job.backup_number}_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}_{job.id[:8]}{suffix}"[:255]
     job.file_path = str(directory / job.file_name)
     db.commit()
     created_destination = None
     try:
         destination = ensure_within_root(Path(job.file_path))
-        with source.open("rb") as incoming, destination.open("xb") as outgoing:
+        with open_archive_read(source) as incoming, destination.open("xb") as outgoing:
             created_destination = destination
             os.chmod(destination, 0o600)
             shutil.copyfileobj(incoming, outgoing)
-        source.unlink(missing_ok=True)
+        unlink_archive(source, missing_ok=True)
         size = Path(job.file_path).stat().st_size
         job.status = "completed"
         job.completed_at = datetime.now(timezone.utc)
@@ -1519,7 +1961,10 @@ def import_archive(db: Session, *, organization_id: str, source: Path, file_name
     except Exception:
         db.rollback()
         if created_destination is not None:
-            ensure_within_root(created_destination).unlink(missing_ok=True)
+            try:
+                unlink_archive(created_destination, missing_ok=True)
+            except (BackupError, OSError):
+                log.warning("Could not safely remove failed imported archive %s", created_destination)
         job = db.get(BackupJob, job.id)
         if job is not None:
             job.status = "failed"
@@ -1538,15 +1983,20 @@ def audit_export(db: Session, job: BackupJob, user: User) -> None:
 
 
 def delete_job(db: Session, job: BackupJob, user: User) -> BackupJob:
+    if job.status in RUNNING_JOB_STATUSES:
+        raise BackupError(409, "A running backup cannot be deleted.")
+    if job.retention_hold:
+        raise BackupError(409, "Remove the retention hold before deleting this archive.")
     if job.id in _protected_job_ids(db, job.organization_id):
         raise BackupError(409, "This archive is referenced by an open restore request. Cancel the request first.")
     path = Path(job.file_path) if job.file_path else None
     if path is not None:
         try:
             safe = ensure_within_root(path)
-            safe.unlink(missing_ok=True)
-        except (BackupError, OSError):
+            unlink_archive(safe, missing_ok=True)
+        except (BackupError, OSError) as error:
             log.warning("Archive file %s could not be removed", job.file_path)
+            raise BackupError(409, "The archive file could not be safely deleted; its register entry was kept.") from error
     audit.record(
         db, organization_id=job.organization_id, actor=user, action="backup_delete",
         entity_type="backup", entity_id=job.id, entity_label=job.backup_number,

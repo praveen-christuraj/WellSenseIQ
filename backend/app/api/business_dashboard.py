@@ -9,7 +9,7 @@ a caller without that module's read permission.
 
 from datetime import date
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.api.deps import Current, Db
 from app.core.config import get_settings
@@ -113,7 +113,7 @@ def well_detail(
     )
 
 
-@router.post("/export-audit", status_code=204)
+@router.post("/export-audit", status_code=204, dependencies=[Depends(_dashboard_user)])
 def export_audit(
     data: DashboardExportAudit, request: Request, db: Db, user: Current,
 ) -> None:
@@ -122,7 +122,6 @@ def export_audit(
     Exports are built in the browser from the rows already on screen; this
     records who exported what, like every other module's export audit.
     """
-    _dashboard_user(user)
     service.record_export(
         db, user, fmt=data.format, record_count=data.record_count, request=request,
     )

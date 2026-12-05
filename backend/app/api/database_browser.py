@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import UniqueConstraint
 from sqlalchemy.exc import SQLAlchemyError
-from app.api.deps import Current, Db, require
+from app.api.deps import Current, Db, granted, owner, require
 from app.schemas.database_browser import ColumnInfo, DatabaseExportAudit, IndexInfo, TableCatalogue, TableRows, TableStructure, TableSummary
 from app.services import audit
 from app.services.database_browser import (
@@ -23,6 +23,7 @@ from app.services.database_browser import (
     get_browsable,
     is_hidden_column,
     preview_rows,
+    TABLE_ACCESS_POLICY,
     reflect,
 )
 
@@ -33,6 +34,14 @@ log = logging.getLogger("app.database_browser")
 def _fail(error: DatabaseBrowserError) -> HTTPException:
     return HTTPException(status_code=error.status_code, detail=error.detail)
 
+
+
+
+def _table_caps(user: Current) -> set[str]:
+    caps = set(granted(user))
+    if owner(user):
+        caps.update(TABLE_ACCESS_POLICY.values())
+    return caps
 
 def _database_failure(error: SQLAlchemyError) -> HTTPException:
     # The statement text is logged server-side only; the browser gets a readable message.
@@ -57,7 +66,7 @@ def list_tables(db: Db, user: Current) -> TableCatalogue:
     """Every table in the database that belongs to the caller's workspace, with row counts."""
     engine = db.get_bind()
     try:
-        tables = browsable_tables(engine)
+        tables = browsable_tables(engine, capabilities=_table_caps(user), user_id=user.id)
         total_tables_in_database = len(reflect(engine).tables)
         items = [_summary(db, tables[name], user.organization_id) for name in sorted(tables)]
     except SQLAlchemyError as error:
@@ -75,7 +84,7 @@ def list_tables(db: Db, user: Current) -> TableCatalogue:
 def table_structure(table_name: str, db: Db, user: Current) -> TableStructure:
     """Columns, types, keys and indexes of one table, as stored in the database."""
     try:
-        bt = get_browsable(db.get_bind(), table_name)
+        bt = get_browsable(db.get_bind(), table_name, capabilities=_table_caps(user), user_id=user.id)
         table = bt.table
         visible = {column.name for column in bt.visible_columns}
         unique_constraints = [constraint for constraint in table.constraints if isinstance(constraint, UniqueConstraint)]
@@ -135,7 +144,7 @@ def table_rows(table_name: str, db: Db, user: Current, limit: int = Query(PREVIE
     Full data is available through the CSV download, which streams every row.
     """
     try:
-        bt = get_browsable(db.get_bind(), table_name)
+        bt = get_browsable(db.get_bind(), table_name, capabilities=_table_caps(user), user_id=user.id)
         items, total = preview_rows(db, bt, user.organization_id, limit)
     except DatabaseBrowserError as error:
         raise _fail(error) from error
@@ -153,11 +162,11 @@ def table_rows(table_name: str, db: Db, user: Current, limit: int = Query(PREVIE
     )
 
 
-@router.get("/tables/{table_name}/download.csv", dependencies=[Depends(require("database-browser:export"))])
+@router.get("/tables/{table_name}/download.csv", dependencies=[Depends(require("database-browser:read")), Depends(require("database-browser:export"))])
 def download_table(table_name: str, request: Request, db: Db, user: Current) -> StreamingResponse:
     """Every row of one table in this workspace as UTF-8 CSV, for Power BI and other tools."""
     try:
-        bt = get_browsable(db.get_bind(), table_name)
+        bt = get_browsable(db.get_bind(), table_name, capabilities=_table_caps(user), user_id=user.id)
         buffer, total = export_csv(db, bt, user.organization_id)
     except DatabaseBrowserError as error:
         raise _fail(error) from error
@@ -198,7 +207,7 @@ def audit_export(data: DatabaseExportAudit, request: Request, db: Db, user: Curr
         if not data.table:
             raise HTTPException(status_code=422, detail="Choose a table to export")
         try:
-            label = get_browsable(db.get_bind(), data.table).name
+            label = get_browsable(db.get_bind(), data.table, capabilities=_table_caps(user), user_id=user.id).name
         except DatabaseBrowserError as error:
             raise _fail(error) from error
         except SQLAlchemyError as error:

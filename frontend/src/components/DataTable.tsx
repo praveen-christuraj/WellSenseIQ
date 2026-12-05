@@ -318,10 +318,11 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
     try {
       const checked = exportSelected ? new Set(gridApi.current?.getSelectedRows()) : null
       const output = checked?.size ? visible.filter(row => checked.has(row)) : visible
-      if (onExport) await onExport(kind, output.length)
       if (kind === 'csv') exportCsv(`${name}.csv`, output, exportCols)
       if (kind === 'xlsx') await exportXlsx(`${name}.xlsx`, output, exportCols)
       if (kind === 'pdf') await exportPdf(`${name}.pdf`, exportName, output, exportCols)
+      // A receipt is written only after the client file generator succeeds.
+      if (onExport) await onExport(kind, output.length)
     } catch (error) {
       setExportError(error instanceof Error ? error.message : 'Export could not be completed')
     }

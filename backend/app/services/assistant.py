@@ -2200,6 +2200,7 @@ def _maybe_well_comparison(
             target_wells,
             unmatched=unmatched_wells,
             all_well_labels=all_labels,
+            capabilities=permissions,
         )
         return (
             AssistantAnswer(
@@ -2225,6 +2226,7 @@ def _maybe_well_comparison(
             matched_wells,
             unmatched=unmatched_wells,
             all_well_labels=all_labels,
+            capabilities=permissions,
         )
         return None, matched_wells, unmatched_wells, comp
     return None, matched_wells, unmatched_wells, None

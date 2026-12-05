@@ -860,6 +860,8 @@ def record_use(db: Session, user: Any, template_id: str, request: Any) -> Templa
 
 
 def export_rows(db: Session, user: Any, kind: str) -> list[dict[str, str]]:
+    if kind not in {"", "afe", "well", "daily-cost"}:
+        raise ValueError("Unsupported template kind")
     """Templates as spreadsheet rows — the same columns for every kind.
 
     One row per line, in the order the editor shows them, and every row can be

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Box, Button, MenuItem, TextField, Typography } from '@mui/material'
-import { FilterListRounded, RefreshRounded } from '@mui/icons-material'
+import { DownloadRounded, FilterListRounded, RefreshRounded } from '@mui/icons-material'
 import type { ColDef } from 'ag-grid-community'
-import { api } from '../lib/api'
+import { api, getAccessToken } from '../lib/api'
 import type { AuditEntry, AuditPage } from '../lib/types'
 import { ErrorMessage, PageHeading, Tag } from '../components/Common'
 import { DataTable } from '../components/DataTable'
@@ -22,11 +22,14 @@ export default function AuditLog() {
   const [actor, setActor] = useState('')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(50)
+  const [exporting, setExporting] = useState(false)
 
   const load = useCallback(async () => {
     setBusy(true); setError('')
     try {
-      const params = new URLSearchParams({ page: '1', page_size: '100' })
+      const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) })
       if (action) params.set('action', action)
       if (entityType) params.set('entity_type', entityType)
       if (actor.trim()) params.set('actor', actor.trim())
@@ -36,13 +39,30 @@ export default function AuditLog() {
       setRows(page.items)
       setTotal(page.total)
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
-  }, [action, entityType, actor, dateFrom, dateTo])
+  }, [action, entityType, actor, dateFrom, dateTo, page, pageSize])
   useEffect(() => { load() }, [load])
+  useEffect(() => { setPage(1) }, [action, entityType, actor, dateFrom, dateTo, pageSize])
+
+  const exportAll = async () => {
+    setExporting(true); setError('')
+    try {
+      const params = new URLSearchParams()
+      if (action) params.set('action', action)
+      if (entityType) params.set('entity_type', entityType)
+      if (actor.trim()) params.set('actor', actor.trim())
+      if (dateFrom) params.set('date_from', dateFrom)
+      if (dateTo) params.set('date_to', dateTo)
+      const response = await fetch(`/api/v1/audit/export.csv?${params}`, { credentials: 'include', headers: getAccessToken() ? { Authorization: `Bearer ${getAccessToken()}` } : {} })
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || 'Could not export the matching audit rows.')
+      const url = URL.createObjectURL(await response.blob())
+      const link = document.createElement('a'); link.href = url; link.download = 'audit-log.csv'; link.click(); URL.revokeObjectURL(url)
+    } catch (e) { setError((e as Error).message) } finally { setExporting(false) }
+  }
 
   const columns = useMemo<ColDef<AuditEntry>[]>(() => [
     { headerName: 'TIME (WAT)', field: 'created_at', minWidth: 185, valueFormatter: p => p.value ? formatWatDateTime(p.value) : '' },
     { headerName: 'ACTOR', field: 'actor_email', minWidth: 190, cellRenderer: ({ data }: { data: AuditEntry }) => data && <Box display="flex" alignItems="center" height="100%"><Box><Typography fontWeight={700} fontSize={12}>{data.actor_name || 'System'}</Typography><Typography color="text.secondary" fontSize={11}>{data.actor_email}</Typography></Box></Box> },
-    { headerName: 'ACTION', field: 'action', width: 130, flex: 0, cellRenderer: ({ value }: { value: string }) => <Box display="flex" alignItems="center" height="100%\"><Tag tone={value.includes('failed') ? 'warning' : 'info'}>{String(value).replace('_', ' ')}</Tag></Box> },
+    { headerName: 'ACTION', field: 'action', width: 130, flex: 0, cellRenderer: ({ value }: { value: string }) => <Box display="flex" alignItems="center" height="100%"><Tag tone={value.includes('failed') ? 'warning' : 'info'}>{String(value).replace('_', ' ')}</Tag></Box> },
     { headerName: 'ENTITY', field: 'entity_type', minWidth: 170, cellRenderer: ({ data }: { data: AuditEntry }) => data && <Box display="flex" alignItems="center" height="100%" gap={.8}><Tag>{data.entity_type}</Tag><Typography fontSize={11.5} color="text.secondary" noWrap>{data.entity_label}</Typography></Box> },
     { headerName: 'SUMMARY', field: 'summary', minWidth: 260 },
     { headerName: 'IP ADDRESS', field: 'ip_address', minWidth: 125, valueFormatter: p => p.value || '—' },
@@ -52,7 +72,7 @@ export default function AuditLog() {
     eyebrow="OTHER MANAGEMENTS / AUDIT LOG"
     title="Audit log"
     subtitle={`Every recorded action in this workspace with its actor, object, source address and timestamp (${WAT_LABEL}). Read-only: nothing on this page changes a record.`}
-    action={<Button variant="outlined" startIcon={<RefreshRounded/>} onClick={load} disabled={busy}>{busy ? 'Refreshing…' : 'Refresh'}</Button>}
+    action={<Box display="flex" gap={1}><Button variant="outlined" startIcon={<DownloadRounded/>} onClick={exportAll} disabled={exporting}>{exporting ? 'Preparing…' : 'Export all matching (CSV)'}</Button><Button variant="outlined" startIcon={<RefreshRounded/>} onClick={load} disabled={busy}>{busy ? 'Refreshing…' : 'Refresh'}</Button></Box>}
   />
     <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, mb: 2, overflow: 'hidden', bgcolor: 'background.paper' }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', px: 2, py: .95, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.default' }}>
@@ -79,7 +99,14 @@ export default function AuditLog() {
       </Box>
     </Box>
     <ErrorMessage message={error}/>
-    <DataTable fillHeight fillReserve={total > rows.length ? 40 : 0} rows={rows} columns={columns} searchPlaceholder="Search loaded entries..." exportName="audit-log"/>
-    {total > rows.length && <Typography fontSize={12} color="text.secondary" mt={1.5}>Showing the latest {rows.length} of {total} matching entries. Narrow the date range to see older records.</Typography>}
+    <DataTable fillHeight rows={rows} columns={columns} searchPlaceholder="Search current page..." exportName="audit-log-current-page"/>
+    <Box display="flex" alignItems="center" gap={1} mt={1.5}>
+      <Typography fontSize={12} color="text.secondary">{total ? `Showing ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, total)} of ${total} matching rows` : 'No matching rows'}</Typography>
+      <TextField select size="small" label="Rows" value={pageSize} onChange={e => setPageSize(Number(e.target.value))} sx={{ width: 105, ml: 'auto' }}>
+        {[20, 50, 100].map(size => <MenuItem key={size} value={size}>{size}</MenuItem>)}
+      </TextField>
+      <Button size="small" disabled={page <= 1 || busy} onClick={() => setPage(value => Math.max(1, value - 1))}>Previous</Button>
+      <Button size="small" disabled={page * pageSize >= total || busy} onClick={() => setPage(value => value + 1)}>Next</Button>
+    </Box>
   </>
 }

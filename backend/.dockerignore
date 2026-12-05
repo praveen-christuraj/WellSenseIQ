@@ -1,6 +1,7 @@
 # Production API context: no tests, tooling or local databases.
 *
 !requirements.txt
+!start-hosted.sh
 !alembic.ini
 !alembic/
 !alembic/**

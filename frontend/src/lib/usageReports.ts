@@ -3,6 +3,7 @@
 // Daily Cost ledger served by /usage-reports.
 import { api, body } from './api'
 import { currencySymbol } from './currency'
+import { spreadsheetText } from './export'
 
 export type UsageReportKey = 'mud-chemicals' | 'drill-bits' | 'tangibles' | 'services' | 'vendors'
 export type NptUpaKey = 'npt-upa'
@@ -459,7 +460,7 @@ export function detailWorkbook(report: UsageMatrix): import('./matrixWorkbook').
     name: 'Detail',
     rows: [
       columns.map(column => ({
-        value: column.label, type: String, fontWeight: 'bold' as const, backgroundColor: '#0F5C64', textColor: '#FFFFFF',
+        value: spreadsheetText(column.label), type: String, fontWeight: 'bold' as const, backgroundColor: '#0F5C64', textColor: '#FFFFFF',
         align: (column.numeric ? 'right' : 'left') as 'right' | 'left', borderStyle: 'thin' as const,
       })),
       ...report.detail.map(row => columns.map(column => {
@@ -471,7 +472,7 @@ export function detailWorkbook(report: UsageMatrix): import('./matrixWorkbook').
             align: 'right' as const, borderStyle: 'thin' as const, borderColor: '#D6DEE2',
           }
         }
-        return { value: String(value ?? ''), type: String, align: 'left' as const, borderStyle: 'thin' as const, borderColor: '#D6DEE2' }
+        return { value: spreadsheetText(String(value ?? '')), type: String, align: 'left' as const, borderStyle: 'thin' as const, borderColor: '#D6DEE2' }
       })),
     ],
     columns: columns.map(column => ({ width: column.numeric ? 16 : Math.min(46, Math.max(14, column.label.length + 6)) })),
