@@ -166,10 +166,10 @@ export function WellBundlePdfDialog({
     maxWidth="md"
     disableEscapeKeyDown
     aria-labelledby={titleId}
-    slotProps={{ paper: { sx: { borderRadius: `${radius.lg}px` } } }}
+    slotProps={{ paper: { sx: { borderRadius: `${radius.overlay}px` } } }}
   >
     <DialogTitle id={titleId} sx={{ px: `${space[6]}px`, pt: 2.5, pb: 1 }}>
-      <Box component="span" sx={{ display: 'block', fontSize: 18, fontWeight: 800, letterSpacing: '-.2px' }}>
+      <Box component="span" sx={{ display: 'block', fontSize: 14.5, fontWeight: 800, letterSpacing: '-.2px' }}>
         Consolidated Well PDF Bundle
       </Box>
       <Box component="span" sx={{ display: 'block', mt: .5, fontSize: 12.5, fontWeight: 400, color: 'text.secondary', lineHeight: 1.5 }}>

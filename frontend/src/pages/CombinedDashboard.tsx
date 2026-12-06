@@ -108,11 +108,11 @@ export default function CombinedDashboard() {
     return {
       grid: { left: 62, right: 62, top: 32, bottom: 42 },
       tooltip: { trigger: 'axis' },
-      legend: { top: 0, textStyle: { fontSize: 11 } },
-      xAxis: { type: 'category', data: dates.map((date) => date.slice(5)), axisLabel: { fontSize: 10 } },
+      legend: { top: 0, textStyle: { fontSize: 11.5 } },
+      xAxis: { type: 'category', data: dates.map((date) => date.slice(5)), axisLabel: { fontSize: 10.5 } },
       yAxis: [
-        { type: 'value', name: currency, nameTextStyle: { fontSize: 10 }, axisLabel: { fontSize: 10 } },
-        { type: 'value', name: 'NPT h', nameTextStyle: { fontSize: 10 }, axisLabel: { fontSize: 10 }, splitLine: { show: false } },
+        { type: 'value', name: currency, nameTextStyle: { fontSize: 10.5 }, axisLabel: { fontSize: 10.5 } },
+        { type: 'value', name: 'NPT h', nameTextStyle: { fontSize: 10.5 }, axisLabel: { fontSize: 10.5 }, splitLine: { show: false } },
       ],
       series: [
         { name: `Daily cost (${currency})`, type: 'bar', data: dates.map((date) => costByDate.get(date) ?? null), itemStyle: { color: palette.series[0] } },

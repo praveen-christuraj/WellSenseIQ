@@ -363,7 +363,7 @@ export default function BusinessDashboard() {
           },
           {
             name: 'Tangibles (lump-sum)', type: 'bar' as const, stack: 'daily', barMaxWidth: 14,
-            itemStyle: { color: palette.series[4] ?? '#B7791F', opacity: .88 },
+            itemStyle: { color: palette.series[4] ?? '#FBBF24', opacity: .88 },
             data: rows.map(row => Number(row.tangibles ?? 0)),
           },
         ] : [
@@ -1136,7 +1136,7 @@ export default function BusinessDashboard() {
     {alerts.length > 0 && <Box sx={{ mb: 2.25 }}>
       <RestoreCautions page={CAUTION_PAGE}/>
       <Box display="flex" alignItems="center" gap={1} sx={{ mb: 1 }}>
-        <Typography sx={{ fontSize: 10, fontWeight: 750, letterSpacing: '.12em', textTransform: 'uppercase', color: 'text.secondary' }}>Needs attention</Typography>
+        <Typography sx={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '.12em', textTransform: 'uppercase', color: 'text.secondary' }}>Needs attention</Typography>
         <Box sx={{ flex: 1, height: '1px', bgcolor: 'divider' }}/>
         <Typography sx={{ fontSize: 10.5, color: 'text.secondary' }}>{alerts.length} signal{alerts.length === 1 ? '' : 's'}</Typography>
       </Box>
@@ -1176,7 +1176,7 @@ export default function BusinessDashboard() {
 
     {data && (data.kpis.wells ?? 0) > 0 && <>
       <Box display="flex" alignItems="center" gap={1} sx={{ mb: 1.2 }}>
-        <Typography sx={{ fontSize: 10, fontWeight: 750, letterSpacing: '.12em', textTransform: 'uppercase', color: 'text.secondary' }}>Financial exposure</Typography>
+        <Typography sx={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '.12em', textTransform: 'uppercase', color: 'text.secondary' }}>Financial exposure</Typography>
         <Box sx={{ flex: 1, height: '1px', bgcolor: 'divider' }}/>
         <Typography sx={{ fontSize: 10.5, color: 'text.secondary' }}>Effective plan against recorded actual · {currency || 'no currency'}</Typography>
       </Box>
@@ -1185,7 +1185,7 @@ export default function BusinessDashboard() {
       </Box>
 
       <Box display="flex" alignItems="center" gap={1} sx={{ mt: 2.75, mb: 1.2 }}>
-        <Typography sx={{ fontSize: 10, fontWeight: 750, letterSpacing: '.12em', textTransform: 'uppercase', color: 'text.secondary' }}>Operations performance</Typography>
+        <Typography sx={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '.12em', textTransform: 'uppercase', color: 'text.secondary' }}>Operations performance</Typography>
         <Box sx={{ flex: 1, height: '1px', bgcolor: 'divider' }}/>
         <Typography sx={{ fontSize: 10.5, color: 'text.secondary' }}>Time, depth and delivery</Typography>
       </Box>
@@ -1202,7 +1202,7 @@ export default function BusinessDashboard() {
               { label: 'Recording days', value: count(data.kpis.recorded_days), hint: `${days(data.kpis.actual_days)} actual days in scope` },
               { label: 'Unplanned (UPA)', value: compactMoney(data.kpis.upa_amount, currency), hint: `${decimal(data.kpis.upa_days, 3)} UPA days in the cost register` },
             ].map((fact, index) => <Box key={fact.label} sx={{ px: 2.1, py: 1.5, borderLeft: index === 0 ? 0 : '1px solid', borderColor: 'divider', borderTop: { xs: index >= 2 ? '1px solid' : 0, md: 0 } }}>
-              <Typography sx={{ fontSize: 9.5, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'text.secondary' }}>{fact.label}</Typography>
+              <Typography sx={{ fontSize: 10.5, fontWeight: 7000, letterSpacing: '.09em', textTransform: 'uppercase', color: 'text.secondary' }}>{fact.label}</Typography>
               <Typography sx={{ fontSize: 17, fontWeight: 700, mt: .35, letterSpacing: '-.4px', color: fact.alert ? 'error.main' : 'text.primary' }} className="tnum">{fact.value}</Typography>
               <Typography sx={{ fontSize: 10.5, color: 'text.secondary', mt: .2 }}>{fact.hint}</Typography>
             </Box>)}
@@ -1320,13 +1320,13 @@ export default function BusinessDashboard() {
           bodyPadding={0}
         >
           <Box sx={{ overflowX: 'auto' }}>
-            <Box component="table" sx={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+            <Box component="table" sx={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
               <Box component="thead">
                 <Box component="tr">
                   {['Group', 'AFE planned', 'Actual', 'Balance', 'Share'].map(label => <Box component="th" key={label} sx={{
                     textAlign: label === 'Group' ? 'left' : 'right', py: 1, px: 2, bgcolor: 'background.default',
                     borderBottom: '1px solid', borderColor: 'divider',
-                    fontSize: 9.5, fontWeight: 700, letterSpacing: '.07em', textTransform: 'uppercase', color: 'text.secondary',
+                    fontSize: 10.5, fontWeight: 700, letterSpacing: '.07em', textTransform: 'uppercase', color: 'text.secondary',
                   }}>{label}</Box>)}
                 </Box>
               </Box>

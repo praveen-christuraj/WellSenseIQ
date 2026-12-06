@@ -157,7 +157,7 @@ export default function Vendors() {
         label={vendorStatusLabel(value as Vendor['status'])}
         color={value === 'active' ? 'success' : value === 'blocked' ? 'error' : 'default'}
         variant={value === 'active' ? 'filled' : 'outlined'}
-        sx={{ height: 22, fontSize: 11 }}
+        sx={{ height: 22, fontSize: 11.5 }}
       />,
     },
     { headerName: 'PO/SO', field: 'order_count', minWidth: 85, maxWidth: 110 },

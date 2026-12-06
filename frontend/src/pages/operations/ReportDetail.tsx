@@ -1766,7 +1766,7 @@ function ReportSnapshotStrip({ report, editable }: { report: OpsReport; editable
         {rows.map((row) => (
           <Box key={row.label} sx={{ borderBottom: '1px solid var(--ops-border)', pb: 0.9 }}>
             <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>{row.label}</Typography>
-            <Typography className="ops2-mono" sx={{ fontSize: 14, fontWeight: 700, color: 'var(--ops-text)' }}>{row.value}</Typography>
+            <Typography className="ops2-mono" sx={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ops-text)' }}>{row.value}</Typography>
             <Typography sx={{ fontSize: 11.5, color: 'var(--ops-text-muted)', lineHeight: 1.45 }}>{row.note}</Typography>
           </Box>
         ))}

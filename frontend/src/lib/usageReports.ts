@@ -460,7 +460,7 @@ export function detailWorkbook(report: UsageMatrix): import('./matrixWorkbook').
     name: 'Detail',
     rows: [
       columns.map(column => ({
-        value: spreadsheetText(column.label), type: String, fontWeight: 'bold' as const, backgroundColor: '#0F5C64', textColor: '#FFFFFF',
+        value: spreadsheetText(column.label), type: String, fontWeight: 'bold' as const, backgroundColor: '#4338CA', textColor: '#FFFFFF',
         align: (column.numeric ? 'right' : 'left') as 'right' | 'left', borderStyle: 'thin' as const,
       })),
       ...report.detail.map(row => columns.map(column => {
@@ -469,10 +469,10 @@ export function detailWorkbook(report: UsageMatrix): import('./matrixWorkbook').
           return {
             value: value === null || value === undefined || value === '' ? null : Number(value),
             type: Number, format: column.key === 'quantity' ? '#,##0.###' : '#,##0.000;-#,##0.000',
-            align: 'right' as const, borderStyle: 'thin' as const, borderColor: '#D6DEE2',
+            align: 'right' as const, borderStyle: 'thin' as const, borderColor: '#C9D1E3',
           }
         }
-        return { value: spreadsheetText(String(value ?? '')), type: String, align: 'left' as const, borderStyle: 'thin' as const, borderColor: '#D6DEE2' }
+        return { value: spreadsheetText(String(value ?? '')), type: String, align: 'left' as const, borderStyle: 'thin' as const, borderColor: '#C9D1E3' }
       })),
     ],
     columns: columns.map(column => ({ width: column.numeric ? 16 : Math.min(46, Math.max(14, column.label.length + 6)) })),

@@ -132,7 +132,7 @@ export default function Reports() {
       </Box>}
 
       {(canReadRig && (canReadAfe || canReadDaily)) || canReadDaily ? <Box display="flex" alignItems="center" gap={1} sx={{ mt: 2.75, mb: 1.2 }}>
-        <Typography sx={{ fontSize: 10, fontWeight: 750, letterSpacing: '.12em', textTransform: 'uppercase', color: 'text.secondary' }}>Featured reports</Typography>
+        <Typography sx={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '.12em', textTransform: 'uppercase', color: 'text.secondary' }}>Featured reports</Typography>
         <Box sx={{ flex: 1, height: '1px', bgcolor: 'divider' }}/>
       </Box> : null}
 
@@ -215,7 +215,7 @@ export default function Reports() {
 
       {canReadDaily && <>
         <Box display="flex" alignItems="center" gap={1} sx={{ mt: 2.75, mb: 1.2 }}>
-          <Typography sx={{ fontSize: 10, fontWeight: 750, letterSpacing: '.12em', textTransform: 'uppercase', color: 'text.secondary' }}>Usage, cost and NPT/UPA</Typography>
+          <Typography sx={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '.12em', textTransform: 'uppercase', color: 'text.secondary' }}>Usage, cost and NPT/UPA</Typography>
           <Box sx={{ flex: 1, height: '1px', bgcolor: 'divider' }}/>
           <Typography sx={{ fontSize: 10.5, color: 'text.secondary' }}>Daily cost sources</Typography>
         </Box>

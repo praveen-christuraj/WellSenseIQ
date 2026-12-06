@@ -164,10 +164,10 @@ export default function Roles() {
             </Box>
             <Box display="flex" gap={.5} flex="0 0 auto">
               {can('assignments:write') && <>
-                <Button size="small" sx={{ fontSize: 11, minWidth: 0 }} disabled={!!applying || !template.available.length} onClick={() => void applyTemplate(template, 'add')}>
+                <Button size="small" sx={{ fontSize: 11.5, minWidth: 0 }} disabled={!!applying || !template.available.length} onClick={() => void applyTemplate(template, 'add')}>
                   {applying === `${template.key}:add` ? 'Adding...' : 'Add'}
                 </Button>
-                <Button size="small" variant="outlined" sx={{ fontSize: 11, minWidth: 0 }} disabled={!!applying || !template.available.length} onClick={() => void applyTemplate(template, 'replace')}>
+                <Button size="small" variant="outlined" sx={{ fontSize: 11.5, minWidth: 0 }} disabled={!!applying || !template.available.length} onClick={() => void applyTemplate(template, 'replace')}>
                   {applying === `${template.key}:replace` ? 'Applying...' : 'Replace'}
                 </Button>
               </>}

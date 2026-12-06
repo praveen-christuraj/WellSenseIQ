@@ -80,12 +80,14 @@ export type ReportDocument = {
   orientation?: 'landscape' | 'portrait'
 }
 
-const INK: [number, number, number] = [22, 40, 63]
-const PETROL: [number, number, number] = [21, 81, 91]
-const HAIRLINE: [number, number, number] = [214, 222, 226]
-const MUTED: [number, number, number] = [92, 108, 118]
-const SURFACE: [number, number, number] = [248, 250, 251]
-const FOOT_BG: [number, number, number] = [235, 241, 244]
+// Paper has one palette: Slate Ink for text, Indigo for the accent, the global
+// hairlines copied as RGB (a PDF library cannot read a CSS variable).
+const INK: [number, number, number] = [15, 23, 42]        // #0F172A
+const PETROL: [number, number, number] = [67, 56, 202]    // #4338CA — the accent on paper
+const HAIRLINE: [number, number, number] = [201, 209, 227] // #C9D1E3
+const MUTED: [number, number, number] = [71, 85, 105]     // #475569
+const SURFACE: [number, number, number] = [248, 250, 252] // #F8FAFC
+const FOOT_BG: [number, number, number] = [238, 242, 255] // #EEF2FF — Lavender Mist
 
 type JsPdf = {
   internal: { pageSize: { getWidth: () => number; getHeight: () => number } }
@@ -514,7 +516,7 @@ export async function buildReportPdf(report: ReportDocument): Promise<JsPdf> {
           valign: 'top',
         },
         headStyles: { fillColor: PETROL, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: Math.max(6.4, fontSize - 0.2) },
-        alternateRowStyles: { fillColor: [246, 248, 249] },
+        alternateRowStyles: { fillColor: [248, 250, 252] },
         columnStyles: Object.fromEntries([
           ...(table.numeric ?? []).map(index => [index, { halign: 'right' as const }]),
           ...floorWidths.map((width, index) => [

@@ -1,7 +1,8 @@
 import { createTheme, type Theme } from '@mui/material/styles'
-import { brand, brass, fonts, motion, radius, semantic, shadow, space, surface, typeScale } from './designSystem'
+import { brand, fonts, motion, radius, semantic, shadow, slate, space, surface, typeScale } from './designSystem'
 
-// Petrol & Porcelain (light) and Night shift (dark).
+// Slate & Indigo: White / Slate Ink / Indigo / Lavender Mist (light) and its
+// night-shift inversion (dark). Indigo is the only action colour.
 // No decorative motion: transitions are limited to essential state changes and are
 // disabled entirely for `prefers-reduced-motion` (see styles.css).
 // Every value comes from src/designSystem.ts so the MUI theme, the CSS variables and
@@ -20,10 +21,14 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
   return createTheme({
     palette: {
       mode,
+      // The accent is 10% of the palette: white on `brand[600]` is 6.29:1, so a
+      // primary button is AA at every size. On dark the fill inverts to lavender
+      // (#A5B4FC) with slate ink (8.96:1) rather than a dark indigo button.
       primary: light
-        ? { main: brand[700], dark: brand[800], light: brand[100], contrastText: '#FFFFFF' }
-        : { main: '#5FB4BB', dark: brand[400], light: brand[900], contrastText: '#04201F' },
-      secondary: light ? { main: brass[600] } : { main: '#D3AC6A' },
+        ? { main: brand[600], dark: brand[700], light: brand[100], contrastText: '#FFFFFF' }
+        : { main: brand[300], dark: brand[400], light: '#243057', contrastText: slate[950] },
+      // Secondary is neutral by design: a second *accent* would break the 60/30/10.
+      secondary: light ? { main: slate[700], dark: slate[800] } : { main: slate[300], dark: slate[200] },
       background: { default: s.canvas, paper: s.paper },
       text: { primary: s.text, secondary: s.textMuted, disabled: s.textDisabled },
       divider: s.divider,
@@ -32,10 +37,10 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
       success: sem.success,
       info: sem.info,
       action: {
-        hover: light ? 'rgba(15, 92, 100, 0.05)' : 'rgba(95, 180, 187, 0.09)',
-        selected: light ? 'rgba(15, 92, 100, 0.09)' : 'rgba(95, 180, 187, 0.15)',
+        hover: light ? 'rgba(79, 70, 229, 0.05)' : 'rgba(165, 180, 252, 0.09)',
+        selected: light ? 'rgba(79, 70, 229, 0.09)' : 'rgba(165, 180, 252, 0.16)',
         disabled: s.textDisabled,
-        disabledBackground: light ? '#E4EBEC' : '#17292F',
+        disabledBackground: light ? slate[100] : '#1B2540',
       },
     },
     typography: {
@@ -74,7 +79,7 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
           // ring around the whole panel: its border already separates it, and the FocusTrap puts
           // the visible focus on the first control inside.
           '.MuiDialog-container:focus-visible, [role="dialog"]:focus-visible': { outline: 'none' },
-          '::selection': { background: light ? brand[200] : brand[800], color: s.text },
+          '::selection': { background: light ? brand[100] : '#3A3F7A', color: light ? s.text : '#FFFFFF' },
           '::-webkit-scrollbar': { width: 11, height: 11 },
           '::-webkit-scrollbar-track': { background: 'transparent' },
           '::-webkit-scrollbar-thumb': {
@@ -92,10 +97,10 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
           // ----------------------------------------------------------
           '.ops-console .MuiButton-root': { fontSize: 11, fontWeight: 700, minHeight: 30, padding: '0 12px' },
           '.ops-console .MuiButton-containedPrimary': { boxShadow: 'none' },
-          '.ops-console .MuiChip-root': { height: 20, fontSize: 9.8, fontWeight: 700 },
+          '.ops-console .MuiChip-root': { height: 22, fontSize: 11.5, fontWeight: 700 },
           '.ops-console .MuiTableCell-root': { padding: '0 10px', fontSize: 11, borderBottom: `1px solid ${s.divider}` },
           '.ops-console .MuiTableCell-head': {
-            fontSize: 8.8, fontWeight: 700, letterSpacing: '0.9px', textTransform: 'uppercase',
+            fontSize: 11.5, fontWeight: 700, letterSpacing: '0.9px', textTransform: 'uppercase',
             color: s.textMuted, height: 40, borderBottom: `1px solid ${s.dividerStrong}`,
           },
           '.ops-console .MuiInputBase-root': { fontSize: 11 },
@@ -129,12 +134,12 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
           contained: {
             boxShadow: 'none',
             '&:hover': { boxShadow: 'none' },
-            '&.Mui-disabled': { background: light ? '#E2E8EA' : '#1B2C2F' },
+            '&.Mui-disabled': { background: light ? slate[100] : '#1B2540' },
           },
-          containedPrimary: { '&:hover': { backgroundColor: light ? brand[800] : brand[200] } },
+          containedPrimary: { '&:hover': { backgroundColor: light ? brand[700] : brand[200] } },
           outlined: {
             borderColor: s.dividerStrong,
-            '&:hover': { borderColor: light ? brand[700] : brand[300], backgroundColor: s.hover },
+            '&:hover': { borderColor: s.focus, backgroundColor: s.hover },
             '&.Mui-disabled': { borderColor: s.divider },
           },
           text: { '&:hover': { backgroundColor: s.hover } },
@@ -159,7 +164,7 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
       },
       MuiAppBar: { styleOverrides: { root: { backgroundImage: 'none' } } },
       MuiCard: {
-        styleOverrides: { root: { backgroundImage: 'none', border: `1px solid ${s.divider}`, borderRadius: radius.lg, boxShadow: sh.subtle } },
+        styleOverrides: { root: { backgroundImage: 'none', border: `1px solid ${s.divider}`, borderRadius: radius.md, boxShadow: 'none' } },
       },
       MuiDivider: { styleOverrides: { root: { borderColor: s.divider } } },
       // Inputs
@@ -173,11 +178,11 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
       MuiOutlinedInput: {
         styleOverrides: {
           root: {
-            borderRadius: radius.md,
-            backgroundColor: light ? '#FFFFFF' : 'rgba(255, 255, 255, 0.02)',
+            borderRadius: radius.sm,
+            backgroundColor: light ? s.paper : s.inset,
             '& .MuiOutlinedInput-notchedOutline': { borderColor: s.dividerStrong },
-            '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: brand[500] },
-            '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: light ? brand[700] : brand[300] },
+            '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: light ? slate[400] : '#5A6C8C' },
+            '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: s.focus },
             '&.Mui-focused': { boxShadow: `0 0 0 3px ${s.focusSoft}` },
             '&.Mui-disabled .MuiOutlinedInput-notchedOutline': { borderColor: s.divider },
           },
@@ -186,7 +191,7 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
       },
       MuiInputLabel: {
         styleOverrides: {
-          root: { fontSize: 13, color: s.textMuted, '&.Mui-focused': { color: light ? brand[700] : brand[300] } },
+          root: { fontSize: 13, color: s.textMuted, '&.Mui-focused': { color: s.focus } },
         },
       },
       MuiFormHelperText: {
@@ -200,7 +205,7 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
       MuiAutocomplete: {
         styleOverrides: {
           popper: { zIndex: 1520 },
-          paper: { borderRadius: radius.lg, border: `1px solid ${s.divider}`, boxShadow: sh.raised },
+          paper: { borderRadius: radius.overlay, border: `1px solid ${s.divider}`, boxShadow: sh.raised },
           listbox: { padding: 6 },
           option: {
             borderRadius: radius.sm,
@@ -213,7 +218,7 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
       // Floating surfaces: dialogs, menus, tooltips
       MuiBackdrop: {
         styleOverrides: {
-          root: { backgroundColor: light ? 'rgba(11, 26, 43, 0.42)' : 'rgba(4, 10, 18, 0.66)' },
+          root: { backgroundColor: light ? 'rgba(15, 23, 42, 0.44)' : 'rgba(3, 7, 18, 0.68)' },
           invisible: { backgroundColor: 'transparent' },
         },
       },
@@ -224,7 +229,7 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
           disableEnforceFocus: true,
         },
         styleOverrides: {
-          paper: { borderRadius: radius.xl, border: `1px solid ${s.divider}`, boxShadow: sh.overlay },
+          paper: { borderRadius: radius.overlay, border: `1px solid ${s.divider}`, boxShadow: sh.overlay },
         },
       },
       // Dropdowns, Select/TablePagination menus and Autocomplete poppers always sit
@@ -237,7 +242,7 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
       MuiMenu: {
         styleOverrides: {
           root: { zIndex: 1500 },
-          paper: { borderRadius: radius.lg, border: `1px solid ${s.divider}`, boxShadow: sh.raised, padding: 0 },
+          paper: { borderRadius: radius.overlay, border: `1px solid ${s.divider}`, boxShadow: sh.raised, padding: 0 },
           list: { padding: 6 },
         },
       },
@@ -335,8 +340,8 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
               transition: transition('background-color'),
             },
             '&.Mui-selected': {
-              color: light ? brand[700] : brand[300],
-              '&::after': { backgroundColor: light ? brand[700] : brand[300] },
+              color: s.focus,
+              '&::after': { backgroundColor: s.focus },
             },
           },
         },
@@ -352,8 +357,9 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
             borderColor: s.dividerStrong,
             color: s.textMuted,
             '&.Mui-selected': {
-              color: light ? brand[700] : brand[300],
+              color: s.accentForeground,
               backgroundColor: s.accentSurface,
+              borderColor: s.focusSoft,
               '&:hover': { backgroundColor: s.accentSurface },
             },
           },
@@ -361,7 +367,7 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
       },
       MuiChip: {
         styleOverrides: {
-          root: { fontWeight: 700, borderRadius: 5 },
+          root: { fontWeight: 700, borderRadius: radius.xs },
           label: { paddingLeft: 8, paddingRight: 8 },
         },
       },
@@ -378,23 +384,23 @@ export const buildTheme = (mode: 'light' | 'dark'): Theme => {
             '& .MuiAlert-action': { alignItems: 'center', paddingTop: 0, marginRight: -4 },
           },
           standardInfo: {
-            backgroundColor: light ? '#E7F0F7' : '#122430',
-            borderColor: light ? '#C3D8E8' : '#2A4A60',
+            backgroundColor: sem.info.light,
+            borderColor: light ? '#BFDCE6' : '#1D4453',
             '& .MuiAlert-icon': { color: sem.info.main },
           },
           standardSuccess: {
-            backgroundColor: light ? '#E6F3EC' : '#12271D',
-            borderColor: light ? '#C3DFCF' : '#275036',
+            backgroundColor: sem.success.light,
+            borderColor: light ? '#BFDFC9' : '#1D4630',
             '& .MuiAlert-icon': { color: sem.success.main },
           },
           standardWarning: {
-            backgroundColor: light ? '#FBF3E2' : '#2C2416',
-            borderColor: light ? '#EBD8B2' : '#4E412A',
+            backgroundColor: sem.warning.light,
+            borderColor: light ? '#EFD9AF' : '#4B3A17',
             '& .MuiAlert-icon': { color: sem.warning.main },
           },
           standardError: {
-            backgroundColor: light ? '#FBEBE9' : '#2E1B1A',
-            borderColor: light ? '#F0CBC7' : '#573431',
+            backgroundColor: sem.error.light,
+            borderColor: light ? '#F2C8C4' : '#5A2A2C',
             '& .MuiAlert-icon': { color: sem.error.main },
           },
         },

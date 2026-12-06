@@ -77,7 +77,7 @@ export default function AuditLog() {
     <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, mb: 2, overflow: 'hidden', bgcolor: 'background.paper' }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', px: 2, py: .95, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.default' }}>
         <FilterListRounded sx={{ fontSize: 16, color: 'text.secondary' }}/>
-        <Typography sx={{ fontSize: 10, fontWeight: 750, letterSpacing: '.11em', textTransform: 'uppercase', color: 'text.secondary' }}>Audit filters</Typography>
+        <Typography sx={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '.11em', textTransform: 'uppercase', color: 'text.secondary' }}>Audit filters</Typography>
         <Typography fontSize={11} color="text.secondary">Filters run on the server across the whole trail; the table search narrows the {rows.length} entries already loaded.</Typography>
         {(action || entityType || actor || dateFrom || dateTo) && <Button size="small" color="inherit" sx={{ ml: 'auto' }} onClick={() => { setAction(''); setEntityType(''); setActor(''); setDateFrom(''); setDateTo('') }}>Clear</Button>}
       </Box>

@@ -247,7 +247,7 @@ export default function PoSoOrders() {
     { headerName: 'TYPE', field: 'order_type', minWidth: 85, maxWidth: 110 },
     { headerName: 'VENDOR', field: 'vendor_code', minWidth: 115, flex: .7 },
     { headerName: 'VENDOR NAME', field: 'vendor_name', minWidth: 170, flex: 1 },
-    { headerName: 'REVISION', field: 'revision_number', minWidth: 150, valueFormatter: params => (params.data ? revisionLabel(params.data) : ''), cellRenderer: ({ data }: { data: PoSoOrder }) => <Chip size="small" label={revisionLabel(data)} color={data.is_current ? 'primary' : 'default'} variant={data.is_current ? 'filled' : 'outlined'} sx={{ height: 22, fontSize: 11 }}/> },
+    { headerName: 'REVISION', field: 'revision_number', minWidth: 150, valueFormatter: params => (params.data ? revisionLabel(params.data) : ''), cellRenderer: ({ data }: { data: PoSoOrder }) => <Chip size="small" label={revisionLabel(data)} color={data.is_current ? 'primary' : 'default'} variant={data.is_current ? 'filled' : 'outlined'} sx={{ height: 22, fontSize: 11.5 }}/> },
     { headerName: 'ISSUE DATE', field: 'issue_date', minWidth: 120, valueFormatter: params => params.value ? new Date(params.value).toLocaleDateString() : '—' },
     { headerName: 'VALID UNTIL', field: 'expiry_date', minWidth: 130, valueFormatter: params => params.value ? `${new Date(params.value).toLocaleDateString()}${params.data?.is_expired ? ' (expired)' : ''}` : '—' },
     { headerName: 'STATUS', field: 'status', minWidth: 105, maxWidth: 130, valueFormatter: params => orderStatusLabel(params.value) },
@@ -263,7 +263,7 @@ export default function PoSoOrders() {
           color={(data.line_item_count ?? 0) > 0 ? 'primary' : 'default'}
           variant="outlined"
           onClick={() => setLineItemsFor(data)}
-          sx={{ height: 22, fontSize: 11, fontWeight: 700, cursor: 'pointer', fontVariantNumeric: 'tabular-nums' }}
+          sx={{ height: 22, fontSize: 11.5, fontWeight: 700, cursor: 'pointer', fontVariantNumeric: 'tabular-nums' }}
         />
       ),
     },

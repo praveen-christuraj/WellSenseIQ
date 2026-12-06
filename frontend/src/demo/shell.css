@@ -1,0 +1,16 @@
+/* Demo-only: a static replica of the app frame so the rail, top bar and page
+   rhythm can be reviewed without a signed-in backend. It reuses the product's
+   own `--wcp-*` variables and `rail-item` / `app-topbar` classes — nothing here
+   is a second design; it is the same CSS laid out by hand. */
+.demo-frame { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; background: var(--wcp-canvas); }
+.demo-frame--collapsed { grid-template-columns: 64px minmax(0, 1fr); }
+.demo-rail { background: var(--wcp-rail); color: var(--wcp-rail-text); display: flex; flex-direction: column; min-height: 100vh; position: sticky; top: 0; max-height: 100vh; overflow: hidden; }
+.demo-main { min-width: 0; display: flex; flex-direction: column; }
+.demo-rail .rail-item { width: 100%; }
+.demo-rail .rail-section-label { padding: 14px 14px 6px; }
+.demo-chev { margin-left: auto; display: inline-flex; color: var(--wcp-rail-muted); transition: transform var(--wcp-motion-fast) var(--wcp-ease); }
+.demo-chev--open { transform: rotate(180deg); }
+@media (max-width: 900px) {
+  .demo-frame, .demo-frame--collapsed { grid-template-columns: minmax(0, 1fr); }
+  .demo-rail { display: none; }
+}

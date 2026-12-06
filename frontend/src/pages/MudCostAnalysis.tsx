@@ -45,7 +45,7 @@ function dateLabel(value: string | null | undefined): string {
 }
 
 function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint: string }) {
-  return <Paper className="stat-card" variant="outlined" sx={{ p: `${space[4]}px`, borderRadius: `${radius.lg}px`, minWidth: 0 }}>
+  return <Paper className="stat-card" variant="outlined" sx={{ p: `${space[4]}px`, borderRadius: `${radius.md}px`, minWidth: 0 }}>
     <Typography color="text.secondary" fontSize={11} fontWeight={800} letterSpacing={0.7} textTransform="uppercase">{label}</Typography>
     <Typography className="stat-value" sx={{ fontSize: 22, my: 0.7, overflowWrap: 'anywhere' }}>{value}</Typography>
     <Typography color="text.secondary" fontSize={11.5}>{hint}</Typography>
@@ -694,9 +694,9 @@ export default function MudCostAnalysis() {
     <ErrorMessage message={referenceError}/>
     {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
 
-    <Paper variant="outlined" sx={{ p: `${space[4]}px`, borderRadius: `${radius.lg}px`, mb: `${space[4]}px` }}>
+    <Paper variant="outlined" sx={{ p: `${space[4]}px`, borderRadius: `${radius.md}px`, mb: `${space[4]}px` }}>
       <Box display="flex" alignItems="center" gap={1} mb={1.5}>
-        <WaterDropOutlined sx={{ color: 'text.secondary', fontSize: 19 }}/>
+        <WaterDropOutlined sx={{ color: 'text.secondary', fontSize: 17 }}/>
         <Box>
           <Typography fontWeight={800} fontSize={14}>Well scope</Typography>
           <Typography color="text.secondary" fontSize={11.5}>Rigs, wells and sections come from Rig &amp; Well Management.</Typography>
@@ -756,10 +756,10 @@ export default function MudCostAnalysis() {
     </Caution>}
 
     {hasScope && <>
-      <Paper variant="outlined" sx={{ p: `${space[4]}px`, borderRadius: `${radius.lg}px`, mb: `${space[4]}px` }}>
+      <Paper variant="outlined" sx={{ p: `${space[4]}px`, borderRadius: `${radius.md}px`, mb: `${space[4]}px` }}>
         <Box display="flex" alignItems="flex-start" justifyContent="space-between" gap={1.5} flexWrap="wrap" mb={1.5}>
           <Box display="flex" alignItems="flex-start" gap={1}>
-            <SettingsOutlined sx={{ color: 'text.secondary', fontSize: 19, mt: 0.2 }}/>
+            <SettingsOutlined sx={{ color: 'text.secondary', fontSize: 17, mt: 0.2 }}/>
             <Box>
               <Typography fontWeight={800} fontSize={14}>Section mud type &amp; Cost/BBL</Typography>
               <Typography color="text.secondary" fontSize={11.5} maxWidth={760}>
@@ -779,8 +779,8 @@ export default function MudCostAnalysis() {
             ? <Box sx={{ overflowX: 'auto' }}>
                 <Box component="table" sx={{
                   borderCollapse: 'collapse', width: '100%', minWidth: 780,
-                  '& th': { textAlign: 'left', color: 'text.secondary', fontSize: 10, letterSpacing: 0.6, fontWeight: 800, py: 1, borderBottom: '1px solid', borderColor: 'divider' },
-                  '& td': { py: 1.1, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12, verticalAlign: 'top' },
+                  '& th': { textAlign: 'left', color: 'text.secondary', fontSize: 10.5, letterSpacing: 0.6, fontWeight: 800, py: 1, borderBottom: '1px solid', borderColor: 'divider' },
+                  '& td': { py: 1.1, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12.5, verticalAlign: 'top' },
                 }}>
                   <thead><tr>
                     <th>SECTION</th><th>MUD TYPE</th><th>COST/BBL BASE RATE</th><th>REMARKS</th><th>STATUS</th><th>ACTIONS</th>
@@ -813,7 +813,7 @@ export default function MudCostAnalysis() {
         loading={kpiLoading || !scopedKpis}
       />}
 
-      <Paper variant="outlined" sx={{ borderRadius: `${radius.lg}px`, overflow: 'hidden' }}>
+      <Paper variant="outlined" sx={{ borderRadius: `${radius.md}px`, overflow: 'hidden' }}>
         <Tabs value={tab} onChange={(_event, value: number) => setTab(value)} aria-label="Mud Cost Analysis pages" sx={{ px: 1.2, borderBottom: 1, borderColor: 'divider' }}>
           <Tab label="Daily Entries" id="mud-cost-tab-entry" aria-controls="mud-cost-panel-entry"/>
           <Tab label="Material Balance" id="mud-cost-tab-balance" aria-controls="mud-cost-panel-balance"/>

@@ -343,7 +343,7 @@ function LineEditor({ form, update, serviceOptions, tangibleOptions, bitOptions,
             {form.services.map((line, index) => {
               const service = serviceOptions.find(option => option.id === line.service_id)
               return <TableRow key={`${line.service_id}-${index}`} hover>
-                <TableCell sx={{ minWidth: 210, fontSize: 12 }}>
+                <TableCell sx={{ minWidth: 210, fontSize: 12.5 }}>
                   {service ? `${service.service_code} · ${service.service_name}` : 'Service no longer available'}
                 </TableCell>
                 <TableCell sx={{ minWidth: 140 }}>

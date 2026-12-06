@@ -13,7 +13,7 @@ import { DataTable } from '../../components/DataTable'
 import { WAT_LABEL } from '../../lib/time'
 import { useAuth } from '../../context/AuthContext'
 import { useColorMode } from '../../context/ThemeContext'
-import { chartPalette, opsV2 } from '../../designSystem'
+import { chartPalette, semantic } from '../../designSystem'
 import {
   auditExport,
   computeTimeDepthAxes,
@@ -164,16 +164,16 @@ export default function OperationsAnalytics() {
   }
 
   const depthOption = data ? buildTimeDepthOption(data, { ordinal, axes, colors }) : null
-  // PT / NPT / UPA / SP keep the module's telemetry hues, so a bar means the
-  // same thing here as it does on the tour timeline and the allocation badges.
-  const telemetry = opsV2.palette(mode)
+  // PT / NPT / UPA / SP keep the shared semantic hues, so a bar means the same thing
+  // here as it does on the tour timeline, the KPI tiles and the allocation badges.
+  const status = semantic(mode)
   const allocationOption = data ? buildTimeAllocationOption(data, {
     axis: colors.axis,
     grid: colors.grid,
-    pt: telemetry.signalCyan,
-    npt: telemetry.signalCrimson,
-    upa: telemetry.signalViolet,
-    sp: telemetry.signalAmber,
+    pt: status.info.main,
+    npt: status.error.main,
+    upa: colors.planned,
+    sp: status.warning.main,
   }) : null
 
   const updateAxis = (field: keyof TimeDepthAxisOverrides, value: string) =>

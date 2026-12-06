@@ -50,7 +50,7 @@ export function FinancialValue({ value, currency = '', digits = DECIMAL_PLACES, 
 /** A labelled figure inside a detail band or summary row. */
 export function LabelValue({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
   return <Box sx={{ minWidth: 0 }}>
-    <Typography sx={{ fontSize: 9.5, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'text.secondary' }}>{label}</Typography>
+    <Typography sx={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'text.secondary' }}>{label}</Typography>
     <Typography sx={{ fontSize: 12.5, fontWeight: 650, color: 'text.primary', mt: .25 }} className="tnum">{value}</Typography>
     {hint ? <Typography sx={{ fontSize: 10.5, color: 'text.secondary' }}>{hint}</Typography> : null}
   </Box>

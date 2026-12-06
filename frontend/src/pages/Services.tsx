@@ -28,7 +28,7 @@ import { formatWatDate } from '../lib/time'
 function StatCard({ label, value, hint }: { label: string; value: number; hint: string }) {
   return <Paper className="stat-card" variant="outlined" sx={{ p: 2.2 }}>
     <Typography color="text.secondary" fontSize={11} fontWeight={800} letterSpacing={.8} textTransform="uppercase">{label}</Typography>
-    <Typography className="stat-value" sx={{ fontSize: 27, my: 1 }}>{value}</Typography>
+    <Typography className="stat-value" sx={{ fontSize: 26, my: 1 }}>{value}</Typography>
     <Typography color="text.secondary" fontSize={11.5}>{hint}</Typography>
   </Paper>
 }

@@ -71,13 +71,13 @@ function Row({ node, depth, handlers, openAll }: { node: TreeNode; depth: number
         <Box sx={{ ml: 'auto', display: 'flex', gap: 0.5, flex: '0 0 auto' }}>
           {node.rule && handlers.onEditRule && handlers.onUnlink ? (
             <>
-              <Button size="small" sx={{ minWidth: 0, fontSize: 11 }} disabled={handlers.busy} onClick={() => handlers.onEditRule?.(node.rule!.type, node.rule!.id)}>
+              <Button size="small" sx={{ minWidth: 0, fontSize: 11.5 }} disabled={handlers.busy} onClick={() => handlers.onEditRule?.(node.rule!.type, node.rule!.id)}>
                 Edit
               </Button>
               <Button
                 size="small"
                 color="error"
-                sx={{ minWidth: 0, fontSize: 11 }}
+                sx={{ minWidth: 0, fontSize: 11.5 }}
                 disabled={handlers.busy}
                 onClick={() => handlers.onUnlink?.(node.rule!.type, node.rule!.id)}
               >
@@ -87,10 +87,10 @@ function Row({ node, depth, handlers, openAll }: { node: TreeNode; depth: number
           ) : null}
           {node.code ? (
             <>
-              <Button size="small" sx={{ minWidth: 0, fontSize: 11 }} disabled={handlers.busy} onClick={() => handlers.onCorrelateCode?.(node.code!)}>
+              <Button size="small" sx={{ minWidth: 0, fontSize: 11.5 }} disabled={handlers.busy} onClick={() => handlers.onCorrelateCode?.(node.code!)}>
                 Correlate
               </Button>
-              <Button size="small" sx={{ minWidth: 0, fontSize: 11 }} disabled={handlers.busy} onClick={() => handlers.onLinkCode?.(node.code!)}>
+              <Button size="small" sx={{ minWidth: 0, fontSize: 11.5 }} disabled={handlers.busy} onClick={() => handlers.onLinkCode?.(node.code!)}>
                 Link
               </Button>
             </>
@@ -137,7 +137,7 @@ export function CorrelationTree({ root, handlers, label }: { root: TreeNode; han
       <Box display="flex" alignItems="center" gap={1} mb={0.5} px={0.5}>
         <Chip size="small" variant="outlined" label={`${count} node${count === 1 ? '' : 's'}`} sx={{ height: 20, fontSize: 10.5 }} />
         <Box sx={{ ml: 'auto' }}>
-          <Button size="small" sx={{ fontSize: 11 }} onClick={() => setOpenAll(!openAll)}>
+          <Button size="small" sx={{ fontSize: 11.5 }} onClick={() => setOpenAll(!openAll)}>
             {openAll ? 'Collapse all' : 'Expand all'}
           </Button>
         </Box>

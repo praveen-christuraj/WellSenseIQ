@@ -101,7 +101,7 @@ export function WellPathPanel({
         </Typography>
         {path.planned_trajectory?.curve.length ? <Typography variant="caption" color="text.secondary">{path.comparison_basis}</Typography> : null}
         {Boolean(path.survey_discrepancies.length) && (
-          <Alert severity="warning" sx={{ fontSize: 12 }}>
+          <Alert severity="warning" sx={{ fontSize: 12.5 }}>
             {path.survey_discrepancies.length} survey station(s) print a TVD that contradicts the minimum-curvature integration. The drawing uses the integration; correct the printed value on the report if it is wrong.
           </Alert>
         )}

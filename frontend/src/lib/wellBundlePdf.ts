@@ -131,21 +131,22 @@ const SCOPE_LABELS: Record<BundleScope, string> = {
   both: 'Drilling & Completion',
 }
 
-// High-contrast print palette (harmonised with WellSenseIQ Petrol & slate tokens).
+// High-contrast print palette (harmonised with the Slate & Indigo tokens: these
+// are flattened to hex because a PDF cannot read a CSS custom property).
 const PRINT_COLORS = {
-  planned: '#0F5C64',
-  actual: '#3B6E8F',
-  tangibles: '#B7791F',
-  cumulative: '#16283F',
-  services: '#0F5C64',
-  consumables: '#3B6E8F',
-  other: '#6B46C1',
-  lih: '#C53030',
-  productive: '#2F855A',
-  upa: '#D69E2E',
-  npt: '#C53030',
-  surfaceLoss: '#3B6E8F',
-  otherLoss: '#B7791F',
+  planned: '#4338CA',
+  actual: '#475569',
+  tangibles: '#7C3AED',
+  cumulative: '#0F172A',
+  services: '#4338CA',
+  consumables: '#475569',
+  other: '#6D28D9',
+  lih: '#B42318',
+  productive: '#15803D',
+  upa: '#92400E',
+  npt: '#B42318',
+  surfaceLoss: '#475569',
+  otherLoss: '#7C3AED',
 }
 
 function num(value: string | number | null | undefined): number {

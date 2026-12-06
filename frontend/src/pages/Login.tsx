@@ -73,7 +73,7 @@ export default function Login() {
         </Typography>
         <Box className="story-points">
           {CAPABILITIES.map(item => <Box key={item.title} className="story-point">
-            <Box className="story-point__icon"><item.icon sx={{ fontSize: 16 }}/></Box>
+            <Box className="story-point__icon"><item.icon sx={{ fontSize: 15 }}/></Box>
             <Box minWidth={0}>
               <Typography className="story-point__title">{item.title}</Typography>
               <Typography className="story-point__detail">{item.detail}</Typography>
@@ -93,8 +93,8 @@ export default function Login() {
     <Box className="login-form-side" component="main">
       <Box className="login-mobile-brand"><Brand/></Box>
       <Box className="login-form-wrap">
-        <Typography className="eyebrow" sx={{ mb: 2.5 }}>Workspace sign-in</Typography>
-        <Typography variant="h4" sx={{ fontSize: 25, letterSpacing: '-0.8px', lineHeight: 1.2 }}>Welcome back</Typography>
+        <Typography className="eyebrow" sx={{ mb: 2 }}>Workspace sign-in</Typography>
+        <Typography component="h1" variant="h1" sx={{ fontSize: 26 }}>Welcome back</Typography>
         <Typography color="text.secondary" fontSize={13.5} sx={{ mt: 1 }}>Sign in to continue.</Typography>
         <Box component="form" onSubmit={submit} sx={{ mt: 4 }}>
           <Typography component="label" htmlFor={orgField} className="field-label">WORKSPACE ID</Typography>
@@ -109,7 +109,7 @@ export default function Login() {
           {error && <Alert severity="error" sx={{ mt: 2.2 }}>{error}</Alert>}
           {recoveryMessage && <Alert severity="success" onClose={() => setRecoveryMessage('')} sx={{ mt: 2.2 }}>{recoveryMessage}</Alert>}
           <Button type="submit" fullWidth variant="contained" disabled={busy} sx={{ mt: 3, py: 1.5, fontSize: 13.5 }}>
-            {busy ? <CircularProgress size={22} color="inherit"/> : <>Sign in <ArrowForwardRounded sx={{ ml: 1, fontSize: 18 }}/></>}
+            {busy ? <CircularProgress size={22} color="inherit"/> : <>Sign in <ArrowForwardRounded sx={{ ml: 1, fontSize: 14.5 }}/></>}
           </Button>
         </Box>
         <Box className="login-trust">

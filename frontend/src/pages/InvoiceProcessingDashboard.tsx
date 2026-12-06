@@ -53,14 +53,14 @@ export default function InvoiceProcessingDashboard() {
   const statusOption = {
     animation: false, grid: { left: 40, right: 16, top: 20, bottom: 64 },
     tooltip: { trigger: 'axis' },
-    xAxis: { type: 'category', data: data?.status_counts.map(row => row.label.replace('Verified & sent to ', '').replace('Received for ', '')) ?? [], axisLabel: { ...colors.axisLabel, interval: 0, rotate: 25, fontSize: 10 }, axisLine: colors.axisLine, axisTick: { show: false } },
+    xAxis: { type: 'category', data: data?.status_counts.map(row => row.label.replace('Verified & sent to ', '').replace('Received for ', '')) ?? [], axisLabel: { ...colors.axisLabel, interval: 0, rotate: 25, fontSize: 10.5 }, axisLine: colors.axisLine, axisTick: { show: false } },
     yAxis: { type: 'value', minInterval: 1, axisLabel: colors.axisLabel, splitLine: colors.splitLine },
     series: [{ type: 'bar', barMaxWidth: 44, data: data?.status_counts.map((row, index) => ({ value: row.count, itemStyle: { color: [colors.gridText, colors.accent, colors.accentAlt, colors.warning, colors.positive, colors.positive][index] } })) ?? [] }],
   }
   const approvalOption = {
     animation: false, grid: { left: 40, right: 16, top: 20, bottom: 74 },
     tooltip: { trigger: 'axis' },
-    xAxis: { type: 'category', data: data?.approval_status_counts.map(row => row.label.replace('Not required (legacy)', 'Legacy').replace('Returned for correction', 'Returned')) ?? [], axisLabel: { ...colors.axisLabel, interval: 0, rotate: 25, fontSize: 10 }, axisLine: colors.axisLine, axisTick: { show: false } },
+    xAxis: { type: 'category', data: data?.approval_status_counts.map(row => row.label.replace('Not required (legacy)', 'Legacy').replace('Returned for correction', 'Returned')) ?? [], axisLabel: { ...colors.axisLabel, interval: 0, rotate: 25, fontSize: 10.5 }, axisLine: colors.axisLine, axisTick: { show: false } },
     yAxis: { type: 'value', minInterval: 1, axisLabel: colors.axisLabel, splitLine: colors.splitLine },
     series: [{ type: 'bar', barMaxWidth: 42, data: data?.approval_status_counts.map(row => ({ value: row.count, itemStyle: { color: row.status === 'approved' ? colors.positive : row.status === 'returned' ? theme.palette.error.main : row.status.startsWith('pending') ? colors.warning : colors.gridText } })) ?? [] }],
   }

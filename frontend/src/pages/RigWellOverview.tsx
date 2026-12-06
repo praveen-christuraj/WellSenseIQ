@@ -82,7 +82,7 @@ export default function RigWellOverview() {
       type: 'bar', barMaxWidth: 18,
       data: activities.map(item => item.count),
       itemStyle: { color: palette.series[0], borderRadius: [0, 3, 3, 0] },
-      label: { show: true, position: 'right', color: axisText, fontSize: 10 },
+      label: { show: true, position: 'right', color: axisText, fontSize: 10.5 },
     }],
   }), [activities, theme, axisText, palette])
 
@@ -98,7 +98,7 @@ export default function RigWellOverview() {
       type: 'pie', radius: ['54%', '78%'], center: ['50%', '44%'],
       avoidLabelOverlap: true,
       label: { show: false },
-      emphasis: { label: { show: true, fontSize: 13, fontWeight: 700, color: theme.palette.text.primary, formatter: '{b}\n{c}' } },
+      emphasis: { label: { show: true, fontSize: 13.5, fontWeight: 700, color: theme.palette.text.primary, formatter: '{b}\n{c}' } },
       itemStyle: { borderColor: theme.palette.background.paper, borderWidth: 3 },
       data: [
         { name: 'Upcoming', value: overview?.upcoming_wells ?? 0, itemStyle: { color: lifecycleColours[0] } },
@@ -147,7 +147,7 @@ export default function RigWellOverview() {
         <StatCard label="Plan configured" value={overview.configured_wells.toLocaleString()} hint="Plan status · open wells with a signed-off plan" icon={<TaskAltOutlined fontSize="small"/>} tone="positive"/>
         <StatCard label="Plan in draft" value={overview.draft_wells.toLocaleString()} hint="Plan status · open wells whose plan is still a draft" icon={<FactCheckOutlined fontSize="small"/>} tone={overview.draft_wells ? 'warning' : 'default'}/>
         <SectionCard bodyPadding={1.75} sx={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gridColumn: { xs: 'span 2', lg: 'span 2' } }}>
-          <Typography sx={{ fontSize: 9.5, fontWeight: 750, letterSpacing: '.11em', textTransform: 'uppercase', color: 'text.secondary' }}>Directory structure</Typography>
+          <Typography sx={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '.11em', textTransform: 'uppercase', color: 'text.secondary' }}>Directory structure</Typography>
           <Typography fontWeight={700} fontSize={13} sx={{ mt: .6 }}>Block → Rig → Well → Sub activity</Typography>
           <Typography color="text.secondary" fontSize={11} sx={{ mt: .5, lineHeight: 1.45 }}>
             Block codes segregate wells; activities, phases and hole sections live in Master data.
@@ -234,7 +234,7 @@ export default function RigWellOverview() {
                 primary={<Typography fontSize={12.5} fontWeight={650}>{item.summary}</Typography>}
                 secondary={`${item.entity_label} · ${timeLabel(item.created_at)}`}
                 primaryTypographyProps={{ component: 'div' }}
-                secondaryTypographyProps={{ component: 'div', fontSize: 11 }}
+                secondaryTypographyProps={{ component: 'div', fontSize: 11.5 }}
                 sx={{ my: 0 }}
               />
             </ListItem>)}

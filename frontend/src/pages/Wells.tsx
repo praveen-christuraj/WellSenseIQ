@@ -158,7 +158,7 @@ export function WellActions({
       <ListItemText
         primary={option.label}
         secondary={option.allowed ? undefined : option.reason}
-        primaryTypographyProps={{ fontSize: 13, color: option.allowed ? 'text.primary' : 'text.disabled' }}
+        primaryTypographyProps={{ fontSize: 13.5, color: option.allowed ? 'text.primary' : 'text.disabled' }}
         secondaryTypographyProps={{ fontSize: 11.5, color: 'text.secondary' }}
       />
     </MenuItem>

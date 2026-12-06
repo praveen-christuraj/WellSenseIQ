@@ -345,7 +345,7 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
         return <Card key={section.key} variant="outlined" sx={{ borderRadius: 1.5 }}>
           <CardContent sx={{ p: '16px !important' }}>
             <Box display="flex" justifyContent="space-between" alignItems="center" gap={1} mb={1.5}>
-              <Box display="flex" alignItems="center" gap={1}><Box className="table-icon" sx={{ width: 28, height: 28, fontSize: 11, fontWeight: 800 }}>{String(sectionIndex + 1).padStart(2, '0')}</Box><Typography fontWeight={800} fontSize={13}>Hole Section {sectionIndex + 1}{selectedSection ? ` · ${selectedSection.code}` : ''}</Typography><Tag>{phaseDays.toFixed(3)} days</Tag></Box>
+              <Box display="flex" alignItems="center" gap={1}><Box className="table-icon" sx={{ width: 28, height: 28, fontSize: 11.5, fontWeight: 800 }}>{String(sectionIndex + 1).padStart(2, '0')}</Box><Typography fontWeight={800} fontSize={13}>Hole Section {sectionIndex + 1}{selectedSection ? ` · ${selectedSection.code}` : ''}</Typography><Tag>{phaseDays.toFixed(3)} days</Tag></Box>
               {!readOnly && <Box display="flex" gap={.2}>
                 <Button size="small" aria-label="Move section up" disabled={sectionIndex === 0} onClick={() => moveSection(sectionIndex, -1)}><ArrowUpwardRounded fontSize="small"/></Button>
                 <Button size="small" aria-label="Move section down" disabled={sectionIndex === sections.length - 1} onClick={() => moveSection(sectionIndex, 1)}><ArrowDownwardRounded fontSize="small"/></Button>

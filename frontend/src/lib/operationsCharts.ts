@@ -87,7 +87,7 @@ export function buildTimeDepthOption(
   if (!data.plan.length && !data.actual.length) return null
   const activity = options.ordinal ?? data.mode === 'activity'
   const { axes } = options
-  const colors = options.colors ?? { axis: '#54626C', planned: '#0F5C64', actual: '#3B6E8F', adjusted: '#A87B2D' }
+  const colors = options.colors ?? { axis: '#475569', planned: '#4F46E5', actual: '#334155', adjusted: '#6366F1' }
   const y = (point: { depth_m: number | null; activity_no?: number | null }) =>
     activity ? point.activity_no ?? null : point.depth_m
   return {
@@ -135,18 +135,18 @@ export function buildWellTrajectoryOption(data: OpsWellPath): EChartsOption | nu
     series: [
       ...(data.planned_trajectory?.curve.length ? [{ name: 'Planned trajectory', type: 'line' as const,
         showSymbol: false, smooth: false, data: data.planned_trajectory.curve.map(p => [p.vsec_m, p.tvd_m]),
-        lineStyle: { color: '#B7791F', type: 'dashed' as const, width: 2 },
+        lineStyle: { color: '#6366F1', type: 'dashed' as const, width: 2 },
       }] : []),
       { name: 'Surveyed trajectory', type: 'line', showSymbol: true, smooth: false,
         data: data.curve.map(station => [station.vsec_m, station.tvd_m]),
-        lineStyle: { color: '#0F5C64', width: 2.5 }, itemStyle: { color: '#3B6E8F' },
+        lineStyle: { color: '#4F46E5', width: 2.5 }, itemStyle: { color: '#334155' },
       },
       ...(current ? [{ name: 'Current report depth', type: 'scatter' as const, symbolSize: 12,
-        data: [[current.vsec_m, currentTvd]], itemStyle: { color: '#C53030' },
+        data: [[current.vsec_m, currentTvd]], itemStyle: { color: '#B42318' },
       }] : []),
     ],
     graphic: latest && !current && currentMd != null ? [{ type: 'text', left: 12, bottom: 10,
-      style: { text: `Current MD ${currentMd} m is not a surveyed station; no trajectory point inferred.`, fill: '#334155', fontSize: 10 },
+      style: { text: `Current MD ${currentMd} m is not a surveyed station; no trajectory point inferred.`, fill: '#334155', fontSize: 11.5 },
     }] : undefined,
   }
 }

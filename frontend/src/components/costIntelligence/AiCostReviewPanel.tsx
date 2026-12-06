@@ -358,7 +358,7 @@ export function AiCostReviewPanel({
                         {review.findings.map((item, idx) => (
                           <TableRow key={`${item.well_code}-${item.title}-${idx}`} hover>
                             <TableCell><Tag tone={SEVERITY_TONE[item.severity]}>{SEVERITY_LABEL[item.severity]}</Tag></TableCell>
-                            <TableCell sx={{ whiteSpace: 'nowrap', fontSize: 12 }}>{AI_CATEGORY_LABEL[item.category] ?? item.category}</TableCell>
+                            <TableCell sx={{ whiteSpace: 'nowrap', fontSize: 12.5 }}>{AI_CATEGORY_LABEL[item.category] ?? item.category}</TableCell>
                             <TableCell sx={{ whiteSpace: 'nowrap' }}>
                               <Typography fontSize={12.2} fontWeight={700}>{item.well_code || 'Portfolio'}</Typography>
                               {item.reference && <Typography fontSize={11.2} color="text.secondary">{item.reference}</Typography>}
@@ -418,7 +418,7 @@ export function AiCostReviewPanel({
                               <Typography fontSize={12.2} fontWeight={700}>{sig.well_code}</Typography>
                               <Typography fontSize={11.2} color="text.secondary" fontFamily="monospace">{sig.daily_cost_code}</Typography>
                             </TableCell>
-                            <TableCell sx={{ whiteSpace: 'nowrap', fontSize: 12 }}>{sig.cost_date}</TableCell>
+                            <TableCell sx={{ whiteSpace: 'nowrap', fontSize: 12.5 }}>{sig.cost_date}</TableCell>
                             <TableCell sx={{ maxWidth: 380 }}>
                               <Typography fontSize={12.4} fontWeight={700}>{sig.title}</Typography>
                               <Typography fontSize={12} color="text.secondary">{sig.message}</Typography>

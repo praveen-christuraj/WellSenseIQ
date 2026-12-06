@@ -139,7 +139,7 @@ export default function CalculatorPage() {
             {EXAMPLE.map(({ step, figure, note }) => (
               <Box key={step} display="flex" alignItems="baseline" gap={2} sx={{ px: 2, py: 1.15, borderBottom: '1px solid var(--ops-border)' }}>
                 <Typography fontSize={13} fontWeight={600} sx={{ flex: 1 }}>{step}</Typography>
-                <Typography className="ops2-mono" sx={{ ...mono, fontWeight: 700, fontSize: 13, whiteSpace: 'nowrap' }}>{figure}</Typography>
+                <Typography className="ops2-mono" sx={{ ...mono, fontWeight: 700, fontSize: 13.5, whiteSpace: 'nowrap' }}>{figure}</Typography>
                 <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)', width: 310, display: { xs: 'none', md: 'block' } }}>{note}</Typography>
               </Box>
             ))}
@@ -205,17 +205,17 @@ export default function CalculatorPage() {
               <Box display="flex" gap={3} flexWrap="wrap">
                 <Box>
                   <Typography className="ops2-eyebrow">Planned in scope</Typography>
-                  <Typography className="ops2-mono" sx={{ ...mono, fontSize: 20, fontWeight: 800, mt: 0.25 }}>{Number(summary.totals.planned_in_scope ?? 0).toFixed(3)} h</Typography>
+                  <Typography className="ops2-mono" sx={{ ...mono, fontSize: 17, fontWeight: 800, mt: 0.25 }}>{Number(summary.totals.planned_in_scope ?? 0).toFixed(3)} h</Typography>
                 </Box>
                 <Box>
                   <Typography className="ops2-eyebrow">Sequence outcome (finished)</Typography>
-                  <Typography className="ops2-mono" sx={{ ...mono, fontSize: 20, fontWeight: 800, mt: 0.25 }}>
+                  <Typography className="ops2-mono" sx={{ ...mono, fontSize: 17, fontWeight: 800, mt: 0.25 }}>
                     {summary.totals.closed_code_count === 0 ? 'no verdict yet' : `${Number(summary.totals.realised_variance ?? 0) >= 0 ? '+' : ''}${Number(summary.totals.realised_variance ?? 0).toFixed(3)} h (${Number(summary.totals.realised_variance_days ?? 0).toFixed(3)} d)`}
                   </Typography>
                 </Box>
                 <Box>
                   <Typography className="ops2-eyebrow">Schedule position</Typography>
-                  <Typography className="ops2-mono" sx={{ ...mono, fontSize: 20, fontWeight: 800, mt: 0.25 }}>
+                  <Typography className="ops2-mono" sx={{ ...mono, fontSize: 17, fontWeight: 800, mt: 0.25 }}>
                     {summary.schedule_position_days === null ? 'no checkpoint' : `${Number(summary.schedule_position_days) >= 0 ? '+' : ''}${Number(summary.schedule_position_days).toFixed(3)} d`}
                   </Typography>
                 </Box>

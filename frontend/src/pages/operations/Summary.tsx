@@ -741,11 +741,11 @@ export default function OperationsSummary() {
             }}
             aria-label="Ledger views"
           >
-            <ToggleButton value="summary" sx={{ textTransform: 'none', fontSize: 12, px: 1.5 }}>Summary</ToggleButton>
-            <ToggleButton value="day" sx={{ textTransform: 'none', fontSize: 12, px: 1.5 }}>
+            <ToggleButton value="summary" sx={{ textTransform: 'none', fontSize: 12.5, px: 1.5 }}>Summary</ToggleButton>
+            <ToggleButton value="day" sx={{ textTransform: 'none', fontSize: 12.5, px: 1.5 }}>
               By day
             </ToggleButton>
-            <ToggleButton value="sequence" sx={{ textTransform: 'none', fontSize: 12, px: 1.5 }}>By sequence</ToggleButton>
+            <ToggleButton value="sequence" sx={{ textTransform: 'none', fontSize: 12.5, px: 1.5 }}>By sequence</ToggleButton>
           </ToggleButtonGroup>
         </Stack>
       }
@@ -878,7 +878,7 @@ export default function OperationsSummary() {
                       input: {
                         startAdornment: (
                           <InputAdornment position="start">
-                            <SearchRounded sx={{ color: 'var(--ops-text-secondary)', fontSize: 19 }} />
+                            <SearchRounded sx={{ color: 'var(--ops-text-secondary)', fontSize: 17 }} />
                           </InputAdornment>
                         ),
                       },
@@ -902,7 +902,7 @@ export default function OperationsSummary() {
                     </Button>
                   )}
                 </Box>
-                <Typography className="ops2-mono" sx={{ fontSize: 12, color: 'var(--ops-text-secondary)', whiteSpace: 'nowrap' }}>
+                <Typography className="ops2-mono" sx={{ fontSize: 12.5, color: 'var(--ops-text-secondary)', whiteSpace: 'nowrap' }}>
                   {filteredStats.lines} lines · {filteredStats.reports} reports · {filteredStats.logged.toFixed(3)} h logged · {filteredStats.planned.toFixed(3)} h planned
                 </Typography>
               </Box>
@@ -1027,7 +1027,7 @@ export default function OperationsSummary() {
                     <Typography sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>
                       Outcome prints once per finished sequence. Open sequences show balance remaining.
                     </Typography>
-                    <Typography className="ops2-mono" sx={{ fontSize: 12, fontWeight: 700 }}>
+                    <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700 }}>
                       Totals: outcome {s3(totals?.realised_variance)} h ({s3(totals?.realised_variance_days)} d) · overrun{' '}
                       {f3(totals?.planned_overrun_hours)} h · unplanned {f3(totals?.unplanned_hours)} h · released{' '}
                       {f3(totals?.planned_released)} h
@@ -1076,7 +1076,7 @@ export default function OperationsSummary() {
                           <Typography className="ops2-eyebrow" sx={{ display: 'block', mb: 0.25 }}>
                             {tile.label}
                           </Typography>
-                          <Typography className="ops2-mono" sx={{ fontSize: 14, fontWeight: 800, color: tile.alert ? 'var(--ops-crimson)' : 'var(--ops-text)' }}>
+                          <Typography className="ops2-mono" sx={{ fontSize: 13.5, fontWeight: 800, color: tile.alert ? 'var(--ops-crimson)' : 'var(--ops-text)' }}>
                             {tile.value}
                             {tile.unit && (
                               <Typography component="span" sx={{ fontSize: 11.5, color: 'var(--ops-text-muted)', ml: 0.25 }}>

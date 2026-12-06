@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Box, Stack, Typography } from '@mui/material'
 import { useColorMode } from '../../context/ThemeContext'
-import { brand, surface } from '../../designSystem'
+import { surface } from '../../designSystem'
 import type { OpsWellPathInterval } from '../../lib/operations'
 import { dlsAxisMax, fmtDepth, fmtDls, type DepthWindow } from '../../lib/wellPath'
 
@@ -44,8 +44,9 @@ export function DoglegIntervals({
   const { mode } = useColorMode()
   const s = surface(mode)
   const [hover, setHover] = useState<number | null>(null)
-  const accent = mode === 'dark' ? brand[300] : brand[700]
-  const brass = mode === 'dark' ? '#D3AC6A' : '#A87B2D'
+  const accent = s.focus
+  // Measured-depth marks: the emphasis ink, never the action colour.
+  const brass = s.brassInk
 
   const visible = useMemo(() => intervals.filter(row =>
     (window?.from == null || row.to_md_m > window.from) && (window?.to == null || row.from_md_m < window.to),

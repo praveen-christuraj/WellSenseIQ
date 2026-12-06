@@ -13,32 +13,39 @@
  * ------------------------------------------------------------------------- */
 
 .ops-v2 {
-  --ops-canvas: #ECEEEA;
-  --ops-surface-1: #F7F8F6;
-  --ops-surface-2: #FFFFFF;
-  --ops-surface-3: #E3E6E0;
-  --ops-hover: #EEF1EC;
-  --ops-selected: #DDF0F4;
-  --ops-border: #CFD5CD;
-  --ops-border-strong: #AEB8AC;
-  --ops-text: #11181F;
-  --ops-text-secondary: #3E4B56;
-  --ops-text-muted: #586670;
+  /* Operations is the densest surface in the product, so it needs its own *scale*
+     of the same four colours rather than a second palette. Nothing here is a new
+     hue: canvas and inset are slate steps, the accent wash is Lavender Mist, and
+     the five telemetry signals are the shared semantic family (info / warning /
+     error / accent / success) — one step darker than the global tones so they
+     clear AA on this module's inset as well as on white. */
+  --ops-canvas: var(--wcp-canvas);
+  --ops-surface-1: var(--wcp-paper);
+  --ops-surface-2: var(--wcp-inset);
+  --ops-surface-3: var(--wcp-muted);
+  --ops-hover: var(--wcp-hover);
+  --ops-selected: var(--wcp-selected);
+  --ops-border: var(--wcp-line);
+  --ops-border-strong: var(--wcp-line-strong);
+  --ops-text: var(--wcp-text);
+  --ops-text-secondary: var(--wcp-text-muted);
+  --ops-text-muted: var(--wcp-text-disabled);
 
-  --ops-cyan: #0C6E82;
-  --ops-cyan-soft: rgba(12, 110, 130, 0.11);
-  --ops-amber: #B45309;
-  --ops-amber-soft: rgba(180, 83, 9, 0.11);
-  --ops-emerald: #15803D;
-  --ops-emerald-soft: rgba(21, 128, 61, 0.11);
-  --ops-crimson: #C81E32;
-  --ops-crimson-soft: rgba(200, 30, 50, 0.11);
-  --ops-violet: #6D28D9;
-  --ops-violet-soft: rgba(109, 40, 217, 0.11);
+  /* PT · productive, SP · slow progress, NPT · non-productive, UPA · unplanned. */
+  --ops-cyan: var(--wcp-tone-info-fg);
+  --ops-cyan-soft: var(--wcp-tone-info-bg);
+  --ops-amber: var(--wcp-tone-warning-fg);
+  --ops-amber-soft: var(--wcp-tone-warning-bg);
+  --ops-emerald: var(--wcp-tone-success-fg);
+  --ops-emerald-soft: var(--wcp-tone-success-bg);
+  --ops-crimson: var(--wcp-tone-error-fg);
+  --ops-crimson-soft: var(--wcp-tone-error-bg);
+  --ops-violet: var(--wcp-accent-fg);
+  --ops-violet-soft: var(--wcp-accent-surface);
 
-  --ops-spend-track: rgba(17, 24, 31, 0.11);
-  --ops-hatch: repeating-linear-gradient(-45deg, transparent 0 4px, rgba(17, 24, 31, 0.22) 4px 6px);
-  --ops-gap-hatch: repeating-linear-gradient(-45deg, rgba(200, 30, 50, 0.16) 0 4px, rgba(200, 30, 50, 0.04) 4px 8px);
+  --ops-spend-track: var(--wcp-ops-spend-track);
+  --ops-hatch: var(--wcp-ops-hatch);
+  --ops-gap-hatch: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--wcp-tone-error-fg) 16%, transparent) 0 4px, transparent 4px 8px);
 
   background: var(--ops-canvas);
   color: var(--ops-text);
@@ -52,33 +59,10 @@
   min-height: calc(var(--wcp-screen-h) - 58px);
 }
 
+/* The dark block only re-points the accent wash: the slate ramp and every tone
+   already flip with the global theme variables above. */
 html[data-theme='dark'] .ops-v2 {
-  --ops-canvas: #090D12;
-  --ops-surface-1: #111720;
-  --ops-surface-2: #17202B;
-  --ops-surface-3: #1E2A38;
-  --ops-hover: #202D3C;
-  --ops-selected: #13313D;
-  --ops-border: #263344;
-  --ops-border-strong: #394B61;
-  --ops-text: #EDF2F7;
-  --ops-text-secondary: #9FB0C3;
-  --ops-text-muted: #7C8FA4;
-
-  --ops-cyan: #22D3EE;
-  --ops-cyan-soft: rgba(34, 211, 238, 0.14);
-  --ops-amber: #F59E0B;
-  --ops-amber-soft: rgba(245, 158, 11, 0.15);
-  --ops-emerald: #10B981;
-  --ops-emerald-soft: rgba(16, 185, 129, 0.15);
-  --ops-crimson: #F43F5E;
-  --ops-crimson-soft: rgba(244, 63, 94, 0.16);
-  --ops-violet: #A78BFA;
-  --ops-violet-soft: rgba(167, 139, 250, 0.16);
-
-  --ops-spend-track: rgba(237, 242, 247, 0.12);
-  --ops-hatch: repeating-linear-gradient(-45deg, transparent 0 4px, rgba(237, 242, 247, 0.24) 4px 6px);
-  --ops-gap-hatch: repeating-linear-gradient(-45deg, rgba(244, 63, 94, 0.24) 0 4px, rgba(244, 63, 94, 0.06) 4px 8px);
+  --ops-selected: var(--wcp-selected);
 }
 
 /* Full-bleed Layout override when inside Well Operations */
@@ -100,9 +84,9 @@ html[data-theme='dark'] .ops-v2 {
 }
 .ops-v2 .ops2-title {
   font-family: var(--wcp-font-display);
-  font-size: 24px;
-  font-weight: 800;
-  letter-spacing: -0.025em;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.028em;
   line-height: 1.2;
   color: var(--ops-text);
   margin: 0;
@@ -173,21 +157,19 @@ html[data-theme='dark'] .ops-v2 {
   border-radius: 6px;
 }
 .ops-v2 .MuiButton-containedPrimary {
-  background-color: var(--ops-cyan);
-  color: #061318;
+  background-color: var(--wcp-primary);
+  color: var(--wcp-on-primary);
 }
-html:not([data-theme='dark']) .ops-v2 .MuiButton-containedPrimary {
-  color: #FFFFFF;
-}
+
 .ops-v2 .MuiButton-containedPrimary:hover {
   filter: brightness(1.06);
-  background-color: var(--ops-cyan);
+  background-color: var(--wcp-primary);
 }
 .ops-v2 .MuiChip-root {
   font-size: 11.5px;
   font-weight: 700;
   height: 24px;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 .ops-v2 .MuiTab-root {
   font-size: 13px;

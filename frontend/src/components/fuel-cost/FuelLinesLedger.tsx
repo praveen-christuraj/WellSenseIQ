@@ -168,7 +168,7 @@ export function FuelLinesLedger({
         sx={{ mb: 1.25 }}
       >
         <Stack direction="row" spacing={1} alignItems="baseline" flexWrap="wrap" useFlexGap>
-          <Typography sx={{ fontWeight: 800, fontSize: 14 }}>{title}</Typography>
+          <Typography sx={{ fontWeight: 800, fontSize: 13.5 }}>{title}</Typography>
           <Typography
             color="text.secondary"
             sx={{ fontSize: 12.5 }}
@@ -224,7 +224,7 @@ export function FuelLinesLedger({
       {error ? <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert> : null}
 
       {!loading && !data?.rows.length ? (
-        <Typography color="text.secondary" sx={{ py: 2, fontSize: 13 }}>
+        <Typography color="text.secondary" sx={{ py: 2, fontSize: 13.5 }}>
           No daily company consumption lines match the selected filters.
         </Typography>
       ) : (
@@ -238,13 +238,13 @@ export function FuelLinesLedger({
           <Table size="small" aria-label={title}>
             <TableHead>
               <TableRow>
-                <TableCell sx={{ fontWeight: 800, fontSize: 11 }}>DATE</TableCell>
-                <TableCell sx={{ fontWeight: 800, fontSize: 11 }}>COMPANY</TableCell>
-                <TableCell sx={{ fontWeight: 800, fontSize: 11 }}>CATEGORY</TableCell>
-                <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11 }}>AGO (LITRES)</TableCell>
-                <TableCell sx={{ fontWeight: 800, fontSize: 11 }}>SOURCE</TableCell>
-                <TableCell sx={{ fontWeight: 800, fontSize: 11 }}>REMARKS</TableCell>
-                <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11 }}>ACTIONS</TableCell>
+                <TableCell sx={{ fontWeight: 800, fontSize: 11.5 }}>DATE</TableCell>
+                <TableCell sx={{ fontWeight: 800, fontSize: 11.5 }}>COMPANY</TableCell>
+                <TableCell sx={{ fontWeight: 800, fontSize: 11.5 }}>CATEGORY</TableCell>
+                <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11.5 }}>AGO (LITRES)</TableCell>
+                <TableCell sx={{ fontWeight: 800, fontSize: 11.5 }}>SOURCE</TableCell>
+                <TableCell sx={{ fontWeight: 800, fontSize: 11.5 }}>REMARKS</TableCell>
+                <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11.5 }}>ACTIONS</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -256,7 +256,7 @@ export function FuelLinesLedger({
                   <TableCell sx={{ fontSize: 12.5, fontWeight: 600 }}>
                     {row.company_name}
                     {row.vendor_code ? (
-                      <Box component="span" sx={{ ml: 0.75, color: 'text.secondary', fontSize: 11, fontWeight: 500 }}>
+                      <Box component="span" sx={{ ml: 0.75, color: 'text.secondary', fontSize: 11.5, fontWeight: 500 }}>
                         ({row.vendor_code})
                       </Box>
                     ) : null}
@@ -299,7 +299,7 @@ export function FuelLinesLedger({
         justifyContent="space-between"
         sx={{ mt: 1.25 }}
       >
-        <Typography color="text.secondary" sx={{ fontSize: 12 }}>
+        <Typography color="text.secondary" sx={{ fontSize: 12.5 }}>
           {totalCount
             ? `Showing ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, totalCount)} of ${totalCount.toLocaleString()}`
             : '0 records'}

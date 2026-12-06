@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
 import { Box, Button, CircularProgress, Typography } from '@mui/material'
 import { CloudOffOutlined, FolderOpenOutlined, LockOutlined, ReportProblemOutlined } from '@mui/icons-material'
+import { chartPalette, surface } from '../../designSystem'
+import { useColorMode } from '../../context/ThemeContext'
 
 type Kind = 'loading' | 'empty' | 'error' | 'denied'
 
@@ -23,9 +25,13 @@ export function DatasetState({ kind = 'empty', title, message, action, compact =
   kind?: Kind
   title: string
   message?: ReactNode
+  /** The next step. Required for empty and denied: a dead end is not a state. */
   action?: ReactNode
   compact?: boolean
 }) {
+  const { mode } = useColorMode()
+  const s = surface(mode)
+  const palette = chartPalette(mode)
   if (kind === 'loading') {
     return <Box role="status" aria-live="polite" sx={{ display: 'grid', placeItems: 'center', gap: 1.5, py: compact ? 4 : 8, px: 2, textAlign: 'center' }}>
       <CircularProgress size={24}/>
@@ -33,22 +39,28 @@ export function DatasetState({ kind = 'empty', title, message, action, compact =
     </Box>
   }
   const Icon = ICON[kind]
-  const tone = kind === 'error' ? 'error' : kind === 'denied' ? 'warning' : 'info'
+  // A state is a surface, not a dashed hole: `inset` on the page, one hairline, the
+  // mark in the tone's ink and the sentence in readable text. The dashed border is
+  // reserved for "loading", where the shape is a placeholder for content.
   return <Box
     role={kind === 'error' ? 'alert' : 'status'}
-    sx={{ py: compact ? 3.5 : 6, px: 2, textAlign: 'center', border: '1px dashed', borderColor: 'divider', borderRadius: 1.5, bgcolor: kind === 'error' ? 'error.light' : 'background.default' }}
+    sx={{
+      py: compact ? 3 : 5, px: 2.5, textAlign: 'center',
+      border: '1px solid', borderColor: kind === 'error' ? 'error.light' : 'divider',
+      borderRadius: '8px', bgcolor: kind === 'error' ? 'error.light' : s.inset,
+    }}
   >
     <Box sx={{
-      width: 38, height: 38, mx: 'auto', mb: 1.4, borderRadius: '50%', display: 'grid', placeItems: 'center',
-      bgcolor: kind === 'error' ? 'background.paper' : 'action.hover',
-      color: kind === 'error' ? 'error.main' : 'primary.main',
+      width: 34, height: 34, mx: 'auto', mb: 1.2, borderRadius: '8px', display: 'grid', placeItems: 'center',
+      bgcolor: kind === 'error' ? 'background.paper' : s.paper,
+      color: kind === 'error' ? 'error.main' : kind === 'denied' ? 'warning.main' : palette.planned,
       border: '1px solid', borderColor: kind === 'error' ? 'error.light' : 'divider',
     }}>
-      <Icon sx={{ fontSize: 19 }}/>
+      <Icon sx={{ fontSize: 18 }}/>
     </Box>
-    <Typography sx={{ fontSize: 14.5, fontWeight: 700, color: kind === 'error' ? `${tone}.main` : 'text.primary' }}>{title}</Typography>
-    {message ? <Typography sx={{ fontSize: 12.5, color: 'text.secondary', maxWidth: 560, mx: 'auto', mt: .8, lineHeight: 1.5 }}>{message}</Typography> : null}
-    {action ? <Box sx={{ mt: 2, display: 'flex', justifyContent: 'center', gap: 1, flexWrap: 'wrap' }}>{action}</Box> : null}
+    <Typography sx={{ fontSize: 14.5, fontWeight: 700, color: 'text.primary' }}>{title}</Typography>
+    {message ? <Typography sx={{ fontSize: 12.5, color: 'text.secondary', maxWidth: 560, mx: 'auto', mt: .75, lineHeight: 1.5 }}>{message}</Typography> : null}
+    {action ? <Box sx={{ mt: 1.75, display: 'flex', justifyContent: 'center', gap: 1, flexWrap: 'wrap' }}>{action}</Box> : null}
   </Box>
 }
 

@@ -306,7 +306,7 @@ export function FuelCompanyDialog({
         </Stack>
 
         {!filteredList.length ? (
-          <Typography color="text.secondary" sx={{ fontSize: 13 }}>
+          <Typography color="text.secondary" sx={{ fontSize: 13.5 }}>
             {showDeleted
               ? 'No deleted companies.'
               : search
@@ -400,7 +400,7 @@ export function FuelCompanyDialog({
                         </Stack>
                       ))}
                       {!company.categories.some(cat => !cat.is_deleted) ? (
-                        <Typography color="text.secondary" sx={{ fontSize: 12 }}>
+                        <Typography color="text.secondary" sx={{ fontSize: 12.5 }}>
                           Uncategorised (add categories if needed)
                         </Typography>
                       ) : null}
@@ -445,7 +445,7 @@ export function FuelCompanyDialog({
             alignItems={{ sm: 'center' }}
             justifyContent="space-between"
           >
-            <Typography color="text.secondary" sx={{ fontSize: 12 }}>
+            <Typography color="text.secondary" sx={{ fontSize: 12.5 }}>
               Showing {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filteredList.length)} of {filteredList.length}
             </Typography>
             <Stack direction="row" spacing={1} alignItems="center">

@@ -104,9 +104,9 @@ export default function OperationsDashboard() {
     return {
       grid: { left: 44, right: 18, top: 28, bottom: 40 },
       tooltip: { trigger: 'axis' },
-      legend: { top: 0, textStyle: { fontSize: 11 } },
-      xAxis: { type: 'category', data: rows.map((row) => row.date.slice(5)), axisLabel: { fontSize: 10 } },
-      yAxis: { type: 'value', name: 'hours', nameTextStyle: { fontSize: 10 }, axisLabel: { fontSize: 10 } },
+      legend: { top: 0, textStyle: { fontSize: 11.5 } },
+      xAxis: { type: 'category', data: rows.map((row) => row.date.slice(5)), axisLabel: { fontSize: 10.5 } },
+      yAxis: { type: 'value', name: 'hours', nameTextStyle: { fontSize: 10.5 }, axisLabel: { fontSize: 10.5 } },
       series: [
         { name: 'Productive', type: 'bar', stack: 'hours', data: rows.map((row) => row.logged_hours - row.npt_hours - row.upa_hours), itemStyle: { color: palette.series[0] } },
         { name: 'UPA', type: 'bar', stack: 'hours', data: rows.map((row) => row.upa_hours), itemStyle: { color: palette.series[2] } },
@@ -132,13 +132,13 @@ export default function OperationsDashboard() {
     return {
       grid: { left: 56, right: 18, top: 28, bottom: 40 },
       tooltip: { trigger: 'axis' },
-      legend: { top: 0, textStyle: { fontSize: 11 } },
-      xAxis: { type: 'value', name: 'cumulative days', nameTextStyle: { fontSize: 10 }, axisLabel: { fontSize: 10 } },
+      legend: { top: 0, textStyle: { fontSize: 11.5 } },
+      xAxis: { type: 'value', name: 'cumulative days', nameTextStyle: { fontSize: 10.5 }, axisLabel: { fontSize: 10.5 } },
       yAxis: {
         type: 'value',
         name: byDepth ? 'MD (m)' : 'Activity no.',
-        nameTextStyle: { fontSize: 10 },
-        axisLabel: { fontSize: 10 },
+        nameTextStyle: { fontSize: 10.5 },
+        axisLabel: { fontSize: 10.5 },
         inverse: byDepth,
       },
       series: [
@@ -155,9 +155,9 @@ export default function OperationsDashboard() {
     return {
       grid: { left: 56, right: 18, top: 28, bottom: 40 },
       tooltip: { trigger: 'axis' },
-      legend: { top: 0, textStyle: { fontSize: 11 } },
-      xAxis: { type: 'value', name: 'Vertical section (m)', nameTextStyle: { fontSize: 10 }, axisLabel: { fontSize: 10 } },
-      yAxis: { type: 'value', name: 'TVD (m)', nameTextStyle: { fontSize: 10 }, axisLabel: { fontSize: 10 }, inverse: true },
+      legend: { top: 0, textStyle: { fontSize: 11.5 } },
+      xAxis: { type: 'value', name: 'Vertical section (m)', nameTextStyle: { fontSize: 10.5 }, axisLabel: { fontSize: 10.5 } },
+      yAxis: { type: 'value', name: 'TVD (m)', nameTextStyle: { fontSize: 10.5 }, axisLabel: { fontSize: 10.5 }, inverse: true },
       series: [{ name: 'Well path', type: 'line', data: curve.map((station) => [station.vsec_m, station.tvd_m]), symbol: 'none', lineStyle: { width: 2.2, color: palette.series[0] }, itemStyle: { color: palette.series[0] } }],
     }
   }, [wellPath, palette])
@@ -276,11 +276,11 @@ export default function OperationsDashboard() {
             <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' } }}>
               <SectionCard title="Downtime by code" subtitle="Hours lost, grouped by the Code Library operations code.">
                 {dashboard.npt_by_code.length ? (
-                  <Box component="table" sx={{ width: '100%', borderCollapse: 'collapse', '& th, & td': { px: 1, py: .6, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12.5, textAlign: 'left' }, '& th': { fontWeight: 700, color: 'text.secondary', fontSize: 11, textTransform: 'uppercase', letterSpacing: '.06em' }, '& td:last-child, & th:last-child': { textAlign: 'right' } }}>
+                  <Box component="table" sx={{ width: '100%', borderCollapse: 'collapse', '& th, & td': { px: 1, py: .6, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12.5, textAlign: 'left' }, '& th': { fontWeight: 700, color: 'text.secondary', fontSize: 11.5, textTransform: 'uppercase', letterSpacing: '.06em' }, '& td:last-child, & th:last-child': { textAlign: 'right' } }}>
                     <thead><tr><th scope="col">Code</th><th scope="col">Description</th><th scope="col">Hours</th></tr></thead>
                     <tbody>
                       {dashboard.npt_by_code.slice(0, 10).map((row) => (
-                        <tr key={row.code}><td><Chip size="small" label={row.code} variant="outlined" sx={{ height: 20, fontSize: 11 }}/></td><td>{row.name}</td><td>{num(row.hours, 1)}</td></tr>
+                        <tr key={row.code}><td><Chip size="small" label={row.code} variant="outlined" sx={{ height: 20, fontSize: 11.5 }}/></td><td>{row.name}</td><td>{num(row.hours, 1)}</td></tr>
                       ))}
                     </tbody>
                   </Box>
@@ -288,7 +288,7 @@ export default function OperationsDashboard() {
               </SectionCard>
               <SectionCard title="Downtime by operation" subtitle="The operation that was running when the time was lost.">
                 {dashboard.npt_by_operation.length ? (
-                  <Box component="table" sx={{ width: '100%', borderCollapse: 'collapse', '& th, & td': { px: 1, py: .6, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12.5, textAlign: 'left' }, '& th': { fontWeight: 700, color: 'text.secondary', fontSize: 11, textTransform: 'uppercase', letterSpacing: '.06em' }, '& td:last-child, & th:last-child': { textAlign: 'right' } }}>
+                  <Box component="table" sx={{ width: '100%', borderCollapse: 'collapse', '& th, & td': { px: 1, py: .6, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12.5, textAlign: 'left' }, '& th': { fontWeight: 700, color: 'text.secondary', fontSize: 11.5, textTransform: 'uppercase', letterSpacing: '.06em' }, '& td:last-child, & th:last-child': { textAlign: 'right' } }}>
                     <thead><tr><th scope="col">Operation</th><th scope="col">Hours</th></tr></thead>
                     <tbody>
                       {dashboard.npt_by_operation.slice(0, 10).map((row) => (

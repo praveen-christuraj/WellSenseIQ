@@ -107,7 +107,7 @@ const baseInvoice = {
   disallowed_amount: '0', advance_amount: '0', invoice_subtotal: '200', verified_subtotal: '180',
   invoice_tax_total: '5', verified_tax_total: '4.5', invoice_total: '205', verified_total: '184.5',
   adjusted_verified_amount: '184.5', net_payable_amount: '182.7', difference_amount: '20.5',
-  status: 'draft', display_status: 'draft', is_overdue: false,
+  status: 'draft', display_status: 'draft', is_overdue: false, approval_status: 'not_required',
   submitted_date: null, sent_to_accounts_date: null, epicor_received_date: null, epicor_approved_date: null,
   paid_date: null, payment_reference: '', remarks: '', line_count: 1, attachment_count: 0,
   payment_splits: [], is_deleted: false, deleted_at: null, created_by: 'Ada Okafor', updated_by: 'Ada Okafor',
@@ -137,6 +137,12 @@ check('IDVS sheet leaves a blank signing space between the role row and the name
   && signingRows.length === 1 && signatureRows.indexOf(signingRows[0]) === 1
   && signingRows[0].heightMm === 15 && signatureLabels[2].includes('Ada Okafor')
   && signatureLabels[3] === '|||', signatureLabels.join(' / '))
+// A record under digital approval prints a name only for stages that have actually signed.
+const digitalSheet = buildIdvsSheet({ ...baseInvoice, approval_status: 'in_progress',
+  signatures: [{ role: 'prepared', name: 'Ada Okafor', designation: 'Cost Engineer', status: 'signed' }] })
+const digitalNames = digitalSheet.body.filter(row => row.kind === 'signature').map(rowText)
+check('IDVS sheet prints names only for digitally signed stages', digitalNames[2].includes('Ada Okafor')
+  && (digitalNames[2].match(/Pending/g) ?? []).length === 3, digitalNames[2])
 const tightSheet = buildIdvsSheet({ ...baseInvoice, signature_space_mm: 0, block_code: 'OML-01' })
 check('IDVS sheet honours a zero signing space and a classified block',
   tightSheet.body.filter(row => row.kind === 'signature').length === 3
@@ -252,7 +258,7 @@ const chartHostSource = readFileSync('src/components/ui/InteractiveChart.tsx', '
 const chartUses = paths => paths.reduce((count, path) => count + (readFileSync(path, 'utf8').match(/<InteractiveChart\b/g)?.length ?? 0), 0)
 const operationsCharts = chartUses(sourceFiles.filter(path => path.startsWith('src/pages/operations/')))
 const otherCharts = chartUses(sourceFiles.filter(path => !path.startsWith('src/pages/operations/')))
-check('all interactive charts use the shared precision host', directEChartsUsers.length === 0 && otherCharts === 34 && operationsCharts === 3, `${otherCharts} existing + ${operationsCharts} Operations charts; direct renderers: ${directEChartsUsers.join(',') || 'none'}`)
+check('all interactive charts use the shared precision host', directEChartsUsers.length === 0 && otherCharts === 35 && operationsCharts === 3, `${otherCharts} existing + ${operationsCharts} Operations charts; direct renderers: ${directEChartsUsers.join(',') || 'none'}`)
 check('chart host corrects zoomed pointer mapping with SVG', chartHostSource.includes("renderer: 'svg'") && chartHostSource.includes('transitionDuration: 0'))
 for (const mode of ['light', 'dark']) {
   const colours = chartPalette(mode).series
@@ -312,14 +318,28 @@ for (const mode of ['light', 'dark']) {
     ['secondary text on paper', s.textMuted, s.paper, 4.5],
     ['meta text (ink-3) on paper', s.textDisabled, s.paper, 4.5],
     ['meta text (ink-3) on canvas', s.textDisabled, s.canvas, 4.5],
-    ['brass text on paper', s.brassInk, s.paper, 4.5],
-    ['brass text on canvas', s.brassInk, s.canvas, 4.5],
+    ['emphasis ink on paper', s.brassInk, s.paper, 4.5],
+    ['emphasis ink on canvas', s.brassInk, s.canvas, 4.5],
+    ['secondary text on inset', s.textMuted, s.inset, 4.5],
+    ['meta text on inset', s.textDisabled, s.inset, 4.5],
+    ['text on the selected row (lavender)', s.text, s.selected, 4.5],
+    ['secondary text on the selected row', s.textMuted, s.selected, 4.5],
     ['primary action on paper', s.focus, s.paper, 4.5],
     ['primary action on canvas', s.focus, s.canvas, 3],
     ['rail text on the rail', s.railText, s.rail, 4.5],
     ['rail muted text on the rail', s.railMuted, s.rail, 4.5],
   ]
   for (const [label, fg, bg, minimum] of pairs) {
+    const ratio = contrastRatio(fg, bg)
+    check(`${mode}: ${label} clears ${minimum}:1`, ratio !== null && ratio >= minimum, ratio === null ? `${fg} / ${bg}` : `${ratio.toFixed(2)}:1`)
+  }
+  // Indigo is the only action colour: a primary button must be AA as a fill with
+  // white (light) or slate ink (dark) on it, and the accent must read as text.
+  const primary = buildTheme(mode).palette.primary
+  for (const [label, fg, bg, minimum] of [
+    ['primary button label on the primary fill', primary.contrastText, primary.main, 4.5],
+    ['primary action ink on the accent tint', s.accentForeground, s.accentSurface, 4.5],
+  ]) {
     const ratio = contrastRatio(fg, bg)
     check(`${mode}: ${label} clears ${minimum}:1`, ratio !== null && ratio >= minimum, ratio === null ? `${fg} / ${bg}` : `${ratio.toFixed(2)}:1`)
   }
@@ -339,11 +359,12 @@ for (const mode of ['light', 'dark']) {
 check('theme draws at 1:1 (no #root density zoom)', !/#root\s*\{[^}]*zoom\s*:/i.test(stylesSource) && !stylesSource.includes('zoom: 0.875'))
 check('type floor: caption is 11.5px', typeScale.caption.fontSize >= 11.5, String(typeScale.caption.fontSize))
 check('type floor: body text is 13.5px', typeScale.body1.fontSize >= 13.5, String(typeScale.body1.fontSize))
-check('page title is 25px at 1:1', typeScale.h1.fontSize === 25, String(typeScale.h1.fontSize))
-check('eyebrow is the measured 9.75px brass label', typeScale.overline.fontSize === 9.75 && Math.abs(typeScale.overline.letterSpacing.replace('px', '') - 1.56) < 0.01, `${typeScale.overline.fontSize}px / ${typeScale.overline.letterSpacing}`)
-check('radius scale is 4 / 6 / 8 / 12 / 16', [radius.xs, radius.sm, radius.md, radius.lg, radius.xl].join('/') === '4/6/8/12/16')
-check('grid density is 42 comfortable / 34 compact with a 36 header', control.gridRow === 42 && control.gridRowCompact === 34 && control.gridHeader === 36)
-check('shell geometry is 264 / 76 / 58', layout.railExpanded === 264 && layout.railCollapsed === 76 && layout.topBar === 58)
+check('page title is 22px at 1:1', typeScale.h1.fontSize === 22, String(typeScale.h1.fontSize))
+check('eyebrow is the measured 10.5px label', typeScale.overline.fontSize === 10.5 && Math.abs(typeScale.overline.letterSpacing.replace('px', '') - 1.44) < 0.01, `${typeScale.overline.fontSize}px / ${typeScale.overline.letterSpacing}`)
+check('type scale closes at six steps, h2 below h1', typeScale.h2.fontSize === 17 && typeScale.h3.fontSize === 14.5 && new Set([typeScale.h1.fontSize, typeScale.h2.fontSize, typeScale.h3.fontSize, typeScale.body1.fontSize, typeScale.body2.fontSize, typeScale.caption.fontSize, typeScale.overline.fontSize]).size === 7)
+check('radius scale is 4 / 6 / 8 / 10 / 12 (one per component kind)', [radius.xs, radius.sm, radius.md, radius.overlay, radius.lg].join('/') === '4/6/8/10/12')
+check('grid density is 44 comfortable / 36 compact with a 36 header', control.gridRow === 44 && control.gridRowCompact === 36 && control.gridHeader === 36)
+check('shell geometry is 248 / 64 / 56', layout.railExpanded === 248 && layout.railCollapsed === 64 && layout.topBar === 56)
 check('motion stops at 260ms and state feedback is 120/170ms', motion.fast === '120ms' && motion.base === '170ms' && motion.enterDuration === '260ms' && motion.slow === '220ms')
 
 let failed = 0

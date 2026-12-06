@@ -62,7 +62,8 @@ export function WellPlanSectionViews({
     () => mdTicks(windowRange.from, windowRange.to).map((md) => ({ md, point: interpolateAt(curve, md) })).filter((row): row is { md: number; point: NonNullable<ReturnType<typeof interpolateAt>> } => row.point !== null),
     [curve, windowRange.from, windowRange.to],
   )
-  const brass = mode === 'dark' ? '#D3AC6A' : '#A87B2D'
+  // Measured-depth marks: the emphasis ink, never the action colour.
+  const brass = s.brassInk
 
   const axisText = colors.axis
   const base = {
@@ -160,7 +161,7 @@ export function WellPlanSectionViews({
           show: true,
           position: 'top' as const,
           distance: 4,
-          fontSize: 7.5,
+          fontSize: 10.5,
           color: brass,
           formatter: (p: { dataIndex: number }) => `MD ${Math.round(mdGuides[p.dataIndex].md).toLocaleString()}`,
         },
@@ -253,7 +254,7 @@ export function WellPlanSectionViews({
             lineStyle: { type: 'dashed' as const, width: 0.8, color: brass, opacity: 0.75 },
             label: {
               position: 'insideEndTop' as const,
-              fontSize: 8,
+              fontSize: 10.5,
               fontWeight: 700,
               color: brass,
               formatter: (p: { name: string }) => p.name,

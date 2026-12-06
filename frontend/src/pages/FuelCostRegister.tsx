@@ -117,7 +117,7 @@ function KpiTile({
       <Typography
         sx={{
           mt: 0.25,
-          fontSize: 18,
+          fontSize: 14.5,
           fontWeight: 800,
           fontVariantNumeric: 'tabular-nums',
           lineHeight: 1.25,
@@ -1332,7 +1332,7 @@ export default function FuelCostRegister() {
 
               {selectedIds.length ? (
                 <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                  <Typography sx={{ fontWeight: 700, fontSize: 13 }}>{selectedIds.length} selected</Typography>
+                  <Typography sx={{ fontWeight: 700, fontSize: 13.5 }}>{selectedIds.length} selected</Typography>
                   {canRestore ? (
                     <Button
                       size="small"
@@ -1530,7 +1530,7 @@ export default function FuelCostRegister() {
                   </Stack>
 
                   {!recentEntries.length ? (
-                    <Typography color="text.secondary" sx={{ py: 2, fontSize: 13 }}>
+                    <Typography color="text.secondary" sx={{ py: 2, fontSize: 13.5 }}>
                       No daily fuel records entered for this rig yet. Pick a date above and click <strong>Add consumption</strong>.
                     </Typography>
                   ) : (
@@ -1544,18 +1544,18 @@ export default function FuelCostRegister() {
                       <Table size="small" aria-label="Last 5 days of daily fuel register">
                         <TableHead>
                           <TableRow>
-                            <TableCell sx={{ fontWeight: 800, fontSize: 11 }}>DATE</TableCell>
-                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11 }}>OPENING</TableCell>
-                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11 }}>RECEIPT</TableCell>
-                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11 }}>ENGINE AGO</TableCell>
-                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11 }}>COMPANY AGO</TableCell>
-                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11 }}>TOTAL AGO</TableCell>
-                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11 }}>BOOK CLOSING</TableCell>
-                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11 }}>ACTUAL CLOSING</TableCell>
-                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11 }}>ADJ.</TableCell>
-                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11 }}>RIG SAVING (L)</TableCell>
-                            <TableCell sx={{ fontWeight: 800, fontSize: 11 }}>REMARKS</TableCell>
-                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11 }}>ACTIONS</TableCell>
+                            <TableCell sx={{ fontWeight: 800, fontSize: 11.5 }}>DATE</TableCell>
+                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11.5 }}>OPENING</TableCell>
+                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11.5 }}>RECEIPT</TableCell>
+                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11.5 }}>ENGINE AGO</TableCell>
+                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11.5 }}>COMPANY AGO</TableCell>
+                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11.5 }}>TOTAL AGO</TableCell>
+                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11.5 }}>BOOK CLOSING</TableCell>
+                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11.5 }}>ACTUAL CLOSING</TableCell>
+                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11.5 }}>ADJ.</TableCell>
+                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11.5 }}>RIG SAVING (L)</TableCell>
+                            <TableCell sx={{ fontWeight: 800, fontSize: 11.5 }}>REMARKS</TableCell>
+                            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11.5 }}>ACTIONS</TableCell>
                           </TableRow>
                         </TableHead>
                         <TableBody>
@@ -1616,7 +1616,7 @@ export default function FuelCostRegister() {
                                 </TableCell>
                                 <TableCell
                                   sx={{
-                                    fontSize: 12,
+                                    fontSize: 12.5,
                                     color: 'text.secondary',
                                     maxWidth: 190,
                                     whiteSpace: 'nowrap',
@@ -1733,7 +1733,7 @@ export default function FuelCostRegister() {
                 {selectedIds.length && canDelete ? (
                   <Paper variant="outlined" sx={{ px: 1.5, py: 1, borderRadius: 1.5 }}>
                     <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" flexWrap="wrap">
-                      <Typography sx={{ fontWeight: 700, fontSize: 13 }}>{selectedIds.length} day(s) selected</Typography>
+                      <Typography sx={{ fontWeight: 700, fontSize: 13.5 }}>{selectedIds.length} day(s) selected</Typography>
                       <Button
                         size="small"
                         color="error"
@@ -2255,7 +2255,7 @@ export default function FuelCostRegister() {
         dirty={false}
         maxWidth="xs"
       >
-        <Typography color="text.secondary" sx={{ fontSize: 13 }}>
+        <Typography color="text.secondary" sx={{ fontSize: 13.5 }}>
           {confirmState?.message ?? ''}
         </Typography>
       </FormDialog>

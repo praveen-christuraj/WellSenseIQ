@@ -15,15 +15,18 @@ export function PageHeading({ eyebrow, title, subtitle, action, meta }: {
   /** Status chips or record context shown directly under the title. */
   meta?: ReactNode
 }) {
-  return <Box component="header" sx={{ mb: 3.25 }}>
+  return <Box component="header" sx={{ mb: 3 }}>
     <Box display="flex" justifyContent="space-between" alignItems="flex-end" gap={2.5} rowGap={1.5} flexWrap="wrap">
       <Box minWidth={0} sx={{ flex: '1 1 420px' }}>
         <Typography className="eyebrow">{eyebrow}</Typography>
+        {/* The page title tops out at 22px: at 25 a two-clause title wrapped under its
+            own actions on a 1440px screen, and it out-shouted every section below it. */}
         <Typography
-          variant="h4"
-          sx={{ fontSize: 'clamp(22px, 1.6vw, 25px)', fontWeight: 700, letterSpacing: '-0.032em', lineHeight: 1.2, mt: .75, color: 'text.primary' }}
+          component="h1"
+          variant="h1"
+          sx={{ fontSize: 'clamp(20px, 1.5vw, 22px)', mt: .75, color: 'text.primary' }}
         >{title}</Typography>
-        <Typography color="text.secondary" fontSize={13.5} sx={{ mt: .9, maxWidth: 800, lineHeight: 1.5 }}>{subtitle}</Typography>
+        <Typography color="text.secondary" fontSize={13.5} sx={{ mt: .75, maxWidth: 820, lineHeight: 1.5 }}>{subtitle}</Typography>
       </Box>
       {action ? <Box display="flex" alignItems="center" gap={1} flexWrap="wrap" sx={{ pb: .4, justifyContent: { xs: 'flex-start', sm: 'flex-end' } }}>{action}</Box> : null}
     </Box>
@@ -118,7 +121,7 @@ export function FormDialog({ open, title, subtitle, onClose, onSubmit, busy, bus
         heading holds the title only; the subtitle is a paragraph the dialog points at with
         aria-describedby. That keeps one accessible name and no duplicated ids. */}
     <DialogTitle sx={{ px: 3, pt: 3, pb: subtitle ? 1 : 2 }}>
-      <Box component="span" sx={{ display: 'block', fontSize: 19, fontWeight: 800, letterSpacing: '-.3px', lineHeight: 1.3 }}>{title}</Box>
+      <Box component="span" sx={{ display: 'block', fontSize: 17, fontWeight: 800, letterSpacing: '-.3px', lineHeight: 1.3 }}>{title}</Box>
     </DialogTitle>
     <DialogContent sx={{ px: 3, pt: subtitle ? 0 : '20px !important' }}>
       {subtitle && <Box component="p" id={subtitleId} sx={{ m: 0, mb: 2.5, fontSize: 12.5, color: 'text.secondary', lineHeight: 1.5 }}>{subtitle}</Box>}
@@ -148,10 +151,10 @@ export function FormDialog({ open, title, subtitle, onClose, onSubmit, busy, bus
         open with the messages next to the fields. */}
     <Dialog open={confirmOpen} disableEscapeKeyDown maxWidth="xs" fullWidth aria-labelledby={confirmTitleId} aria-describedby={confirmBodyId} sx={{ zIndex: 1400 }}>
       <DialogTitle sx={{ px: 3, pt: 3, pb: 1 }}>
-        <Box component="span" sx={{ display: 'block', fontSize: 19, fontWeight: 800, letterSpacing: '-.3px', lineHeight: 1.3 }}>Save the data you entered?</Box>
+        <Box component="span" sx={{ display: 'block', fontSize: 17, fontWeight: 800, letterSpacing: '-.3px', lineHeight: 1.3 }}>Save the data you entered?</Box>
       </DialogTitle>
       <DialogContent sx={{ px: 3, pt: 0 }}>
-        <Box component="p" id={confirmBodyId} sx={{ m: 0, fontSize: 13, color: 'text.secondary', lineHeight: 1.55 }}>
+        <Box component="p" id={confirmBodyId} sx={{ m: 0, fontSize: 13.5, color: 'text.secondary', lineHeight: 1.55 }}>
           This pop-up has unsaved input. Closing it now loses everything you typed. Save it before closing, or discard it deliberately.
         </Box>
       </DialogContent>
@@ -234,10 +237,10 @@ export function useUnsavedChangesGuard({ when, onSave, title = 'Leave with unsav
 
   return <Dialog open disableEscapeKeyDown maxWidth="xs" fullWidth aria-labelledby={titleId}>
     <DialogTitle sx={{ px: 3, pt: 3, pb: 1 }}>
-      <Box component="span" sx={{ display: 'block', fontSize: 19, fontWeight: 800, letterSpacing: '-.3px', lineHeight: 1.3 }}>{title}</Box>
+      <Box component="span" sx={{ display: 'block', fontSize: 17, fontWeight: 800, letterSpacing: '-.3px', lineHeight: 1.3 }}>{title}</Box>
     </DialogTitle>
     <DialogContent sx={{ px: 3, pt: 0 }}>
-      <Box component="p" id={titleId} sx={{ m: 0, fontSize: 13, color: 'text.secondary', lineHeight: 1.55 }}>
+      <Box component="p" id={titleId} sx={{ m: 0, fontSize: 13.5, color: 'text.secondary', lineHeight: 1.55 }}>
         {message ?? 'This page has data that is not saved yet. Leaving now loses it. Save it before leaving, or discard it deliberately.'}
       </Box>
     </DialogContent>
@@ -271,7 +274,7 @@ export function PanelDialog({ open, title, subtitle, onClose, footer, children, 
     {/* MUI renders DialogTitle as an <h2>; the title and subtitle are spans inside it so the
         heading is not nested inside another heading. */}
     <DialogTitle sx={{ px: 3, pt: 3, pb: subtitle ? 1 : 2 }}>
-      <Box component="span" sx={{ display: 'block', fontSize: 19, fontWeight: 800, letterSpacing: '-.3px', lineHeight: 1.3 }}>{title}</Box>
+      <Box component="span" sx={{ display: 'block', fontSize: 17, fontWeight: 800, letterSpacing: '-.3px', lineHeight: 1.3 }}>{title}</Box>
     </DialogTitle>
     <DialogContent sx={{ px: 3, pt: subtitle ? 0 : '16px !important' }}>
       {subtitle && <Box component="p" id={subtitleId} sx={{ m: 0, mb: 2, fontSize: 12.5, color: 'text.secondary', lineHeight: 1.5 }}>{subtitle}</Box>}

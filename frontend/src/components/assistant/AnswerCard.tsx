@@ -59,7 +59,7 @@ export function AnswerCard({ answer, onAsk, onRetryAi, onCheckAi }: {
       <Typography variant="body2" sx={{ whiteSpace: 'pre-line' }}>{answer.verified_answer}</Typography>
     </Box>}
     {answer.ai_used && <Typography className="eyebrow" sx={{ mb: .6 }}>AI interpretation · verify against sources</Typography>}
-    <Typography sx={{ whiteSpace: 'pre-line', fontSize: 13.6, lineHeight: 1.65, color: 'text.primary' }}>
+    <Typography sx={{ whiteSpace: 'pre-line', fontSize: 13.5, lineHeight: 1.65, color: 'text.primary' }}>
       {answer.answer}
     </Typography>
 
@@ -72,7 +72,7 @@ export function AnswerCard({ answer, onAsk, onRetryAi, onCheckAi }: {
               <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} textTransform="uppercase" color="text.secondary">{fact.label}</Typography>
               {fact.permission && <LockOutlined sx={{ fontSize: 13, color: 'text.disabled' }} titleAccess={`Requires ${fact.permission}`}/>}
             </Box>
-            <Typography sx={{ fontSize: 19, fontWeight: 800, mt: .5, mb: fact.hint ? .4 : 0, lineHeight: 1.2 }}>{fact.value}</Typography>
+            <Typography sx={{ fontSize: 22, fontWeight: 700, mt: .5, mb: fact.hint ? .4 : 0, lineHeight: 1.2 }}>{fact.value}</Typography>
             {fact.hint && <Typography fontSize={11.5} color="text.secondary" sx={{ lineHeight: 1.5 }}>{fact.hint}</Typography>}
           </Box>
           return fact.route
@@ -95,7 +95,7 @@ export function AnswerCard({ answer, onAsk, onRetryAi, onCheckAi }: {
                     <TableCell
                       key={`${col}-${cIdx}`}
                       align={numericSet.has(cIdx) ? 'right' : 'left'}
-                      sx={{ fontWeight: 800, fontSize: 11, textTransform: 'uppercase', letterSpacing: '.04em', py: .85 }}
+                      sx={{ fontWeight: 800, fontSize: 11.5, textTransform: 'uppercase', letterSpacing: '.04em', py: .85 }}
                     >
                       {col}
                     </TableCell>
@@ -109,7 +109,7 @@ export function AnswerCard({ answer, onAsk, onRetryAi, onCheckAi }: {
                       <TableCell
                         key={cIdx}
                         align={numericSet.has(cIdx) ? 'right' : 'left'}
-                        sx={{ fontSize: 12.2, fontVariantNumeric: numericSet.has(cIdx) ? 'tabular-nums' : undefined }}
+                        sx={{ fontSize: 12.5, fontVariantNumeric: numericSet.has(cIdx) ? 'tabular-nums' : undefined }}
                       >
                         {cell}
                       </TableCell>
@@ -132,7 +132,7 @@ export function AnswerCard({ answer, onAsk, onRetryAi, onCheckAi }: {
             width: 18, height: 18, flex: '0 0 auto', mr: 1, mt: '1px', borderRadius: '50%', fontSize: 10.5,
             fontWeight: 800, display: 'grid', placeItems: 'center', bgcolor: 'action.hover', color: 'text.secondary',
           }}>{index + 1}</Box>
-          <ListItemText primaryTypographyProps={{ fontSize: 12.6, lineHeight: 1.55 }} primary={step}/>
+          <ListItemText primaryTypographyProps={{ fontSize: 12.5, lineHeight: 1.55 }} primary={step}/>
         </ListItem>)}
       </List>
     </Box>}
@@ -143,7 +143,7 @@ export function AnswerCard({ answer, onAsk, onRetryAi, onCheckAi }: {
         <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} textTransform="uppercase" color="text.secondary">Open</Typography>
         {pageSources.map((source, index) => <Link
           key={`${source.route}-${index}`} component={RouterLink} to={source.route} underline="hover"
-          sx={{ display: 'inline-flex', alignItems: 'center', gap: .4, fontSize: 12, fontWeight: 600 }}
+          sx={{ display: 'inline-flex', alignItems: 'center', gap: .4, fontSize: 12.5, fontWeight: 600 }}
         >
           {source.label || source.route}
           <ArrowForwardRounded sx={{ fontSize: 13 }}/>

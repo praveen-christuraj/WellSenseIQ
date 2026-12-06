@@ -40,11 +40,12 @@ type Cell = {
   indent?: number
 }
 
-const INK = '#16283F'
-const PETROL = '#0F5C64'
+// Slate & Indigo, flattened for a spreadsheet: xlsx cells cannot read CSS tokens.
+const INK = '#0F172A'
+const PETROL = '#4338CA'   // kept as the name older call sites use; now indigo
 const WHITE = '#FFFFFF'
-const BAND = '#EDF3F4'
-const HAIRLINE = '#D6DEE2'
+const BAND = '#EEF2FF'     // Lavender Mist
+const HAIRLINE = '#C9D1E3'   // --wcp-line-strong, the spreadsheet hairline
 
 const numeric = (value: string | number | null | undefined, format = '#,##0.000;-#,##0.000'): Cell => ({
   value: value === null || value === undefined || value === '' ? null : Number(value),

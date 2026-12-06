@@ -46,10 +46,12 @@ export type ChartSnapshot = {
 /** Resolution multiplier: 2.5× keeps axis text & data labels razor sharp on A4. */
 const SCALE = 2.5
 
-const PRINT_INK = '#16283F'
-const PRINT_MUTED = '#4A5C6B'
-const PRINT_LINE = '#8A9BA8'
-const PRINT_SPLIT = '#DCE3E8'
+// Print/flattened ink for exported charts (Slate & Indigo, one step darker than
+// the screen so a 300-dpi raster stays crisp on paper).
+const PRINT_INK = '#0F172A'
+const PRINT_MUTED = '#475569'
+const PRINT_LINE = '#94A3B8'
+const PRINT_SPLIT = '#E4E8F2'
 const PRINT_FONT = 'Inter, "Segoe UI", Roboto, Helvetica, Arial, sans-serif'
 
 /** Registry connecting each mounted `InteractiveChart` host to its live option. */

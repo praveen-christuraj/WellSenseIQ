@@ -336,7 +336,7 @@ export function ConsumableLineDialog({ open, initial, scope, reference, onClose,
                 '& .MuiTab-root': {
                   minHeight: 38,
                   fontWeight: 700,
-                  fontSize: 13,
+                  fontSize: 13.5,
                   textTransform: 'none',
                   borderRadius: 1,
                   '&.Mui-selected': {

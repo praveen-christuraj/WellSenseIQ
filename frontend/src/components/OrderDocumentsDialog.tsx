@@ -272,7 +272,7 @@ export function OrderDocumentsDialog({ open, order, onClose, onChanged }: {
               <Box sx={{ overflowX: 'auto' }}>
               <Table size="small" sx={{ minWidth: 640 }}>
                 <TableHead><TableRow>
-                  {['File', 'Type', 'Size', 'Uploaded', 'Actions'].map(header => <TableCell key={header} className={header === 'Actions' ? 'sticky-action-cell' : undefined} sx={{ fontWeight: 800, fontSize: 11 }}>{header}</TableCell>)}
+                  {['File', 'Type', 'Size', 'Uploaded', 'Actions'].map(header => <TableCell key={header} className={header === 'Actions' ? 'sticky-action-cell' : undefined} sx={{ fontWeight: 800, fontSize: 11.5 }}>{header}</TableCell>)}
                 </TableRow></TableHead>
                 <TableBody>{paged.map(document => <TableRow key={document.id} hover>
                   <TableCell sx={{ fontSize: 12 }}>
@@ -329,7 +329,7 @@ export function OrderDocumentsDialog({ open, order, onClose, onChanged }: {
         <Box>
           <Typography fontSize={12.5} fontWeight={800} mb={.8}>Revision history</Typography>
           {revisions.map(revision => <Box key={revision.id} display="flex" alignItems="center" gap={1.2} sx={{ borderTop: '1px solid', borderColor: 'divider', py: 1.1 }}>
-            <Chip size="small" label={revision.revision_number === 0 ? 'Original' : `Rev ${revision.revision_number}`} color={revision.is_current ? 'primary' : 'default'} variant={revision.is_current ? 'filled' : 'outlined'} sx={{ height: 22, fontSize: 11 }}/>
+            <Chip size="small" label={revision.revision_number === 0 ? 'Original' : `Rev ${revision.revision_number}`} color={revision.is_current ? 'primary' : 'default'} variant={revision.is_current ? 'filled' : 'outlined'} sx={{ height: 22, fontSize: 11.5 }}/>
             <Box flex={1} minWidth={0}>
               <Typography fontSize={12} fontWeight={700} noWrap>{revision.revision_note || (revision.revision_number === 0 ? 'Original issue' : 'Amendment')}</Typography>
               <Typography fontSize={11} color="text.secondary">
@@ -337,7 +337,7 @@ export function OrderDocumentsDialog({ open, order, onClose, onChanged }: {
                 {revision.is_deleted ? ' · in deleted entries' : ''}
               </Typography>
             </Box>
-            {revision.is_current && <Chip size="small" label="Current" color="success" sx={{ height: 22, fontSize: 11 }}/>}
+            {revision.is_current && <Chip size="small" label="Current" color="success" sx={{ height: 22, fontSize: 11.5 }}/>}
           </Box>)}
         </Box>
       </Box>

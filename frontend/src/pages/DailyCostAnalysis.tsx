@@ -229,7 +229,7 @@ export default function DailyCostAnalysis() {
           },
           {
             name: 'Tangibles (lump-sum)', type: 'bar' as const, stack: 'daily', barMaxWidth: 16,
-            itemStyle: { color: palette.series[4] ?? '#B7791F', opacity: .88 },
+            itemStyle: { color: palette.series[4] ?? '#FBBF24', opacity: .88 },
             data: summary.daily.map(row => Number(row.tangibles ?? 0)),
           },
         ] : [
@@ -645,8 +645,8 @@ export default function DailyCostAnalysis() {
         <Box sx={{ overflowX: 'auto' }}>
           <Box component="table" sx={{
             borderCollapse: 'collapse', width: '100%', minWidth: 720,
-            '& th': { textAlign: 'left', verticalAlign: 'bottom', color: 'text.secondary', fontSize: 10, lineHeight: 1.25, letterSpacing: .6, fontWeight: 800, px: 1, py: 1, borderBottom: '1px solid', borderColor: 'divider' },
-            '& td': { verticalAlign: 'middle', px: 1, py: 1.1, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12 },
+            '& th': { textAlign: 'left', verticalAlign: 'bottom', color: 'text.secondary', fontSize: 10.5, lineHeight: 1.25, letterSpacing: .6, fontWeight: 800, px: 1, py: 1, borderBottom: '1px solid', borderColor: 'divider' },
+            '& td': { verticalAlign: 'middle', px: 1, py: 1.1, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12.5 },
             '& th[align="right"], & td[align="right"]': { textAlign: 'right' },
             '& td[align="right"]': { whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
           }}>
@@ -725,8 +725,8 @@ export default function DailyCostAnalysis() {
           <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} color="text.secondary" mb={.6}>UNBUDGETED COST LINES</Typography>
           <Box component="table" sx={{
             borderCollapse: 'collapse', width: '100%', minWidth: 620,
-            '& th': { textAlign: 'left', color: 'text.secondary', fontSize: 10, letterSpacing: .6, fontWeight: 800, py: 1, borderBottom: '1px solid', borderColor: 'divider' },
-            '& td': { py: 1, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12 },
+            '& th': { textAlign: 'left', color: 'text.secondary', fontSize: 10.5, letterSpacing: .6, fontWeight: 800, py: 1, borderBottom: '1px solid', borderColor: 'divider' },
+            '& td': { py: 1, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12.5 },
             '& th[align="right"], & td[align="right"]': { textAlign: 'right' },
           }}>
             <thead><tr><th>GROUP</th><th>ITEM</th><th>SERVICE GROUP</th><th align="right">ACTUAL</th><th align="right">NPT</th><th align="right">UPA</th></tr></thead>
@@ -765,8 +765,8 @@ export default function DailyCostAnalysis() {
         {summary.cost_reconciliation.items.length > 0 && <Box sx={{ overflowX: 'auto' }}>
           <Box component="table" sx={{
             borderCollapse: 'collapse', width: '100%', minWidth: 880,
-            '& th': { textAlign: 'left', color: 'text.secondary', fontSize: 10, letterSpacing: .6, fontWeight: 800, px: 1, py: 0.9, borderBottom: '1px solid', borderColor: 'divider' },
-            '& td': { px: 1, py: 0.95, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12 },
+            '& th': { textAlign: 'left', color: 'text.secondary', fontSize: 10.5, letterSpacing: .6, fontWeight: 800, px: 1, py: 0.9, borderBottom: '1px solid', borderColor: 'divider' },
+            '& td': { px: 1, py: 0.95, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12.5 },
             '& th[align="right"], & td[align="right"]': { textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
           }}>
             <thead><tr><th>CODE</th><th>GROUP</th><th>ITEM</th><th>MODE</th><th>STAGE</th><th>STATUS</th><th align="right">RECORDED</th><th align="right">RECONCILED</th><th align="right">ADJUSTMENT</th></tr></thead>
@@ -800,8 +800,8 @@ export default function DailyCostAnalysis() {
         <Box sx={{ overflowX: 'auto' }}>
           <Box component="table" sx={{
             borderCollapse: 'collapse', width: '100%', minWidth: 1000,
-            '& th': { textAlign: 'left', verticalAlign: 'bottom', color: 'text.secondary', fontSize: 10, lineHeight: 1.25, letterSpacing: .6, fontWeight: 800, px: 1, py: 1, borderBottom: '1px solid', borderColor: 'divider' },
-            '& td': { verticalAlign: 'middle', px: 1, py: 1.1, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12 },
+            '& th': { textAlign: 'left', verticalAlign: 'bottom', color: 'text.secondary', fontSize: 10.5, lineHeight: 1.25, letterSpacing: .6, fontWeight: 800, px: 1, py: 1, borderBottom: '1px solid', borderColor: 'divider' },
+            '& td': { verticalAlign: 'middle', px: 1, py: 1.1, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12.5 },
             '& th[align="right"], & td[align="right"]': { textAlign: 'right' },
             '& td[align="right"]': { whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
           }}>
@@ -863,7 +863,7 @@ export default function DailyCostAnalysis() {
             </Box>
           </Box>
           <Box sx={{ overflowX: 'auto' }}>
-            <Box component="table" sx={{ borderCollapse: 'collapse', width: '100%', minWidth: 560, '& th': { textAlign: 'left', color: 'text.secondary', fontSize: 10, letterSpacing: .6, fontWeight: 800, py: 1, borderBottom: '1px solid', borderColor: 'divider' }, '& td': { py: 1.1, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12 } }}>
+            <Box component="table" sx={{ borderCollapse: 'collapse', width: '100%', minWidth: 560, '& th': { textAlign: 'left', color: 'text.secondary', fontSize: 10.5, letterSpacing: .6, fontWeight: 800, py: 1, borderBottom: '1px solid', borderColor: 'divider' }, '& td': { py: 1.1, borderBottom: '1px solid', borderColor: 'divider', fontSize: 12.5 } }}>
               <thead><tr><th>AFE</th><th align="right">LIH COST</th><th align="right">AFE TOTAL</th><th align="right">AFE AVAILABLE AFTER LIH</th></tr></thead>
               <tbody>{lih.deductions_by_afe.map(row => <tr key={row.afe_id}>
                 <td><Typography fontSize={12} fontWeight={700}>{row.afe_code}</Typography><Typography fontSize={10.5} color="text.secondary">{row.afe_name}</Typography></td>

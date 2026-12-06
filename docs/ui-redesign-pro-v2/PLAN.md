@@ -637,16 +637,19 @@ needs one.
 ## 8. Verification
 
 1. `cd frontend && npm run build` — TypeScript + bundle.
-2. **`make design-lint`** (new, §6 Phase 0). A jsdom/AST pass over `frontend/src` that fails on:
-   a `fontSize` or `borderRadius` literal outside the token files; a hard-coded `#rrggbb`; a
-   `<Paper variant="outlined">` outside `Surface`/`Panel`; a `Tag` without a `statusTone`; a
-   `DatasetState` without a next step; a chart outside the four licensed forms; a dialog with a
-   close icon. It prints a per-directory count so the migration is measurable, and starts in
-   *report* mode in Phase 0 and *fail* mode from Phase 2.
+2. **`make design-lint`** — *shipped*, `.agent/tools/design-lint.mjs`. A text pass over `frontend/src`
+   (303 files, ~1 s, no build and no DOM) that fails on: a hex that is **not already in the palette**
+   the token files declare; an `rgba()` built from numbers; a `fontSize` off the closed scale
+   (icon glyphs and the print/spreadsheet 7–10pt scale exempt); a `borderRadius` off 2/4/6/8/10/12;
+   a hand-written `boxShadow`. The palette-membership rule is the one that keeps the four-colour
+   mandate: a teal cannot reappear without first being admitted to `designSystem.ts` under review.
+   Verified to fail on all four rule families (temporary regression in `Login.tsx`, then reverted).
+   See §11 for what it does *not* cover — DOM behaviour stays with `ui-check`.
 3. **`ui-check`** extended: contrast pairs for all five layers and four borders in both themes,
    type-floor assertions (nothing readable below 11.5), radius vocabulary, density token matrix,
    focus ring on every primitive, `prefers-reduced-motion`.
-4. `cd backend && ../.venv/bin/python -m pytest -q` — a UI change must not move the API tests.
+4. ~~`cd backend && ../.venv/bin/python -m pytest -q`~~ — **excluded at your instruction** (no pytests).
+   A UI change that keeps `npm run build`, `ui-check` and `design-lint` green touches no API surface.
 5. **Look at it:** `npm run dev`, all seven artboard screens' real pages, both themes, at
    1440/1024/768, plus one phone viewport, plus `prefers-reduced-motion`.
 6. **Screenshot diff:** the artboards are regenerated from the running app at 1600×1120 and compared
@@ -690,3 +693,83 @@ cd docs/ui-redesign-pro-v2/prototype && npm install && npm run render
 
 The PNGs are 1600px wide at 1.5× scale (2400px) so a reviewer can zoom to real pixels; board heights
 vary with what each board has to say (1120 for screens, 1560 for the component sheet).
+
+---
+
+## 11. Implementation record — Slate & Indigo, light and dark
+
+The four mandated colours (White, Slate Ink, Indigo, Lavender Mist) are **re-derived per theme**,
+not swapped. A single hex cannot clear AA on both a white paper and a `#070B16` canvas, so each
+colour has one job and two legal values — the light value *is* the palette hex, the dark value is
+the same hue moved to the step that reads on the night surface.
+
+| Role | Light | Ratio on its surface | Dark | Ratio on its surface | Job |
+| --- | --- | --- | --- | --- | --- |
+| White · paper | `#FFFFFF` | — | `#0F172A` | — | cards, tables, top bar |
+| Slate Ink · text / rail | `#0F172A` | 17.85 on paper | `#F1F5F9` | 16.30 on `#0F172A` | body copy, the rail itself |
+| Slate muted · meta | `#475569` | 7.58 | `#C3CEDF` | 11.23 | secondary lines |
+| Slate disabled · meta floor | `#54627A` | 6.17 | `#AEBACE` | 9.11 | timestamps, `—` |
+| Indigo · action fill | `#4F46E5` | white on it 6.29 | `#A5B4FC` | slate ink on it 8.96 | primary buttons, focus |
+| Indigo · accent ink | `#4338CA` | 7.90 | `#C4B5FD` | 9.67 | links, active labels |
+| Lavender Mist · wash | `#EEF2FF` | ink on it 7.90 | `#1E2A4D` | ink on it 9.67 | selection, chips, key panels |
+| Canvas | `#F6F7FB` | — | `#070B16` | — | the page behind the paper |
+
+**Why the dark CTA is lavender-on-slate and not white-on-indigo.** `#4F46E5` as a fill on a
+`#070B16` canvas is a 6.29:1 *text* ratio but only a 2.1:1 *surface* separation — the button stops
+looking like a button. Inverting the pair (lavender fill, Slate Ink label) keeps the accent and
+gives 8.96:1 on the label and 8.4:1 separation from the canvas. Same colour, opposite duty.
+
+**The 60/25/10/5 share survives both themes** because it is expressed as *area*, not opacity:
+canvas + paper are the 60, rail and text the 25, indigo the 10 (primary action, active rail bar,
+focus, chart primary), Lavender Mist the 5 (selection, chip wash, KPI spine). No gradient, one
+bright accent, white (or Slate Ink, in dark) label on every filled button.
+
+**Status is never indigo.** `info` cyan, `success` green, `warning` amber, `error` red stay a
+separate non-brand family, each AA as text on paper and as a label on its own tint, in both themes.
+
+### The operations module stopped being a second brand
+
+`styles/operationsV2.css` used to declare a mineral/moss palette of its own (`#ECEEEA` canvas,
+`#0C6E82` cyan, `#B45309` amber …). Every `--ops-*` token is now an **alias** of a global `--wcp-*`
+one, and the five telemetry signals (PT / SP / NPT / UPA / lead) are the shared semantic family
+(info / warning / error / accent / success). What remains module-specific is *scale* — a 40px
+workbench header, an 11.5px floor on labels read at a distance — not colour. `opsV2` is now
+density + type only; its private `palette()` is gone.
+
+### Leftovers the sweep found and fixed
+
+- `WellPathVisuals.tsx` drew casing / open hole / selection from a private five-hue set
+  (`#18818a`, `#a87b2d`, `#2765a5`, `#8b5db7`, `#d45b34`); it now reads `chartPalette().series`.
+- `reportPdf.ts` stamped table heads and rules in the old petrol (`[21, 81, 91]`) and ink
+  (`[22, 40, 63]`); it now stamps `#4338CA` / `#0F172A` / `#C9D1E3` / `#F8FAFC` (Lavender Mist foot).
+- `invoiceExport.ts` and `export.ts` used navy/teal `fillColor` arrays for PDF table heads → indigo.
+- Three `var(--ops-border, rgba(128,128,128,.22))` fallbacks, an `rgba(128,128,128,.35)` border in
+  the invoice editor and a `var(--wcp-control-border, #B9C6D8)` fallback all now name real tokens.
+- `matrixWorkbook.ts` / `usageReports.ts` spreadsheet hairlines `#D6DDEC` / `#D6DEE2` → `#C9D1E3`
+  (`--wcp-line-strong`).
+- Micro-labels at **10px / 9.5px / 8.8px** (30+ call sites: `AuditLog`, `Reports`,
+  `BusinessDashboard`, `DailyCostManagement`, `RigWellOverview`, `FinancialValue`, the ops console
+  chip and eyebrow) were below the readable floor the plan set; all moved to 10.5px / 11.5px.
+
+### What `design-lint` does not cover
+
+It is a source linter: it cannot see computed contrast, focus order, a rendered tooltip or an
+`aria` regression. Those stay with `ui-check` (117 assertions, both themes, real MUI + AG Grid in
+jsdom). The two gates are complementary and both must pass before a commit.
+
+---
+
+## 12. Where to look at it
+
+- `frontend/demo.html` (dev server route `/demo.html`) — **Shell board + register**: the real
+  accordion rail, 56px top bar, page heading, KPI row with share rules, `DataTable` with two-line
+  cells and tabular money, plus a States tab (empty / error / controls / status vocabulary). The
+  theme toggle in the top bar switches light ↔ dark on the same page, so both palettes are one
+  click apart. It renders the product's own components — it is a review surface, not a mock-up.
+- `docs/ui-redesign-pro-v2/index.html` — the original proposal gallery (port 8000), unchanged.
+- `make design-lint`, `make ui-check`, `cd frontend && npm run build` — the three gates.
+
+**Honest limits of this sandbox:** there is no Chromium, so nothing here can produce a browser
+screenshot; the proposal PNGs are satori renders and the demo board is the live DOM. The backend is
+not installed either, so `/demo.html` is the only route the preview can render — the signed-in
+screens (which need the API) were verified by `build` + `ui-check` only.

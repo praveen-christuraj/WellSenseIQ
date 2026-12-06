@@ -158,10 +158,10 @@ export function TemplatePickerDialog({ open, kind, wellId = '', onClose, onApply
           <Table size="small" stickyHeader>
             <TableHead>
               <TableRow>
-                <TableCell sx={{ fontWeight: 800, fontSize: 11, bgcolor: 'background.paper' }}>TYPE</TableCell>
-                <TableCell sx={{ fontWeight: 800, fontSize: 11, bgcolor: 'background.paper' }}>LINE</TableCell>
-                <TableCell sx={{ fontWeight: 800, fontSize: 11, bgcolor: 'background.paper' }}>SCOPE</TableCell>
-                <TableCell sx={{ fontWeight: 800, fontSize: 11, bgcolor: 'background.paper' }}>STATUS</TableCell>
+                <TableCell sx={{ fontWeight: 800, fontSize: 11.5, bgcolor: 'background.paper' }}>TYPE</TableCell>
+                <TableCell sx={{ fontWeight: 800, fontSize: 11.5, bgcolor: 'background.paper' }}>LINE</TableCell>
+                <TableCell sx={{ fontWeight: 800, fontSize: 11.5, bgcolor: 'background.paper' }}>SCOPE</TableCell>
+                <TableCell sx={{ fontWeight: 800, fontSize: 11.5, bgcolor: 'background.paper' }}>STATUS</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>

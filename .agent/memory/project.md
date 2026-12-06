@@ -952,3 +952,24 @@ Ported from the `hydrocarbon-accounting-otms` reference (its `REPORT_BUILDER.md`
 - **WP3 — Analytics.** `time_allocation_series` was added to the time-depth response, built by the pure helper `analytics.report_hours()` on the Operation summary's basis: NPT and UPA by classification, PT by allocation, SP by the summary's formula (so SP sits inside the other buckets and the bars are grouped, never stacked). The Lead/Lag visual is removed; the lead/lag table columns, the AI review panel and the PDFs are untouched. API 0.33.0 → 0.34.0 in `backend/app/main.py` and `frontend/src/lib/api.ts`.
 - **Checks (no pytest, no gh).** `tsc -b --noEmit` and the production build pass; `py_compile` on the three changed back-end modules; an in-process check of `report_hours` against the summary formulas (seven figures, hand arithmetic, DMR/DDR unaccounted time, schema round-trip); `ui-check` 103 PASS; `well-visuals-check` passes with the two drawings, the lane spacing and a dense well whose hole, bit and last station are within two metres. No browser pass: the API was not started in the sandbox.
 - **Open.** `WellPathVisuals.tsx` / `WellPathPanel.tsx` still hold the split visuals and their hard-coded palette, unused by the page. `docs/operations/daily-workflow.md` line 3 still says API 0.27.0.
+
+## Colour work — Slate & Indigo (2026-12)
+
+The client mandated the Tech & SaaS palette (White, Slate Ink, Indigo, Lavender Mist) and asked for
+it to be adapted to dark mode. Shipped on branch `arena/8fceb7b2-wellsenseiq`:
+
+- `frontend/src/designSystem.ts` — brand ramp is indigo `50…950`, surfaces/semantic/chart tokens
+  re-derived per theme; `brass` kept as an alias name only, its values are indigo/lavender.
+- `frontend/src/theme.ts` + `styles.css` — `--wcp-*` mirror rewritten for both themes, with
+  `--wcp-on-primary` (the only legal label colour on a filled button).
+- `styles/operationsV2.css` — every `--ops-*` token now aliases a global `--wcp-*` one; the module
+  keeps its density scale, not a second palette.
+- `frontend/demo.html` + `frontend/src/demo/` — a live review board (shell + register + states),
+  no backend needed. Not in the router; `demo.html` is its only entry.
+- `.agent/tools/design-lint.mjs` + `make design-lint` — palette-membership, closed type scale,
+  radius set and shadow rules. Proven to fail on a planted regression.
+- `docs/ui-redesign-pro-v2/PLAN.md` §11–§12 record the colour table, the dark-CTA inversion and the
+  leftovers the sweep caught.
+
+Do not reintroduce petrol/brass values (`#0F5C64`, `#5FB4BB`, `#D3AC6A`, `#A87B2D`, `#ECEEEA`,
+`[21, 81, 91]`); `make design-lint` will reject a hex that is not in `designSystem.ts`/`styles.css`.

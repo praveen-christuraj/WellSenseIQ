@@ -5,7 +5,9 @@ import { fmtDepth, type DepthWindow } from '../../lib/wellPath'
 import { useColorMode } from '../../context/ThemeContext'
 import { chartPalette, surface } from '../../designSystem'
 
-const C = { casing: '#18818a', hole: '#a87b2d', actual: '#2765a5', planned: '#8b5db7', axis: '#6b7785', grid: '#d8dee5' }
+// Casing, open hole and the selection ring come from the shared series palette so the
+// schematic never carries a private colour set; depth markers reuse chart ink.
+const SELECT = (palette: ReturnType<typeof chartPalette>) => palette.series[4]
 
 function range(values: number[], fallback: number): [number, number] {
   const max = Math.max(fallback, ...values.filter(Number.isFinite))
@@ -17,7 +19,10 @@ export function WellConstructionVisual({ path, selectedMd = null, mdWindow }: { 
   const { mode } = useColorMode()
   const palette = chartPalette(mode)
   const theme = surface(mode)
-  const colors = { ...C, actual: palette.actual, planned: palette.planned, axis: palette.axis, grid: palette.grid, paper: theme.paper }
+  const colors = {
+    casing: palette.series[0], hole: palette.series[4], actual: palette.actual, planned: palette.planned,
+    axis: palette.axis, grid: palette.grid, paper: theme.paper,
+  }
   const md = path.depth.md_m ?? path.summary.current_md_m
   const bit = path.depth.bit_depth_m ?? path.snapshot.bit_depth_m
   const last = path.curve.at(-1)?.md_m ?? null
@@ -32,7 +37,7 @@ export function WellConstructionVisual({ path, selectedMd = null, mdWindow }: { 
   const seats = path.sections
   const markers = [
     { label: 'Hole depth', value: md, color: colors.hole, dash: '6 3', date: path.depth.report_date },
-    { label: 'Bit / string', value: bit, color: '#d45b34', dash: '', date: null },
+    { label: 'Bit / string', value: bit, color: SELECT(palette), dash: '', date: null },
     { label: 'Last survey station', value: last, color: colors.actual, dash: '2 2', date: null },
   ].filter(item => item.value !== null && item.value !== undefined)
 
@@ -66,12 +71,12 @@ export function WellConstructionVisual({ path, selectedMd = null, mdWindow }: { 
           <circle cx={casingX} cy={y(depth) + offset} r="4" fill={marker.color} stroke="white" strokeWidth="1" />
         </g>
       })}
-      {selectedMd !== null && selectedMd >= min && selectedMd <= max && <circle cx={casingX} cy={y(selectedMd)} r="8" fill="none" stroke="#d45b34" strokeWidth="2" />}
+      {selectedMd !== null && selectedMd >= min && selectedMd <= max && <circle cx={casingX} cy={y(selectedMd)} r="8" fill="none" stroke={SELECT(palette)} strokeWidth="2" />}
       <text x="300" y="378" textAnchor="middle" fill={colors.axis} fontSize="11">Construction schematic · measured depth increases downward</text>
     </Box>
     <Stack direction="row" gap={1.5} flexWrap="wrap" sx={{ mt: 1, mb: 1.25 }}>
       {markers.map(marker => <Stack key={marker.label} direction="row" gap={0.6} alignItems="center">
-        <Box sx={{ width: 14, borderTop: `2px ${marker.dash ? 'dashed' : 'solid'} ${marker.label === 'Hole depth' ? colors.hole : marker.label === 'Last survey station' ? colors.actual : '#d45b34'}` }} />
+        <Box sx={{ width: 14, borderTop: `2px ${marker.dash ? 'dashed' : 'solid'} ${marker.label === 'Hole depth' ? colors.hole : marker.label === 'Last survey station' ? colors.actual : marker.color}` }} />
         <Typography variant="caption">{marker.label}: {fmtDepth(Number(marker.value), 2)} m MD{marker.date ? ` · ${marker.date}` : ''}</Typography>
       </Stack>)}
     </Stack>
@@ -89,7 +94,10 @@ export function WellTrajectoryVisual({ path, selectedMd = null, mdWindow }: { pa
   const { mode } = useColorMode()
   const palette = chartPalette(mode)
   const theme = surface(mode)
-  const colors = { ...C, actual: palette.actual, planned: palette.planned, axis: palette.axis, grid: palette.grid, paper: theme.paper }
+  const colors = {
+    casing: palette.series[0], hole: palette.series[4], actual: palette.actual, planned: palette.planned,
+    axis: palette.axis, grid: palette.grid, paper: theme.paper,
+  }
   const actual = path.curve.filter(point => (mdWindow?.from == null || point.md_m >= mdWindow.from) && (mdWindow?.to == null || point.md_m <= mdWindow.to))
   const planned = (path.planned_trajectory?.curve ?? []).filter(point => (mdWindow?.from == null || point.md_m >= mdWindow.from) && (mdWindow?.to == null || point.md_m <= mdWindow.to))
   const points = [...actual, ...planned]
@@ -112,7 +120,7 @@ export function WellTrajectoryVisual({ path, selectedMd = null, mdWindow }: { pa
       {actual.length > 1 && <polyline points={linePoints(actual)} fill="none" stroke={colors.actual} strokeWidth="3" strokeLinejoin="round" />}
       {planned.length > 1 && <polyline points={linePoints(planned)} fill="none" stroke={colors.planned} strokeWidth="2.5" strokeDasharray="7 5" />}
       {actual.map(point => <circle key={`a-${point.md_m}`} cx={x(point.vsec_m)} cy={y(point.tvd_m)} r={2.5} fill={colors.actual}><title>{`${fmtDepth(point.md_m, 2)} m MD · ${fmtDepth(point.tvd_m, 2)} m TVD`}</title></circle>)}
-      {selected && <circle cx={x(selected.vsec_m)} cy={y(selected.tvd_m)} r={7} fill="none" stroke="#d45b34" strokeWidth="2" />}
+      {selected && <circle cx={x(selected.vsec_m)} cy={y(selected.tvd_m)} r={7} fill="none" stroke={SELECT(palette)} strokeWidth="2" />}
       <text x="310" y="378" textAnchor="middle" fill={colors.axis} fontSize="11">Projected distance along vertical-section plane (m)</text>
     </Box>
     <Stack direction="row" gap={1.5} flexWrap="wrap" sx={{ mt: 1 }}>

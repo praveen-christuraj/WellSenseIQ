@@ -72,7 +72,7 @@ export default function UsageMatrix({ report, title, hint }: { report: Matrix; t
             '& thead th.sticky-total': { zIndex: 2 },
             '& td': { textAlign: 'right', fontVariantNumeric: 'tabular-nums' },
             '& tr[data-total="true"]': { bgcolor: 'action.hover', fontWeight: 800 },
-            '& tr[data-band="true"] th': { bgcolor: 'action.hover', textTransform: 'uppercase', letterSpacing: 0.6, fontSize: 10.8 },
+            '& tr[data-band="true"] th': { bgcolor: 'action.hover', textTransform: 'uppercase', letterSpacing: 0.6, fontSize: 10.5 },
           }}
         >
           <thead>

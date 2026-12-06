@@ -505,10 +505,10 @@ export default function CostReconciliation() {
           <Box sx={{ lineHeight: 1.25 }}>
             <Box display="flex" alignItems="center" gap={0.75}>
               <Typography fontSize={12.5} fontWeight={700} noWrap>{row.item_name}</Typography>
-              {row.is_invoice_only && <Chip size="small" label="Invoice-only" sx={{ height: 17, fontSize: 10 }} />}
+              {row.is_invoice_only && <Chip size="small" label="Invoice-only" sx={{ height: 17, fontSize: 10.5 }} />}
               {row.reconciliation?.recorded_changed && (
                 <Tooltip title={`Daily recorded cost drifted by ${fmtSignedMoney(row.reconciliation.recorded_drift, row.standard_currency)}`}>
-                  <Chip size="small" label="Drift" color="warning" sx={{ height: 17, fontSize: 10, fontWeight: 700 }} />
+                  <Chip size="small" label="Drift" color="warning" sx={{ height: 17, fontSize: 10.5, fontWeight: 700 }} />
                 </Tooltip>
               )}
             </Box>
@@ -540,7 +540,7 @@ export default function CostReconciliation() {
               </Typography>
             )}
             {!row.is_afe_planned && !row.mud_managed && (
-              <Chip size="small" label="Unbudgeted" variant="outlined" sx={{ height: 18, fontSize: 10 }} />
+              <Chip size="small" label="Unbudgeted" variant="outlined" sx={{ height: 18, fontSize: 10.5 }} />
             )}
           </Box>
         )
@@ -552,7 +552,7 @@ export default function CostReconciliation() {
       width: 135,
       type: 'rightAligned',
       valueFormatter: p => fmtMoney(p.value),
-      cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontSize: 12 },
+      cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontSize: 12.5 },
     },
     {
       headerName: `Actual (${stdCur})`,
@@ -771,7 +771,7 @@ export default function CostReconciliation() {
   ], [stdCur, workspace?.well_id, canEditWell, canFinalize])
 
   const entryColumns = useMemo<ColDef<CostReconciliationOut>[]>(() => [
-    { headerName: 'Code', field: 'reconciliation_code', width: 140, cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontWeight: 700, fontSize: 12 } },
+    { headerName: 'Code', field: 'reconciliation_code', width: 140, cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontWeight: 700, fontSize: 12.5 } },
     { headerName: 'Well / AFE', valueGetter: p => p.data ? `${p.data.well_code} · ${p.data.afe_code}` : '', width: 170 },
     { headerName: 'Group', field: 'cost_group', width: 115 },
     {
@@ -785,8 +785,8 @@ export default function CostReconciliation() {
     { headerName: 'Stage', field: 'invoice_stage', width: 145, valueFormatter: p => INVOICE_STAGE_LABELS[String(p.value)] ?? String(p.value ?? '') },
     { headerName: 'Invoice #', field: 'invoice_number', width: 130, valueFormatter: p => p.value || '—' },
     { headerName: 'Effective', field: 'effective_date', width: 115, filter: 'agDateColumnFilter' },
-    { headerName: 'Recorded', field: 'live_recorded_standard', width: 130, type: 'rightAligned', valueFormatter: p => fmtMoney(p.value, p.data?.standard_currency), cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontWeight: 400, fontSize: 12 } },
-    { headerName: 'Reconciled', field: 'reconciled_standard_total', width: 135, type: 'rightAligned', valueFormatter: p => fmtMoney(p.value, p.data?.standard_currency), cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontWeight: 700, fontSize: 12 } },
+    { headerName: 'Recorded', field: 'live_recorded_standard', width: 130, type: 'rightAligned', valueFormatter: p => fmtMoney(p.value, p.data?.standard_currency), cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontWeight: 400, fontSize: 12.5 } },
+    { headerName: 'Reconciled', field: 'reconciled_standard_total', width: 135, type: 'rightAligned', valueFormatter: p => fmtMoney(p.value, p.data?.standard_currency), cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontWeight: 700, fontSize: 12.5 } },
     {
       headerName: 'Adjustment',
       field: 'adjustment_standard',
@@ -833,7 +833,7 @@ export default function CostReconciliation() {
                 size="small"
                 variant="contained"
                 onClick={() => void openEditRecord(rec, true)}
-                sx={{ fontSize: 11, px: 1.1, py: 0.25, mr: 0.5 }}
+                sx={{ fontSize: 11.5, px: 1.1, py: 0.25, mr: 0.5 }}
               >
                 Post actual
               </Button>
@@ -878,15 +878,15 @@ export default function CostReconciliation() {
   ], [tab, canEditWell, canFinalize, canRestore, canPermanentDelete])
 
   const ledgerColumns = useMemo<ColDef<CostReconciliationLedgerRow>[]>(() => [
-    { headerName: 'Date', field: 'cost_date', width: 115, filter: 'agDateColumnFilter', cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontWeight: 700, fontSize: 12 } },
-    { headerName: 'Code', field: 'reconciliation_code', width: 135, cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontWeight: 400, fontSize: 12 } },
+    { headerName: 'Date', field: 'cost_date', width: 115, filter: 'agDateColumnFilter', cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontWeight: 700, fontSize: 12.5 } },
+    { headerName: 'Code', field: 'reconciliation_code', width: 135, cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontWeight: 400, fontSize: 12.5 } },
     { headerName: 'Well / AFE', valueGetter: p => p.data ? `${p.data.well_code} · ${p.data.afe_code}` : '', width: 165 },
     { headerName: 'Group', field: 'cost_group', width: 110 },
     { headerName: 'Item', field: 'item_name', minWidth: 190, flex: 1 },
     { headerName: 'Line / Scope', field: 'source_line_label', width: 165, valueFormatter: p => p.value || 'Whole date total' },
     { headerName: 'Class', field: 'classification', width: 95, valueFormatter: p => p.value || 'Planned' },
-    { headerName: 'Recorded', field: 'recorded_standard', width: 130, type: 'rightAligned', valueFormatter: p => fmtMoney(p.value, p.data?.standard_currency), cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontWeight: 400, fontSize: 12 } },
-    { headerName: 'Reconciled', field: 'reconciled_standard', width: 130, type: 'rightAligned', valueFormatter: p => fmtMoney(p.value, p.data?.standard_currency), cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontWeight: 700, fontSize: 12 } },
+    { headerName: 'Recorded', field: 'recorded_standard', width: 130, type: 'rightAligned', valueFormatter: p => fmtMoney(p.value, p.data?.standard_currency), cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontWeight: 400, fontSize: 12.5 } },
+    { headerName: 'Reconciled', field: 'reconciled_standard', width: 130, type: 'rightAligned', valueFormatter: p => fmtMoney(p.value, p.data?.standard_currency), cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontWeight: 700, fontSize: 12.5 } },
     {
       headerName: 'Adjustment',
       field: 'adjustment_standard',
@@ -1458,7 +1458,7 @@ export default function CostReconciliation() {
         maxWidth="sm"
         dirty={false}
       >
-        <Box component="ul" sx={{ m: 0, pl: 2.5, fontSize: 13 }}>
+        <Box component="ul" sx={{ m: 0, pl: 2.5, fontSize: 13.5 }}>
           {(confirmAction?.records ?? []).slice(0, 10).map(r => (
             <li key={r.id}>
               <strong>{r.reconciliation_code}</strong> — {r.item_name} ({fmtSignedMoney(r.adjustment_standard, r.standard_currency)} · {shortDate(r.effective_date)})

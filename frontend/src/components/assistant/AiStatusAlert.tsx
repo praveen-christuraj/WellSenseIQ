@@ -46,7 +46,7 @@ export function AiStatusAlert({
       onClose={onDismiss}
       sx={{ alignItems: 'flex-start' }}
     >
-      <AlertTitle sx={{ fontWeight: 800, fontSize: 12.8, mb: 0.4 }}>{title}</AlertTitle>
+      <AlertTitle sx={{ fontWeight: 800, fontSize: 12.5, mb: 0.4 }}>{title}</AlertTitle>
       <Typography fontSize={12.3} sx={{ lineHeight: 1.55 }}>{message}</Typography>
       {meta && (
         <Typography fontSize={11.3} color="text.secondary" fontFamily="monospace" sx={{ mt: 0.5 }}>

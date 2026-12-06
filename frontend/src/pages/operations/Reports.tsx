@@ -249,7 +249,7 @@ export default function OperationsReports() {
                   minWidth: 210,
                   valueGetter: ({ data: r }) => formatTourWindow(r?.period_start_at, r?.period_end_at, r?.report_date),
                   cellRenderer: ({ data: r }: { data: OpsReport }) => (
-                    <Typography className="ops2-mono" sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }} noWrap>
+                    <Typography className="ops2-mono" sx={{ fontSize: 12.5, color: 'var(--ops-text-secondary)' }} noWrap>
                       {formatTourWindow(r.period_start_at, r.period_end_at, r.report_date)}
                     </Typography>
                   ),
