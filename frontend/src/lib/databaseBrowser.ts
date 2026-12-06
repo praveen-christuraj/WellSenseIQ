@@ -1,4 +1,5 @@
 import type { ColDef } from 'ag-grid-community'
+import { formatWatDate, formatWatDateTime } from './time'
 
 // Typed shapes of the Database Browser API (backend/app/api/database_browser.py).
 export type ColumnKind = 'text' | 'number' | 'date' | 'boolean'
@@ -89,7 +90,7 @@ export function formatDateValue(value: unknown): string {
   const text = String(value)
   const date = new Date(text)
   if (Number.isNaN(date.getTime())) return text
-  return /T\d{2}:/.test(text) ? date.toLocaleString() : date.toLocaleDateString()
+  return /T\d{2}:/.test(text) ? formatWatDateTime(text) : formatWatDate(text)
 }
 
 // Column definitions for a table's rows. Headers keep the database column name, so the

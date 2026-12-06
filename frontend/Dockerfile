@@ -1,11 +1,13 @@
 FROM node:22.23.4-alpine3.24@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS build
 WORKDIR /app
-COPY --chown=node:node package.json package-lock.json .npmrc ./
-# Build tools are needed only in this discarded build stage.
-RUN --mount=type=secret,id=proxy_ca \
-    if [ -f /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; \
-    npm ci && chown -R node:node /app
+RUN mkdir -p /app && chown node:node /app
 USER node
+COPY --chown=node:node package.json package-lock.json .npmrc ./
+# Build tools are needed only in this discarded build stage. Install as the
+# unprivileged build user; explicitly rebuild esbuild after lifecycle scripts are disabled.
+RUN --mount=type=secret,id=proxy_ca,uid=1000,gid=1000,mode=0400 \
+    if [ -f /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; \
+    npm ci --ignore-scripts && npm rebuild esbuild
 COPY --chown=node:node --chmod=0755 . ./
 RUN npm run build
 

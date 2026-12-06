@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from uuid import uuid4
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Table, Column, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Table, Column, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
@@ -33,6 +33,14 @@ class Organization(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class WorkspaceStorageUsage(Base):
+    __tablename__ = "workspace_storage_usage"
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True)
+    used_bytes: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0", nullable=False)
+    limit_bytes: Mapped[int] = mapped_column(BigInteger, default=5 * 1024**3, server_default=str(5 * 1024**3), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now, nullable=False)
+
+
 class User(Base):
     __tablename__ = "users"
     __table_args__ = (UniqueConstraint("organization_id", "email"),)
@@ -46,11 +54,11 @@ class User(Base):
     failed_logins: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # An administrator can demand a new password without the user asking for one.
-    # While this is set, only the account-recovery endpoints are reachable.
+    # While set, only account-recovery endpoints are reachable.
+    admin_locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # When the current password stops being accepted. Derived from policy at the
-    # moment of each change; NULL on legacy rows is resolved from ``created_at``.
+    # NULL on legacy rows is resolved from ``created_at`` under current policy.
     password_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
@@ -89,8 +97,7 @@ class RefreshSession(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    # Rotation keeps the consumed row so a replayed token can be detected: a
-    # revoked token presented again is treated as theft, not as "unknown".
+    # Retain consumed rows so replayed refresh tokens can be recognized as theft.
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     replaced_by_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     user: Mapped[User] = relationship(back_populates="sessions")
@@ -101,7 +108,7 @@ class AuditLog(Base):
 
     __tablename__ = "audit_logs"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), index=True)
     actor_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     actor_email: Mapped[str] = mapped_column(String(255), default="")
     actor_name: Mapped[str] = mapped_column(String(160), default="")
@@ -113,3 +120,19 @@ class AuditLog(Base):
     ip_address: Mapped[str] = mapped_column(String(45), default="")
     user_agent: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
+class ExportEvent(Base):
+    __tablename__ = "export_events"
+    __table_args__ = (CheckConstraint("stage IN ('requested','server_generated','client_generated','client_failed')", name="ck_export_events_stage"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False, index=True)
+    actor_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    entity_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    entity_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    entity_label: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    format: Mapped[str] = mapped_column(String(10), nullable=False)
+    row_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    stage: Mapped[str] = mapped_column(String(30), default="requested", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

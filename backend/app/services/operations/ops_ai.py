@@ -18,11 +18,9 @@ import logging
 import re
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from io import BytesIO
 from typing import Any
 
 from fastapi import HTTPException
-from pypdf import PdfReader
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -1258,10 +1256,10 @@ def _source_excerpt_for_report(db: Session, org_id: str, report: OpsDailyReport)
     name = (doc.file_name or "").lower()
     if name.endswith(".pdf"):
         try:
-            reader = PdfReader(BytesIO(doc.content))
+            from app.core.pdf_safety import parse_pdf_bounded
+            texts, _boxes = parse_pdf_bounded(bytes(doc.content))
             chunks = []
-            for pg in reader.pages[:6]:
-                txt = pg.extract_text() or ""
+            for txt in texts[:6]:
                 if txt:
                     chunks.append(" ".join(txt.split())[:1400])
             return "\n".join(chunks)[:4200]

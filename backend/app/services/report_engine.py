@@ -33,6 +33,7 @@ from sqlalchemy import Date as SADate, DateTime as SADateTime, and_, select
 from sqlalchemy.orm import Session
 
 from app.core.precision import DECIMAL_PLACES
+from app.core.time import wat_day_bounds_utc
 from app.models import ReportDefinition
 from app.core.spreadsheets import safe_csv_cell
 from app.services import report_formula as formula
@@ -203,7 +204,7 @@ def _resolve(catalog, source_table: str, item: dict, owner: str):
         raise ReportError(f"{owner}: {error}") from error
 
 
-def validate_definition(db: Session, payload: dict, organization_id: str) -> dict:
+def validate_definition(db: Session, payload: dict, organization_id: str, capabilities: set[str] | frozenset[str] = frozenset(), user_id: str | None = None) -> dict:
     """Return a normalised design, or raise :class:`ReportError` with the problems."""
     from app.models import Role, User
 
@@ -218,7 +219,7 @@ def validate_definition(db: Session, payload: dict, organization_id: str) -> dic
         raise ReportError("Give the report a name.")
     if design["report_type"] not in REPORT_TYPES:
         raise ReportError("Choose either a tabular or a matrix report.")
-    catalog = build_catalog(db.get_bind())
+    catalog = build_catalog(db.get_bind(), capabilities=capabilities, user_id=user_id)
     table = catalog.get(design["source_table"])
     if table is None:
         raise ReportError("Choose the table this report reads from. It is not available in this workspace.")
@@ -735,7 +736,7 @@ def format_value(value, column: dict) -> str:
         if moment is None:
             return formula.to_text(value)
         if isinstance(moment, datetime):
-            from app.core.time import as_wat
+            from app.core.time import wat_day_bounds_utc, as_wat
 
             wat_moment = as_wat(moment) or moment
             if wat_moment.hour or wat_moment.minute:
@@ -876,13 +877,15 @@ def _build_statement(catalog, design: dict, organization_id: str, fields: dict, 
         if column is not None and isinstance(column_type, (SADateTime, SADate)):
             if start:
                 if isinstance(column_type, SADateTime):
-                    statement = statement.where(base.table.c[column.name] >= datetime.combine(start, datetime_time.min))
+                    utc_start, _ = wat_day_bounds_utc(start, None)
+                    statement = statement.where(base.table.c[column.name] >= utc_start)
                 else:
                     statement = statement.where(base.table.c[column.name] >= start)
                 pushed = True
             if end:
                 if isinstance(column_type, SADateTime):
-                    statement = statement.where(base.table.c[column.name] < datetime.combine(end + timedelta(days=1), datetime_time.min))
+                    _, utc_end = wat_day_bounds_utc(None, end)
+                    statement = statement.where(base.table.c[column.name] < utc_end)
                 else:
                     statement = statement.where(base.table.c[column.name] <= end)
                 pushed = True
@@ -974,10 +977,10 @@ def _calculation_order(columns: list[dict]) -> list[str]:
     return order
 
 
-def run_report(db: Session, design: dict, raw_params: dict, organization_id: str) -> dict:
+def run_report(db: Session, design: dict, raw_params: dict, organization_id: str, capabilities: set[str] | frozenset[str] = frozenset(), user_id: str | None = None) -> dict:
     started = time.monotonic()
     deadline = started + TIME_BUDGET_SECONDS
-    catalog = build_catalog(db.get_bind())
+    catalog = build_catalog(db.get_bind(), capabilities=capabilities, user_id=user_id)
     if design["source_table"] not in catalog:
         raise ReportError("The table this report reads from is no longer available in this workspace.", 409)
     params = _parse_params(design, raw_params or {})
@@ -1166,7 +1169,7 @@ def run_report(db: Session, design: dict, raw_params: dict, organization_id: str
 
 
 def _wat_iso_now() -> str:
-    from app.core.time import wat_now
+    from app.core.time import wat_day_bounds_utc, wat_now
 
     return wat_now().isoformat(timespec="seconds")
 

@@ -93,6 +93,7 @@ export default function BackupRecovery() {
   const [validating, setValidating] = useState('')
   const [executeDialog, setExecuteDialog] = useState<BackupRestoreRequest | null>(null)
   const [executeText, setExecuteText] = useState('')
+  const [preserveLiveOnlyTables, setPreserveLiveOnlyTables] = useState(false)
   const [executeRemarks, setExecuteRemarks] = useState('')
   const [executeError, setExecuteError] = useState('')
   const [executing, setExecuting] = useState(false)
@@ -325,10 +326,11 @@ export default function BackupRecovery() {
     setExecuteError('')
     try {
       const result = await api<BackupRestoreRequest>(`/backup/restore-requests/${executeDialog.id}/execute`, {
-        method: 'POST', body: body({ confirmation_text: executeText, remarks: executeRemarks }),
+        method: 'POST', body: body({ confirmation_text: executeText, preserve_live_only_tables: preserveLiveOnlyTables, remarks: executeRemarks }),
       })
       setExecuteDialog(null)
       setExecuteText('')
+      setPreserveLiveOnlyTables(false)
       setExecuteRemarks('')
       setNotice(`Restored ${result.backup_number}: ${result.rows_restored.toLocaleString()} rows across ${result.tables_restored} tables. A safety backup (${result.pre_restore_backup_number}) was taken first.`)
       await load()
@@ -447,7 +449,7 @@ export default function BackupRecovery() {
           )}
           {data.can_execute && canExecute && (
             <Button size="small" color="error" variant="outlined" startIcon={<PlayArrowRounded sx={{ fontSize: 15 }}/>}
-              onClick={() => { setExecuteDialog(data); setExecuteText(''); setExecuteRemarks(''); setExecuteError('') }}>Run restore</Button>
+              onClick={() => { setExecuteDialog(data); setExecuteText(''); setPreserveLiveOnlyTables(false); setExecuteRemarks(''); setExecuteError('') }}>Run restore</Button>
           )}
           <Button size="small" startIcon={<HistoryOutlined sx={{ fontSize: 15 }}/>} onClick={() => void showHistory(data)}>History</Button>
           {data.can_cancel && <Button size="small" color="inherit" onClick={() => { setCancelRequest(data); setCancelRemarks('') }}>Cancel</Button>}
@@ -741,7 +743,7 @@ export default function BackupRecovery() {
           {validation.detail.validation.status === 'passed'
             ? 'The archive applies cleanly. The restore can be run.'
             : validation.detail.validation.status === 'passed_with_warnings'
-              ? 'The archive applies, but some tables differ from the current data (rows were added or changed since the backup). Review the list before running it.'
+              ? `The archive applies with differences. ${validation.detail.validation.live_only_tables ? `Newer live tables will be preserved untouched: ${validation.detail.validation.live_only_tables}. ` : ''}Review the list before running it.`
               : 'The archive cannot be applied as it stands. Do not run this restore; take a fresh backup instead.'}
         </Alert>
         <Stack direction="row" gap={3} flexWrap="wrap">
@@ -761,7 +763,7 @@ export default function BackupRecovery() {
                 <td style={{ padding: '6px 10px', fontFamily: 'monospace' }}>{row.table_name}</td>
                 <td style={{ padding: '6px 10px', textAlign: 'right' }} className="tnum">{row.archive_rows.toLocaleString()}</td>
                 <td style={{ padding: '6px 10px', textAlign: 'right' }} className="tnum">{row.database_rows.toLocaleString()}</td>
-                <td style={{ padding: '6px 10px', textAlign: 'right' }}><Tag tone={row.status === 'matches' ? 'success' : row.status === 'missing' ? 'error' : 'warning'}>{row.status}</Tag></td>
+                <td style={{ padding: '6px 10px', textAlign: 'right' }}><Tag tone={row.status === 'match' ? 'success' : row.status === 'missing' ? 'error' : row.status === 'live_only' ? 'info' : 'warning'}>{row.status}</Tag></td>
               </tr>)}
             </tbody>
           </table>
@@ -775,8 +777,17 @@ export default function BackupRecovery() {
       submitLabel="Restore now" submitDisabled={executeText.trim() !== (executeDialog?.confirmation_phrase ?? '')}>
       <Stack spacing={2.2} sx={{ pt: .5 }}>
         <Alert severity="warning" icon={<WarningAmberRounded/>}>
-          Everything currently in this workspace is replaced by the archive. A safety backup is taken automatically first, so this step can be undone by restoring that copy.
+          Matching tables currently in this workspace are replaced by the archive. A safety backup is taken automatically first, so this step can be undone by restoring that copy.
         </Alert>
+        {executeDialog?.live_only_tables && <>
+          <Alert severity="info">
+            This older archive does not contain these newer tables; they will be preserved untouched: {executeDialog.live_only_tables}.
+          </Alert>
+          <FormControlLabel
+            control={<Checkbox checked={preserveLiveOnlyTables} onChange={event => setPreserveLiveOnlyTables(event.target.checked)} />}
+            label="I reviewed the newer tables and want to preserve them during this restore."
+          />
+        </>}
         <Box>
           <Typography fontSize={12.5} sx={{ mb: .8 }}>
             Type <Box component="b" fontFamily="monospace">{executeDialog?.confirmation_phrase}</Box> to confirm.

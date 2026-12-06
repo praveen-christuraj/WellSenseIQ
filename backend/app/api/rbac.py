@@ -127,8 +127,13 @@ def update_user(item_id: str, data: UserUpdate, request: Request, db: Db, user: 
     if data.is_active is False and (item.id == user.id or any(r.is_owner for r in item.roles)):
         raise HTTPException(403, "Cannot deactivate yourself or an organization owner")
     changed = [key for key, value in data.model_dump(exclude_unset=True).items() if getattr(item, key) != value]
+    was_active = item.is_active
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(item, key, value)
+    if was_active and item.is_active is False:
+        item.token_version += 1
+        for session in list(item.sessions):
+            db.delete(session)
     if changed:
         audit.record(db, organization_id=user.organization_id, actor=user, action="update", entity_type="user",
                      entity_id=item.id, entity_label=item.email,

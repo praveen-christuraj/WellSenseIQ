@@ -1,4 +1,4 @@
-import { exportCsv, exportPdf, exportXlsx, type ExportColumn } from './export'
+import { exportCsv, exportPdf, exportXlsx, spreadsheetText, type ExportColumn } from './export'
 import { formatAmount, formatPrecise } from './invoiceCalculations'
 import { buildIdvsSheet, type IdvsSheet, type SheetCell } from './idvsSheet'
 import { idvsSheet as sheetTokens } from '../designSystem'
@@ -168,18 +168,18 @@ async function writeIdvsXlsx(fileName: string, sheet: IdvsSheet) {
     const style = { ...base, align: cell.align ?? 'left', fontWeight: cell.bold ? 'bold' : 'normal', wrap: true }
     if (cell.amount !== undefined) return { ...style, type: Number, value: cell.amount, format: '#,##0.000;-#,##0.000', align: 'right' }
     if (cell.quantity !== undefined) return { ...style, type: Number, value: cell.quantity, format: 'General', align: 'right' }
-    return { ...style, type: String, value: cell.text ?? '' }
+    return { ...style, type: String, value: spreadsheetText(cell.text ?? '') }
   }
   const widthOf = (key: string) => key.endsWith('Qty') ? 10 : key.endsWith('Days') ? 12 : key.endsWith('Unit') ? 18 : key.endsWith('Total') ? 20 :
     key === 'sno' ? 7 : key === 'description' ? 90 : key === 'difference' ? 18 : 26
-  const titleRow = [{ value: sheet.title, type: String, columnSpan: columnCount, fontFamily: font, fontSize: pt.title, fontWeight: 'bold' as const, align: 'center' as const, alignVertical: 'center' as const, borderStyle: 'medium' as const, height: 30 }]
+  const titleRow = [{ value: spreadsheetText(sheet.title), type: String, columnSpan: columnCount, fontFamily: font, fontSize: pt.title, fontWeight: 'bold' as const, align: 'center' as const, alignVertical: 'center' as const, borderStyle: 'medium' as const, height: 30 }]
   const infoRows = sheet.infoLeft.map((left, index) => {
     const row: (Record<string, unknown> | null)[] = new Array(columnCount).fill(null)
-    row[0] = { type: String, value: left, columnSpan: sheet.invoiceStart, fontFamily: font, fontSize: pt.heading, fontWeight: 'bold' as const, height: 20 }
-    row[sheet.verifiedStart] = { type: String, value: sheet.infoRight[index], columnSpan: columnCount - sheet.verifiedStart, fontFamily: font, fontSize: pt.heading, fontWeight: 'bold' as const }
+    row[0] = { type: String, value: spreadsheetText(left), columnSpan: sheet.invoiceStart, fontFamily: font, fontSize: pt.heading, fontWeight: 'bold' as const, height: 20 }
+    row[sheet.verifiedStart] = { type: String, value: spreadsheetText(sheet.infoRight[index]), columnSpan: columnCount - sheet.verifiedStart, fontFamily: font, fontSize: pt.heading, fontWeight: 'bold' as const }
     return row
   })
-  const idvsRow = [{ type: String, value: `IDVS No: ${sheet.idvsNumber}`, columnSpan: columnCount, fontFamily: font, fontSize: pt.heading, fontWeight: 'bold' as const, height: 22 }]
+  const idvsRow = [{ type: String, value: spreadsheetText(`IDVS No: ${sheet.idvsNumber}`), columnSpan: columnCount, fontFamily: font, fontSize: pt.heading, fontWeight: 'bold' as const, height: 22 }]
   const body = sheet.body.map(row => row.cells)
   const heights = sheet.body.map(row => {
     const description = row.cells[1]?.text ?? ''

@@ -144,7 +144,7 @@ def update_well_plan_adjustment(
 @router.post(
     "/rig-well/plan-adjustments/{adjustment_id}/approve",
     response_model=WellPlanAdjustmentOut,
-    dependencies=[Depends(require("rig-well:plan-adjust"))],
+    dependencies=[Depends(require("rig-well:plan-approve"))],
 )
 def approve_well_plan_adjustment(
     adjustment_id: str, data: SowApprovalIn, request: Request, db: Db, user: Current
@@ -155,7 +155,7 @@ def approve_well_plan_adjustment(
 @router.post(
     "/rig-well/plan-adjustments/{adjustment_id}/void",
     response_model=WellPlanAdjustmentOut,
-    dependencies=[Depends(require("rig-well:plan-adjust"))],
+    dependencies=[Depends(require("rig-well:plan-approve"))],
 )
 def void_well_plan_adjustment(
     adjustment_id: str, data: SowApprovalIn, request: Request, db: Db, user: Current

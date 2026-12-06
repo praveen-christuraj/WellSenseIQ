@@ -16,10 +16,11 @@ person who may approve and run a restore:
 import tempfile
 from datetime import datetime, timezone
 from math import ceil
+import logging
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import StreamingResponse
 
 from app.api.deps import Current, Db, granted, owner, require
 from app.core.config import get_settings
@@ -48,6 +49,7 @@ from app.services import audit
 from app.services import backup as service
 
 router = APIRouter(prefix="/backup", tags=["Backup & Recovery"])
+log = logging.getLogger("app.api.backup")
 
 
 # ---------------------------------------------------------------------------
@@ -96,7 +98,7 @@ def _job_out(db: Db, user: User, job: BackupJob, open_request: str = "") -> Back
 def _open_request_map(db: Db, organization_id: str) -> dict[str, str]:
     rows = db.query(BackupRestoreRequest).filter(
         BackupRestoreRequest.organization_id == organization_id,
-        BackupRestoreRequest.status.in_(service.PENDING_REQUEST_STATUSES),
+        BackupRestoreRequest.status.in_(service.PROTECTED_REQUEST_STATUSES),
     ).all()
     return {row.backup_job_id: row.request_number for row in rows}
 
@@ -113,7 +115,12 @@ def _latest_validation_status(db: Db, request_id: str) -> str:
 
 def _request_out(db: Db, user: User, request: BackupRestoreRequest) -> BackupRestoreRequestOut:
     job = db.get(BackupJob, request.backup_job_id)
-    validation_status = _latest_validation_status(db, request.id)
+    latest_validation = db.scalar(
+        select(BackupValidation)
+        .where(BackupValidation.restore_request_id == request.id)
+        .order_by(BackupValidation.started_at.desc())
+    )
+    validation_status = latest_validation.status if latest_validation else ""
     can_approve = (
         request.status == "pending_approval"
         and request.requested_by_user_id != user.id
@@ -158,6 +165,7 @@ def _request_out(db: Db, user: User, request: BackupRestoreRequest) -> BackupRes
         can_execute=can_execute,
         can_cancel=can_cancel,
         latest_validation_status=validation_status,
+        live_only_tables=latest_validation.live_only_tables if latest_validation else "",
     )
 
 
@@ -226,7 +234,7 @@ def overview(db: Db, user: Current) -> BackupOverview:
         verified_count=sum(1 for job in jobs if job.checksum_verified_at is not None),
         scheduled=ready["scheduled"],
         next_run_at=ready["next_run_at"],
-        open_requests=sum(1 for request in requests if request.status in service.PENDING_REQUEST_STATUSES),
+        open_requests=sum(1 for request in requests if request.status in service.PROTECTED_REQUEST_STATUSES),
         restored_count=sum(1 for request in requests if request.status == "restored"),
         readiness=BackupReadiness(**{**ready, "latest_backup": _job_out(db, user, ready["latest_backup"]) if ready["latest_backup"] else None}),
     )
@@ -258,7 +266,7 @@ def update_settings(payload: BackupSettingsIn, request: Request, db: Db, user: C
     # Prove the destination is writable now, not when the first scheduled run fails.
     try:
         settings.backup_directory = payload.backup_directory
-        directory = service.archive_directory(settings, service.workspace_slug(db, user.organization_id))
+        directory = service.archive_directory(settings, service.workspace_slug(db, user.organization_id), user.organization_id)
         probe = Path(directory) / ".write-probe"
         probe.write_text("ok", encoding="utf-8")
         probe.unlink()
@@ -380,20 +388,34 @@ def verify(job_id: str, request: Request, db: Db, user: Current) -> BackupChecks
 
 
 @router.get("/jobs/{job_id}/download", dependencies=[Depends(require("backup:download"))])
-def download(job_id: str, db: Db, user: Current) -> FileResponse:
+def download(job_id: str, db: Db, user: Current) -> StreamingResponse:
     job = db.get(BackupJob, job_id)
     if job is None or job.organization_id != user.organization_id:
         raise HTTPException(404, "That backup is not in this workspace.")
     if job.status not in {"completed", "checksum_mismatch"}:
         raise HTTPException(409, "Only a completed backup can be downloaded.")
     try:
-        path = service.ensure_within_root(Path(job.file_path))
+        handle = service.open_archive_read(Path(job.file_path))
+    except FileNotFoundError as error:
+        raise HTTPException(404, "The archive file is missing from the server. Take a fresh backup.") from error
     except service.BackupError as error:
         raise _fail(error) from error
-    if not path.exists():
-        raise HTTPException(404, "The archive file is missing from the server. Take a fresh backup.")
-    service.audit_export(db, job, user)
-    return FileResponse(path, media_type="application/gzip", filename=job.file_name or path.name)
+    try:
+        service.audit_export(db, job, user)
+    except Exception:
+        handle.close()
+        raise
+    def chunks():
+        try:
+            while block := handle.read(1024 * 1024):
+                yield block
+        finally:
+            handle.close()
+    media_type = "application/gzip" if job.compression == "gzip" else "application/x-ndjson"
+    return StreamingResponse(chunks(), media_type=media_type, headers={
+        "Content-Disposition": f'attachment; filename="{job.file_name or Path(job.file_path).name}"',
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.post("/jobs/import", response_model=BackupJobOut, dependencies=[Depends(require("backup:create"))])
@@ -429,7 +451,10 @@ def import_archive(
         raise _fail(error) from error
     finally:
         handle.close()
-        Path(handle.name).unlink(missing_ok=True)
+        try:
+            service.unlink_archive(Path(handle.name), missing_ok=True)
+        except (service.BackupError, OSError):
+            log.warning("Could not safely remove temporary backup upload %s", handle.name)
     return _job_out(db, user, job)
 
 
@@ -552,7 +577,9 @@ def execute(request_id: str, payload: RestoreExecuteIn, db: Db, user: Current) -
     try:
         row = service.execute_restore_request(
             db, row, user,
-            confirmation_text=payload.confirmation_text, remarks=payload.remarks,
+            confirmation_text=payload.confirmation_text,
+            preserve_live_only_tables=payload.preserve_live_only_tables,
+            remarks=payload.remarks,
         )
     except service.BackupError as error:
         raise _fail(error) from error

@@ -279,7 +279,7 @@ export default function BusinessDashboard() {
       grid: { left: 8, right: 26, top: 30, bottom: 8, containLabel: true },
       legend: { top: 0, textStyle: { color: axis.text }, itemWidth: 12, itemHeight: 8 },
       tooltip: {
-        trigger: 'axis', axisPointer: { type: 'shadow', snap: true },
+        trigger: 'axis', renderMode: 'richText', axisPointer: { type: 'shadow', snap: true },
         valueFormatter: value => (value === '-' ? '—' : money(String(value ?? 0), currency)),
       },
       xAxis: { type: 'value', axisLabel: { color: axis.text, fontSize: 10.5 }, splitLine: { lineStyle: { color: axis.line } } },
@@ -302,7 +302,7 @@ export default function BusinessDashboard() {
       grid: { left: 8, right: 30, top: 30, bottom: 8, containLabel: true },
       legend: { top: 0, textStyle: { color: axis.text }, itemWidth: 12, itemHeight: 8 },
       tooltip: {
-        trigger: 'axis', axisPointer: { type: 'shadow', snap: true },
+        trigger: 'axis', renderMode: 'richText', axisPointer: { type: 'shadow', snap: true },
         valueFormatter: value => `${Number(value ?? 0).toLocaleString(undefined, {
           minimumFractionDigits: 3, maximumFractionDigits: 3,
         })} d`,
@@ -390,14 +390,15 @@ export default function BusinessDashboard() {
       animation: false,
       tooltip: {
         trigger: 'item',
+        renderMode: 'richText',
         // The slice under the cursor is named with its exact value and share, so
         // a thin ring segment can never show the neighbouring group's figure.
         formatter: (params: unknown) => {
           const item = params as { name?: string; value?: number | string; percent?: number; marker?: string }
           const value = Number(item.value ?? 0)
           const share = item.percent ?? (total > 0 ? (value / total) * 100 : 0)
-          return `${item.marker ?? ''}<b>${item.name ?? ''}</b><br/>`
-            + `${money(String(value), currency)}<br/>`
+          return `${item.marker ?? ''}${item.name ?? ''}\n`
+            + `${money(String(value), currency)}\n`
             + `${Number(share).toFixed(1)}% of actual cost`
         },
       },
@@ -444,7 +445,7 @@ export default function BusinessDashboard() {
       animation: false,
       grid: { left: 8, right: 48, top: 8, bottom: 8, containLabel: true },
       tooltip: {
-        trigger: 'axis', axisPointer: { type: 'shadow', snap: true },
+        trigger: 'axis', renderMode: 'richText', axisPointer: { type: 'shadow', snap: true },
         // Read the well from the clicked point's identity, not from a row number:
         // the rows are sorted by progress, so a positional read can name the
         // neighbouring well.
@@ -455,7 +456,7 @@ export default function BusinessDashboard() {
             ? rows.find(candidate => chartRowId('well', candidate.well_id) === identity)
             : rows[point?.dataIndex ?? 0]
           if (!row) return ''
-          return `${row.well_code}<br/>${percent(row.depth_progress_percent)} · ${decimal(row.actual_depth, 0)} of ${decimal(row.planned_depth, 0)} m`
+          return `${row.well_code}\n${percent(row.depth_progress_percent)} · ${decimal(row.actual_depth, 0)} of ${decimal(row.planned_depth, 0)} m`
         },
       },
       xAxis: { type: 'value', max: 100, axisLabel: { color: axis.text, fontSize: 10.5, formatter: '{value}%' }, splitLine: { lineStyle: { color: axis.line } } },

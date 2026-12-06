@@ -99,8 +99,9 @@ export type BackupValidation = {
   dry_run_performed: boolean
   table_count: number
   row_count: number
-  missing_tables: number
-  changed_tables: number
+  missing_tables: string
+  live_only_tables: string
+  changed_tables: string
   error_message: string
   started_by_display: string
   started_at: string
@@ -146,6 +147,7 @@ export type BackupRestoreRequest = {
   can_execute: boolean
   can_cancel: boolean
   latest_validation_status: string
+  live_only_tables: string
 }
 
 export type BackupRestoreRequestList = {

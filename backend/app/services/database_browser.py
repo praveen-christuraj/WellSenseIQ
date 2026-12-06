@@ -26,7 +26,7 @@ from decimal import Decimal
 from typing import Callable
 from uuid import UUID
 
-from sqlalchemy import Boolean, Date, DateTime, Float, Integer, MetaData, Numeric, Table, Time, func, select
+from sqlalchemy import BINARY, VARBINARY, Boolean, Date, DateTime, Float, Integer, LargeBinary, MetaData, Numeric, Table, Time, false, func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.orm import Session
@@ -36,19 +36,42 @@ from app.core.spreadsheets import safe_csv_cell
 # Tables that are internal plumbing or hold session secrets: never listed.
 # Personal finding read states are accessible only through the caller-scoped API,
 # not through workspace-wide database browsing or report-builder catalogues.
-HIDDEN_TABLES = frozenset({"alembic_version", "refresh_sessions", "cost_intelligence_read_states"})
+HIDDEN_TABLES = frozenset({
+    "alembic_version", "refresh_sessions", "cost_intelligence_read_states",
+    "password_history", "password_reset_attempts", "password_reset_requests", "report_definition_versions",
+    "workflow_task_events", "report_definition_columns", "report_definition_conditions",
+    "report_definition_filters", "report_definition_runtime_filters", "report_definition_groupings",
+    "report_definition_sorts", "report_definition_grants", "record_template_lines",
+})
 # Columns that hold credentials, token material or lockout state: never shown.
 HIDDEN_COLUMN_PATTERN = re.compile(r"password|secret|token|hash", re.IGNORECASE)
-HIDDEN_COLUMNS = frozenset({"failed_logins", "locked_until", "token_version"})
+HIDDEN_COLUMNS = frozenset({"failed_logins", "locked_until", "token_version", "admin_locked_at", "file_path", "design_snapshot"})
 # The grid preview is capped so a very large table cannot exhaust memory in the browser.
 PREVIEW_ROW_LIMIT = 5000
 # Full CSV downloads are streamed to a temporary file; this cap protects the API host.
 EXPORT_ROW_LIMIT = 250_000
 EXPORT_FORMATS = ("csv", "xlsx", "pdf")
+TABLE_ACCESS_POLICY = {
+    "Daily Cost Management": "daily-cost:read", "AFE Management": "afe:read",
+    "Rig & Well Management": "rig-well:read", "Master Data Management": "master-data:read",
+    "Invoice Processing": "invoice-processing:read", "Well Operations": "ops-report:read",
+    "Other Managements": "audit:read", "User Management": "users:read",
+    "Assistant": "assistant:read", "Notifications": "notifications:read",
+    "Workflow": "tasks:read", "Report Builder": "custom-reports:read",
+    "Backup & Recovery": "backup:read", "Templates": "template:read",
+}
 MAX_SCOPE_DEPTH = 4
 
 # Module grouping used by the catalogue. Matched by table-name prefix, first match wins.
 MODULE_GROUPS: tuple[tuple[str, str], ...] = (
+    ("assistant_conversations", "Assistant"),
+    ("user_notifications", "Notifications"),
+    ("workflow_tasks", "Workflow"),
+    ("report_definition", "Report Builder"),
+    ("record_template", "Templates"),
+    ("backup", "Backup & Recovery"),
+    ("cost_reconcil", "Daily Cost Management"),
+    ("cost_intelligence", "Daily Cost Management"),
     ("daily_cost", "Daily Cost Management"),
     ("afe", "AFE Management"),
     ("rigs", "Rig & Well Management"),
@@ -81,6 +104,12 @@ MODULE_GROUPS: tuple[tuple[str, str], ...] = (
     ("mud_", "Master Data Management"),
     ("invoice_", "Invoice Processing"),
     ("ops_", "Well Operations"),
+    ("assistant_", "Assistant"),
+    ("notification", "Notifications"),
+    ("workflow_", "Workflow"),
+    ("report_", "Report Builder"),
+    ("backup_", "Backup & Recovery"),
+    ("record_template", "Templates"),
 )
 
 
@@ -106,7 +135,7 @@ class BrowsableTable:
 
     @property
     def visible_columns(self) -> list:
-        return [column for column in self.table.columns if not is_hidden_column(column.name)]
+        return [column for column in self.table.columns if not is_hidden_column(column.name) and not is_binary_column(column)]
 
     @property
     def primary_key(self) -> list[str]:
@@ -115,6 +144,11 @@ class BrowsableTable:
 
 def is_hidden_column(name: str) -> bool:
     return name in HIDDEN_COLUMNS or bool(HIDDEN_COLUMN_PATTERN.search(name))
+
+
+def is_binary_column(column) -> bool:
+    """Never project attachment bytes into generic preview/export workers."""
+    return isinstance(column.type, (LargeBinary, BINARY, VARBINARY)) or column.type.__class__.__name__.lower() in {"bytea", "blob"}
 
 
 def module_group(table_name: str) -> str:
@@ -176,23 +210,95 @@ def reflect(engine: Engine) -> MetaData:
     return metadata
 
 
-def browsable_tables(engine: Engine) -> dict[str, BrowsableTable]:
-    """Every table this workspace may browse, keyed by table name."""
+def _personal_scope(table: Table, user_id: str | None, capabilities: set[str] | frozenset[str]):
+    """Narrow known personal tables; unknown ownership models are never exposed."""
+    personal = {
+        "assistant_conversations", "user_notifications", "record_templates", "workflow_tasks", "report_definitions"
+    }
+    template_child = any(
+        any(element.column.table.name == "record_templates" for element in constraint.elements)
+        for constraint in table.foreign_key_constraints
+    )
+    if not user_id:
+        return false() if table.name in personal or template_child else None
+    if table.name == "assistant_conversations" and "user_id" in table.c:
+        return table.c.user_id == user_id
+    if table.name == "report_definitions":
+        grants = table.metadata.tables.get("report_definition_grants")
+        user_roles = table.metadata.tables.get("user_roles")
+        if grants is None or user_roles is None or "created_by_user_id" not in table.c:
+            return None
+        role_ids = select(user_roles.c.role_id).where(user_roles.c.user_id == user_id)
+        grant_ids = select(grants.c.definition_id).where(
+            ((grants.c.grant_type == "user") & (grants.c.user_id == user_id))
+            | ((grants.c.grant_type == "role") & grants.c.role_id.in_(role_ids))
+        )
+        allowed = (table.c.created_by_user_id == user_id) | table.c.id.in_(grant_ids)
+        if "visibility" in table.c and ("report-builder:read" in capabilities or "custom-reports:read" in capabilities or "*" in capabilities):
+            allowed = allowed | (table.c.visibility == "internal")
+        return allowed
+    if table.name == "user_notifications" and "recipient_user_id" in table.c:
+        return table.c.recipient_user_id == user_id
+    if table.name == "record_templates" and "user_id" in table.c:
+        own = table.c.user_id == user_id
+        return own | table.c.is_shared.is_(True) if "is_shared" in table.c else own
+    for constraint in table.foreign_key_constraints:
+        if len(constraint.columns) == 1:
+            local = list(constraint.columns)[0]
+            remote = list(constraint.elements)[0].column
+            parent = remote.table
+            if parent.name == "record_templates" and "user_id" in parent.c:
+                allowed = parent.c.user_id == user_id
+                if "is_shared" in parent.c:
+                    allowed = allowed | parent.c.is_shared.is_(True)
+                return local.in_(select(remote).where(allowed))
+    if table.name == "workflow_tasks":
+        if "tasks:manage" in capabilities or "*" in capabilities:
+            return None
+        conditions = []
+        if "assignee_user_id" in table.c:
+            conditions.append(table.c.assignee_user_id == user_id)
+        if "created_by_user_id" in table.c:
+            created_by = table.c.created_by_user_id == user_id
+            if "task_type" in table.c:
+                created_by = created_by & (table.c.task_type != "password_reset")
+            conditions.append(created_by)
+        if "required_permission" in table.c and capabilities:
+            conditions.append(table.c.required_permission.in_(tuple(capabilities)))
+        if conditions:
+            from sqlalchemy import or_
+            return or_(*conditions)
+    return None
+
+
+def browsable_tables(engine: Engine, *, capabilities: set[str] | frozenset[str] = frozenset(), user_id: str | None = None, internal: bool = False) -> dict[str, BrowsableTable]:
+    """Tables explicitly permitted by the fail-closed table policy."""
     metadata = reflect(engine)
     result: dict[str, BrowsableTable] = {}
     for name, table in metadata.tables.items():
-        if name in HIDDEN_TABLES:
+        if name in HIDDEN_TABLES and not internal:
+            continue
+        group = module_group(name)
+        required = TABLE_ACCESS_POLICY.get(group)
+        permitted = required in capabilities if required else False
+        if group == "Report Builder":
+            permitted = bool({"report-builder:read", "custom-reports:read", "*"} & set(capabilities))
+        if not internal and not permitted:
             continue
         resolved = _scope_for(table)
         if resolved is None:
             continue
         scope, label = resolved
-        result[name] = BrowsableTable(table=table, scope=scope, scope_label=label, group=module_group(name))
+        personal_scope = _personal_scope(table, user_id, capabilities)
+        if personal_scope is not None:
+            base_scope = scope
+            scope = lambda org, b=base_scope, p=personal_scope: b(org) & p
+        result[name] = BrowsableTable(table=table, scope=scope, scope_label=label, group=group)
     return result
 
 
-def get_browsable(engine: Engine, table_name: str) -> BrowsableTable:
-    tables = browsable_tables(engine)
+def get_browsable(engine: Engine, table_name: str, *, capabilities: set[str] | frozenset[str] = frozenset(), user_id: str | None = None) -> BrowsableTable:
+    tables = browsable_tables(engine, capabilities=capabilities, user_id=user_id)
     if table_name not in tables:
         raise DatabaseBrowserError(404, "Table not found or not available in this workspace")
     return tables[table_name]

@@ -111,6 +111,8 @@ class BackupCleanupOut(BaseModel):
     deleted_jobs: list[str]
     deleted_count: int
     freed_bytes: int
+    failed_deletions: list[str] = Field(default_factory=list)
+    failed_deletion_count: int = 0
     kept_count: int
     retention_days: int
     keep_minimum: int
@@ -171,6 +173,7 @@ class RestoreDecisionIn(_Strict):
 
 class RestoreExecuteIn(_Strict):
     confirmation_text: str = Field(min_length=1, max_length=120)
+    preserve_live_only_tables: bool = False
     remarks: str = Field(default="", max_length=1000)
 
 
@@ -204,6 +207,7 @@ class BackupRestoreRequestOut(BaseModel):
     can_execute: bool
     can_cancel: bool
     latest_validation_status: str
+    live_only_tables: str
 
 
 class BackupRestoreRequestList(BaseModel):
@@ -232,6 +236,7 @@ class BackupValidationOut(BaseModel):
     table_count: int
     row_count: int
     missing_tables: str
+    live_only_tables: str
     changed_tables: str
     started_by_display: str
     started_at: datetime
