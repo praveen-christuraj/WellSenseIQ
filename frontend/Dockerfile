@@ -11,7 +11,7 @@ RUN --mount=type=secret,id=proxy_ca,uid=1000,gid=1000,mode=0400 \
 COPY --chown=node:node --chmod=0755 . ./
 RUN npm run build
 
-FROM nginx:1.30.6-alpine3.24@sha256:0e52bd054126cdc040b1276c0af347aeb02a41b9cfe305d6094767ac30e97949 AS runtime
+FROM nginx:1.31-alpine3.24@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae AS runtime
 # High port and writable temporary files allow a non-root, read-only runtime.
 RUN sed -i '/^user[[:space:]]/d; s@^pid[[:space:]].*;@pid /tmp/nginx.pid;@' /etc/nginx/nginx.conf
 COPY --chmod=0644 proxy_params_wcp.conf /etc/nginx/proxy_params_wcp.conf
