@@ -44,10 +44,16 @@ def upgrade() -> None:
     op.add_column("user_notifications", sa.Column("first_read_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("user_notifications", sa.Column("dismissed_at", sa.DateTime(timezone=True), nullable=True))
 
-    op.add_column("well_plan_adjustments", sa.Column("created_by_user_id", sa.String(36), sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True))
-    op.create_index("ix_well_plan_adjustments_created_by_user_id", "well_plan_adjustments", ["created_by_user_id"])
-    op.add_column("afe_sow_adjustments", sa.Column("created_by_user_id", sa.String(36), sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True))
-    op.create_index("ix_afe_sow_adjustments_created_by_user_id", "afe_sow_adjustments", ["created_by_user_id"])
+    # SQLite cannot ALTER a table to add a foreign key in place; batch mode
+    # copies the table atomically there and issues plain ALTERs elsewhere.
+    for table in ("well_plan_adjustments", "afe_sow_adjustments"):
+        with op.batch_alter_table(table) as batch:
+            batch.add_column(sa.Column("created_by_user_id", sa.String(36), nullable=True))
+            batch.create_foreign_key(
+                f"fk_{table}_created_by_user_id_users", "users",
+                ["created_by_user_id"], ["id"], ondelete="SET NULL",
+            )
+        op.create_index(f"ix_{table}_created_by_user_id", table, ["created_by_user_id"])
 
     op.add_column("backup_jobs", sa.Column("lease_expires_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("backup_jobs", sa.Column("heartbeat_at", sa.DateTime(timezone=True), nullable=True))
@@ -159,10 +165,13 @@ def downgrade() -> None:
     op.drop_column("backup_restore_requests", "archive_sha256")
     op.drop_column("backup_jobs", "heartbeat_at")
     op.drop_column("backup_jobs", "lease_expires_at")
-    op.drop_index("ix_afe_sow_adjustments_created_by_user_id", table_name="afe_sow_adjustments")
-    op.drop_column("afe_sow_adjustments", "created_by_user_id")
-    op.drop_index("ix_well_plan_adjustments_created_by_user_id", table_name="well_plan_adjustments")
-    op.drop_column("well_plan_adjustments", "created_by_user_id")
+    for table in ("afe_sow_adjustments", "well_plan_adjustments"):
+        op.drop_index(f"ix_{table}_created_by_user_id", table_name=table)
+        # The column carries a foreign key, so SQLite needs the same batched
+        # table rebuild used on upgrade to drop it and its constraint together.
+        with op.batch_alter_table(table) as batch:
+            batch.drop_constraint(f"fk_{table}_created_by_user_id_users", type_="foreignkey")
+            batch.drop_column("created_by_user_id")
     op.drop_column("user_notifications", "dismissed_at")
     op.drop_column("user_notifications", "first_read_at")
     op.drop_column("users", "admin_locked_at")

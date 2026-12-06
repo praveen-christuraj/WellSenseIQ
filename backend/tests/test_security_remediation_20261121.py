@@ -11,6 +11,12 @@ from app.core.body_limits import BodySizeLimitMiddleware
 from app.services import backup
 
 
+@pytest.fixture(autouse=True)
+def _archive_root(tmp_path, monkeypatch):
+    """Archives are only ever read from inside the configured backup root."""
+    monkeypatch.setenv("BACKUP_DIRECTORY", str(tmp_path / "backups"))
+
+
 def _request(chunks, headers=(), path="/api/v1/example"):
     async def run():
         messages = iter([{"type": "http.request", "body": chunk, "more_body": i < len(chunks) - 1}
@@ -74,12 +80,13 @@ def _write(path, records):
     return path
 
 
-def test_valid_archive(tmp_path):
-    assert backup.scan_archive(_write(tmp_path / "valid.gz", _records()))["total_rows"] == 1
+def test_valid_archive():
+    root = backup.backup_root()
+    assert backup.scan_archive(_write(root / "valid.gz", _records()))["total_rows"] == 1
 
 
 @pytest.mark.parametrize("variant", ["nonobject", "unknown_column", "trailing", "counts", "duplicate_table", "row_shape", "version"])
-def test_malformed_archives(tmp_path, variant):
+def test_malformed_archives(variant):
     records = _records()
     if variant == "nonobject":
         records[1] = []
@@ -96,7 +103,7 @@ def test_malformed_archives(tmp_path, variant):
     else:
         records[0]["format_version"] = True
     with pytest.raises(backup.BackupError):
-        backup.scan_archive(_write(tmp_path / "invalid.gz", records))
+        backup.scan_archive(_write(backup.backup_root() / "invalid.gz", records))
 
 
 def test_archive_budgets(tmp_path, monkeypatch):

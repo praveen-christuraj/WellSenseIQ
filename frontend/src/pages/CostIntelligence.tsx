@@ -33,7 +33,6 @@ import {
   type IntelligenceWell, type IntelligenceWellDetail, type ReportSectionKey,
 } from '../lib/costIntelligence'
 import { formatKpiMoney, formatKpiMoneyFull, isKpiCompacted } from '../lib/currency'
-import { spreadsheetText } from '../lib/export'
 import { detailSheet, writeWorkbook } from '../lib/matrixWorkbook'
 import type { ReportDocument, ReportFigure, ReportSection } from '../lib/reportPdf'
 import { trackingLabel, WELL_STATUSES } from '../lib/rigWell'

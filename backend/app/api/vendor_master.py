@@ -649,6 +649,12 @@ SIGNATURES = (
 
 
 def _sniff_document_type(content: bytes, filename: str) -> str:
+    """Return the canonical MIME type for an attachment, refusing a mismatched file.
+
+    The extension decides the expected container (PDF, Office, image or text) and
+    the leading bytes must prove it. A file that fails the check is reported to
+    the uploader by name; it is never stored.
+    """
     from app.core.file_safety import detected_mime
     return detected_mime(filename, content)
 
@@ -681,13 +687,18 @@ def _store_document(
     )
     if duplicate is not None:
         raise ValueError(f"An identical file is already attached as '{duplicate.file_name}'")
+    try:
+        sniffed_type = _sniff_document_type(content, filename)
+    except HTTPException as error:
+        # Report a per-file rejection (never a hard 415 that hides the other files).
+        raise ValueError(str(error.detail)) from error
     from app.services.storage_quota import reserve_storage
     reserve_storage(db, order.organization_id, len(content))
     document = OrderDocument(
         organization_id=order.organization_id,
         order_id=order.id,
         file_name=filename[:300],
-        content_type=_sniff_document_type(content, filename),
+        content_type=sniffed_type,
         size_bytes=len(content),
         checksum_sha256=checksum,
         document_kind=document_kind,

@@ -706,7 +706,11 @@ def _archive_records(path: Path):
                     raise _invalid_archive()
                 if index == 0 and record.get("type") == "manifest":
                     declared = record.get("compression")
-                    if declared not in (None, "gzip", "none") or (declared == "gzip") != (magic == b"\x1f\x8b"):
+                    # Older archives predate the compression field; their framing
+                    # is still self-describing, so only a stated value is enforced.
+                    if declared not in (None, "gzip", "none"):
+                        raise _invalid_archive()
+                    if declared is not None and (declared == "gzip") != (magic == b"\x1f\x8b"):
                         raise _invalid_archive()
                 yield record
     except (OSError, EOFError, UnicodeError, ValueError, RecursionError, zlib.error) as error:
@@ -755,7 +759,13 @@ def read_manifest(path: Path) -> dict:
 
 def scan_archive(path: Path, expected_counts: dict[str, int] | None = None) -> dict:
     """Validate the complete stream before any registration or restore writes."""
-    records = _archive_records(path)
+    # Every stream is opened through no-follow descriptors under the configured
+    # root, so parsing can never follow a swapped link or read outside it.
+    path = ensure_within_root(path)
+    try:
+        records = _archive_records(path)
+    except OSError as error:
+        raise _invalid_archive() from error
     try:
         manifest = _validate_manifest(next(records, {}))
         columns = {entry["name"]: entry["columns"] for entry in manifest["tables"]}
@@ -1659,10 +1669,14 @@ def execute_restore_request(
     )
     db.commit()
     safety = execute_job(db, safety, user=user, settings=settings)
+    # Re-read through a locking query (not the identity map) so a concurrent
+    # status change is always observed; expire the cached instance first.
+    db.expire_all()
     request = db.scalar(
         select(BackupRestoreRequest)
         .where(BackupRestoreRequest.id == request.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if request is None or request.status != "restore_running":
         raise BackupError(409, "The restore request changed while the safety backup was running.")

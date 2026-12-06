@@ -245,7 +245,7 @@ def test_amendments_form_a_revision_chain_and_carry_files_forward():
         headers = login(client)
         vendor = add_vendor(client, headers)
         original = add_order(client, headers, vendor["id"])
-        upload(client, headers, original["id"], "PO-2026-001.pdf", b"original copy")
+        upload(client, headers, original["id"], "PO-2026-001.pdf", b"%PDF-1.4 original copy")
 
         # The original cannot be duplicated; amendments need a note.
         duplicate = client.post(
@@ -446,10 +446,10 @@ def test_bulk_document_upload_matches_file_names_to_orders():
         response = client.post(
             "/api/v1/master-data/po-so-orders/documents/bulk",
             files=[
-                ("files", ("PO-2026-001.pdf", b"file for the current revision", "application/pdf")),
-                ("files", ("PO-2026-001__0.pdf", b"file for the original revision", "application/pdf")),
-                ("files", ("PO-2026-001 Rev 1.pdf", b"file for revision one", "application/pdf")),
-                ("files", ("UNKNOWN-999.pdf", b"nothing matches this", "application/pdf")),
+                ("files", ("PO-2026-001.pdf", b"%PDF-1.4 file for the current revision", "application/pdf")),
+                ("files", ("PO-2026-001__0.pdf", b"%PDF-1.4 file for the original revision", "application/pdf")),
+                ("files", ("PO-2026-001 Rev 1.pdf", b"%PDF-1.4 file for revision one", "application/pdf")),
+                ("files", ("UNKNOWN-999.pdf", b"%PDF-1.4 nothing matches this", "application/pdf")),
             ],
             data={"document_kind": "po_copy"},
             headers=headers,
@@ -537,7 +537,7 @@ def test_module_dashboard_counts_vendors_orders_and_documents():
         headers = login(client)
         vendor = add_vendor(client, headers)
         order = add_order(client, headers, vendor["id"])
-        upload(client, headers, order["id"], "PO-2026-001.pdf", b"scan")
+        upload(client, headers, order["id"], "PO-2026-001.pdf", b"%PDF-1.4 scan")
         add_vendor(client, headers, "VEND-03", status="blocked")
 
         overview = client.get("/api/v1/master-data/vendor-po/overview", headers=headers).json()
@@ -545,7 +545,7 @@ def test_module_dashboard_counts_vendors_orders_and_documents():
         assert overview["vendors_blocked"] == 1
         assert overview["orders_active"] == 1
         assert overview["documents_active"] == 1
-        assert overview["storage_bytes"] == len(b"scan")
+        assert overview["storage_bytes"] == len(b"%PDF-1.4 scan")
         assert next(item["count"] for item in overview["orders_by_type"] if item["key"] == "PO") == 1
         assert overview["top_vendors"][0]["vendor_code"] == "VEND-01"
 
@@ -554,8 +554,11 @@ def test_module_dashboard_counts_vendors_orders_and_documents():
 
         # The module dashboard covers the eight master-data types, and exports are audited.
         module_overview = client.get("/api/v1/master-data/overview", headers=headers).json()
-        assert module_overview["module_count"] == 13
-        assert {module["key"] for module in module_overview["modules"]} >= {"services", "vendors", "po-so-orders"}
+        keys = {module["key"] for module in module_overview["modules"]}
+        # The overview counts whatever master-data registers exist, including the
+        # casing & completion policies, so assert coverage rather than a frozen total.
+        assert module_overview["module_count"] == len(module_overview["modules"])
+        assert keys >= {"services", "vendors", "po-so-orders", "casing-policies", "currencies"}
         assert client.post(
             "/api/v1/master-data/export-audit",
             json={"module": "po-so-orders", "format": "xlsx", "record_count": 1, "include_deleted": False},

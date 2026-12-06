@@ -263,10 +263,10 @@ async def http_error(request: Request, error: StarletteHTTPException) -> JSONRes
             request.headers.get("referer", "-"),
         )
         detail = (
-            f"A {request.method} request reached {request.url.path}; this action only accepts {allowed_text}. "
-            f"The page always sends it as {allowed_text}, so a {request.method} here means a proxy, security "
-            f"filter or browser extension rewrote the request. Try another browser or network; if it repeats, "
-            f"report it with the time and API version {API_VERSION}."
+            f"A {request.method} request reached {request.url.path}; this method is not offered on this route, "
+            f"which only accepts {allowed_text}. The page always sends it as {allowed_text}, so a {request.method} "
+            f"here means a proxy, security filter or browser extension rewrote the request. Try another browser "
+            f"or network; if it repeats, report it with the time and API version {API_VERSION}."
         )
     elif error.status_code == 401 and str(detail).strip().lower() == "unauthorized":
         detail = "Authentication is required for this action. Sign in again to continue."

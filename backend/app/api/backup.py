@@ -21,6 +21,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
+from sqlalchemy import select
 
 from app.api.deps import Current, Db, granted, owner, require
 from app.core.config import get_settings
@@ -181,6 +182,7 @@ def _validation_out(validation: BackupValidation) -> BackupValidationOut:
         table_count=validation.table_count,
         row_count=validation.row_count,
         missing_tables=validation.missing_tables,
+        live_only_tables=validation.live_only_tables,
         changed_tables=validation.changed_tables,
         started_by_display=validation.started_by_display,
         started_at=service.as_utc(validation.started_at) or datetime.now(timezone.utc),
