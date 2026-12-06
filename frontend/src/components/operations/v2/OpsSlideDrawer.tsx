@@ -59,7 +59,7 @@ export function OpsSlideDrawer({
       >
         <Box minWidth={0}>
           {eyebrow && <Box className="ops2-eyebrow" sx={{ mb: 0.35 }}>{eyebrow}</Box>}
-          <Typography component="h2" sx={{ fontSize: 16, fontWeight: 700, color: 'var(--ops-text)' }}>
+          <Typography component="h2" sx={{ fontSize: 15, fontWeight: 700, color: 'var(--ops-text)' }}>
             {title}
           </Typography>
         </Box>

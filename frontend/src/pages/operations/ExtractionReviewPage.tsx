@@ -375,7 +375,7 @@ export default function ExtractionReviewPage() {
                   </Typography>
                   <Stack spacing={0.35} sx={{ mt: 0.65 }}>
                     {needsYou.map(({ block, reasons }) => (
-                      <Typography key={block.id} sx={{ fontSize: 12, color: 'var(--ops-text)' }}>
+                      <Typography key={block.id} sx={{ fontSize: 12.5, color: 'var(--ops-text)' }}>
                         <strong>Line {block.sequence_no}</strong>
                         {block.narrative ? ` · “${block.narrative.slice(0, 64)}${block.narrative.length > 64 ? '…' : ''}”` : ''}
                         {' — '}
@@ -445,7 +445,7 @@ export default function ExtractionReviewPage() {
                         }}
                       >
                         <Box>
-                          <Typography className="ops2-mono" sx={{ fontSize: 12, fontWeight: 600 }}>
+                          <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 600 }}>
                             {iv.clockRange}
                           </Typography>
                           {iv.crossesMidnight && (
@@ -484,7 +484,7 @@ export default function ExtractionReviewPage() {
                             </Typography>
                           )}
                         </Box>
-                        <Typography className="ops2-mono" sx={{ fontSize: 12, fontWeight: 700 }}>
+                        <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700 }}>
                           {block.timeline_code || '—'}
                         </Typography>
                         <Box>

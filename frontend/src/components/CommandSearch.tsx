@@ -97,7 +97,7 @@ export default function CommandSearch({
           <ListItemText
             primary={item.label}
             secondary={item.group}
-            primaryTypographyProps={{ fontSize: 13, fontWeight: 650 }}
+            primaryTypographyProps={{ fontSize: 13.5, fontWeight: 650 }}
             secondaryTypographyProps={{ fontSize: 10.5 }}
           />
           {index === activeIndex

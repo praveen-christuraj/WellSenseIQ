@@ -108,13 +108,13 @@ export function SourcePane({
       <Box
         sx={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1,
-          px: 1.75, py: 1, borderBottom: '1px solid var(--ops-border, rgba(128,128,128,0.22))',
+          px: 1.75, py: 1, borderBottom: '1px solid var(--ops-border)',
         }}
       >
         <Box minWidth={0}>
           <Eyebrow sx={{ fontSize: '11.5px' }}>Source page {page} of {totalPages}</Eyebrow>
           {caption && (
-            <Typography color="text.secondary" sx={{ display: 'block', fontSize: 12, mt: 0.25 }}>
+            <Typography color="text.secondary" sx={{ display: 'block', fontSize: 12.5, mt: 0.25 }}>
               {caption}
             </Typography>
           )}
@@ -123,7 +123,7 @@ export function SourcePane({
           <IconButton size="small" aria-label="Previous page" onClick={() => setPage((p) => bounded(p - 1))} disabled={page <= 1}>
             <ChevronLeftRounded fontSize="small" />
           </IconButton>
-          <Typography component="span" sx={{ fontFamily: 'var(--wcp-font-mono)', fontSize: 12, px: 0.5 }}>{page} / {totalPages}</Typography>
+          <Typography component="span" sx={{ fontFamily: 'var(--wcp-font-mono)', fontSize: 12.5, px: 0.5 }}>{page} / {totalPages}</Typography>
           <IconButton size="small" aria-label="Next page" onClick={() => setPage((p) => bounded(p + 1))} disabled={page >= totalPages}>
             <ChevronRightRounded fontSize="small" />
           </IconButton>
@@ -140,7 +140,7 @@ export function SourcePane({
         {!loading && error && (
           <Alert severity="info" sx={{ maxWidth: 420, mt: 2 }}>
             {error}
-            <Box component="span" sx={{ display: 'block', mt: 0.5, fontSize: 11 }}>
+            <Box component="span" sx={{ display: 'block', mt: 0.5, fontSize: 11.5 }}>
               Verify each line below against the stored text evidence instead of the picture.
             </Box>
           </Alert>

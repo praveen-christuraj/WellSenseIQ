@@ -50,7 +50,7 @@ export function ReportViewDialog({ open, title, subtitle, onClose, onPrint, busy
     slotProps={{ paper: { sx: { maxHeight: '94vh', bgcolor: 'background.default' } } }}
   >
     <DialogTitle sx={{ px: 3, pt: 2.5, pb: subtitle ? 1 : 2 }}>
-      <Box component="span" sx={{ display: 'block', fontSize: 19, fontWeight: 800, letterSpacing: '-.3px', lineHeight: 1.3 }}>{title}</Box>
+      <Box component="span" sx={{ display: 'block', fontSize: 17, fontWeight: 800, letterSpacing: '-.3px', lineHeight: 1.3 }}>{title}</Box>
       {subtitle && <Box component="span" id={subtitleId} sx={{ display: 'block', mt: .6, fontSize: 12.5, fontWeight: 400, color: 'text.secondary', lineHeight: 1.5 }}>{subtitle}</Box>}
     </DialogTitle>
     <Box sx={{ px: 3, pb: 2, overflow: 'auto', flex: '1 1 auto' }}>
@@ -61,10 +61,10 @@ export function ReportViewDialog({ open, title, subtitle, onClose, onPrint, busy
         data-preview-theme={mode}
         sx={{
           bgcolor: '#FFFFFF',
-          color: '#16283F',
+          color: '#0F172A',
           border: '1px solid',
           borderColor: 'divider',
-          borderRadius: `${radius.lg}px`,
+          borderRadius: `${radius.md}px`,
           p: `${space[6]}px`,
           minHeight: 240,
           display: 'grid',

@@ -89,7 +89,7 @@ export async function exportPdf<T>(filename: string, title: string, rows: T[], c
     head: [columns.map(c => printable(c.header))],
     body: rows.map(r => columns.map(c => printable(c.value(r)))),
     styles: { fontSize: 8, cellPadding: 2.5 },
-    headStyles: { fillColor: [18, 58, 99], textColor: 255 },
+    headStyles: { fillColor: [67, 56, 202], textColor: 255 },
   })
   doc.save(filename)
 }

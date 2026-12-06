@@ -65,7 +65,7 @@ export function SplitCodeButton({
             borderRight: '1px solid', borderColor: 'divider',
           }}
         >
-          <Typography component="span" sx={{ ...mono, fontSize: 12, fontWeight: 700 }}>{code}</Typography>
+          <Typography component="span" sx={{ ...mono, fontSize: 12.5, fontWeight: 700 }}>{code}</Typography>
         </ButtonBase>
       ) : (
         <Box
@@ -74,7 +74,7 @@ export function SplitCodeButton({
             borderRight: '1px solid', borderColor: 'divider',
           }}
         >
-          <Typography component="span" sx={{ ...mono, fontSize: 12, fontWeight: 700 }}>{code}</Typography>
+          <Typography component="span" sx={{ ...mono, fontSize: 12.5, fontWeight: 700 }}>{code}</Typography>
         </Box>
       )}
       <Box sx={{ display: 'flex', alignItems: 'center', pl: 0.85, pr: 0.35, gap: 0.35, bgcolor: 'background.paper' }}>

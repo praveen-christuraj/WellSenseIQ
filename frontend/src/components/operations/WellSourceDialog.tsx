@@ -104,7 +104,7 @@ function Tag({ tone, children }: { tone: 'recorded' | 'calculated' | 'configured
     configured: { color: 'warning.main', variant: 'outlined' as const },
     missing: { color: 'text.secondary', variant: 'outlined' as const },
   }[tone]
-  return <Chip size="small" label={children} color={palette.color as 'success' | 'info' | 'warning' | 'default'} variant={palette.variant} sx={{ height: 19, fontSize: 10, '& .MuiChip-label': { px: 0.75 } }} />
+  return <Chip size="small" label={children} color={palette.color as 'success' | 'info' | 'warning' | 'default'} variant={palette.variant} sx={{ height: 19, fontSize: 10.5, '& .MuiChip-label': { px: 0.75 } }} />
 }
 
 function Row({ label, value, note }: { label: string; value: ReactNode; note?: string }) {
@@ -153,11 +153,11 @@ function StationBlock({
   return (
     <>
       <Box>
-        <Typography component="div" sx={{ fontSize: 12, fontWeight: 700, mb: 0.75 }}>
+        <Typography component="div" sx={{ fontSize: 12.5, fontWeight: 700, mb: 0.75 }}>
           Recorded <Tag tone="recorded">recorded</Tag>
         </Typography>
         {!station ? (
-          <Alert severity="warning" sx={{ fontSize: 12 }}>
+          <Alert severity="warning" sx={{ fontSize: 12.5 }}>
             No stored survey row matches {fmtDepth(md, 2)} m. The point may be an interpolated position between
             two stations, which is calculated and labelled as such, not recorded.
           </Alert>
@@ -196,7 +196,7 @@ function StationBlock({
       </Box>
 
       <Box>
-        <Typography component="div" sx={{ fontSize: 12, fontWeight: 700, mb: 0.75 }}>
+        <Typography component="div" sx={{ fontSize: 12.5, fontWeight: 700, mb: 0.75 }}>
           Calculated <Tag tone="calculated">calculated</Tag>
         </Typography>
         {!curveRow ? (
@@ -268,7 +268,7 @@ function IntervalBlock({
 }) {
   if (!interval) {
     return (
-      <Alert severity="info" sx={{ fontSize: 12 }}>
+      <Alert severity="info" sx={{ fontSize: 12.5 }}>
         I need a previous valid station. The first accepted station at {fmtDepth(path.survey.first_md_m, 2)} m has
         no interval above it, so no severity can be calculated for it.
       </Alert>
@@ -278,7 +278,7 @@ function IntervalBlock({
   return (
     <>
       <Box>
-        <Typography component="div" sx={{ fontSize: 12, fontWeight: 700, mb: 0.75 }}>
+        <Typography component="div" sx={{ fontSize: 12.5, fontWeight: 700, mb: 0.75 }}>
           The two stations <Tag tone="recorded">recorded</Tag>
         </Typography>
         <Row label="Upper station" value={`${fmtDepth(interval.from_md_m, 2)} m MD · ${fmtAngle(interval.inc1_deg)} / ${fmtAngle(interval.azi1_deg)}`} note={from?.report_date ? `Report ${from.report_no || from.report_date} · ${from.report_date}` : undefined} />
@@ -287,7 +287,7 @@ function IntervalBlock({
       </Box>
 
       <Box>
-        <Typography component="div" sx={{ fontSize: 12, fontWeight: 700, mb: 0.75 }}>
+        <Typography component="div" sx={{ fontSize: 12.5, fontWeight: 700, mb: 0.75 }}>
           The calculation <Tag tone="calculated">calculated</Tag>
         </Typography>
         <Typography sx={{ fontSize: 11.5, lineHeight: 1.7, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', bgcolor: 'background.default', p: 1.25, borderRadius: 1 }}>
@@ -329,7 +329,7 @@ function HoleBlock({ path }: { path: OpsWellPath }) {
   const snapshot = path.snapshot
   return (
     <Box>
-      <Typography component="div" sx={{ fontSize: 12, fontWeight: 700, mb: 0.75 }}>
+      <Typography component="div" sx={{ fontSize: 12.5, fontWeight: 700, mb: 0.75 }}>
         Hole depth <Tag tone="recorded">recorded</Tag>
       </Typography>
       <Row label="Closing MD" value={snapshot.hole_depth_m === null ? 'not recorded' : `${fmtDepth(snapshot.hole_depth_m, 2)} m`} />
@@ -361,7 +361,7 @@ function BitBlock({ path }: { path: OpsWellPath }) {
   const snapshot = path.snapshot
   return (
     <Box>
-      <Typography component="div" sx={{ fontSize: 12, fontWeight: 700, mb: 0.75 }}>
+      <Typography component="div" sx={{ fontSize: 12.5, fontWeight: 700, mb: 0.75 }}>
         Bit / string <Tag tone={snapshot.bit_depth_m === null ? 'missing' : 'recorded'}>{snapshot.bit_depth_m === null ? 'missing' : 'recorded'}</Tag>
       </Typography>
       <Row label="Depth" value={snapshot.bit_depth_m === null ? 'not recorded' : `${fmtDepth(snapshot.bit_depth_m, 2)} m MD`} note={snapshot.label} />
@@ -390,7 +390,7 @@ function SeatBlock({ path, depth }: { path: OpsWellPath; depth: number }) {
   const section = path.sections.find((row) => Math.abs(row.to_depth_m - depth) <= 0.05) ?? null
   return (
     <Box>
-      <Typography component="div" sx={{ fontSize: 12, fontWeight: 700, mb: 0.75 }}>
+      <Typography component="div" sx={{ fontSize: 12.5, fontWeight: 700, mb: 0.75 }}>
         Casing shoe <Tag tone={seat ? 'recorded' : 'configured'}>{seat ? 'recorded' : 'configured'}</Tag>
       </Typography>
       <Row label="Size" value={seat?.size_label ?? section?.casing_label ?? 'unknown'} note="A shoe is placed by a recorded depth; the size alone cannot place it." />

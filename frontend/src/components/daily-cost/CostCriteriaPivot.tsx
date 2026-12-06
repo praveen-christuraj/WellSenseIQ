@@ -114,11 +114,11 @@ export function CostCriteriaPivot({ rows, currency }: { rows: DailyCostCriteriaR
         <Box component="table" sx={{
           borderCollapse: 'collapse', width: '100%', minWidth: 520,
           '& th': {
-            textAlign: 'left', fontSize: 10, letterSpacing: .5, fontWeight: 800, color: 'text.secondary',
+            textAlign: 'left', fontSize: 10.5, letterSpacing: .5, fontWeight: 800, color: 'text.secondary',
             py: 1, px: 1, borderBottom: '1px solid', borderColor: 'divider', whiteSpace: 'nowrap',
             position: 'sticky', top: 0, bgcolor: 'background.paper',
           },
-          '& td': { py: .9, px: 1, fontSize: 11.8, borderBottom: '1px solid', borderColor: 'divider', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
+          '& td': { py: .9, px: 1, fontSize: 11.5, borderBottom: '1px solid', borderColor: 'divider', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
           '& td.num, & th.num': { textAlign: 'right' },
           '& tr.total td': { fontWeight: 800, bgcolor: 'action.hover' },
         }}>

@@ -85,7 +85,7 @@ function StatCard({ label, value, note, icon }: { label: string; value: string; 
       <Typography color="text.secondary" fontSize={10.5} fontWeight={800} letterSpacing={.75} textTransform="uppercase">{label}</Typography>
       <Box className="table-icon">{icon}</Box>
     </Box>
-    <Typography sx={{ fontSize: 23, my: .8, fontWeight: 800, overflowWrap: 'anywhere' }}>{value}</Typography>
+    <Typography sx={{ fontSize: 22, my: .8, fontWeight: 800, overflowWrap: 'anywhere' }}>{value}</Typography>
     <Typography color="text.secondary" fontSize={11.2}>{note}</Typography>
   </Paper>
 }

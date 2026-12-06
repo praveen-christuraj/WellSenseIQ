@@ -358,8 +358,9 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
       onDelete: () => { setDateField(''); setDateFrom(''); setDateTo('') },
     }] : []),
   ]
-  return <Paper variant="outlined" sx={{ borderColor: 'divider', overflow: 'hidden', borderRadius: 1.5, bgcolor: 'background.paper' }}>
-    <Box sx={{ px: 1.75, py: 1.4, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.default' }}>
+  return <Paper variant="outlined" elevation={0} sx={{ borderColor: 'divider', overflow: 'hidden', borderRadius: '8px', bgcolor: 'background.paper' }}>
+    {/* Fiori tool-header: the query lives on an inset band directly above the rows it governs. */}
+    <Box sx={{ px: 1.5, py: 1.1, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.default' }}>
       <Box display="flex" justifyContent="space-between" alignItems="center" gap={1.5} flexWrap="wrap">
         <Box display="flex" alignItems="center" gap={1} flexWrap="wrap" sx={{ flex: 1, minWidth: 0 }}>
           <TextField
@@ -367,18 +368,18 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
             onChange={e => setSearch(e.target.value)} size="small"
             sx={{ width: { xs: '100%', sm: 280 }, '& .MuiOutlinedInput-root': { bgcolor: 'background.paper' } }}
             InputProps={{
-              startAdornment: <InputAdornment position="start"><SearchRounded sx={{ color: 'text.secondary', fontSize: 19 }}/></InputAdornment>,
+              startAdornment: <InputAdornment position="start"><SearchRounded sx={{ color: 'text.secondary', fontSize: 17 }}/></InputAdornment>,
               endAdornment: searchActive ? <InputAdornment position="end"><IconButton size="small" aria-label="Clear search" onClick={() => setSearch('')}><CloseRounded sx={{ fontSize: 16 }}/></IconButton></InputAdornment> : undefined,
             }}
           />
           <Button size="small" startIcon={<FilterListRounded sx={{ fontSize: 18 }}/>} onClick={() => setFiltersOpen(o => !o)} color={activeFilters ? 'primary' : 'inherit'} variant={activeFilters ? 'outlined' : 'text'} aria-expanded={filtersOpen} sx={{ fontWeight: 650 }}>Filters{activeFilters ? ` · ${activeFilters}` : ''}</Button>
           <Box sx={{ display: 'flex', alignItems: 'center', border: '1px solid', borderColor: 'divider', borderRadius: 1, p: .15, bgcolor: 'background.paper' }}>
-            <Tooltip title="Comfortable rows (42 px)">
+            <Tooltip title="Comfortable rows (44 px)">
               <IconButton size="small" aria-label="Comfortable row density" aria-pressed={density === 'comfortable'} onClick={() => changeDensity('comfortable')} sx={{ color: density === 'comfortable' ? 'primary.main' : 'text.secondary', bgcolor: density === 'comfortable' ? 'action.selected' : 'transparent', borderRadius: .75 }}>
                 <DensityMediumRounded sx={{ fontSize: 18 }}/>
               </IconButton>
             </Tooltip>
-            <Tooltip title="Compact rows (34 px)">
+            <Tooltip title="Compact rows (36 px)">
               <IconButton size="small" aria-label="Compact row density" aria-pressed={density === 'compact'} onClick={() => changeDensity('compact')} sx={{ color: density === 'compact' ? 'primary.main' : 'text.secondary', bgcolor: density === 'compact' ? 'action.selected' : 'transparent', borderRadius: .75 }}>
                 <DensitySmallRounded sx={{ fontSize: 18 }}/>
               </IconButton>
@@ -388,7 +389,7 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
           {columnsControl && <Menu anchorEl={columnsAnchor} open={!!columnsAnchor} onClose={() => setColumnsAnchor(null)} PaperProps={{ sx: { maxHeight: 420, width: 320 } }}>
             <Box px={2} py={1} display="flex" justifyContent="space-between" alignItems="center" gap={1}>
               <Typography variant="caption" sx={{ textTransform: 'uppercase', letterSpacing: '.08em', fontWeight: 700 }} color="text.secondary">Visible columns</Typography>
-              <Button size="small" color="inherit" onClick={showAllColumns} sx={{ minWidth: 0, fontSize: 11 }}>Show all</Button>
+              <Button size="small" color="inherit" onClick={showAllColumns} sx={{ minWidth: 0, fontSize: 11.5 }}>Show all</Button>
             </Box>
             <Divider />
             {toggleable.map(c => {
@@ -417,16 +418,16 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
         </Typography>
       </Box>
       {(filterChips.length > 0 || searchActive) && <Box display="flex" alignItems="center" gap={.75} flexWrap="wrap" sx={{ mt: 1 }}>
-        <Typography sx={{ fontSize: 10, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary' }}>Active</Typography>
+        <Typography sx={{ fontSize: 11.5, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary' }}>Active</Typography>
         {searchActive && <Chip size="small" label={`Search: ${search.trim()}`} onDelete={() => setSearch('')} sx={{ height: 22, fontSize: 10.5, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider' }}/>}
         {filterChips.map(chip => <Chip key={chip.key} size="small" label={chip.label} onDelete={chip.onDelete} sx={{ height: 22, fontSize: 10.5, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider' }}/>)}
-        <Button size="small" color="inherit" onClick={() => { setSearch(''); clearFilters() }} sx={{ minWidth: 0, py: 0, fontSize: 11 }}>Clear all</Button>
+        <Button size="small" color="inherit" onClick={() => { setSearch(''); clearFilters() }} sx={{ minWidth: 0, py: 0, fontSize: 11.5 }}>Clear all</Button>
       </Box>}
     </Box>
     {exportError && <Alert severity="error" onClose={() => setExportError('')} sx={{ mx: 1.75, mt: 1.25 }}>{exportError}</Alert>}
     <Collapse in={filtersOpen} unmountOnExit timeout={Number.parseInt(motion.enterDuration, 10)}>
-      <Box sx={{ px: 1.75, py: 1.75, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.default' }}>
-        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 2, bgcolor: 'background.paper' }}>
+      <Box sx={{ px: 1.5, py: 1.5, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.default' }}>
+        <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '8px', p: 1.75, bgcolor: 'background.paper' }}>
           <Box display="flex" justifyContent="space-between" alignItems="center" mb={1.5}>
             <Typography fontWeight={700} fontSize={11} textTransform="uppercase" letterSpacing={0.8} color="text.secondary">Filter conditions</Typography>
             <Box display="flex" gap={1}>

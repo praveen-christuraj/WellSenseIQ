@@ -222,7 +222,10 @@ export default function Layout() {
 
   useEffect(() => { localStorage.setItem('wcp-nav-expanded', String(navExpanded)) }, [navExpanded])
   useEffect(() => {
-    if (currentModule) setOpenModules(values => values.includes(currentModule.label) ? values : [...values, currentModule.label])
+    // Fiori's side nav expects a short visible list, not every route at once. The
+    // module you are in is disclosed; the rest are one line each and reachable with
+    // a click (or by name through ⌘K). No route is removed.
+    if (currentModule) setOpenModules([currentModule.label])
     setMobileOpen(false)
   }, [location.pathname, currentModule?.label]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -257,7 +260,9 @@ export default function Layout() {
     document.title = pageTitle(detailLabel ?? (dashboardLabel || currentItem?.label || (location.pathname === '/' ? 'Home' : undefined)))
   }, [detailLabel, dashboardLabel, currentItem?.label, location.pathname])
 
-  const toggleModule = (label: string) => setOpenModules(values => values.includes(label) ? values.filter(value => value !== label) : [...values, label])
+  // An accordion: one module's pages are open at a time, so the rail is never a
+  // 73-link scroll. Collapsing the open module leaves the group as a single line.
+  const toggleModule = (label: string) => setOpenModules(values => values.includes(label) ? [] : [label])
   const go = (path: string) => { navigate(path); setMobileOpen(false); setModuleAnchor(null) }
 
   const navWidth = navExpanded ? shell.railExpanded : shell.railCollapsed
@@ -364,7 +369,7 @@ export default function Layout() {
 
     <Box display="flex" flexDirection="column" minWidth={0} flex={1}>
       <Box component="header" className={`app-topbar${scrolled ? ' app-topbar--scrolled' : ''}`} sx={{ position: 'sticky', top: 0, zIndex: 1100 }}>
-        <Box display="flex" alignItems="center" gap={{ xs: 1, sm: 1.5 }} sx={{ minHeight: { xs: 58, sm: shell.topBar }, px: { xs: 1.5, sm: 2.5, lg: 3 } }}>
+        <Box display="flex" alignItems="center" gap={{ xs: 1, sm: 1.5 }} sx={{ minHeight: { xs: 54, sm: shell.topBar }, px: { xs: 1.5, sm: 2.5, lg: 3 } }}>
           {!desktop && <IconButton onClick={() => setMobileOpen(true)} aria-label="Open navigation" aria-expanded={mobileOpen}><MenuRounded/></IconButton>}
           <Box minWidth={0} sx={{ flex: 1 }}>
             <nav className="breadcrumb-trail" aria-label="Breadcrumb">
@@ -402,7 +407,7 @@ export default function Layout() {
                 }}
               >
                 <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' }, flex: 1, textAlign: 'left', fontWeight: 500 }}>Search pages…</Box>
-                <Box component="kbd" sx={{ display: { xs: 'none', md: 'inline-flex' }, ml: 1, px: .5, py: .1, border: '1px solid', borderColor: 'divider', borderRadius: .75, fontSize: 9.5, fontFamily: 'inherit' }}>Ctrl K</Box>
+                <Box component="kbd" sx={{ display: { xs: 'none', md: 'inline-flex' }, ml: 1, px: .5, py: .1, border: '1px solid', borderColor: 'divider', borderRadius: .75, fontSize: 10.5, fontFamily: 'inherit' }}>Ctrl K</Box>
               </Button>
             </Tooltip>
             <NotificationBell/>
@@ -420,7 +425,7 @@ export default function Layout() {
                 className="rail-item"
                 style={{ width: 'auto', color: 'var(--wcp-text)', background: 'transparent', padding: '4px 6px' }}
               >
-                <Avatar sx={{ width: 30, height: 30, bgcolor: 'primary.light', color: 'primary.main', fontSize: 11, fontWeight: 750 }}>{initials(user?.full_name)}</Avatar>
+                <Avatar sx={{ width: 30, height: 30, bgcolor: 'var(--wcp-accent-surface)', color: 'var(--wcp-accent-fg)', fontSize: 11.5, fontWeight: 750, border: '1px solid var(--wcp-accent-border)' }}>{initials(user?.full_name)}</Avatar>
                 <Box sx={{ display: { xs: 'none', md: 'block' }, textAlign: 'left', lineHeight: 1.25 }}>
                   <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'text.primary' }}>{user?.full_name}</Typography>
                   <Typography sx={{ fontSize: 10.5, color: 'text.secondary' }}>{user?.organization_name}</Typography>
@@ -440,7 +445,7 @@ export default function Layout() {
       />
       <Menu anchorEl={moduleAnchor?.el} open={!!moduleAnchor} onClose={() => setModuleAnchor(null)}>
         {moduleAnchor?.module.items.map(item => <MenuItem key={item.path} selected={location.pathname === item.path} onClick={() => go(item.path)}>
-          <item.icon sx={{ fontSize: 18, mr: 1.2, color: 'text.secondary' }}/>{item.label}
+          <item.icon sx={{ fontSize: 14.5, mr: 1.2, color: 'text.secondary' }}/>{item.label}
         </MenuItem>)}
       </Menu>
       <Menu anchorEl={accountAnchor} open={!!accountAnchor} onClose={() => setAccountAnchor(null)}>
@@ -451,11 +456,11 @@ export default function Layout() {
         <Box sx={{ borderTop: '1px solid', borderColor: 'divider', my: .5 }}/>
         <MenuItem onClick={() => { setAccountAnchor(null); setPasswordDialog(true); setPasswordError('') }}>
           <ListItemIcon><VpnKeyOutlined sx={{ fontSize: 18 }}/></ListItemIcon>
-          <ListItemText primaryTypographyProps={{ fontSize: 13 }}>Change password</ListItemText>
+          <ListItemText primaryTypographyProps={{ fontSize: 13.5 }}>Change password</ListItemText>
         </MenuItem>
         <MenuItem onClick={() => { setAccountAnchor(null); void logout() }}>
           <ListItemIcon><LogoutRounded sx={{ fontSize: 18 }}/></ListItemIcon>
-          <ListItemText primaryTypographyProps={{ fontSize: 13 }}>Sign out</ListItemText>
+          <ListItemText primaryTypographyProps={{ fontSize: 13.5 }}>Sign out</ListItemText>
         </MenuItem>
       </Menu>
 
@@ -465,7 +470,7 @@ export default function Layout() {
           sx={
             location.pathname.startsWith('/operations')
               ? { p: 0 }
-              : { px: { xs: 2, sm: 3, lg: 4 }, py: { xs: 2.5, sm: 3.5 } }
+              : { px: { xs: 2, sm: 3, lg: 3 }, py: { xs: 2.25, sm: 3 } }
           }
         ><Outlet/></Box>
       </Box>

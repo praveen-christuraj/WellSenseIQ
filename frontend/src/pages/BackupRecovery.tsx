@@ -33,7 +33,7 @@ function StatCard({ label, value, note, icon }: { label: string; value: string |
       <Typography color="text.secondary" fontSize={10.5} fontWeight={800} letterSpacing={.8} textTransform="uppercase">{label}</Typography>
       <Box className="table-icon">{icon}</Box>
     </Box>
-    <Typography className="stat-value" sx={{ fontSize: 25, my: 1 }}>{value === undefined ? '…' : value}</Typography>
+    <Typography className="stat-value" sx={{ fontSize: 22, my: 1 }}>{value === undefined ? '…' : value}</Typography>
     <Typography color="text.secondary" fontSize={11.2} lineHeight={1.45}>{note}</Typography>
   </Paper>
 }
@@ -500,7 +500,7 @@ export default function BackupRecovery() {
         <Box display="flex" alignItems="center" gap={1}>
           <ShieldOutlined sx={{ fontSize: 17, color: overview?.readiness.directory_writable ? 'success.main' : 'error.main' }}/>
           <Typography fontSize={12.5}>
-            <b>Archive folder:</b> <Box component="code" sx={{ fontSize: 12 }}>{overview?.readiness.directory || '—'}</Box>
+            <b>Archive folder:</b> <Box component="code" sx={{ fontSize: 12.5 }}>{overview?.readiness.directory || '—'}</Box>
           </Typography>
         </Box>
         <Box display="flex" alignItems="center" gap={.8}>

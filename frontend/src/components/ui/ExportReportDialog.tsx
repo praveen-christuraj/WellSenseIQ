@@ -100,10 +100,10 @@ export function ExportReportDialog({ open, onClose, figures, buildDocument, onEx
 
   return <Dialog open={open} onClose={() => { if (!busy) onClose() }} fullWidth maxWidth="sm" disableEscapeKeyDown
     aria-labelledby={titleId}
-    slotProps={{ paper: { sx: { borderRadius: `${radius.lg}px` } } }}
+    slotProps={{ paper: { sx: { borderRadius: `${radius.overlay}px` } } }}
   >
     <DialogTitle id={titleId} sx={{ px: `${space[6]}px`, pt: 2.5, pb: 1 }}>
-      <Box component="span" sx={{ display: 'block', fontSize: 18, fontWeight: 800, letterSpacing: '-.2px' }}>{title}</Box>
+      <Box component="span" sx={{ display: 'block', fontSize: 14.5, fontWeight: 800, letterSpacing: '-.2px' }}>{title}</Box>
       <Box component="span" sx={{ display: 'block', mt: .5, fontSize: 12.5, fontWeight: 400, color: 'text.secondary', lineHeight: 1.5 }}>
         The PDF carries the numbers and the visuals exactly as they are on this page, with the filters that produced them.
       </Box>

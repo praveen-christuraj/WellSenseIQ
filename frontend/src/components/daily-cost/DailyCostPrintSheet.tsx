@@ -1003,7 +1003,7 @@ function CumulativeReportDetails({ report }: { report: CostPrintReport }) {
     {report.summary?.cost_reconciliation?.available && report.summary.cost_reconciliation.items.length > 0 && (
       <section className="dcr-cumulative-section">
         <h2>Services &amp; consumables cost reconciliation overlay</h2>
-        <p style={{ fontSize: '9px', marginBottom: '4px' }}>
+        <p style={{ fontSize: '10.5px', marginBottom: '4px' }}>
           Non-destructive invoice/commercial adjustments applied over immutable submitted daily sheets (all Mud Chemicals remain in Mud Cost Analysis).
           {' '}Services Δ {printMoney(report.summary.cost_reconciliation.services_adjustment, report.summary.cost_reconciliation.currency)}
           {' · '}Consumables Δ {printMoney(report.summary.cost_reconciliation.consumables_adjustment, report.summary.cost_reconciliation.currency)}

@@ -35,7 +35,7 @@ const sectionContext = (section: SectionLabel) =>
 
 function KpiCard({ children, label }: { children: ReactNode; label: string }) {
   return <Paper component="section" aria-label={label} className="stat-card" variant="outlined"
-    sx={{ p: `${space[4]}px`, borderRadius: `${radius.lg}px`, minWidth: 0 }}>
+    sx={{ p: `${space[4]}px`, borderRadius: `${radius.md}px`, minWidth: 0 }}>
     {children}
   </Paper>
 }

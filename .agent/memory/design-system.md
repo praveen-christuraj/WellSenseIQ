@@ -11,15 +11,18 @@ conventions win.
 
 ## 1. Direction
 
-**Petrol & Porcelain** — a quieter cockpit for heavy data. An ink navigation frame around lit
-paper surfaces, one petrol action colour, brass for measured emphasis, and saturation reserved for
-exception. Hierarchy is carried by weight, size and hairlines rather than by colour; it must look
-like a costing system used for eight hours a day, not a marketing site.
+**Slate & Indigo** — a quieter cockpit for heavy data. A Slate Ink navigation frame around white
+paper, one indigo action colour, Lavender Mist for the chosen thing, and saturation reserved for
+exception. The four brand colours come from the Tech & SaaS palette the client supplied (White
+`#FFFFFF`, Slate Ink `#0F172A`, Indigo `#4F46E5`, Lavender Mist `#EEF2FF`) and are **re-derived for
+dark mode**, never used verbatim: a hex that clears AA on white cannot clear it on `#070B16`.
+Hierarchy is carried by weight, size and hairlines rather than by colour; it must look like a
+costing system used for eight hours a day, not a marketing site.
 
 Consequences that follow automatically:
 
 - No centred hero, no three-card row, no gradient, no glass, no emoji, no decorative motion.
-- One action colour (`--wcp-primary` / `brand[700]`). Status colours appear only to say something
+- One action colour (`--wcp-primary` / `brand[600]` light, `brand[300]` dark). Status colours appear only to say something
   about data; a second colour is a *measured* emphasis, never decoration.
 - Whitespace is generous around groups of controls, tight inside tables.
 - The app draws at **1:1**. Anything the user must read is at least 11.5px (13.5px while working);
@@ -47,13 +50,18 @@ Rules:
 
 ## 3. Colour
 
-Brand ramp `brand[50…900]` (the `navy` alias still resolves to it); `brand[700] = #0F5C64` is the
-primary action colour in light mode, `#5FB4BB` is its counterpart on dark surfaces. Backgrounds:
-canvas `#F2F5F4` / `#071210`, paper `#FFFFFF` / `#0D1A1C`, raised `#FFFFFF` / `#132225`;
-sunken `#F7FAF9` / `#102022`. Rules: `#E1E8E7` / `#213537` (hairline), `#C3D0CE` / `#324A4D`
-(control borders). Text: `#0C1820` / `#E7EFEE`, muted `#4F616B` / `#9EB1B2`, meta and disabled
-`#5F7079` / `#7A8F94`. Brass is `#8E6522` / `#D3AC6A` **as text**, and `#A87B2D` as a fill or
-chart series only.
+Brand ramp `brand[50…950]` (the `navy` alias still resolves to it); `brand[600] = #4F46E5` is the
+primary action colour in light mode and `brand[300] = #A5B4FC` is its counterpart on dark surfaces.
+Backgrounds: canvas `#F6F7FB` / `#070B16`, paper `#FFFFFF` / `#0F172A`, raised `#FFFFFF` /
+`#16213C`; sunken `#F8FAFC` / `#0B1222`. Rules: `#E4E8F2` / `#21304F` (hairline), `#C9D1E3` /
+`#31456B` (control borders). Text: `#0F172A` / `#F1F5F9`, muted `#475569` / `#C3CEDF`, meta and
+disabled `#54627A` / `#AEBACE`. The accent **as ink** is `brand[700] = #4338CA` light / `brand[300]`
+dark (`brassInk` / `--wcp-brass` keeps its old name for 29 importing files, but it is indigo now —
+nothing brass survives anywhere). Lavender Mist `#EEF2FF` / `#1E2A4D` is selection and chip wash.
+
+The dark CTA is lavender-filled with Slate Ink label, *not* white on indigo: `#4F46E5` on `#070B16`
+separates only 2.1:1 as a surface. Same accent, opposite duty. There is **one bright accent**; no
+rainbow gradients; every filled button's label is white (light) or Slate Ink (dark).
 
 Every pair is measured against the surface it is actually drawn on: 5.15–17.99:1 light,
 5.23–15.22:1 dark. `make ui-check` recomputes the ratios from the tokens, so a future edit cannot
@@ -63,8 +71,11 @@ both themes.
 
 - Never green branding; green is a status colour only.
 - Never pair one tone's foreground with another tone's background.
-- Brass fills and brass text are different tokens. `brassInk` / `--wcp-brass` is for glyphs;
-  `brass[500]` / `--wcp-brass-fill` is for areas.
+- Accent ink and accent fill are different tokens. `brassInk` / `--wcp-brass` is for glyphs and
+  labels (`#4338CA` / `#C4B5FD`); `--wcp-primary` is for areas (`#4F46E5` / `#A5B4FC`).
+- Operations (`/operations/*`, `.ops-v2`) is **not** a second brand: every `--ops-*` token aliases a
+  global `--wcp-*` one, and its five telemetry signals are the shared semantic family. Only its
+  *scale* is module-specific.
 - Charts are the deliberate colour exception. Planned / actual / adjusted values keep their
   stable semantic positions, while categorical and multi-series visuals use the 12-colour,
   colour-blind-aware `chartPalette(mode).series` sequence. Those colours belong only to data
@@ -73,6 +84,9 @@ both themes.
 
 The text, muted text, primary action and status pairs are selected to clear WCAG AA in both
 themes; disabled text is exempt for inactive controls. Re-check contrast before changing a pair.
+`make ui-check` recomputes them; **`make design-lint`** refuses a hex that is not already in the
+palette, an off-scale `fontSize`/`borderRadius`, and a hand-written `boxShadow` — so a colour can
+only enter the system by being added to `designSystem.ts`/`styles.css` under review.
 
 ## 4. Type
 

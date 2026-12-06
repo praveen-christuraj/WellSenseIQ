@@ -35,9 +35,9 @@ function Sparkline({ points, tone }: { points: number[]; tone: KpiTone }) {
     })
     .join(' ')
   const stroke =
-    tone === 'success' ? 'var(--wcp-success, #1B6B46)'
-    : tone === 'error' ? 'var(--wcp-error, #A3211A)'
-    : 'var(--wcp-primary, #0F5C64)'
+    tone === 'success' ? 'var(--wcp-tone-success-fg)'
+    : tone === 'error' ? 'var(--wcp-tone-error-fg)'
+    : 'var(--wcp-primary)'
   return (
     <Box component="svg" viewBox={`0 0 ${width} ${height}`} width={width} height={height} aria-hidden="true" sx={{ flexShrink: 0, opacity: 0.9 }}>
       <polyline points={coords} fill="none" stroke={stroke} strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
@@ -92,13 +92,13 @@ export function KpiCard({
           >
             {value}
           </Typography>
-          {unit && <Typography component="span" sx={{ fontSize: 11, fontWeight: 700, color: 'text.secondary' }}>{unit}</Typography>}
+          {unit && <Typography component="span" sx={{ fontSize: 11.5, fontWeight: 700, color: 'text.secondary' }}>{unit}</Typography>}
         </Box>
         {spark && <Sparkline points={spark} tone={tone} />}
       </Box>
       <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} mt={0.25} minHeight={20}>
         <Box sx={{ minWidth: 0 }}>{caption}</Box>
-        {foot && <Box sx={{ fontSize: 8.8, color: 'text.secondary', whiteSpace: 'nowrap' }}>{foot}</Box>}
+        {foot && <Box sx={{ fontSize: 11.5, color: 'text.secondary', whiteSpace: 'nowrap' }}>{foot}</Box>}
       </Box>
     </Paper>
   )
@@ -116,7 +116,7 @@ export function KpiDelta({ children, tone }: { children: ReactNode; tone: 'ahead
       size="small"
       label={children}
       sx={{
-        height: 18, fontSize: 8.6, fontWeight: 700, borderRadius: '4px',
+        height: 18, fontSize: 10.5, fontWeight: 700, borderRadius: '4px',
         background: palette.bg, color: palette.fg, border: `1px solid ${palette.border}`,
         '& .MuiChip-label': { px: 0.75 },
       }}

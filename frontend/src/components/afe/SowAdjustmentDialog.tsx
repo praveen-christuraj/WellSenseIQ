@@ -711,9 +711,9 @@ function ModuleTable({ title, hint, count, onAdd, addLabel, children }: {
       : <Table size="small">
         <TableHead>
           <TableRow>
-            <TableCell sx={{ fontWeight: 800, fontSize: 11 }}>LINE · AGAINST ENTERED VALUE</TableCell>
-            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11 }}>REVISED AMOUNT</TableCell>
-            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11 }}>ACTIONS</TableCell>
+            <TableCell sx={{ fontWeight: 800, fontSize: 11.5 }}>LINE · AGAINST ENTERED VALUE</TableCell>
+            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11.5 }}>REVISED AMOUNT</TableCell>
+            <TableCell align="right" sx={{ fontWeight: 800, fontSize: 11.5 }}>ACTIONS</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>{children}</TableBody>

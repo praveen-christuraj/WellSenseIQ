@@ -642,7 +642,7 @@ export default function DailyCostManagement() {
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.4, flexWrap: 'wrap', px: 2, py: 1.25 }}>
         <Box display="flex" alignItems="center" gap={.9} sx={{ mr: .5 }}>
           <PlaceOutlined sx={{ fontSize: 17, color: 'text.secondary' }}/>
-          <Typography sx={{ fontSize: 10, fontWeight: 750, letterSpacing: '.11em', textTransform: 'uppercase', color: 'text.secondary' }}>Working scope</Typography>
+          <Typography sx={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '.11em', textTransform: 'uppercase', color: 'text.secondary' }}>Working scope</Typography>
         </Box>
         <TextField select size="small" label="Rig" value={scopeRigId} onChange={event => chooseScopeRig(event.target.value)}
           sx={{ minWidth: 230 }} disabled={!scopeRigs.length}>
@@ -655,7 +655,7 @@ export default function DailyCostManagement() {
           {scopeWellOptions.map(well => <MenuItem key={well.id} value={well.id}>{well.well_code} · {well.well_name}</MenuItem>)}
         </TextField>
         <Box display="flex" gap={.5} flexWrap="wrap" alignItems="center" ml="auto">
-          <Typography sx={{ fontSize: 10, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'text.secondary', mr: .75 }}>Detail registers</Typography>
+          <Typography sx={{ fontSize: 10.5, fontWeight: 7000, letterSpacing: '.09em', textTransform: 'uppercase', color: 'text.secondary', mr: .75 }}>Detail registers</Typography>
           {SCOPED_REGISTERS.map(register => <Button
             key={register.path} size="small" color="inherit"
             component={RouterLink} to={scopeLink(register.path, scopeLinks)}
@@ -739,7 +739,7 @@ export default function DailyCostManagement() {
       {!deletedView && <Paper variant="outlined" sx={{ borderRadius: 1.5, mb: 2, overflow: 'hidden' }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', px: 2, py: .95, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.default' }}>
           <FilterListRounded sx={{ fontSize: 16, color: 'text.secondary' }}/>
-          <Typography sx={{ fontSize: 10, fontWeight: 750, letterSpacing: '.11em', textTransform: 'uppercase', color: 'text.secondary' }}>Register filters</Typography>
+          <Typography sx={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '.11em', textTransform: 'uppercase', color: 'text.secondary' }}>Register filters</Typography>
           <Typography fontSize={11} color="text.secondary">
             Filters run on the server for this register only; searches and column filters inside the table narrow the rows already loaded.
           </Typography>
@@ -756,10 +756,10 @@ export default function DailyCostManagement() {
               }}
               aria-label="Register view layout"
             >
-              <ToggleButton value="grouped" sx={{ px: 1.1, py: .35, fontSize: 11, textTransform: 'none' }}>
+              <ToggleButton value="grouped" sx={{ px: 1.1, py: .35, fontSize: 11.5, textTransform: 'none' }}>
                 <AccountTreeOutlined sx={{ fontSize: 15, mr: .5 }}/>Grouped (Rig → Well → Scope)
               </ToggleButton>
-              <ToggleButton value="flat" sx={{ px: 1.1, py: .35, fontSize: 11, textTransform: 'none' }}>
+              <ToggleButton value="flat" sx={{ px: 1.1, py: .35, fontSize: 11.5, textTransform: 'none' }}>
                 <TableRowsOutlined sx={{ fontSize: 15, mr: .5 }}/>All sheets
               </ToggleButton>
             </ToggleButtonGroup>
@@ -823,8 +823,8 @@ export default function DailyCostManagement() {
                     <Typography fontSize={13.5} fontWeight={750}>
                       {rig.rigCode}{rig.rigName ? ` · ${rig.rigName}` : ''}
                     </Typography>
-                    <Chip size="small" label={`${rig.wells.length} well${rig.wells.length === 1 ? '' : 's'}`} variant="outlined" sx={{ height: 22, fontSize: 11 }}/>
-                    <Chip size="small" label={`${rig.sheetCount} sheet${rig.sheetCount === 1 ? '' : 's'}`} variant="outlined" sx={{ height: 22, fontSize: 11 }}/>
+                    <Chip size="small" label={`${rig.wells.length} well${rig.wells.length === 1 ? '' : 's'}`} variant="outlined" sx={{ height: 22, fontSize: 11.5 }}/>
+                    <Chip size="small" label={`${rig.sheetCount} sheet${rig.sheetCount === 1 ? '' : 's'}`} variant="outlined" sx={{ height: 22, fontSize: 11.5 }}/>
                     <Typography fontSize={11.5} color="text.secondary" ml="auto" className="tnum">
                       Latest: {displayDate(rig.latestDate)}
                     </Typography>
@@ -890,7 +890,7 @@ export default function DailyCostManagement() {
                                         setUnplannedTarget({ wellId: well.wellId, scope: scope.scope })
                                         setUnplannedOpen(true)
                                       }}
-                                      sx={{ minWidth: 'auto', px: .8, py: .15, fontSize: 11 }}
+                                      sx={{ minWidth: 'auto', px: .8, py: .15, fontSize: 11.5 }}
                                     >
                                       Unplanned sections
                                     </Button>}
@@ -902,7 +902,7 @@ export default function DailyCostManagement() {
                                         event.stopPropagation()
                                         rememberRowScope(scope.latest)
                                       }}
-                                      sx={{ minWidth: 'auto', px: .8, py: .15, fontSize: 11 }}
+                                      sx={{ minWidth: 'auto', px: .8, py: .15, fontSize: 11.5 }}
                                     >
                                       Open latest
                                     </Button>

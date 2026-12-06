@@ -1,0 +1,13 @@
+{
+  "name": "wellsenseiq-ui-redesign-pro-v2-artboards",
+  "private": true,
+  "type": "module",
+  "description": "Static artboard renderer for the WellSenseIQ v2 UI proposal. Not part of the app build.",
+  "scripts": {
+    "render": "node render.mjs"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "satori": "^0.12.1"
+  }
+}

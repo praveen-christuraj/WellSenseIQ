@@ -174,11 +174,11 @@ export default function ReportImportPage() {
 
               <Box sx={{ pt: 1, borderTop: '1px solid var(--ops-border)' }}>
                 <Typography className="ops2-eyebrow" sx={{ mb: 0.75 }}>Required columns</Typography>
-                <Typography className="ops2-mono" sx={{ fontSize: 12, color: 'var(--ops-text)' }}>
+                <Typography className="ops2-mono" sx={{ fontSize: 12.5, color: 'var(--ops-text)' }}>
                   {HEADERS.join(' · ')}
                 </Typography>
                 <Typography className="ops2-eyebrow" sx={{ mt: 1.25, mb: 0.75 }}>Optional columns</Typography>
-                <Typography className="ops2-mono" sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>
+                <Typography className="ops2-mono" sx={{ fontSize: 12.5, color: 'var(--ops-text-secondary)' }}>
                   {OPTIONAL_HEADERS.join(' · ')}
                 </Typography>
               </Box>
@@ -214,7 +214,7 @@ export default function ReportImportPage() {
               <Typography className="ops2-section-title">Validated header rows before commit</Typography>
             </Box>
             {rows.length > 0 && (
-              <Typography className="ops2-mono" sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>
+              <Typography className="ops2-mono" sx={{ fontSize: 12.5, color: 'var(--ops-text-secondary)' }}>
                 Showing {Math.min(50, rows.length)} of {rows.length}
               </Typography>
             )}

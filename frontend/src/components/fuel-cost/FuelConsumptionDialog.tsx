@@ -123,7 +123,7 @@ function BalanceTile({
       <Typography
         component="div"
         sx={{
-          fontSize: 9.5,
+          fontSize: 10.5,
           fontWeight: 800,
           letterSpacing: '0.06em',
           color: 'text.secondary',
@@ -153,7 +153,7 @@ function BalanceTile({
           component="div"
           sx={{
             mt: 0.15,
-            fontSize: 10,
+            fontSize: 10.5,
             color: 'text.secondary',
             lineHeight: 1.2,
             whiteSpace: 'nowrap',
@@ -809,7 +809,7 @@ export function FuelConsumptionDialog({
                 <Alert severity="error" sx={{ py: 0.5 }}>
                   <Stack spacing={0.25}>
                     {errors.summary.map(message => (
-                      <Typography key={message} sx={{ fontSize: 13 }}>{message}</Typography>
+                      <Typography key={message} sx={{ fontSize: 13.5 }}>{message}</Typography>
                     ))}
                   </Stack>
                 </Alert>
@@ -1214,7 +1214,7 @@ export function FuelConsumptionDialog({
                     <Typography sx={{ fontWeight: 800, fontSize: 13.5 }}>
                       Company consumption (AGO)
                     </Typography>
-                    <Typography color="text.secondary" sx={{ fontSize: 12 }}>
+                    <Typography color="text.secondary" sx={{ fontSize: 12.5 }}>
                       {enteredLineCount} active line(s) · Company AGO total:{' '}
                       <Box component="span" sx={{ fontWeight: 800, color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>
                         {fuelLitres(preview.company)} L
@@ -1506,7 +1506,7 @@ export function FuelConsumptionDialog({
                         </Button>
                       </Stack>
                     ) : searchQuery ? (
-                      <Typography color="text.secondary" sx={{ fontSize: 12 }}>
+                      <Typography color="text.secondary" sx={{ fontSize: 12.5 }}>
                         Showing {visibleTableLines.length} of {draft.lines.length} row(s)
                       </Typography>
                     ) : null}
@@ -1528,7 +1528,7 @@ export function FuelConsumptionDialog({
                         textAlign: 'center',
                       }}
                     >
-                      <Typography color="text.secondary" sx={{ fontSize: 13 }}>
+                      <Typography color="text.secondary" sx={{ fontSize: 13.5 }}>
                         No company AGO lines entered yet. Click <strong>Add daily set</strong>,{' '}
                         {previousLines.length ? <><strong>Copy previous</strong>, </> : null}
                         <strong>Add company</strong>, switch to <strong>Quick-fill ({activeCompanies.length})</strong>, or paste rows from Excel.
@@ -1546,11 +1546,11 @@ export function FuelConsumptionDialog({
                       <Table size="small" stickyHeader aria-label="Company AGO consumption worksheet">
                         <TableHead>
                           <TableRow>
-                            <TableCell sx={{ width: 42, py: 0.75, fontSize: 11, fontWeight: 800 }}>#</TableCell>
-                            <TableCell sx={{ minWidth: 210, py: 0.75, fontSize: 11, fontWeight: 800 }}>COMPANY</TableCell>
-                            <TableCell sx={{ minWidth: 165, py: 0.75, fontSize: 11, fontWeight: 800 }}>CATEGORY</TableCell>
-                            <TableCell sx={{ width: 165, py: 0.75, fontSize: 11, fontWeight: 800 }}>LITRES (AGO)</TableCell>
-                            <TableCell sx={{ minWidth: 170, py: 0.75, fontSize: 11, fontWeight: 800 }}>REMARKS</TableCell>
+                            <TableCell sx={{ width: 42, py: 0.75, fontSize: 11.5, fontWeight: 800 }}>#</TableCell>
+                            <TableCell sx={{ minWidth: 210, py: 0.75, fontSize: 11.5, fontWeight: 800 }}>COMPANY</TableCell>
+                            <TableCell sx={{ minWidth: 165, py: 0.75, fontSize: 11.5, fontWeight: 800 }}>CATEGORY</TableCell>
+                            <TableCell sx={{ width: 165, py: 0.75, fontSize: 11.5, fontWeight: 800 }}>LITRES (AGO)</TableCell>
+                            <TableCell sx={{ minWidth: 170, py: 0.75, fontSize: 11.5, fontWeight: 800 }}>REMARKS</TableCell>
                             {canEdit ? <TableCell align="right" sx={{ width: 52, py: 0.75 }} /> : null}
                           </TableRow>
                         </TableHead>
@@ -1576,7 +1576,7 @@ export function FuelConsumptionDialog({
                                 <TableCell
                                   sx={{
                                     py: 0.5,
-                                    fontSize: 12,
+                                    fontSize: 12.5,
                                     color: 'text.secondary',
                                     fontVariantNumeric: 'tabular-nums',
                                   }}
@@ -1702,11 +1702,11 @@ export function FuelConsumptionDialog({
                 ) : (
                   /* MODE 2: 3-Column Quick-Fill Matrix (Zero dropdown clicks, handles hundreds of companies smoothly) */
                   !activeCompanies.length ? (
-                    <Typography color="text.secondary" sx={{ fontSize: 13 }}>
+                    <Typography color="text.secondary" sx={{ fontSize: 13.5 }}>
                       No companies registered yet. Click <strong>Register company</strong> above to add contractors or rig support companies.
                     </Typography>
                   ) : !allGridSlots.length ? (
-                    <Typography color="text.secondary" sx={{ fontSize: 13 }}>
+                    <Typography color="text.secondary" sx={{ fontSize: 13.5 }}>
                       No companies match the current filter.
                     </Typography>
                   ) : (
@@ -1773,7 +1773,7 @@ export function FuelConsumptionDialog({
                                     <Box
                                       component="span"
                                       sx={{
-                                        fontSize: 9.5,
+                                        fontSize: 10.5,
                                         px: 0.5,
                                         py: 0.1,
                                         borderRadius: 0.75,
@@ -1871,7 +1871,7 @@ export function FuelConsumptionDialog({
                                     fontVariantNumeric: 'tabular-nums',
                                     py: 0.65,
                                     px: 1,
-                                    fontSize: 13,
+                                    fontSize: 13.5,
                                     fontWeight: hasLitres ? 700 : 500,
                                   },
                                 }}
@@ -1883,7 +1883,7 @@ export function FuelConsumptionDialog({
 
                       {allGridSlots.length > cappedGridSlots.length ? (
                         <Stack direction="row" spacing={1} alignItems="center" justifyContent="center">
-                          <Typography color="text.secondary" sx={{ fontSize: 12 }}>
+                          <Typography color="text.secondary" sx={{ fontSize: 12.5 }}>
                             Showing {cappedGridSlots.length} of {allGridSlots.length} companies
                           </Typography>
                           <Button
@@ -1925,7 +1925,7 @@ export function FuelConsumptionDialog({
         dirty={false}
         maxWidth="xs"
       >
-        <Typography color="text.secondary" sx={{ fontSize: 13 }}>
+        <Typography color="text.secondary" sx={{ fontSize: 13.5 }}>
           Your edits on this fuel day have not been saved. Discard them and switch to{' '}
           {pendingStepDate ? displayDate(pendingStepDate) : 'the selected date'}?
         </Typography>

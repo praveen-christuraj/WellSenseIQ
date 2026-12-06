@@ -28,7 +28,7 @@ export function PriceHistoryDialog({ config, record, onClose }: { config: TypeCo
         <TableHead>
           <TableRow>
             {['REV', 'EFFECTIVE', 'RATE', 'PREVIOUS', 'CHANGE', ...(uplift ? ['UPLIFT %', 'FINAL COST'] : []), 'CCY', 'PO NUMBER', 'REASON', 'RECORDED BY'].map(head =>
-              <TableCell key={head} sx={{ fontWeight: 800, fontSize: 11, bgcolor: 'background.paper', whiteSpace: 'nowrap' }}>{head}</TableCell>)}
+              <TableCell key={head} sx={{ fontWeight: 800, fontSize: 11.5, bgcolor: 'background.paper', whiteSpace: 'nowrap' }}>{head}</TableCell>)}
           </TableRow>
         </TableHead>
         <TableBody>

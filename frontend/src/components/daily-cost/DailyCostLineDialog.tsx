@@ -1365,7 +1365,7 @@ export function DailyCostLineDialog({
                       >
                         <MenuItem value="">Select a service</MenuItem>
                         {serviceGroups.map(group => [
-                          <ListSubheader key={`group:${group.group || 'unclassified'}`} sx={{ fontWeight: 800, fontSize: 11, lineHeight: 2.4, textTransform: 'uppercase', letterSpacing: .4 }}>
+                          <ListSubheader key={`group:${group.group || 'unclassified'}`} sx={{ fontWeight: 800, fontSize: 11.5, lineHeight: 2.4, textTransform: 'uppercase', letterSpacing: .4 }}>
                             {group.group || 'Unclassified'}
                           </ListSubheader>,
                           ...group.options.map(s => (
@@ -1435,7 +1435,7 @@ export function DailyCostLineDialog({
                                       size="small"
                                       variant={row.baseline_service_rate_id === item.id ? 'contained' : 'text'}
                                       onClick={() => updateServiceRow(row.id, { baseline_service_rate_id: item.id })}
-                                      sx={{ textTransform: 'none', fontSize: 10.8, whiteSpace: 'nowrap', py: .1 }}
+                                      sx={{ textTransform: 'none', fontSize: 10.5, whiteSpace: 'nowrap', py: .1 }}
                                     >
                                       {row.baseline_service_rate_id === item.id ? 'Override applies here' : 'Override here'}
                                     </Button>

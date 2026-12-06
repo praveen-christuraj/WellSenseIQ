@@ -402,7 +402,7 @@ export function ScopeDirectory({
                     <Box>
                       <Box display="flex" justifyContent="space-between" alignItems="center" gap={1}>
                         <Typography className="ops2-eyebrow">{w.rigName}</Typography>
-                        <Typography className="ops2-mono" sx={{ fontSize: 12, fontWeight: 700, color: 'var(--ops-cyan)' }}>
+                        <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ops-cyan)' }}>
                           {w.count} {countLabel}
                         </Typography>
                       </Box>

@@ -101,7 +101,7 @@ export function SpendCaption({
     <Box
       component="span"
       sx={{
-        fontSize: 8.6, color: done > plan && plan > 0 ? 'error.main' : 'text.secondary',
+        fontSize: 10.5, color: done > plan && plan > 0 ? 'error.main' : 'text.secondary',
         fontFamily: 'var(--wcp-font-mono)', fontVariantNumeric: 'tabular-nums',
         display: 'block', textAlign: align,
       }}

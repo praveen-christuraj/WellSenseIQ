@@ -144,7 +144,7 @@ export function RowInspector({
           <Typography fontWeight={800} fontSize={14.5} color="var(--ops-text)" noWrap>
             Line {String(block.sequence_no).padStart(2, '0')} · {block.activity_label || block.operation_name || 'Activity'}
           </Typography>
-          <Typography className="ops2-mono" sx={{ fontSize: 12, color: iv.crossesMidnight ? 'var(--ops-amber)' : 'var(--ops-text-secondary)', mt: 0.35 }}>
+          <Typography className="ops2-mono" sx={{ fontSize: 12.5, color: iv.crossesMidnight ? 'var(--ops-amber)' : 'var(--ops-text-secondary)', mt: 0.35 }}>
             {iv.fullLabel} · {((block.duration_minutes ?? 0) / 60).toFixed(3)} h
           </Typography>
           <Typography sx={{ fontSize: 12, color: 'var(--ops-text-muted)', mt: 0.2 }}>

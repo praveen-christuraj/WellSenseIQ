@@ -395,7 +395,7 @@ export default function CommandCentre() {
                               '&:hover': { borderColor: 'var(--ops-cyan)', bgcolor: 'var(--ops-hover)' },
                             }}
                           >
-                            <Typography className="ops2-mono" sx={{ fontWeight: 800, fontSize: 13, color: 'var(--ops-cyan)', textAlign: 'center' }}>
+                            <Typography className="ops2-mono" sx={{ fontWeight: 800, fontSize: 13.5, color: 'var(--ops-cyan)', textAlign: 'center' }}>
                               {String(code.sequence_no).padStart(2, '0')}
                             </Typography>
                             <Box minWidth={0}>
@@ -438,7 +438,7 @@ export default function CommandCentre() {
                     <Typography className="ops2-eyebrow">Fleet Wells</Typography>
                     <Typography className="ops2-section-title">Select a well &amp; scope for programme telemetry</Typography>
                   </Box>
-                  <Typography className="ops2-mono" sx={{ fontSize: 12, color: 'var(--ops-text-muted)' }}>
+                  <Typography className="ops2-mono" sx={{ fontSize: 12.5, color: 'var(--ops-text-muted)' }}>
                     {fleetWells.length} well{fleetWells.length === 1 ? '' : 's'}
                   </Typography>
                 </Box>
@@ -538,7 +538,7 @@ export default function CommandCentre() {
                               alignItems: 'center',
                             }}
                           >
-                            <Typography className="ops2-mono" sx={{ fontSize: 12 }}>
+                            <Typography className="ops2-mono" sx={{ fontSize: 12.5 }}>
                               {formatWatDisplayDate(row.date, false) || row.date}
                             </Typography>
                             <Box
@@ -554,7 +554,7 @@ export default function CommandCentre() {
                               {npt > 0 && <Box sx={{ width: `${(npt / Math.max(logged, 24)) * 100}%`, bgcolor: 'var(--ops-crimson)' }} />}
                               {upa > 0 && <Box sx={{ width: `${(upa / Math.max(logged, 24)) * 100}%`, bgcolor: 'var(--ops-violet)' }} />}
                             </Box>
-                            <Typography className="ops2-mono" sx={{ fontSize: 12, textAlign: 'right', fontWeight: 700 }}>
+                            <Typography className="ops2-mono" sx={{ fontSize: 12.5, textAlign: 'right', fontWeight: 700 }}>
                               {logged.toFixed(1)} h
                             </Typography>
                           </Box>
@@ -583,10 +583,10 @@ export default function CommandCentre() {
               {todayReport ? (
                 <Stack spacing={1.5}>
                   <Box display="flex" justifyContent="space-between" alignItems="baseline" flexWrap="wrap" gap={1}>
-                    <Typography className="ops2-mono" sx={{ fontSize: 24, fontWeight: 800 }}>
-                      {((todaySplit?.logged ?? 0) / 60).toFixed(2)} <Box component="span" sx={{ fontSize: 13, fontWeight: 600, color: 'var(--ops-text-muted)' }}>/ 24.00 h</Box>
+                    <Typography className="ops2-mono" sx={{ fontSize: 22, fontWeight: 800 }}>
+                      {((todaySplit?.logged ?? 0) / 60).toFixed(2)} <Box component="span" sx={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ops-text-muted)' }}>/ 24.00 h</Box>
                     </Typography>
-                    <Typography className="ops2-mono" sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>
+                    <Typography className="ops2-mono" sx={{ fontSize: 12.5, color: 'var(--ops-text-secondary)' }}>
                       {formatTourWindow(todayReport.period_start_at, todayReport.period_end_at, todayReport.report_date)}
                     </Typography>
                   </Box>
@@ -629,7 +629,7 @@ export default function CommandCentre() {
                       ) : (
                         <Box component="ul" sx={{ m: 0, pl: 2.25 }}>
                           {readiness.blockers.slice(0, 4).map((b) => (
-                            <Typography key={b} component="li" sx={{ fontSize: 12, color: 'var(--ops-amber)' }}>
+                            <Typography key={b} component="li" sx={{ fontSize: 12.5, color: 'var(--ops-amber)' }}>
                               {b}
                             </Typography>
                           ))}
@@ -801,7 +801,7 @@ export default function CommandCentre() {
                         <td className="ops2-mono" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
                           {formatWatDisplayDate(r.report_date) || r.report_date}
                         </td>
-                        <td className="ops2-mono" style={{ fontSize: 12, color: 'var(--ops-text-secondary)', whiteSpace: 'nowrap' }}>
+                        <td className="ops2-mono" style={{ fontSize: 12.5, color: 'var(--ops-text-secondary)', whiteSpace: 'nowrap' }}>
                           {formatTourWindow(r.period_start_at, r.period_end_at, r.report_date)}
                         </td>
                         <td style={{ fontWeight: 600 }}>
@@ -813,7 +813,7 @@ export default function CommandCentre() {
                         <td>
                           <OpsStatusBadge status={r.status} />
                         </td>
-                        <td className="ops2-mono" style={{ fontSize: 12, color: 'var(--ops-text-muted)', whiteSpace: 'nowrap' }}>
+                        <td className="ops2-mono" style={{ fontSize: 12.5, color: 'var(--ops-text-muted)', whiteSpace: 'nowrap' }}>
                           {aud.primary}
                         </td>
                         <td className="num">

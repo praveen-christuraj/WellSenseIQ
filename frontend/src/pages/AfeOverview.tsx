@@ -69,14 +69,14 @@ export default function AfeOverview() {
       backgroundColor: theme.palette.background.paper, borderColor: theme.palette.divider,
       textStyle: { color: theme.palette.text.primary, fontSize: 11.5 },
     },
-    legend: { bottom: 0, textStyle: { color: axisText, fontSize: 11 }, itemWidth: 10, itemHeight: 10, icon: 'roundRect' },
+    legend: { bottom: 0, textStyle: { color: axisText, fontSize: 11.5 }, itemWidth: 10, itemHeight: 10, icon: 'roundRect' },
     series: [{
       type: 'pie',
       radius: ['54%', '78%'],
       center: ['50%', '44%'],
       avoidLabelOverlap: true,
       label: { show: false },
-      emphasis: { label: { show: true, fontSize: 14, fontWeight: 700, color: theme.palette.text.primary, formatter: '{b}\n{c}' } },
+      emphasis: { label: { show: true, fontSize: 13.5, fontWeight: 700, color: theme.palette.text.primary, formatter: '{b}\n{c}' } },
       itemStyle: { borderColor: theme.palette.background.paper, borderWidth: 3 },
       data: (overview?.statuses ?? []).map(item => ({ name: item.label, value: item.count, itemStyle: { color: statusColours[item.status] } })),
     }],
@@ -129,7 +129,7 @@ export default function AfeOverview() {
       data: topWells.map(item => Number(item.total)),
       barMaxWidth: 16,
       itemStyle: { color: palette.planned, borderRadius: [0, 3, 3, 0] },
-      label: { show: true, position: 'right', color: axisText, fontSize: 10, formatter: (params: { value?: unknown }) => compactMoney(Number(params.value ?? 0), '') },
+      label: { show: true, position: 'right', color: axisText, fontSize: 10.5, formatter: (params: { value?: unknown }) => compactMoney(Number(params.value ?? 0), '') },
     }],
   }), [topWells, theme, axisText, palette])
 
@@ -251,7 +251,7 @@ export default function AfeOverview() {
                   primary={item.summary || `${item.action} ${item.entity_label}`}
                   secondary={`${timeLabel(item.created_at)} · ${item.entity_label}`}
                   primaryTypographyProps={{ fontSize: 12.5, fontWeight: 600, noWrap: true }}
-                  secondaryTypographyProps={{ fontSize: 10.8 }}
+                  secondaryTypographyProps={{ fontSize: 10.5 }}
                 />
               </ListItem>)}
             </List>

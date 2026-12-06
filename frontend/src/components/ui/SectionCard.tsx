@@ -23,8 +23,10 @@ export function SectionCard({ title, subtitle, action, meta, children, footer, b
   dataAttributes?: Record<string, string>
 }) {
   const hasHead = Boolean(title || subtitle || action || meta)
-  return <Paper variant="outlined" {...dataAttributes} sx={{ borderColor: 'divider', borderRadius: 1.5, overflow: 'hidden', bgcolor: 'background.paper', ...sx }}>
-    {hasHead && <Box className="panel-head" sx={{ px: 2.25, pt: 1.9, pb: subtitle ? 1.4 : 1.75, borderBottom: '1px solid', borderColor: 'divider', alignItems: subtitle ? 'flex-start' : 'center' }}>
+  // A surface, not a float: `paper` on `canvas` plus a hairline, radius 8, no resting
+  // shadow. The header owns the title and the actions that act on that subject.
+  return <Paper variant="outlined" elevation={0} {...dataAttributes} sx={{ borderColor: 'divider', borderRadius: '8px', overflow: 'hidden', bgcolor: 'background.paper', ...sx }}>
+    {hasHead && <Box className="panel-head" sx={{ px: 2, pt: 1.6, pb: subtitle ? 1.2 : 1.5, borderBottom: '1px solid', borderColor: 'divider', alignItems: subtitle ? 'flex-start' : 'center' }}>
       <Box sx={{ minWidth: 0 }}>
         {title ? <Typography className="panel-title">{title}</Typography> : null}
         {subtitle ? <Typography className="panel-sub" sx={{ maxWidth: 720 }}>{subtitle}</Typography> : null}
@@ -35,6 +37,6 @@ export function SectionCard({ title, subtitle, action, meta, children, footer, b
       </Box>
     </Box>}
     <Box sx={{ p: bodyPadding }}>{children}</Box>
-    {footer ? <Box sx={{ px: 2.25, py: 1.4, borderTop: '1px solid', borderColor: 'divider', bgcolor: 'background.default' }}>{footer}</Box> : null}
+    {footer ? <Box sx={{ px: 2, py: 1.2, borderTop: '1px solid', borderColor: 'divider', bgcolor: 'background.default' }}>{footer}</Box> : null}
   </Paper>
 }

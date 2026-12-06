@@ -209,7 +209,7 @@ export function ReportHeaderSections({
               onClick={onNarratives}
               disabled={narBusy || dirty}
               style={{
-                border: '1px solid var(--wcp-control-border, #B9C6D8)',
+                border: '1px solid var(--wcp-line-strong)',
                 background: 'transparent',
                 borderRadius: 6,
                 padding: '6px 12px',
@@ -249,7 +249,7 @@ export function ReportHeaderSections({
                 <button
                   type="button"
                   onClick={onApplyNarratives}
-                  style={{ marginTop: 8, fontSize: 12, background: 'none', border: 'none', cursor: 'pointer' }}
+                  style={{ marginTop: 8, fontSize: 12.5, background: 'none', border: 'none', cursor: 'pointer' }}
                 >
                   Apply to draft fields
                 </button>

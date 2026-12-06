@@ -185,7 +185,7 @@ export default function ReportBuilder() {
       <FormControlLabel
         control={<Switch size="small" checked={includeDrafts} onChange={event => setIncludeDrafts(event.target.checked)} />}
         label="Include Drafts"
-        sx={{ mr: 0, '& .MuiFormControlLabel-label': { fontSize: 12 } }}
+        sx={{ mr: 0, '& .MuiFormControlLabel-label': { fontSize: 12.5 } }}
       />
       <Typography color="text.secondary" fontSize={12}>{counts.published ?? 0} published · {counts.draft ?? 0} draft</Typography>
     </Paper>

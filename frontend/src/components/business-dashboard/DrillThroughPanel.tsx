@@ -122,7 +122,7 @@ export function DrillThroughPanel({ wellId, filters, onClose }: {
           },
           {
             name: 'Tangibles (lump-sum)', type: 'bar' as const, stack: 'daily', barMaxWidth: 14,
-            itemStyle: { color: palette.series[4] ?? '#B7791F', opacity: .88 },
+            itemStyle: { color: palette.series[4] ?? '#FBBF24', opacity: .88 },
             data: rows.map(row => Number(row.tangibles ?? 0)),
           },
         ] : [

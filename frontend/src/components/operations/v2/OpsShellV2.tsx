@@ -328,7 +328,7 @@ export function OpsShellV2({
                 px: 1.2,
                 borderColor: 'var(--ops-border-strong)',
                 color: 'var(--ops-text-secondary)',
-                fontSize: 12,
+                fontSize: 12.5,
                 fontWeight: 600,
               }}
             >
@@ -415,7 +415,7 @@ export function OpsShellV2({
                 height: 32,
                 '& .MuiToggleButton-root': {
                   px: 1.4,
-                  fontSize: 12,
+                  fontSize: 12.5,
                   fontWeight: 700,
                   textTransform: 'none',
                   borderColor: 'var(--ops-border-strong)',
@@ -545,7 +545,7 @@ export function OpsShellV2({
                   secondary={item.meta}
                   slotProps={{
                     primary: { fontWeight: 600, fontSize: 13.5 },
-                    secondary: { fontSize: 12 },
+                    secondary: { fontSize: 12.5 },
                   }}
                 />
               </ListItemButton>

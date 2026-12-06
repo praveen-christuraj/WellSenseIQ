@@ -1,9 +1,9 @@
-<!doctype html><html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="theme-color" content="#F2F5F4"/><script>
+<!doctype html><html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="theme-color" content="#F6F7FB"/><script>
       // Apply the remembered theme before first paint so dark mode never flashes white.
       try {
         var stored = localStorage.getItem('wcp-color-mode');
         var mode = stored === 'light' || stored === 'dark' ? stored : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
         document.documentElement.dataset.theme = mode;
-        document.querySelector('meta[name="theme-color"]').setAttribute('content', mode === 'dark' ? '#071210' : '#F2F5F4');
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', mode === 'dark' ? '#070B16' : '#F6F7FB');
       } catch (error) {}
     </script><title>WellSenseIQ — Well Operations & Cost Monitoring</title><meta name="application-name" content="WellSenseIQ"/><meta name="description" content="WellSenseIQ — Well Operations & Cost Monitoring for drilling and completion operations."/><link rel="icon" type="image/svg+xml" href="/favicon.svg"/></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>

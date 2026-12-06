@@ -665,7 +665,7 @@ export function OrderLineItemsDialog({
                           color={item.current_revision_number > 1 ? 'primary' : 'default'}
                           variant="outlined"
                           onClick={() => void openHistory(item)}
-                          sx={{ height: 22, fontSize: 11, cursor: 'pointer' }}
+                          sx={{ height: 22, fontSize: 11.5, cursor: 'pointer' }}
                         />
                       </TableCell>
                       <TableCell sx={{ fontSize: 12 }}>

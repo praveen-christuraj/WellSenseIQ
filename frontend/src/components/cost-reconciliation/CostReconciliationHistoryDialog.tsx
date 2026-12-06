@@ -54,7 +54,7 @@ export function CostReconciliationHistoryDialog({
     <Dialog open={Boolean(record)} disableEscapeKeyDown fullWidth maxWidth="lg">
       <DialogTitle sx={{ px: 3, pt: 3, pb: 1 }}>
         <Box display="flex" alignItems="center" gap={1.25} flexWrap="wrap">
-          <Typography component="span" sx={{ fontSize: 19, fontWeight: 800 }}>
+          <Typography component="span" sx={{ fontSize: 17, fontWeight: 800 }}>
             Revision history — {record.reconciliation_code}
           </Typography>
           <Tag tone={record.status === 'finalized' ? 'success' : 'warning'}>
@@ -116,15 +116,15 @@ export function CostReconciliationHistoryDialog({
                 <TableBody>
                   {record.date_lines.map(dl => (
                     <TableRow key={dl.id}>
-                      <TableCell sx={{ fontFamily: 'var(--wcp-font-mono)', fontSize: 12 }}>{dl.cost_date}</TableCell>
+                      <TableCell sx={{ fontFamily: 'var(--wcp-font-mono)', fontSize: 12.5 }}>{dl.cost_date}</TableCell>
                       <TableCell sx={{ fontSize: 12 }}>{dl.source_line_label || 'Whole date total'}</TableCell>
-                      <TableCell align="right" sx={{ fontFamily: 'var(--wcp-font-mono)', fontSize: 12 }}>
+                      <TableCell align="right" sx={{ fontFamily: 'var(--wcp-font-mono)', fontSize: 12.5 }}>
                         {fmtMoney(dl.live_recorded_standard)}
                       </TableCell>
-                      <TableCell align="right" sx={{ fontFamily: 'var(--wcp-font-mono)', fontSize: 12, fontWeight: 700 }}>
+                      <TableCell align="right" sx={{ fontFamily: 'var(--wcp-font-mono)', fontSize: 12.5, fontWeight: 700 }}>
                         {fmtMoney(dl.reconciled_standard_amount)}
                       </TableCell>
-                      <TableCell align="right" sx={{ fontFamily: 'var(--wcp-font-mono)', fontSize: 12, color: `var(--wcp-tone-${deltaTone(dl.adjustment_standard)}-fg)` }}>
+                      <TableCell align="right" sx={{ fontFamily: 'var(--wcp-font-mono)', fontSize: 12.5, color: `var(--wcp-tone-${deltaTone(dl.adjustment_standard)}-fg)` }}>
                         {fmtSignedMoney(dl.adjustment_standard)}
                       </TableCell>
                       <TableCell sx={{ fontSize: 12 }}>
@@ -166,13 +166,13 @@ export function CostReconciliationHistoryDialog({
                     </Tag>
                   </TableCell>
                   <TableCell sx={{ fontSize: 12 }}>{MODE_LABELS[ev.reconciliation_mode] ?? ev.reconciliation_mode}</TableCell>
-                  <TableCell align="right" sx={{ fontFamily: 'var(--wcp-font-mono)', fontSize: 12 }}>
+                  <TableCell align="right" sx={{ fontFamily: 'var(--wcp-font-mono)', fontSize: 12.5 }}>
                     {ev.previous_standard_total !== null ? fmtMoney(ev.previous_standard_total) : '—'}
                   </TableCell>
-                  <TableCell align="right" sx={{ fontFamily: 'var(--wcp-font-mono)', fontSize: 12, fontWeight: 700 }}>
+                  <TableCell align="right" sx={{ fontFamily: 'var(--wcp-font-mono)', fontSize: 12.5, fontWeight: 700 }}>
                     {fmtMoney(ev.new_standard_total)}
                   </TableCell>
-                  <TableCell align="right" sx={{ fontFamily: 'var(--wcp-font-mono)', fontSize: 12, color: `var(--wcp-tone-${deltaTone(ev.delta_standard)}-fg)` }}>
+                  <TableCell align="right" sx={{ fontFamily: 'var(--wcp-font-mono)', fontSize: 12.5, color: `var(--wcp-tone-${deltaTone(ev.delta_standard)}-fg)` }}>
                     {fmtSignedMoney(ev.delta_standard)}
                   </TableCell>
                   <TableCell sx={{ fontSize: 11.5 }}>

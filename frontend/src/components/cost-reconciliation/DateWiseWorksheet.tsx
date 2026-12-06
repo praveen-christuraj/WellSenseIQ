@@ -310,7 +310,7 @@ export function DateWiseWorksheet({
           <TableBody>
             {visibleDates.length === 0 && extraDrafts.length === 0 && (
               <TableRow>
-                <TableCell colSpan={8} sx={{ py: 3, textAlign: 'center', color: 'text.secondary', fontSize: 13 }}>
+                <TableCell colSpan={8} sx={{ py: 3, textAlign: 'center', color: 'text.secondary', fontSize: 13.5 }}>
                   {dates.length === 0
                     ? 'No recorded daily cost lines yet for this item. Use “Add invoice date” above to post date-wise invoice charges.'
                     : 'No overridden dates match the filter. Toggle “Show overridden only” off to view all recorded dates.'}
@@ -419,7 +419,7 @@ export function DateWiseWorksheet({
                             setDateOverride(grp.cost_date, dEntry?.amount ?? '', { remarks: e.target.value })
                           }
                           sx={{ width: 150, bgcolor: 'background.paper', borderRadius: 1 }}
-                          inputProps={{ style: { fontSize: 12 } }}
+                          inputProps={{ style: { fontSize: 12.5 } }}
                         />
                       )}
                     </TableCell>
@@ -455,7 +455,7 @@ export function DateWiseWorksheet({
                           <TableCell>
                             <Box fontWeight={600}>
                               {ln.charge_category || ln.activity_label || 'Daily line'}{' '}
-                              <Chip size="small" label={ln.classification} sx={{ height: 17, fontSize: 10, ml: 0.5 }} />
+                              <Chip size="small" label={ln.classification} sx={{ height: 17, fontSize: 10.5, ml: 0.5 }} />
                             </Box>
                             <Typography fontSize={10.5} color="text.secondary">
                               {[ln.section_label, ln.phase_label, ln.vendor_name].filter(Boolean).join(' · ')}
@@ -560,7 +560,7 @@ export function DateWiseWorksheet({
                       value={ex.remarks}
                       onChange={e => setDateOverride(ex.cost_date, ex.amount, { isExtraDate: true, remarks: e.target.value })}
                       sx={{ width: 150, bgcolor: 'background.paper', borderRadius: 1 }}
-                      inputProps={{ style: { fontSize: 12 } }}
+                      inputProps={{ style: { fontSize: 12.5 } }}
                     />
                   </TableCell>
                   <TableCell sx={{ px: 0.5 }}>

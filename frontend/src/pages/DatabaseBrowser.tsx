@@ -17,7 +17,7 @@ function StatCard({ label, value, hint, icon }: { label: string; value: number |
       <Typography color="text.secondary" fontSize={11} fontWeight={800} letterSpacing={.8} textTransform="uppercase">{label}</Typography>
       <Box className="table-icon" sx={{ bgcolor: 'primary.light', color: 'text.secondary' }}>{icon}</Box>
     </Box>
-    <Typography className="stat-value" sx={{ fontSize: 28, my: 1 }}>{value === undefined ? '…' : value.toLocaleString()}</Typography>
+    <Typography className="stat-value" sx={{ fontSize: 26, my: 1 }}>{value === undefined ? '…' : value.toLocaleString()}</Typography>
     <Typography color="text.secondary" fontSize={11.5}>{hint}</Typography>
   </Paper>
 }

@@ -1,4 +1,4 @@
-.PHONY: test build graph up up-ai up-scale nginx-check seed-admin check-admin ui-check ui-rollback operations-codes-check daily-cost-check daily-cost-scope-check daily-cost-date-check cautions-check entry-checks-check entry-checks-simulation afe-scope-dialog-check afe-print-check well-lifecycle-check mud-cost-reconciliation-check mud-cost-kpi-check lih-worksheet-check fuel-cost-check usage-reports-check templates-check catalogue-check assistant-check chart-drill-check export-report-check cost-intelligence-check ollama-ai-check invoice-config-deleted-check well-visuals-check
+.PHONY: test build design-lint graph up up-ai up-scale nginx-check seed-admin check-admin ui-check ui-rollback operations-codes-check daily-cost-check daily-cost-scope-check daily-cost-date-check cautions-check entry-checks-check entry-checks-simulation afe-scope-dialog-check afe-print-check well-lifecycle-check mud-cost-reconciliation-check mud-cost-kpi-check lih-worksheet-check fuel-cost-check usage-reports-check templates-check catalogue-check assistant-check chart-drill-check export-report-check cost-intelligence-check ollama-ai-check invoice-config-deleted-check well-visuals-check
 
 test:
 	cd backend && ../.venv/bin/python -m pytest -q
@@ -30,6 +30,10 @@ ui-check:
 		--bundle --platform=node --format=esm --jsx=automatic \
 		--outfile=node_modules/.cache/ui-check.mjs --loader:.jsx=jsx --log-level=error \
 		--external:jsdom && node node_modules/.cache/ui-check.mjs
+# Enforce the design contract in source: four colours only, closed type scale and
+# radius set, no hand-written shadows. Fast (no build, no DOM) — safe on save.
+design-lint:
+	@node .agent/tools/design-lint.mjs
 # Restore the pre-design-layer interface. Use it if the enhanced UI is rejected.
 ui-rollback:
 	bash scripts/ui-rollback.sh

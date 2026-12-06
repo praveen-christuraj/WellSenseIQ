@@ -312,9 +312,9 @@ export default function InvoiceEditor() {
                 style={{
                   width: '100%',
                   height: 28,
-                  fontSize: 12,
+                  fontSize: 12.5,
                   borderRadius: 4,
-                  border: '1px solid rgba(128,128,128,0.35)',
+                  border: '1px solid var(--wcp-line-strong)',
                   background: 'transparent',
                   color: 'inherit',
                   padding: '0 6px',

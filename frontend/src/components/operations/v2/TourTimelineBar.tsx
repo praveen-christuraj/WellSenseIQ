@@ -166,15 +166,15 @@ export function TourTimelineBar({
       <Box display="flex" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} mb={1}>
         <Stack direction="row" spacing={1.25} alignItems="center" flexWrap="wrap" useFlexGap>
           <Typography className="ops2-eyebrow">24h Tour Telemetry ({spanHours} h WAT)</Typography>
-          <Typography className="ops2-mono" sx={{ fontSize: 12, fontWeight: 700, color: 'var(--ops-text)' }}>
+          <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ops-text)' }}>
             Logged {totalLoggedHours.toFixed(2)} h
           </Typography>
           {totalGapHours > 0.02 ? (
-            <Typography className="ops2-mono" sx={{ fontSize: 12, fontWeight: 700, color: 'var(--ops-crimson)' }}>
+            <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ops-crimson)' }}>
               Gap {totalGapHours.toFixed(2)} h
             </Typography>
           ) : (
-            <Typography className="ops2-mono" sx={{ fontSize: 12, fontWeight: 700, color: 'var(--ops-emerald)' }}>
+            <Typography className="ops2-mono" sx={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ops-emerald)' }}>
               Tour closed · 0.00 h gap
             </Typography>
           )}

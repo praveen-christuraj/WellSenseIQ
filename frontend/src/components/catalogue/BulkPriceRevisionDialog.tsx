@@ -263,10 +263,10 @@ export function BulkPriceRevisionDialog({ open, onClose, config, current, onRevi
             <TableHead>
               <TableRow>
                 {tableColumns.map(column => <TableCell key={column.key} align={column.numeric ? 'right' : 'left'}
-                  sx={{ fontWeight: 800, fontSize: 11, bgcolor: 'background.paper', textTransform: 'uppercase', letterSpacing: '.05em' }}>
+                  sx={{ fontWeight: 800, fontSize: 11.5, bgcolor: 'background.paper', textTransform: 'uppercase', letterSpacing: '.05em' }}>
                   {column.label}
                 </TableCell>)}
-                <TableCell sx={{ fontWeight: 800, fontSize: 11, bgcolor: 'background.paper' }}>CHANGE</TableCell>
+                <TableCell sx={{ fontWeight: 800, fontSize: 11.5, bgcolor: 'background.paper' }}>CHANGE</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -275,7 +275,7 @@ export function BulkPriceRevisionDialog({ open, onClose, config, current, onRevi
                 const isChanged = changed.includes(code)
                 return <TableRow key={index} hover sx={isChanged ? { bgcolor: 'action.hover' } : undefined}>
                   {tableColumns.map(column => <TableCell key={column.key} align={column.numeric ? 'right' : 'left'}
-                    sx={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                    sx={{ fontSize: 12.5, whiteSpace: 'nowrap' }}>
                     {/* Prices are shown exactly as the file holds them, so the operator
                         can compare the preview against the spreadsheet cell by cell. */}
                     {row[column.key] ? (column.numeric ? readableNumber(row[column.key]) : row[column.key]) : '—'}

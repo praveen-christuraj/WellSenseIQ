@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WellSenseIQ — UI redesign v2 · Instrument</title>
+<style>
+  :root {
+    --bg0: #F1F4F3; --bg1: #FFFFFF; --bg2: #F7FAF9; --bg4: #EAF1F0;
+    --line1: #A9BAB9; --line2: #C6D3D2; --line3: #DCE5E4; --line4: #EDF2F1;
+    --ink: #0C1820; --ink2: #475A64; --ink3: #5F7079;
+    --primary: #0F5C64; --brass: #8E6522; --ok: #1E7A4C; --warn: #8A5A10; --danger: #A62A22;
+    --shadow: 0 1px 2px rgba(12,24,32,.06), 0 8px 24px rgba(12,24,32,.06);
+    color-scheme: light;
+  }
+  html[data-theme="dark"] {
+    --bg0: #071210; --bg1: #0D1A1C; --bg2: #132225; --bg4: #1C2F32;
+    --line1: #3A565A; --line2: #2C4548; --line3: #213537; --line4: #182A2C;
+    --ink: #E9F0EF; --ink2: #A6B8B9; --ink3: #7F9599;
+    --primary: #5FB4BB; --brass: #D3AC6A; --ok: #6FC59A; --warn: #E0B36C; --danger: #EE918A;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 10px 30px rgba(0,0,0,.35);
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg0); color: var(--ink);
+    font: 400 14.5px/1.55 "Inter", -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
+  }
+  .wrap { max-width: 1440px; margin: 0 auto; padding: 0 32px 96px; }
+  a { color: var(--primary); }
+
+  /* shell */
+  .top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 14px;
+         height: 56px; padding: 0 32px; background: var(--bg1); border-bottom: 1px solid var(--line3); }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: -.2px; }
+  .mark { width: 22px; height: 22px; border-radius: 6px; background: var(--primary); display: grid; place-items: center; color: #fff; font-size: 11px; font-weight: 700; }
+  .crumbs { color: var(--ink3); font-size: 12.5px; flex: 1; }
+  .crumbs b { color: var(--ink); font-weight: 600; }
+  .toggle { height: 30px; padding: 0 12px; border: 1px solid var(--line2); background: var(--bg1); color: var(--ink2);
+            border-radius: 6px; font: 600 12px/1 "Inter", sans-serif; cursor: pointer; display: flex; align-items: center; gap: 7px; }
+  .toggle:hover { background: var(--bg2); color: var(--ink); }
+  .toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+  /* page header */
+  header.page { padding: 44px 0 26px; border-bottom: 1px solid var(--line3); margin-bottom: 30px; }
+  .eyebrow { display: inline-flex; align-items: center; gap: 7px; font-size: 10.5px; font-weight: 700; letter-spacing: 1.2px;
+             text-transform: uppercase; color: var(--brass); }
+  .eyebrow::before { content: ""; width: 8px; height: 8px; border: 1.6px solid currentColor; border-radius: 2px; }
+  h1 { margin: 10px 0 0; font-size: 34px; line-height: 1.12; letter-spacing: -1.1px; font-weight: 700; }
+  h1 span { color: var(--ink3); font-weight: 500; }
+  .lede { margin: 12px 0 0; max-width: 74ch; color: var(--ink2); font-size: 14.5px; }
+  .facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin: 26px 0 0; background: var(--line3);
+           border: 1px solid var(--line3); border-radius: 8px; overflow: hidden; }
+  .fact { background: var(--bg1); padding: 13px 15px; }
+  .fact dt { font-size: 10px; font-weight: 700; letter-spacing: .9px; text-transform: uppercase; color: var(--ink3); margin: 0 0 3px; }
+  .fact dd { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.2px; }
+  .fact dd small { display: block; font-size: 11.5px; font-weight: 400; color: var(--ink3); letter-spacing: 0; margin-top: 2px; }
+
+  /* sections */
+  h2 { font-size: 17px; font-weight: 680; letter-spacing: -.35px; margin: 44px 0 4px; }
+  h2 .n { font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--ink3); margin-right: 9px; vertical-align: 2px; }
+  .sub { color: var(--ink2); margin: 0 0 20px; max-width: 82ch; font-size: 13.5px; }
+
+  /* thesis */
+  .thesis { border-left: 3px solid var(--brass); background: var(--bg1); border-radius: 0 8px 8px 0; padding: 16px 20px;
+            margin: 0 0 8px; font-size: 15.5px; line-height: 1.55; }
+  .thesis b { font-weight: 680; }
+
+  /* boards */
+  .boards { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 18px; margin-top: 4px; }
+  .board { display: block; background: var(--bg1); border: 1px solid var(--line3); border-radius: 8px; overflow: hidden;
+           text-decoration: none; color: inherit; transition: border-color .14s ease, box-shadow .14s ease, transform .14s ease; }
+  .board:hover { border-color: var(--line1); box-shadow: var(--shadow); transform: translateY(-1px); }
+  .board:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+  .shot { display: block; background: var(--bg2); border-bottom: 1px solid var(--line3); }
+  .shot img { display: block; width: 100%; height: auto; }
+  .shot.tall img { max-height: 620px; object-fit: cover; object-position: top; }
+  .shot.phone img { max-height: 560px; object-fit: contain; padding: 14px 0; }
+  .cap { display: flex; gap: 12px; padding: 12px 14px 14px; align-items: flex-start; }
+  .num { flex: none; width: 24px; height: 24px; border-radius: 6px; background: var(--bg4); color: var(--primary);
+         display: grid; place-items: center; font-size: 11.5px; font-weight: 700; }
+  .cap h3 { margin: 2px 0 2px; font-size: 13.5px; font-weight: 680; letter-spacing: -.1px; }
+  .cap p { margin: 0; font-size: 12.5px; color: var(--ink2); line-height: 1.45; }
+  .pair { display: flex; gap: 8px; padding: 0 14px 13px; margin-top: -4px; }
+  .pair a { font-size: 11px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; text-decoration: none;
+            border: 1px solid var(--line2); border-radius: 4px; padding: 3px 8px; color: var(--ink2); }
+  .pair a:hover { background: var(--bg2); border-color: var(--line1); color: var(--ink); }
+
+  /* tables */
+  table { width: 100%; border-collapse: collapse; font-size: 13px; background: var(--bg1);
+          border: 1px solid var(--line3); border-radius: 8px; overflow: hidden; }
+  thead th { text-align: left; font-size: 10.5px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase;
+             color: var(--ink3); background: var(--bg2); padding: 9px 14px; border-bottom: 1px solid var(--line3); }
+  tbody td { padding: 10px 14px; border-top: 1px solid var(--line4); vertical-align: top; color: var(--ink2); }
+  tbody tr:first-child td { border-top: 0; }
+  tbody td:first-child { color: var(--ink); font-weight: 600; white-space: nowrap; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .bad { color: var(--danger); font-weight: 600; }
+  .good { color: var(--ok); font-weight: 600; }
+
+  /* principles */
+  .cards { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px; }
+  .card { background: var(--bg1); border: 1px solid var(--line3); border-radius: 8px; padding: 15px 16px; }
+  .card h4 { margin: 0 0 5px; font-size: 13px; font-weight: 680; }
+  .card p { margin: 0; font-size: 12.5px; color: var(--ink2); line-height: 1.5; }
+  .card .src { display: block; margin-top: 8px; font-size: 10px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; color: var(--ink3); }
+
+  .pipeline { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 1px; background: var(--line3);
+              border: 1px solid var(--line3); border-radius: 8px; overflow: hidden; }
+  .step { background: var(--bg1); padding: 13px 13px 15px; }
+  .step .k { font-size: 10px; font-weight: 700; letter-spacing: .9px; text-transform: uppercase; color: var(--ink3); }
+  .step h4 { margin: 4px 0 5px; font-size: 13px; font-weight: 680; }
+  .step p { margin: 0; font-size: 12px; color: var(--ink2); line-height: 1.45; }
+  .step .d { display: inline-block; margin-top: 8px; font-size: 11px; font-weight: 700; color: var(--primary); }
+
+  footer.foot { margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--line3); color: var(--ink3);
+                font-size: 12px; display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+
+  @media (max-width: 1100px) {
+    .boards, .cards { grid-template-columns: 1fr; }
+    .pipeline { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .facts { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<div class="top">
+  <div class="brand"><span class="mark">W</span> WellSenseIQ</div>
+  <div class="crumbs">Design / <b>UI redesign v2 — Instrument</b> · proposal, not implemented</div>
+  <button class="toggle" id="t" aria-label="Switch theme"><span id="tl">Dark</span></button>
+</div>
+
+<div class="wrap">
+
+  <header class="page">
+    <span class="eyebrow">Proposal · v2 · for approval</span>
+    <h1>Instrument <span>— closing the gap between the token layer and 99,173 lines of interface code</span></h1>
+    <p class="lede">
+      The product already has a design system. Three-quarters of its interface code ignores it:
+      997 hand-typed font sizes across 36 distinct values, 311 hand-typed corner radii, 213 cards
+      built from <code>Paper</code>. That is why the app still reads as <em>designed</em> rather than
+      <em>engineered</em> next to a Fiori or iX application. This proposal standardises the
+      components — using SAP Fiori's page anatomy and Siemens iX's colour-layer model — without
+      changing one route, filter, permission or number.
+    </p>
+
+    <dl class="facts">
+      <div class="fact"><dt>Type scale</dt><dd>997 → 0 literals<small>6 steps · 36 values retired</small></dd></div>
+      <div class="fact"><dt>Radius</dt><dd>311 → 0 literals<small>one per component kind</small></dd></div>
+      <div class="fact"><dt>Primitives</dt><dd>24, closed<small>8 states each</small></dd></div>
+      <div class="fact"><dt>Cost</dt><dd>≈ 16.5 days<small>5 shippable phases</small></dd></div>
+    </dl>
+  </header>
+
+  <div class="thesis">
+    <b>Colour is a layer, not a shade.</b> Five backgrounds — floor, surface, inset, overlay, selected —
+    and four border weights, so a card separates without a shadow and a dialog is structural depth
+    rather than a drop shadow. <b>A component is a contract, not a style.</b> It takes data and a
+    variant; it does not take <code>sx</code>. Those two rules, from iX, plus Fiori's five-band page
+    anatomy, are the whole proposal.
+  </div>
+
+  <h2><span class="n">01</span>The artboards</h2>
+  <p class="sub">Seven boards, fourteen renders, at true pixel sizes — light and dark, drawn from the same token file
+    the implementation will use. Click any board to open it full size.</p>
+
+  <div class="boards">
+    <a class="board" href="assets/01-dashboard-light.png">
+      <span class="shot"><img src="assets/01-dashboard-light.png" alt="Dashboard, light" loading="lazy"></span>
+      <span class="cap"><span class="num">01</span><span><h3>Dashboard — five figures, one sentence</h3>
+      <p>A KPI is label → value + unit → delta → share of approved AFE. A chart is a filter. Attention is ranked by money at stake, not by severity word.</p></span></span>
+      <span class="pair"><a href="assets/01-dashboard-light.png">Light</a><a href="assets/01-dashboard-dark.png">Dark</a></span>
+    </a>
+
+    <a class="board" href="assets/02-register-light.png">
+      <span class="shot"><img src="assets/02-register-light.png" alt="Register, light" loading="lazy"></span>
+      <span class="cap"><span class="num">02</span><span><h3>Register — a query, not a page</h3>
+      <p>Fiori <code>dynamic-page</code>: a 268px query rail beside the grid, the count before the rows, and both totals named in the footer because conflating them is the classic reconciliation error.</p></span></span>
+      <span class="pair"><a href="assets/02-register-light.png">Light</a><a href="assets/02-register-dark.png">Dark</a></span>
+    </a>
+
+    <a class="board" href="assets/03-analytical-light.png">
+      <span class="shot"><img src="assets/03-analytical-light.png" alt="Analysis, light" loading="lazy"></span>
+      <span class="cap"><span class="num">03</span><span><h3>Analysis — findings that end in a figure</h3>
+      <p>Five facts in the order a controller reconciles them; variance on a centre axis; every finding carries its evidence, its money and its next action.</p></span></span>
+      <span class="pair"><a href="assets/03-analytical-light.png">Light</a><a href="assets/03-analytical-dark.png">Dark</a></span>
+    </a>
+
+    <a class="board" href="assets/04-components-light.png">
+      <span class="shot tall"><img src="assets/04-components-light.png" alt="Component sheet, light" loading="lazy"></span>
+      <span class="cap"><span class="num">04</span><span><h3>Component sheet — 24 primitives, closed set</h3>
+      <p>Colour, type, buttons, fields, selection, status, cautions, dataset states, table cells, spacing. Eight states each. A state that is not on this sheet does not exist in the product.</p></span></span>
+      <span class="pair"><a href="assets/04-components-light.png">Light</a><a href="assets/04-components-dark.png">Dark</a></span>
+    </a>
+
+    <a class="board" href="assets/05-overlays-light.png">
+      <span class="shot"><img src="assets/05-overlays-light.png" alt="Overlays, light" loading="lazy"></span>
+      <span class="cap"><span class="num">05</span><span><h3>Overlays — dialog, slide-over, toasts</h3>
+      <p>Forms close only through Cancel or their primary — no ✕ — and name the consequence of the action. The slide-over keeps the row visible while you inspect it.</p></span></span>
+      <span class="pair"><a href="assets/05-overlays-light.png">Light</a><a href="assets/05-overlays-dark.png">Dark</a></span>
+    </a>
+
+    <a class="board" href="assets/06-mobile-light.png">
+      <span class="shot phone"><img src="assets/06-mobile-light.png" alt="Mobile, light" loading="lazy"></span>
+      <span class="cap"><span class="num">06</span><span><h3>Mobile — the register is a metered action</h3>
+      <p>Two KPIs per row, five bottom destinations, and a register that says what it costs to load before it loads: <em>about 2.4 MB on cellular</em>.</p></span></span>
+      <span class="pair"><a href="assets/06-mobile-light.png">Light</a><a href="assets/06-mobile-dark.png">Dark</a></span>
+    </a>
+
+    <a class="board" href="assets/07-density-light.png" style="grid-column: 1 / -1">
+      <span class="shot"><img src="assets/07-density-light.png" alt="Density, light" loading="lazy"></span>
+      <span class="cap"><span class="num">07</span><span><h3>Density — one register at 44 and 36 rows, at 100%</h3>
+      <p>Not a zoomed crop. Compact mode removes air, never a column, a check or a footnote — and it moves all eight dependent tokens, not just the row height.</p></span></span>
+      <span class="pair"><a href="assets/07-density-light.png">Light</a><a href="assets/07-density-dark.png">Dark</a></span>
+    </a>
+  </div>
+
+  <h2><span class="n">02</span>What was studied, and what it changed</h2>
+  <p class="sub">Both repositories were cloned at HEAD and read at file level. Every rule in the plan cites its source, because a rule borrowed from a named system survives review better than one invented for the occasion.</p>
+
+  <div class="cards">
+    <div class="card">
+      <h4>Colour as a layer</h4>
+      <p>iX's 338-token manifest addresses colour by <em>layer</em> (background 0–4) and <em>emphasis</em> (border 1–4). Nothing is "a light grey"; it is <code>background-2</code> or <code>border-4</code>.</p>
+      <span class="src">siemens/ix · tokens/manifest.json</span>
+    </div>
+    <div class="card">
+      <h4>Page anatomy</h4>
+      <p>Fiori's <code>dynamic-page</code> is five bands — title area, collapsible header, tool header, content, footer — so a reader always knows where the scope is and where the actions are.</p>
+      <span class="src">SAP/fundamental-styles · dynamic-page</span>
+    </div>
+    <div class="card">
+      <h4>A figure is a component</h4>
+      <p><code>ix-kpi</code> takes label, value, unit, state and draws the state as a 2px rule — not a filled card. Fiori's <code>object-number</code> agrees; both refuse to let a number float.</p>
+      <span class="src">siemens/ix · kpi · Fiori object-number</span>
+    </div>
+    <div class="card">
+      <h4>State is designed, not absent</h4>
+      <p>iX ships <code>empty-state</code>, <code>action-card</code>, <code>info-page</code>; Fiori ships <code>message-page</code>. All carry an action slot — today only 4 of our 35 empty states offer one.</p>
+      <span class="src">siemens/ix · empty-state · Fiori message-page</span>
+    </div>
+    <div class="card">
+      <h4>The grid belongs to the system</h4>
+      <p>iX themes AG Grid and ECharts from its own tokens rather than shipping a separate skin. We already do this; v2 extends it to the new layer and border tokens.</p>
+      <span class="src">siemens/ix · aggrid · echarts</span>
+    </div>
+    <div class="card">
+      <h4>Two densities, whole-page</h4>
+      <p>Fiori's <code>2.25rem</code> / <code>1.625rem</code> and iX's sparse compact overrides both change every dependent token when density changes — not only the row height.</p>
+      <span class="src">Fiori _new-settings · ix density</span>
+    </div>
+  </div>
+
+  <h2><span class="n">03</span>What is wrong today, in numbers</h2>
+  <p class="sub">Measured on <code>frontend/src</code> at <code>622fe67</code>. Every row can be re-run, fixed and re-checked.</p>
+
+  <table>
+    <thead><tr><th>Measurement</th><th class="num">Today</th><th>Standard v2 holds to</th></tr></thead>
+    <tbody>
+      <tr><td>fontSize literals</td><td class="num bad">997 · 36 values</td><td>6–8 steps; a page never names a px size</td></tr>
+      <tr><td>borderRadius literals</td><td class="num bad">311 · 11 values</td><td>One radius per component kind, from a token</td></tr>
+      <tr><td>Files importing the token layer</td><td class="num bad">28 of 296</td><td>Near-universal; literals fail the build</td></tr>
+      <tr><td>Cards built from <code>Paper</code></td><td class="num bad">213</td><td>One <code>Surface</code> / <code>Panel</code></td></tr>
+      <tr><td>Tag sites without a status enum</td><td class="num bad">315</td><td>One <code>statusTone</code> map, closed vocabulary</td></tr>
+      <tr><td>Empty states with a next step</td><td class="num bad">4 of 35</td><td>All of them; the prop is required</td></tr>
+      <tr><td>Rail</td><td class="num bad">73 links, flat</td><td>Active group disclosed + ⌘K over all 73</td></tr>
+      <tr><td>Protected behaviour</td><td class="num good">No change</td><td>Routes, permissions, filters, arithmetic</td></tr>
+    </tbody>
+  </table>
+
+  <h2><span class="n">04</span>How it ships</h2>
+  <p class="sub">Five phases, each shippable alone, each ending in a tag and a rollback point. Phases 0–2 change the whole product's appearance in 8.5 days without editing a single page.</p>
+
+  <div class="pipeline">
+    <div class="step"><span class="k">Phase 0</span><h4>Foundation</h4><p>Tokens generated once, mirrored to CSS, MUI theme rewritten, design-lint gate added.</p><span class="d">1.5 days</span></div>
+    <div class="step"><span class="k">Phase 1</span><h4>Primitives</h4><p>24 components; <code>StatCard</code> and <code>SectionCard</code> become aliases, so 54 sites improve untouched.</p><span class="d">4 days</span></div>
+    <div class="step"><span class="k">Phase 2</span><h4>Shell</h4><p>Rail 248/64 with disclosure, top bar 56, page bands, phone layout. Every page inherits it.</p><span class="d">3 days</span></div>
+    <div class="step"><span class="k">Phase 3</span><h4>Screens</h4><p>Ten registers, dashboard re-frame, four licensed chart forms, workflow strips — on real data.</p><span class="d">5 days</span></div>
+    <div class="step"><span class="k">Phase 4</span><h4>Sweep</h4><p>The 997/311 literals, 31 empty-state actions, both themes, keyboard, docs.</p><span class="d">3 days</span></div>
+  </div>
+
+  <h2><span class="n">05</span>Verification, including a gate</h2>
+  <p class="sub">A new <code>make design-lint</code> pass fails the build on a font-size literal, a hand-typed radius, a hex colour, a <code>Paper</code>-as-card outside the two card primitives, a tag without a status tone, an empty state with no next step, a chart outside the four licensed forms, or a dialog with a close icon. It reports per-directory counts, so the migration is measurable rather than claimed. <code>ui-check</code> gains contrast pairs for all five layers and four borders in both themes, type-floor assertions, the density matrix and focus-ring coverage. Screenshot diffing regenerates the artboards from the running app and compares them with these PNGs — geometry drift becomes a reviewable image.</p>
+
+  <h2><span class="n">06</span>Before you approve</h2>
+  <p class="sub">Six decisions are listed in <a href="PLAN.md">PLAN.md §9</a>. The two that change the plan's shape: <b>scope</b> — full five phases, phases 0–2 only, or a one-module pilot — and whether the <b>rail</b> should disclose only the active group (the change most likely to be noticed on day one), with ⌘K reaching the other 73 pages.</p>
+
+  <footer class="foot">
+    <span>WellSenseIQ · UI redesign v2 “Instrument” · branch <code>arena/8fceb7b2-wellsenseiq</code> · base <code>622fe67</code></span>
+    <span><a href="PLAN.md">PLAN.md</a> · <a href="../ui-redesign/">Previous proposal (superseded)</a></span>
+  </footer>
+</div>
+
+<script>
+  (function () {
+    var root = document.documentElement, btn = document.getElementById('t'), lbl = document.getElementById('tl');
+    var saved = null;
+    try { saved = localStorage.getItem('wsiq-gallery-theme'); } catch (e) {}
+    if (saved) root.dataset.theme = saved;
+    else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) root.dataset.theme = 'dark';
+    function sync() { lbl.textContent = root.dataset.theme === 'dark' ? 'Light' : 'Dark'; }
+    sync();
+    btn.addEventListener('click', function () {
+      root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      try { localStorage.setItem('wsiq-gallery-theme', root.dataset.theme); } catch (e) {}
+      sync();
+    });
+  })();
+</script>
+</body>
+</html>

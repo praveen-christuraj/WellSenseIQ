@@ -486,7 +486,7 @@ export function ActivityGrid({
               <Box minWidth={0} display="flex" flexDirection="column" justifyContent="center" gap={0.25} width="100%">
                 <Typography
                   sx={{
-                    fontSize: 13,
+                    fontSize: 13.5,
                     fontWeight: 700,
                     color: isUnaccounted(data) ? 'var(--ops-amber)' : 'var(--ops-text)',
                   }}
@@ -549,7 +549,7 @@ export function ActivityGrid({
             return (
               <Typography
                 className="ops2-mono"
-                sx={{ fontSize: 12, color: code ? 'var(--ops-text)' : 'var(--ops-text-muted)' }}
+                sx={{ fontSize: 12.5, color: code ? 'var(--ops-text)' : 'var(--ops-text-muted)' }}
                 noWrap
               >
                 {code
@@ -584,7 +584,7 @@ export function ActivityGrid({
               <Box minWidth={0} display="flex" flexDirection="column" justifyContent="center" gap={0.2} width="100%">
                 <Typography
                   sx={{
-                    fontSize: 12,
+                    fontSize: 12.5,
                     color: isUnaccounted(data) ? 'var(--ops-amber)' : 'var(--ops-text)',
                     fontWeight: isUnaccounted(data) ? 700 : 600,
                     textTransform: 'capitalize',

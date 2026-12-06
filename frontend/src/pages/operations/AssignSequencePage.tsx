@@ -281,7 +281,7 @@ export default function AssignSequencePage() {
             }}
           >
             <Typography className="ops2-eyebrow">{label}</Typography>
-            <Typography className="ops2-mono" sx={{ fontSize: 14, fontWeight: 700, mt: 0.4 }}>
+            <Typography className="ops2-mono" sx={{ fontSize: 13.5, fontWeight: 700, mt: 0.4 }}>
               {value}
             </Typography>
           </Box>
@@ -337,7 +337,7 @@ export default function AssignSequencePage() {
             <Typography className="ops2-eyebrow">Baseline Programme</Typography>
             <Typography className="ops2-section-title">Select the sequence this line spends</Typography>
           </Box>
-          <Typography className="ops2-mono" sx={{ fontSize: 12, color: 'var(--ops-text-secondary)' }}>
+          <Typography className="ops2-mono" sx={{ fontSize: 12.5, color: 'var(--ops-text-secondary)' }}>
             ↑/↓ move · Enter applies · Esc returns
           </Typography>
         </Box>

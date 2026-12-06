@@ -71,7 +71,7 @@ export default function NotificationBell() {
             <ListItemText
               primary={item.title}
               secondary={<>{item.message}<br/>{formatWatDateTime(item.created_at)} · {item.notification_type}</>}
-              primaryTypographyProps={{ fontSize: 12.8, fontWeight: item.read_at ? 600 : 800, noWrap: true }}
+              primaryTypographyProps={{ fontSize: 12.5, fontWeight: item.read_at ? 600 : 800, noWrap: true }}
               secondaryTypographyProps={{ fontSize: 11.5, lineHeight: 1.45, mt: .3, sx: { display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' } }}/>
           </ListItemButton>)}
         </List>

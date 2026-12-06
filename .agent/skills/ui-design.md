@@ -23,9 +23,11 @@ information by colour alone; motion only for state feedback and disabled by
 `prefers-reduced-motion`; dialogs still close only via Cancel (and pass `danger` for
 irreversible actions).
 
-**Verify.** `cd frontend && npm run build`; the design-layer check
-`.agent/tools/ui-check.jsx` (run command in its header); `cd backend && ../.venv/bin/python -m
-pytest -q`; then look at the running app in light and dark.
+**Verify.** `cd frontend && npm run build`; `make design-lint` (palette / type / radius / shadow
+in source); `make ui-check` (117 rendered assertions: contrast, geometry, both themes). The project
+owner has excluded pytest from UI work, so do not run it for a visual change. Then look at the
+running app in light and dark — `frontend/demo.html` renders the shell and the register without
+needing the API.
 
 **Never diminish functionality for looks.** No route, permission, filter, pagination option,
 import/export path or dialog rule may change as a side effect of a visual change. If a visual
