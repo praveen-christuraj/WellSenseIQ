@@ -311,14 +311,12 @@ def page_image(
     # pypdf is a required extraction dependency, so page count remains available
     # even where the optional rasterizer is not installed. This lets the source
     # pane keep its pager honest without making rendering itself mandatory.
-    page_count = None
+    from app.core.pdf_safety import parse_pdf_bounded
     try:
-        from pypdf import PdfReader
-
-        page_count = len(PdfReader(BytesIO(bytes(content))).pages)
-    except Exception:
-        # Rendering below still supplies a reliable count when PyMuPDF is present.
-        pass
+        page_texts, _ = parse_pdf_bounded(bytes(content))
+        page_count = len(page_texts)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
 
     if page_count is not None and page_no > page_count:
         raise HTTPException(

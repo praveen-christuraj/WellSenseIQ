@@ -4,11 +4,17 @@ import { readFile, writeFile, mkdir, unlink } from 'node:fs/promises'
 import ts from 'typescript'
 
 const generated = new URL('../node_modules/.cache/security-export.mjs', import.meta.url)
+// export.ts imports ./printText, so transpile that dependency alongside it and
+// point the generated module at the .mjs copy; a bare './printText' cannot be
+// resolved by Node from the cache directory.
+const generatedPrintText = new URL('./printText.mjs', generated)
 await mkdir(new URL('.', generated), { recursive: true })
-const source = await readFile(new URL('../src/lib/export.ts', import.meta.url), 'utf8')
-await writeFile(generated, ts.transpileModule(source, {
+const transpile = text => ts.transpileModule(text, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-}).outputText)
+}).outputText
+await writeFile(generatedPrintText, transpile(await readFile(new URL('../src/lib/printText.ts', import.meta.url), 'utf8')))
+const source = await readFile(new URL('../src/lib/export.ts', import.meta.url), 'utf8')
+await writeFile(generated, transpile(source).replace("'./printText'", "'./printText.mjs'"))
 try {
   const toolkit = await import(generated.href)
   for (const value of ['=SUM(A1)', '+cmd', '-cmd', '@SUM(A1)', '  =cmd', '\t=cmd', '\rtext', '\ntext']) {
@@ -52,4 +58,5 @@ try {
   console.log('Security export/import checks passed (formulas, CSV quoting, limits, XLSX text round trip).')
 } finally {
   await unlink(generated)
+  await unlink(generatedPrintText)
 }

@@ -46,6 +46,7 @@ digraph WellSenseIQ {
   "backend/app/core/database.py";
   "backend/app/core/logging.py";
   "backend/app/core/migrations.py";
+  "backend/app/core/pdf_safety.py";
   "backend/app/core/performance.py";
   "backend/app/core/precision.py";
   "backend/app/core/request_security.py";
@@ -697,6 +698,7 @@ digraph WellSenseIQ {
   "backend/app/bootstrap.py" -> "backend/app/services/__init__.py";
   "backend/app/core/database.py" -> "backend/app/core/config.py";
   "backend/app/core/migrations.py" -> "backend/app/core/database.py";
+  "backend/app/core/pdf_safety.py" -> "backend/app/services/operations/openwells.py";
   "backend/app/core/performance.py" -> "backend/app/core/config.py";
   "backend/app/core/performance.py" -> "backend/app/core/security.py";
   "backend/app/core/performance.py" -> "backend/app/services/__init__.py";
@@ -1032,6 +1034,7 @@ digraph WellSenseIQ {
   "backend/app/services/operations/correlations.py" -> "backend/app/models/vendor_master.py";
   "backend/app/services/operations/correlations.py" -> "backend/app/schemas/operations.py";
   "backend/app/services/operations/correlations.py" -> "backend/app/services/audit.py";
+  "backend/app/services/operations/documents.py" -> "backend/app/core/pdf_safety.py";
   "backend/app/services/operations/documents.py" -> "backend/app/models/__init__.py";
   "backend/app/services/operations/documents.py" -> "backend/app/models/operations.py";
   "backend/app/services/operations/documents.py" -> "backend/app/services/audit.py";
