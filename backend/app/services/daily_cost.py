@@ -8056,7 +8056,7 @@ def _unplanned_for_line_or_none(db: Session, entry: DailyCostEntry, data: Any, *
         DailyCostUnplannedSection.organization_id == entry.organization_id,
     ))
     if row is None:
-        raise HTTPException(status_code=422, detail=f"{label}: select an unplanned section from this workspace")
+        raise HTTPException(status_code=422, detail=f"{label}: choose an unplanned section from this workspace")
     if row.is_deleted:
         raise HTTPException(status_code=422, detail=f"{label}: this unplanned section is in Deleted Entries; restore it first")
     if row.well_id != entry.well_id or row.scope != _entry_scope_name(entry):

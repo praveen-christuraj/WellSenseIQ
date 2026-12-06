@@ -196,7 +196,9 @@ def test_lock_unlock_bulk_and_capability_boundaries():
 
         locked = client.post(f"/api/v1/security/users/{member['id']}/lock", headers=owner, json={"notes": "Under investigation"})
         assert locked.status_code == 200, locked.text
-        assert locked.json()["locked_until"] is not None
+        # An administrator lock is indefinite and recorded as admin_locked_at;
+        # locked_until is reserved for automatic failed-login lockouts.
+        assert locked.json()["admin_locked_at"] is not None
         assert client.post("/api/v1/auth/login", json={
             "organization": "north", "email": member["email"], "password": "Member-pass-123!"}).status_code == 429
         assert client.post(f"/api/v1/security/users/{member['id']}/unlock", headers=owner).status_code == 204
@@ -244,10 +246,12 @@ def test_notification_centre_filters_announcements_and_recall():
         assert client.post(f"/api/v1/notifications/{notification_id}/unread", headers=member_headers).status_code == 204
         assert client.get("/api/v1/notifications", headers=member_headers).json()["unread_count"] == 1
 
-        # Recall withdraws unread copies only.
+        # Recall withdraws copies that were never read; a copy the recipient has
+        # already read stays in their inbox as the record of what they saw.
         recalled = client.post(f"/api/v1/notifications/announcements/{announcement['id']}/recall", headers=owner)
         assert recalled.status_code == 200 and recalled.json()["recalled_at"]
-        assert client.get("/api/v1/notifications", headers=member_headers).json()["total"] == 0
+        assert recalled.json()["read_count"] == 1
+        assert client.get("/api/v1/notifications", headers=member_headers).json()["total"] == 1
         assert client.post(f"/api/v1/notifications/announcements/{announcement['id']}/recall", headers=owner).status_code == 409
 
         # Only the recipient can act on a personal notification, and a missing one

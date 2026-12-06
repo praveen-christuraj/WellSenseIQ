@@ -35,9 +35,9 @@ export default function AuditLog() {
       if (actor.trim()) params.set('actor', actor.trim())
       if (dateFrom) params.set('date_from', dateFrom)
       if (dateTo) params.set('date_to', dateTo)
-      const page = await api<AuditPage>(`/audit?${params.toString()}`)
-      setRows(page.items)
-      setTotal(page.total)
+      const result = await api<AuditPage>(`/audit?${params.toString()}`)
+      setRows(result.items)
+      setTotal(result.total)
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }, [action, entityType, actor, dateFrom, dateTo, page, pageSize])
   useEffect(() => { load() }, [load])

@@ -40,12 +40,15 @@ from app.models import (
 )
 from app.services import report_formula as formula
 from app.services.report_catalog import build_catalog
+from app.services.database_browser import TABLE_ACCESS_POLICY
 
 PASSWORD = "correct-password-123"
 DESIGNER_PERMISSIONS = [
     "report-builder:read", "report-builder:create", "report-builder:update",
     "report-builder:delete", "report-builder:publish",
     "custom-reports:read", "custom-reports:export", "audit:read",
+    # Read grants for the modules whose tables the designer reports on.
+    "rig-well:read", "afe:read", "daily-cost:read", "users:read",
 ]
 VIEWER_PERMISSIONS = ["custom-reports:read", "custom-reports:export"]
 
@@ -246,7 +249,8 @@ def test_formula_validation_rejects_unknown_and_injection():
 
 def test_catalog_never_exposes_secrets_and_lists_related_links():
     with SessionLocal() as db:
-        catalog = build_catalog(db.get_bind())
+        # An owner holds every module read capability, which is what the API passes in.
+        catalog = build_catalog(db.get_bind(), capabilities=set(TABLE_ACCESS_POLICY.values()))
     assert "wells" in catalog
     user_columns = catalog["users"].columns
     assert "password_hash" not in user_columns
@@ -264,6 +268,7 @@ def test_catalog_endpoints_are_tenant_scoped_and_permissioned():
         response = client.get("/api/v1/report-builder/catalog", headers=headers)
         assert response.status_code == 200
         names = {item["table"] for item in response.json()["tables"]}
+        # The catalogue is fail-closed: only tables whose module the caller can read are listed.
         assert {"wells", "daily_cost_entries", "afes"} <= names
         detail = client.get("/api/v1/report-builder/catalog/afes", headers=headers).json()
         assert any(relation["table"] == "wells" for relation in detail["relations"])
@@ -679,8 +684,14 @@ def test_pagination_and_csv_export_are_audited():
         assert text.splitlines()[0].startswith("Well,Status,Location")
         assert len(text.strip().splitlines()) == 16
 
+        receipt = client.post(
+            "/api/v1/report-builder/export-receipts", headers=viewer,
+            json={"report_id": record["id"], "format": "pdf"},
+        )
+        assert receipt.status_code == 200, receipt.text
         audit = client.post("/api/v1/report-builder/export-audit", headers=viewer, json={
-            "report_id": record["id"], "report_name": record["name"], "format": "pdf", "row_count": 15,
+            "receipt_id": receipt.json()["receipt_id"], "report_id": record["id"],
+            "format": "pdf", "row_count": 15, "stage": "client_generated",
         })
         assert audit.status_code == 204
         with SessionLocal() as db:

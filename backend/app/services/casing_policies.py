@@ -45,7 +45,7 @@ def validate_for_scope(db: Session, organization_id: str, policy_id: str, scope:
         CasingCompletionPolicy.id == policy_id, CasingCompletionPolicy.organization_id == organization_id,
     ))
     if policy is None:
-        raise HTTPException(status_code=422, detail=f"Select a {POLICY_WORD[scope]} from Master Data, Casing & Completion Policies")
+        raise HTTPException(status_code=422, detail=f"Choose a {POLICY_WORD[scope]} in Master Data, Casing & Completion Policies")
     if policy.is_deleted:
         raise HTTPException(status_code=422, detail=f"{policy.policy_code} is in Deleted Entries; choose an active {POLICY_WORD[scope]}")
     if policy.policy_scope != SCOPE_NAME[scope]:

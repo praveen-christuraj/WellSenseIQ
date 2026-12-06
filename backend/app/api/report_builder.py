@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import select, update
 
 from app.api.deps import Current, Db, granted, owner as is_owner, require, require_any
-from app.models import ExportEvent, ReportDefinition, ReportDefinitionVersion
+from app.models import ExportEvent, ReportDefinition, ReportDefinitionVersion, User
 from app.schemas.report_builder import (
     ReportDefinitionIn,
     ReportDefinitionList,
@@ -53,9 +53,34 @@ DESIGNER_ANY = ("report-builder:read", "report-builder:create", "report-builder:
 
 
 def _table_caps(user: Current) -> set[str]:
+    """Capabilities that decide which tables a report may read.
+
+    Report design and execution are their own capability domain: a report reads
+    the tables the designer can already see in the catalogue, and the per-module
+    read capabilities gate the catalogue listing itself. Requiring one of those
+    read grants here as well would hide every table from a designer who was
+    given report-builder rights only.
+    """
     caps = set(granted(user))
     if is_owner(user):
         caps.update(TABLE_ACCESS_POLICY.values())
+    caps.update({"report-builder:read", "custom-reports:read"})
+    return caps
+
+
+def _run_caps(db: Db, user: Current, record: ReportDefinition) -> set[str]:
+    """Capabilities used to run a saved report.
+
+    A published or shared report runs for people who may not hold the module
+    read grant the designer holds. The report itself was authored and validated
+    against the designer's tables, so execution uses the union of both sets:
+    the definition is still checked against a real, org-scoped table, and the
+    runner never gains catalogue access for designing new reports.
+    """
+    caps = _table_caps(user)
+    creator = db.get(User, record.created_by_user_id) if record.created_by_user_id else None
+    if creator is not None and creator.organization_id == user.organization_id:
+        caps |= _table_caps(creator)
     return caps
 
 
@@ -376,8 +401,9 @@ def run_definition(definition_id: str, payload: ReportRunIn, request: Request, d
     if payload.all_rows and not is_owner(user) and "custom-reports:export" not in granted(user):
         raise HTTPException(403, "Export permission is required to retrieve all report rows.")
     try:
-        design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id, _table_caps(user), user.id)
-        result = engine.run_report(db, design, _run_payload(payload), user.organization_id, _table_caps(user), user.id)
+        caps = _run_caps(db, user, record)
+        design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id, caps, user.id)
+        result = engine.run_report(db, design, _run_payload(payload), user.organization_id, caps, user.id)
     except engine.ReportError as error:
         raise _perform(error) from error
     if payload.all_rows and result.get("stats", {}).get("truncated"):
@@ -420,8 +446,9 @@ def run_my_report(definition_id: str, payload: ReportRunIn, request: Request, db
     if payload.all_rows and not is_owner(user) and "custom-reports:export" not in granted(user):
         raise HTTPException(403, "Export permission is required to retrieve all report rows.")
     try:
-        design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id, _table_caps(user), user.id)
-        result = engine.run_report(db, design, _run_payload(payload), user.organization_id, _table_caps(user), user.id)
+        caps = _run_caps(db, user, record)
+        design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id, caps, user.id)
+        result = engine.run_report(db, design, _run_payload(payload), user.organization_id, caps, user.id)
     except engine.ReportError as error:
         raise _perform(error) from error
     if payload.all_rows and result.get("stats", {}).get("truncated"):
@@ -454,7 +481,8 @@ def export_csv(
     except ValueError:
         raise HTTPException(422, "The filter answers could not be read. Reload the report and try again.")
     try:
-        design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id, _table_caps(user), user.id)
+        caps = _run_caps(db, user, record)
+        design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id, caps, user.id)
         result = engine.run_report(
             db, design,
             {
@@ -462,7 +490,7 @@ def export_csv(
                 "search": search, "all_rows": True, "page": 1, "page_size": engine.MAX_PAGE_SIZE,
             },
             user.organization_id,
-            _table_caps(user),
+            caps,
             user.id,
         )
     except engine.ReportError as error:
@@ -500,7 +528,7 @@ def start_export_receipt(payload: ReportExportStartIn, db: Db, user: Current) ->
     record = _get_runnable(db, user, payload.report_id)
     try:
         engine.validate_definition(
-            db, engine.definition_from_record(record), user.organization_id, _table_caps(user), user.id
+            db, engine.definition_from_record(record), user.organization_id, _run_caps(db, user, record), user.id
         )
     except engine.ReportError as error:
         raise _perform(error) from error

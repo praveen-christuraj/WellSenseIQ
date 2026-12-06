@@ -18,6 +18,7 @@ from app.models import AuditLog, Organization, Permission, Role, User
 from app.services import provisioning
 from app.services.database_browser import (
     HIDDEN_TABLES,
+    TABLE_ACCESS_POLICY,
     _csv_cell,
     browsable_tables,
     is_hidden_column,
@@ -25,8 +26,10 @@ from app.services.database_browser import (
 )
 
 PASSWORD = "correct-password-123"
-BROWSE = ["database-browser:read"]
-EXPORT = ["database-browser:read", "database-browser:export"]
+# The listing is fail-closed per module: browser access plus the read grant of the
+# module whose tables are inspected (users, for these cases).
+BROWSE = ["database-browser:read", "users:read"]
+EXPORT = ["database-browser:read", "database-browser:export", "users:read"]
 
 
 @pytest.fixture(autouse=True)
@@ -42,7 +45,10 @@ def fresh_database():
         owner_role = Role(organization_id=north.id, name="Owner", is_owner=True, permissions=[Permission(organization_id=north.id, key=key, description=key) for key in keys])
         db.add(User(organization_id=north.id, email="owner@example.com", full_name="North Owner", password_hash=hash_password(PASSWORD), roles=[owner_role]))
         # A second tenant with its own user, role and grants, which must never appear for north.
-        south_role = Role(organization_id=south.id, name="Analyst", permissions=[Permission(organization_id=south.id, key="database-browser:read", description="read")])
+        south_role = Role(organization_id=south.id, name="Analyst", permissions=[
+            Permission(organization_id=south.id, key=key, description=key)
+            for key in ("database-browser:read", "users:read")
+        ])
         db.add(User(organization_id=south.id, email="other@example.com", full_name="South Person", password_hash=hash_password("other-password-123"), roles=[south_role]))
         db.commit()
     yield
@@ -105,7 +111,8 @@ def test_catalogue_lists_workspace_tables_with_tenant_row_counts():
 
 
 def test_child_tables_are_scoped_through_their_foreign_keys():
-    scope = browsable_tables(engine)
+    # The listing is fail-closed: it needs the module read capabilities an owner holds.
+    scope = browsable_tables(engine, capabilities=set(TABLE_ACCESS_POLICY.values()))
     assert scope["user_roles"].scope_label.startswith("user_id")
     assert "→" in scope["role_permissions"].scope_label
     with TestClient(app) as client:

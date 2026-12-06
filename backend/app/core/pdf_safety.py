@@ -1,8 +1,11 @@
 """Resource-bounded PDF parsing in a disposable process."""
 from __future__ import annotations
 
+import logging
 import multiprocessing
 from io import BytesIO
+
+log = logging.getLogger(__name__)
 
 MAX_PDF_BYTES = 25 * 1024 * 1024
 MAX_PDF_PAGES = 80
@@ -21,7 +24,7 @@ def _parse_worker(content: bytes, sender) -> None:
             resource.setrlimit(resource.RLIMIT_AS, (PDF_MEMORY_BYTES, PDF_MEMORY_BYTES))
             resource.setrlimit(resource.RLIMIT_CPU, (PDF_TIMEOUT_SECONDS, PDF_TIMEOUT_SECONDS + 1))
         except (ImportError, OSError, ValueError):
-            pass
+            log.debug("Could not apply PDF resource limits in the parse worker.", exc_info=True)
         from pypdf import PdfReader
         reader = PdfReader(BytesIO(content), strict=False)
         if reader.is_encrypted:
@@ -58,7 +61,8 @@ def _parse_worker(content: bytes, sender) -> None:
         try:
             sender.send((False, f"The PDF could not be safely parsed ({type(exc).__name__})."))
         except Exception:
-            pass
+            # The parent has already stopped listening (timeout or cancellation).
+            log.debug("Could not report the PDF parse failure; the pipe is closed.", exc_info=True)
     finally:
         sender.close()
 

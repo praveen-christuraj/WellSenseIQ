@@ -4,11 +4,21 @@ import { readFile, writeFile, mkdir, unlink } from 'node:fs/promises'
 import ts from 'typescript'
 
 const generated = new URL('../node_modules/.cache/security-export.mjs', import.meta.url)
+const generatedPrint = new URL('../node_modules/.cache/printText.mjs', import.meta.url)
 await mkdir(new URL('.', generated), { recursive: true })
-const source = await readFile(new URL('../src/lib/export.ts', import.meta.url), 'utf8')
-await writeFile(generated, ts.transpileModule(source, {
+const transpile = source => ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-}).outputText)
+}).outputText
+// export.ts imports printText.ts without a file extension, which Node's ESM
+// resolver rejects. Transpile both modules and point the emitted import at the
+// generated sibling so the harness runs the real source, not a copy.
+await writeFile(generatedPrint, transpile(
+  await readFile(new URL('../src/lib/printText.ts', import.meta.url), 'utf8'),
+))
+const source = await readFile(new URL('../src/lib/export.ts', import.meta.url), 'utf8')
+await writeFile(generated, transpile(source).replace(
+  /(\.\.?\/[\w./-]*printText)(?!\.mjs)/g, '$1.mjs',
+))
 try {
   const toolkit = await import(generated.href)
   for (const value of ['=SUM(A1)', '+cmd', '-cmd', '@SUM(A1)', '  =cmd', '\t=cmd', '\rtext', '\ntext']) {
@@ -51,5 +61,5 @@ try {
   assert.throws(() => toolkit.validateWorkbookZip(bomb.buffer), /safe processing limits/)
   console.log('Security export/import checks passed (formulas, CSV quoting, limits, XLSX text round trip).')
 } finally {
-  await unlink(generated)
+  await Promise.all([unlink(generated), unlink(generatedPrint)])
 }
