@@ -58,7 +58,9 @@ class LihCostLineIn(_Strict):
     length: Decimal3 | None = Field(default=None, ge=0, le=MAX_DIMENSION)
     no_of_units: Decimal3 = Field(gt=0, le=MAX_UNITS)
     unit: str = Field(default="", max_length=50)
-    unit_cost: Decimal3 = Field(ge=0, le=MAX_UNIT_COST)
+    # A zero cost would let a forgotten figure lock in silently: the register's
+    # whole purpose is to value what was lost in hole.
+    unit_cost: Decimal3 = Field(gt=0, le=MAX_UNIT_COST)
     remarks: str = Field(default="", max_length=500)
 
     @field_validator(

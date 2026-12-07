@@ -220,11 +220,12 @@ const MAX_DIMENSION = 1000000
 const MAX_UNITS = 1000000
 const MAX_UNIT_COST = 100000000
 
-function numberProblem(label: string, raw: string, { required = false, max = MAX_DIMENSION, min = 0 } = {}): string {
+function numberProblem(label: string, raw: string, { required = false, max = MAX_DIMENSION, min = 0, minExclusive = false } = {}): string {
   const value = raw.trim()
   if (value === '') return required ? `${label} is mandatory.` : ''
   const parsed = Number(value)
   if (!Number.isFinite(parsed)) return `${label} must be a number.`
+  if (minExclusive && parsed <= min) return `${label} must be greater than ${min}.`
   if (parsed < min) return `${label} must be ${min === 0 ? 'zero or more' : `at least ${min}`}.`
   if (parsed > max) return `${label} cannot be more than ${max.toLocaleString()}.`
   return ''
@@ -241,7 +242,9 @@ export function validateDraftValues(values: LihCostLineInput): LihRowErrors {
   else if (!Number.isFinite(Number(unitsText))) errors.no_of_units = 'No of units must be a number.'
   else if (Number(unitsText) <= 0) errors.no_of_units = 'No of units must be greater than zero.'
   else if (Number(unitsText) > MAX_UNITS) errors.no_of_units = `No of units cannot be more than ${MAX_UNITS.toLocaleString()}.`
-  const cost = numberProblem('Unit cost', values.unit_cost, { required: true, max: MAX_UNIT_COST })
+  // A zero cost would lock in a forgotten figure: the register exists to value
+  // what was lost in hole, so the cost must be greater than zero.
+  const cost = numberProblem('Unit cost', values.unit_cost, { required: true, max: MAX_UNIT_COST, minExclusive: true })
   if (cost) errors.unit_cost = cost
   for (const [field, label] of [
     ['od_size', 'OD size'], ['id_size', 'ID size'], ['fish_neck_od', 'Fish neck OD'],

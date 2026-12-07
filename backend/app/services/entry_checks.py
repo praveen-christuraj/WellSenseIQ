@@ -567,7 +567,9 @@ def _build_profile_rows(
             variant = f"{row.variant_a or ''}|{row.variant_b or ''}"
             one_time = row.variant_a == "Day Rate" and row.variant_b in rules.ONE_TIME_CATEGORIES
         else:
-            factor, norm_unit, variant, one_time = Decimal("1"), row.unit or "", row.variant_a or "", False
+            # Tangibles are whole-well one-off items, so no quantity profile is
+            # built for them (a second purchase is normal, not a mistype).
+            factor, norm_unit, variant, one_time = Decimal("1"), row.unit or "", row.variant_a or "", kind == "tangible"
         quantity = rules.to_decimal(row.quantity)
         if not one_time and quantity > 0:
             bucket = day_sums[(subject_id, variant, norm_unit)]

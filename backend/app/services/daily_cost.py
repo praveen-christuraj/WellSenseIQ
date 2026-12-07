@@ -127,6 +127,16 @@ LINE_RELATIONSHIP: dict[type[Any], str] = {
 }
 OTHER_EXPENSE_RATE_SOURCE = "other_expense"
 OTHER_EXPENSE_UNITS = ("unit", "days", "hours")
+# The synthetic budget key of the Tangibles lump-sum comparison row.
+TANGIBLE_LUMP_SUM_BUDGET_KEY = "tangible:__tangible_lump_sum__"
+TANGIBLE_LUMP_SUM_NOTE = (
+    "AFE tangibles total vs recorded tangibles total. Tangibles are whole-well items charged to the "
+    "well on the day they are recorded — the cost-incurring date, not the date of consumption. "
+    "Per-item differences are informational: the actual items need not match the AFE estimate."
+)
+TANGIBLE_DETAIL_NOTE = (
+    "Detail line — informational only; tangibles are compared by lump sum."
+)
 # Line-type labels accepted by the daily-sheet importer for an unbudgeted charge.
 OTHER_EXPENSE_LINE_TYPES = ("other", "others", "other_expense", "other_expenses", "unbudgeted", "other_cost")
 # Spoken aliases an importer is likely to type instead of the stored code.
@@ -3601,6 +3611,73 @@ def _resolve_well_mud_reconciliation(
     )
 
 
+def _tangible_lump_sum_rows(lines: list[DailyCostBudgetComparison]) -> list[DailyCostBudgetComparison]:
+    """Present the Tangibles group as a lump-sum comparison with item details.
+
+    Tangibles are whole-well items: a tangible recorded on a day is not "fully
+    consumed" on that day, and the actual items do not have to match the AFE
+    estimate line for line. The group is therefore compared on its total —
+    AFE tangibles total vs recorded tangibles total — with the per-item rows
+    retained beneath it as informational details.
+    """
+    first_index = next((index for index, row in enumerate(lines) if row.cost_group == "Tangibles"), None)
+    if first_index is None:
+        return lines
+    detail = [row for row in lines if row.cost_group == "Tangibles"]
+    for row in detail:
+        row.is_group_detail = True
+        row.note = TANGIBLE_DETAIL_NOTE
+    total = DailyCostBudgetComparison(
+        budget_key=TANGIBLE_LUMP_SUM_BUDGET_KEY,
+        cost_group="Tangibles",
+        budget_kind="tangible",
+        item_code="TANGIBLES-TOTAL",
+        item_name="Tangibles (lump sum)",
+        planned=_money(sum((Decimal(row.planned) for row in detail), Decimal("0"))),
+        actual_to_date=_money(sum((Decimal(row.actual_to_date) for row in detail), Decimal("0"))),
+        actual_prior=_money(sum((Decimal(row.actual_prior) for row in detail), Decimal("0"))),
+        actual_today=_money(sum((Decimal(row.actual_today) for row in detail), Decimal("0"))),
+        sort_order=-1,
+        balance=_money(sum((Decimal(row.planned) - Decimal(row.actual_to_date) for row in detail), Decimal("0"))),
+        is_planned=False,
+        actual_planned=_money(sum((Decimal(row.actual_planned) for row in detail), Decimal("0"))),
+        actual_upa=_money(sum((Decimal(row.actual_upa) for row in detail), Decimal("0"))),
+        actual_npt=_money(sum((Decimal(row.actual_npt) for row in detail), Decimal("0"))),
+        is_group_total=True,
+        note=TANGIBLE_LUMP_SUM_NOTE,
+    )
+    return [*lines[:first_index], total, *lines[first_index:]]
+
+
+def _tangible_lump_sum_warning(lines: list[DailyCostBudgetComparison]) -> DailyCostWarnings | None:
+    """Info-level note when the recorded tangible mix differs from the AFE mix.
+
+    The difference is never an error: tangibles are compared by lump sum, so the
+    finding only explains why the per-item rows do not line up with the estimate.
+    """
+    detail = [row for row in lines if row.cost_group == "Tangibles" and not row.is_group_total]
+    if not detail:
+        return None
+    unbudgeted = [row for row in detail if not row.is_planned and Decimal(row.actual_to_date) > 0]
+    unspent = [row for row in detail if row.is_planned and Decimal(row.actual_to_date) <= 0]
+    if not unbudgeted and not unspent:
+        return None
+    parts: list[str] = []
+    if unbudgeted:
+        parts.append(f"{len(unbudgeted)} tangible(s) recorded with no AFE line")
+    if unspent:
+        parts.append(f"{len(unspent)} AFE tangible line(s) with no actual to date")
+    return DailyCostWarnings(
+        code="tangible-lump-sum",
+        severity="info",
+        message=(
+            "Tangibles are whole-well items compared by lump sum (AFE total vs actual total): "
+            + " · ".join(parts)
+            + ". Per-item differences are informational — the actual item may differ from the AFE estimate."
+        ),
+    )
+
+
 def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = None) -> DailyCostComparison:
     """The locked AFE plan against every actual recorded through the sheet date.
 
@@ -3880,6 +3957,9 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
         )
 
     comparison_lines = _club_scoped_service_rows(comparison_lines)
+    # Tangibles print as one lump-sum row (AFE total vs actual total) with the
+    # per-item rows kept as informational details.
+    comparison_lines = _tangible_lump_sum_rows(comparison_lines)
 
     groups = [
         DailyCostComparisonGroup(
@@ -7140,9 +7220,16 @@ def well_cost_summary(
             raw_actual_today=summary_cr_raw_today[key] if is_cr_row else None,
         ))
 
+    # Tangibles are compared by lump sum (AFE total vs actual total); the
+    # per-item rows stay as informational details beneath the group total.
+    budget_lines = _tangible_lump_sum_rows(budget_lines)
+
     # ---- warnings and totals -------------------------------------------------
     warnings: list[DailyCostWarnings] = []
     warnings.extend(mud_warnings)
+    tangible_lump_note = _tangible_lump_sum_warning(budget_lines)
+    if tangible_lump_note is not None:
+        warnings.append(tangible_lump_note)
     if has_cost_reconciliation:
         if cost_recon_adj != 0:
             sign = "+" if cost_recon_adj > 0 else ""
@@ -7414,6 +7501,10 @@ def well_cost_summary(
     unplanned_section_amount = Decimal("0")
     out_lines: list[DailyCostOutOfScopeLine] = []
     for row in budget_lines:
+        if row.is_group_total:
+            # The Tangibles lump-sum row is a presentation total; its per-item
+            # detail rows are what count as unbudgeted spend.
+            continue
         if row.budget_key.startswith(UNPLANNED_SECTION_KEY_PREFIX):
             # Reported in its own category, never as out-of-scope spend.
             unplanned_section_amount += row.actual_to_date

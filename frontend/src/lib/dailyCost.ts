@@ -228,7 +228,12 @@ export type ConsumableScopeAssignment = {
   /** Bulk edit only: `'keep'` keeps each line's own quantity (usage is item-specific). */
   quantity?: 'keep' | string
 }
-export type DailyCostTangibleInput = DailyCostLineBase & { tangible_id: string }
+/**
+ * Tangible lines never carry `unplanned_section_id`: unplanned sections are a
+ * Services / Consumables choice only, and the backend contract rejects the
+ * field on tangibles (sending it — even as null — fails the sheet save).
+ */
+export type DailyCostTangibleInput = Omit<DailyCostLineBase, 'unplanned_section_id'> & { tangible_id: string }
 export type DailyCostOtherExpenseInput = DailyCostLineBase & {
   expense_type: OtherExpenseType; expense_description: string
   quantity_unit: OtherExpenseUnit; unit_rate: string
@@ -306,6 +311,12 @@ export type DailyCostComparisonLine = {
   cost_reconciliation_mode?: string
   cost_reconciliation_adjustment?: string
   raw_actual_today?: string | null
+  /** Tangibles lump-sum view: true on the group total row (AFE total vs actual total). */
+  is_group_total?: boolean
+  /** Tangibles lump-sum view: true on the per-item rows shown beneath the total. */
+  is_group_detail?: boolean
+  /** Short explanation printed with group total / detail rows. */
+  note?: string
 }
 /**
  * `actual_to_date` covers all four groups, so `balance` is the AFE total less the

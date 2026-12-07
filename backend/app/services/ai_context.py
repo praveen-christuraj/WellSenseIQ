@@ -361,7 +361,7 @@ def _single_well_block(summary: DailyCostWellSummary, capabilities: set[str] | f
             for a in summary.afes[:4]
         ]
         lines.append("  AFEs: " + "; ".join(afe_bits))
-    unbudgeted = [b for b in summary.budget_lines if can_afe and not b.is_planned and b.actual_to_date > 0]
+    unbudgeted = [b for b in summary.budget_lines if can_afe and not b.is_planned and not b.is_group_total and b.actual_to_date > 0]
     if unbudgeted:
         unbudgeted.sort(key=lambda item: item.actual_to_date, reverse=True)
         ub_bits = [f"{b.item_name} ({b.cost_group}: {p}{_money(b.actual_to_date)})" for b in unbudgeted[:4]]
