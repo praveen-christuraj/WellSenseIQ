@@ -257,7 +257,7 @@ export function DailyCostLineDialog({
     setCommonActivityId(initialActivity)
     setCommonSubActivityId(initialSubId)
     setCommonHoleSectionId(initialLine ? initialLine.hole_section_id : defaultSection?.hole_section_id ?? null)
-    setCommonUnplannedId(initialLine?.unplanned_section_id ?? null)
+    setCommonUnplannedId((initialLine && 'unplanned_section_id' in initialLine ? initialLine.unplanned_section_id : null) ?? null)
     setCommonPhaseId(initialLine ? initialLine.phase_id : defaultSection?.phases[0]?.phase_id ?? null)
     setCommonActualDepth(
       initialLine?.actual_depth !== null && initialLine?.actual_depth !== undefined
@@ -491,6 +491,20 @@ export function DailyCostLineDialog({
   // Unplanned sections are a Services / Consumables choice only (D7).
   const offerUnplanned = (kind === 'service' || kind === 'consumable') && unplannedSections.length > 0
   const selectedUnplanned = commonUnplannedId ? unplannedSections.find(item => item.id === commonUnplannedId) ?? null : null
+  // An item can be priced without an override when the well's locked rate
+  // snapshot covers it — or, for tangibles and drill bits, when the AFE carries
+  // an allowance for it. Anything else needs a justified daily rate override.
+  const hasLockedRate = (itemKind: ConsumableKind | 'tangible', itemId: string | null | undefined) => {
+    if (!itemId) return false
+    if (baseline.catalogue_rates.some(rate => rate.item_kind === itemKind && rate.id === itemId)) return true
+    if (itemKind === 'tangible') {
+      return baseline.budget_lines.some(row => row.cost_group === 'Tangibles' && row.budget_kind === 'tangible' && row.item_key === itemId)
+    }
+    if (itemKind === 'drill_bit') {
+      return baseline.budget_lines.some(row => row.budget_kind === 'drill_bit' && row.item_key === itemId)
+    }
+    return false
+  }
 
   // An unplanned section with no declared phases takes any Master Data phase.
   useEffect(() => {
@@ -838,8 +852,20 @@ export function DailyCostLineDialog({
       } else if (isConsumable(nonServiceForm)) {
         if (!commonHoleSectionId) problems.push('Select a hole section for this consumable line.')
         if (!nonServiceForm.item_id) problems.push('Select a consumable item.')
+        else if (
+          !hasLockedRate(nonServiceForm.item_kind, nonServiceForm.item_id)
+          && !(Number(nonServiceForm.override_rate) > 0)
+        ) {
+          problems.push('This item has no locked rate on this AFE — enter a justified daily rate override to price it.')
+        }
       } else {
         if (!('tangible_id' in nonServiceForm) || !nonServiceForm.tangible_id) problems.push('Select a tangible item.')
+        else if (
+          !hasLockedRate('tangible', nonServiceForm.tangible_id)
+          && !(Number(nonServiceForm.override_rate) > 0)
+        ) {
+          problems.push('This tangible has no locked rate on this AFE — enter a justified daily rate override to price it.')
+        }
       }
     }
 
@@ -876,6 +902,11 @@ export function DailyCostLineDialog({
       if (!option) {
         return `${item.name} is no longer available in the locked catalogue. Refresh the sheet and retry.`
       }
+      // The collector has no rate override input: an item the well's locked
+      // rates cannot price must be added individually with a justified override.
+      if (!hasLockedRate(kind === 'tangible' ? 'tangible' : 'mud_chemical', option.id)) {
+        return `${option.display_name} has no locked rate on this AFE. Add it individually to enter a justified daily rate override.`
+      }
       const snapshot = itemSnapshot(option, baseline) ?? option
       const currency = (snapshot.currency || option.currency || baseline.standard_currency || 'USD').toUpperCase()
       const exchangeRate = defaultUsdRateForCurrency(currency, baseline)
@@ -887,7 +918,9 @@ export function DailyCostLineDialog({
         activity_id: commonActivityId,
         sub_activity_id: commonSubActivityId,
         hole_section_id: commonHoleSectionId,
-        unplanned_section_id: commonUnplannedId,
+        // Tangibles never carry an unplanned section: the backend contract
+        // rejects the field on them (even as null), so omit it entirely.
+        ...(kind === 'tangible' ? {} : { unplanned_section_id: commonUnplannedId }),
         phase_id: commonHoleSectionId ? commonPhaseId : null,
         actual_depth: parsedDepth,
         actual_depth_unit: commonDepthUnit,
@@ -1025,7 +1058,9 @@ export function DailyCostLineDialog({
           activity_id: commonActivityId,
           sub_activity_id: commonSubActivityId,
           hole_section_id: commonHoleSectionId,
-          unplanned_section_id: commonUnplannedId,
+          // Tangibles never carry an unplanned section: the backend contract
+          // rejects the field on them (even as null), so omit it entirely.
+          ...(kind === 'tangible' ? {} : { unplanned_section_id: commonUnplannedId }),
           phase_id: commonHoleSectionId ? commonPhaseId : null,
           actual_depth: parsedDepth,
           actual_depth_unit: commonDepthUnit,
@@ -1862,6 +1897,16 @@ export function DailyCostLineDialog({
                     </MenuItem>
                   ))}
                 </TextField>
+
+                {'tangible_id' in nonServiceForm && nonServiceForm.tangible_id &&
+                  !hasLockedRate('tangible', nonServiceForm.tangible_id) &&
+                  !(Number(nonServiceForm.override_rate) > 0) && (
+                    <Typography fontSize={11.5} color="warning.dark" sx={{ gridColumn: '1 / -1' }}>
+                      No locked rate for this item on this AFE — a justified daily rate override is required to price it.
+                      Tangibles are whole-well items compared against the AFE by lump sum, so the actual item does not
+                      have to match an AFE line.
+                    </Typography>
+                  )}
 
                 <TextField
                   size="small"

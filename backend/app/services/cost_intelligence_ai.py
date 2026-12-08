@@ -200,7 +200,7 @@ def _ledger_reconciliation_lines(
         cur = t.currency or ""
         p = f"{cur} " if cur else ""
         can_afe = _has_cap(capabilities, "afe:read")
-        unbudgeted = [b for b in summary.budget_lines if can_afe and not b.is_planned and b.actual_to_date > 0]
+        unbudgeted = [b for b in summary.budget_lines if can_afe and not b.is_planned and not b.is_group_total and b.actual_to_date > 0]
         unbudgeted_total = sum((b.actual_to_date for b in unbudgeted), start=0)
         extras: list[str] = []
         if t.draft_sheets > 0:

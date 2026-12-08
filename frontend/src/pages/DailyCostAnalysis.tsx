@@ -439,7 +439,7 @@ export default function DailyCostAnalysis() {
         if (summary.budget_lines.length) {
           sections.push({
             title: 'AFE budget reconciliation',
-            subtitle: 'Each locked AFE budget line against the actuals recorded under it.',
+            subtitle: 'Each locked AFE budget line against the actuals recorded under it. Tangibles are whole-well items compared by lump sum (AFE total vs actual total); per-item rows are informational.',
             tables: [{
               head: ['Budget line', 'Name', 'Group', 'Service group', `Planned (${currency})`, 'Actual', 'Actual / AFE %', 'Balance'],
               numeric: [4, 5, 6, 7],
@@ -447,9 +447,14 @@ export default function DailyCostAnalysis() {
                 const plan = Number(row.planned ?? 0)
                 const act = Number(row.actual_to_date ?? 0)
                 const pct = plan > 0 ? `${((act / plan) * 100).toFixed(1)}%` : '—'
+                const name = row.is_group_total
+                  ? `${row.item_name} — AFE total vs actual total (lump sum)`
+                  : row.is_group_detail
+                    ? `${row.item_name} (detail)`
+                    : (row.is_planned ? row.item_name : `${row.item_name} (unbudgeted)`)
                 return [
                   String(row.item_code || row.item_name || 'Unbudgeted actual'),
-                  row.is_planned ? row.item_name : `${row.item_name} (unbudgeted)`,
+                  name,
                   row.cost_group, row.service_group || '—',
                   dailyMoney(row.planned, currency), dailyMoney(row.actual_to_date, currency), pct, dailyMoney(row.balance, currency),
                 ]
@@ -938,7 +943,11 @@ export default function DailyCostAnalysis() {
         <Box display="flex" justifyContent="space-between" alignItems="center" gap={1} flexWrap="wrap" mb={1}>
           <Box>
             <Typography fontWeight={800} fontSize={15}>AFE budget reconciliation</Typography>
-            <Typography color="text.secondary" fontSize={11.5}>Each locked AFE budget line against the actuals recorded under it.</Typography>
+            <Typography color="text.secondary" fontSize={11.5}>
+              Each locked AFE budget line against the actuals recorded under it. Tangibles are whole-well items charged on the day
+              they are recorded (the cost-incurring date, not the date of consumption), so the group is compared by lump sum —
+              AFE tangibles total vs actual tangibles total — and the per-item rows beneath it are details for information only.
+            </Typography>
           </Box>
           {canExport && <Button size="small" startIcon={<DownloadOutlined/>} disabled={!summary.budget_lines.length}
             onClick={() => void recordExport('pdf', summary.budget_lines.length)}>Export reconciliation</Button>}
@@ -947,7 +956,15 @@ export default function DailyCostAnalysis() {
           rows={summary.budget_lines}
           columns={[
             { headerName: 'BUDGET LINE', field: 'item_code', minWidth: 160, valueGetter: params => String(params.data?.item_code || params.data?.item_name || 'Unbudgeted actual') },
-            { headerName: 'NAME', field: 'item_name', minWidth: 200, flex: 1 },
+            {
+              headerName: 'NAME', field: 'item_name', minWidth: 200, flex: 1,
+              valueFormatter: params => {
+                const name = String(params.data?.item_name ?? '')
+                if (params.data?.is_group_total) return `${name} — AFE total vs actual total (lump sum)`
+                if (params.data?.is_group_detail) return `${name} (detail)`
+                return name
+              },
+            },
             { headerName: 'GROUP', field: 'cost_group', minWidth: 125 },
             {
               headerName: 'SERVICE GROUP', field: 'service_group', minWidth: 190,

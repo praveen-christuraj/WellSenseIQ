@@ -396,7 +396,15 @@ export default function DailyCostSheet() {
     if (!lineEditor) return
     const group = GROUP_KEY[lineEditor.kind]
     const index = lineEditor.index
-    const linesToAdd = Array.isArray(lineOrLines) ? lineOrLines : [lineOrLines]
+    // Safety net: tangible lines must never carry `unplanned_section_id` — the
+    // backend contract forbids the field on them (even as null) and the sheet
+    // save would fail with a 422.
+    const linesToAdd = (Array.isArray(lineOrLines) ? lineOrLines : [lineOrLines]).map(line => {
+      if (group !== 'tangibles' || !('unplanned_section_id' in line)) return line
+      const copy: Record<string, unknown> = { ...line }
+      delete copy.unplanned_section_id
+      return copy as EditableDailyCostLine
+    })
     setPayload(current => {
       const rows = [...current[group]] as EditableDailyCostLine[]
       if (index === null) {
@@ -1032,6 +1040,9 @@ export default function DailyCostSheet() {
   const previewActualByBudget = new Map<string, number>()
   for (const line of allPreview) previewActualByBudget.set(line.budget_key, (previewActualByBudget.get(line.budget_key) ?? 0) + Number(line.standard_amount))
   const comparisonRows: DailyCostComparisonLine[] = day.comparison.budget_lines.map(line => {
+    // The Tangibles lump-sum total row carries no lines of its own: it is
+    // recomputed from its detail rows after the preview's new lines are merged.
+    if (line.is_group_total) return { ...line }
     const delta = hasPreviewForEdits
       ? (previewActualByBudget.get(line.budget_key) ?? 0) - (savedActualByBudget.get(line.budget_key) ?? 0) : 0
     const actual = Number(line.actual_to_date) + delta
@@ -1060,8 +1071,19 @@ export default function DailyCostSheet() {
           budget_key: budgetKey, cost_group: group, budget_kind: budgetKey.split(':')[0],
           item_code: item.code, item_name: item.name, planned: '0.00',
           actual_to_date: item.amount.toFixed(3), balance: (-item.amount).toFixed(3), is_planned: false,
+          is_group_detail: group === 'Tangibles',
         })
       }
+    }
+    // The Tangibles lump-sum total is the sum of its detail rows, including the
+    // lines the preview just added.
+    const tangibleTotal = comparisonRows.find(line => line.is_group_total)
+    if (tangibleTotal) {
+      const tangibleActual = comparisonRows
+        .filter(line => line.cost_group === 'Tangibles' && !line.is_group_total)
+        .reduce((sum, line) => sum + Number(line.actual_to_date), 0)
+      tangibleTotal.actual_to_date = tangibleActual.toFixed(3)
+      tangibleTotal.balance = (Number(tangibleTotal.planned) - tangibleActual).toFixed(3)
     }
   }
 
@@ -1179,10 +1201,11 @@ export default function DailyCostSheet() {
       const resolvedDepth = priced?.actual_depth != null
         ? formatDepthMeters(priced.actual_depth, 'm')
         : formatDepthMeters(line.actual_depth, line.actual_depth_unit ?? 'm')
+      const unplannedId = 'unplanned_section_id' in line ? line.unplanned_section_id : null
       return {
         id: line.id || `${kind}-${index}`, lineIndex: index, item, costItems, activity,
-        section: line.unplanned_section_id ? unplannedLabel(line.unplanned_section_id, line.phase_id) : scopeName(line.hole_section_id, line.phase_id),
-        unplanned: Boolean(line.unplanned_section_id),
+        section: unplannedId ? unplannedLabel(unplannedId, line.phase_id) : scopeName(line.hole_section_id, line.phase_id),
+        unplanned: Boolean(unplannedId),
         actualDepth: resolvedDepth,
         subActivity: sub,
         vendor, quantity: line.quantity, quantityUnit: 'quantity_unit' in line ? line.quantity_unit : '',
@@ -1765,7 +1788,7 @@ export default function DailyCostSheet() {
         unplannedTotal={unplannedGroupTotal('consumables')}
       />
       <LineGroup
-        title="Tangibles" subtitle="Actual tangible usage priced from the locked catalogue or a justified daily override."
+        title="Tangibles" subtitle="Whole-well items charged to the well on the day they are recorded — the cost-incurring date, not the date of consumption. Priced from the AFE allowance, the locked catalogue or a justified daily override."
         count={payload.tangibles.length} rows={tangibles} columns={makeColumns('tangible')} editable={editable} canExport={canExport}
         onExport={recordExport} onAdd={() => setLineEditor({ kind: 'tangible', index: null })} onImport={openImport}
         selectable selectedCount={selectedTangibleIndices.length} selectionResetKey={tangibleSelectionResetKey}
@@ -1789,6 +1812,7 @@ export default function DailyCostSheet() {
           <Typography fontWeight={800} fontSize={15}>AFE budget reconciliation</Typography>
           <Typography color="text.secondary" fontSize={11.5} mt={.3}>
             Category-level bulk allowances are intentionally matched against itemized actuals; balances update as the cost date advances.
+            {' '}Tangibles are whole-well items compared by lump sum (AFE total vs actual total); their per-item rows are details for information only.
             {day.comparison.has_mud_reconciliation && ` Mud Chemicals cumulative cost uses reconciled section mud cost (${dailyMoney(day.comparison.reconciled_mud_cost, standard)} vs recorded chemicals ${dailyMoney(day.comparison.actual_mud_chemicals, standard)}).`}
             {day.comparison.has_cost_reconciliation && ` Services & Consumables reconciliation overlay active (${day.comparison.reconciled_items_count ?? 0} item(s), net ${Number(day.comparison.cost_reconciliation_adjustment ?? 0) >= 0 ? '+' : ''}${dailyMoney(day.comparison.cost_reconciliation_adjustment, standard)}). Submitted daily lines stay unchanged.`}
           </Typography>
@@ -1821,8 +1845,14 @@ export default function DailyCostSheet() {
       <Box sx={{ overflowX: 'auto' }}>
         <Table size="small" sx={{ minWidth: 700 }}>
           <TableHead><TableRow><TableCell>AFE budget line</TableCell><TableCell>Group</TableCell><TableCell align="right">Planned</TableCell><TableCell align="right">Actual to date</TableCell><TableCell align="right">Balance</TableCell></TableRow></TableHead>
-          <TableBody>{comparisonRows.map((line, index) => <TableRow key={`${line.budget_key}-${index}`}>
-            <TableCell><Typography fontSize={12} fontWeight={700}>{line.item_code || line.item_name || 'Unbudgeted actual'}</Typography><Typography fontSize={10.5} color="text.secondary">{line.item_name}{!line.is_planned ? ' · unplanned' : ''}</Typography></TableCell>
+          <TableBody>{comparisonRows.map((line, index) => <TableRow key={`${line.budget_key}-${index}`} sx={line.is_group_total ? { bgcolor: 'action.hover' } : undefined}>
+            <TableCell>
+              <Typography fontSize={12} fontWeight={line.is_group_total ? 800 : 700}>{line.item_code || line.item_name || 'Unbudgeted actual'}</Typography>
+              <Typography fontSize={10.5} color="text.secondary" sx={line.is_group_detail ? { pl: 1.5 } : undefined}>
+                {line.item_name}{!line.is_planned && !line.is_group_total ? ' · unplanned' : ''}{line.is_group_detail ? ' · detail' : ''}
+              </Typography>
+              {line.is_group_total && <Typography fontSize={10} color="text.secondary" fontStyle="italic">{line.note || 'Compared by lump sum: AFE total vs actual total.'}</Typography>}
+            </TableCell>
             <TableCell><Tag>{line.cost_group}</Tag></TableCell>
             <TableCell align="right">{dailyMoney(line.planned, standard)}</TableCell>
             <TableCell align="right">

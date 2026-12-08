@@ -754,6 +754,15 @@ class DailyCostBudgetComparison(BaseModel):
     cost_reconciliation_mode: str = ""
     cost_reconciliation_adjustment: Decimal = Decimal("0")
     raw_actual_today: Decimal | None = None
+    # Lump-sum presentation of the Tangibles group. Tangibles are whole-well
+    # items: the cost is charged to the well on the day it is recorded (the
+    # cost-incurring date, not the date of consumption) and the actual items do
+    # not have to match the AFE estimate line for line, so the group is
+    # compared on its total. ``is_group_total`` marks that total row;
+    # ``is_group_detail`` marks the per-item rows shown beneath it as details.
+    is_group_total: bool = False
+    is_group_detail: bool = False
+    note: str = ""
 
 
 class DailyCostComparison(BaseModel):

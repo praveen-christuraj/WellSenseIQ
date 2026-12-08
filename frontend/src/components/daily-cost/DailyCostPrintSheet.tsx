@@ -450,7 +450,7 @@ function reportCostRows(
     actual_planned: '0', actual_upa: '0', actual_npt: '0',
   })
   const tangibles = [...budgetLines]
-    .filter(line => line.cost_group === 'Tangibles')
+    .filter(line => line.cost_group === 'Tangibles' && !line.is_group_total)
     .sort((left, right) => left.item_name.localeCompare(right.item_name, undefined, { numeric: true, sensitivity: 'base' }))
   return { services, consumables, tangibles }
 }
@@ -598,7 +598,7 @@ function ReportCover({ report }: { report: CostPrintReport }) {
     // rows are driven by recorded actuals and can omit a planned-only group
     // (most visibly Tangibles), which previously made its printed AFE value 0.
     const planned = budgetLines
-      .filter(line => line.cost_group === group)
+      .filter(line => line.cost_group === group && !line.is_group_total)
       .reduce((total, line) => total + asNumber(line.planned), 0)
     if (summary) {
       const actual = group === 'Services' ? summary.totals.services : group === 'Consumables' ? summary.totals.consumables : summary.totals.tangibles
@@ -880,7 +880,7 @@ function ReportCover({ report }: { report: CostPrintReport }) {
         {/* Bottom-right (under Consumption / losses): AFE vs actual summary and,
             only when records exist, NDT Inspection Details beneath it. */}
         <div className={`dcr-stack${ndtInspections.length ? ' dcr-stack--ndt' : ''}`}>
-          <section className="dcr-panel dcr-overall"><h2>AFE vs actual summary</h2><table><tbody><tr><th>Services</th><td>{printMoney(servicePosition.planned, currency)}</td><td>{printMoney(servicePosition.actual, currency)}</td></tr><tr><th>Consumables</th><td>{printMoney(consumablePosition.planned, currency)}</td><td>{printMoney(consumableComparisonActual, currency)}</td></tr><tr><th>Tangibles</th><td>{printMoney(tangiblePosition.planned, currency)}</td><td>{printMoney(tangiblePosition.actual, currency)}</td></tr><tr><th>Other expenses</th><td>—</td><td>{printMoney(otherExpenses, currency)}</td></tr><tr><th>LIH cost · register</th><td>—</td><td>{printMoney(lihTotal, currency)}</td></tr><tr className="dcr-total"><th>Total</th><td>{printMoney(totalPlanned, currency)}</td><td>{printMoney(actualIncludingLih, currency)}</td></tr></tbody></table><p>AFE available = {printMoney(balance, currency)} · {percent(actualIncludingLih, totalPlanned)} used</p></section>
+          <section className="dcr-panel dcr-overall"><h2>AFE vs actual summary</h2><table><tbody><tr><th>Services</th><td>{printMoney(servicePosition.planned, currency)}</td><td>{printMoney(servicePosition.actual, currency)}</td></tr><tr><th>Consumables</th><td>{printMoney(consumablePosition.planned, currency)}</td><td>{printMoney(consumableComparisonActual, currency)}</td></tr><tr><th>Tangibles</th><td>{printMoney(tangiblePosition.planned, currency)}</td><td>{printMoney(tangiblePosition.actual, currency)}</td></tr><tr><th>Other expenses</th><td>—</td><td>{printMoney(otherExpenses, currency)}</td></tr><tr><th>LIH cost · register</th><td>—</td><td>{printMoney(lihTotal, currency)}</td></tr><tr className="dcr-total"><th>Total</th><td>{printMoney(totalPlanned, currency)}</td><td>{printMoney(actualIncludingLih, currency)}</td></tr></tbody></table><p>AFE available = {printMoney(balance, currency)} · {percent(actualIncludingLih, totalPlanned)} used</p><p style={{ fontSize: '10px', marginBottom: 0 }}>Tangibles are whole-well items charged to the well on the day they are recorded (the cost-incurring date, not the date of consumption); the group is compared by lump sum — AFE tangibles total vs actual tangibles total.</p></section>
           {ndtInspections.length > 0 && <section className="dcr-panel dcr-ndt"><h2>NDT Inspection Details</h2><table><colgroup><col/><col/><col/><col/><col/></colgroup><thead><tr><th rowSpan={2}>Description</th><th rowSpan={2}>Received</th><th rowSpan={2}>Consumed</th><th colSpan={2}>Backloads</th></tr><tr><th>Good</th><th>Bad</th></tr></thead><tbody>{ndtInspections.map(row => <tr key={row.id}><td>{row.description}</td><td className="num">{quantityText(row.quantity_received)}</td><td className="num">{quantityText(row.quantity_consumed)}</td><td className="num">{quantityText(row.quantity_backloaded_good)}</td><td className="num">{quantityText(row.quantity_backloaded_bad)}</td></tr>)}</tbody></table></section>}
         </div>
       </div>
@@ -997,6 +997,9 @@ function CumulativeReportDetails({ report }: { report: CostPrintReport }) {
         <CumulativeSchedule title="Service-wise cumulative cost" rows={rows.services.filter(row => asNumber(row.actual_to_date) !== 0)} currency={scope.currency}/>
         <CumulativeSchedule title="Consumables cumulative cost · four categories" rows={rows.consumables} currency={scope.currency}/>
         <CumulativeSchedule title="Tangibles cumulative cost · item-wise" rows={rows.tangibles.filter(row => asNumber(row.actual_to_date) !== 0)} currency={scope.currency}/>
+        <p style={{ fontSize: '10px', marginTop: '2px', marginBottom: '10px' }}>
+          Tangibles are whole-well items charged to the well on the day they are recorded (the cost-incurring date, not the date of consumption). The group is compared by lump sum: AFE tangibles total vs actual tangibles total; per-item rows are informational.
+        </p>
       </section>
     })}
     <DailyServiceCostItemDetails report={report}/>

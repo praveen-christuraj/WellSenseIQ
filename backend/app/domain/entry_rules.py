@@ -284,7 +284,10 @@ def line_fact(
         variant = f"{variant_a or ''}|{variant_b or ''}"
         one_time = variant_a == "Day Rate" and variant_b in ONE_TIME_CATEGORIES
     else:
-        factor, norm_unit, variant, one_time = Decimal("1"), unit, variant_a or "", False
+        # Tangibles are whole-well one-off items: the cost is charged to the well
+        # on the day they are recorded and the item is consumed across the well,
+        # so a recurring-quantity profile would only yield false findings.
+        factor, norm_unit, variant, one_time = Decimal("1"), unit, variant_a or "", kind == "tangible"
     return LineFact(
         group=group, index=index, kind=kind, subject_id=str(subject_id or ""), variant=variant,
         label=join_label(code or "", name or ""), unit=unit, quantity=to_decimal(quantity),
