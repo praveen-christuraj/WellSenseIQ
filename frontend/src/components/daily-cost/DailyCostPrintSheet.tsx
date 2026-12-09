@@ -583,7 +583,20 @@ function ReportCover({ report }: { report: CostPrintReport }) {
   const coverDays = summary ? overviewDays : overviewDays.filter(day =>
     day.entry.afe_id === latest.entry.afe_id && day.entry.standard_currency === latest.entry.standard_currency)
   const currency = summary?.totals.currency || latest.entry.standard_currency
-  const reportDate = summary?.as_of ?? latest.entry.cost_date
+  const progressRows = report.reportKind === 'daily' && latest.progress ? [latest.progress] : (summary?.progress ?? (latest.progress ? [latest.progress] : []))
+  // Progress Completed Date & Time freezes reporting: once every spudded scope
+  // has completed, no more reports are made, so the cover's current report date
+  // — and the working date every cover filter below uses — defaults to the
+  // completion instant instead of the latest sheet date.
+  const openProgressRows = progressRows.filter(row => row.spud_at && !row.progress_completed_at)
+  const completionInstants = progressRows
+    .map(row => row.progress_completed_at)
+    .filter((value): value is string => Boolean(value))
+    .sort()
+  const progressCompletedAt = completionInstants.length > 0 && openProgressRows.length === 0
+    ? completionInstants[completionInstants.length - 1]
+    : null
+  const reportDate = progressCompletedAt ? progressCompletedAt.slice(0, 10) : (summary?.as_of ?? latest.entry.cost_date)
   const latestComparison = latest.comparison
   const budgetLines = summary?.budget_lines ?? latestComparison.budget_lines
   const mudFallback = resolveMudFallback(report, budgetLines, currency, String(reportDate))
@@ -636,7 +649,6 @@ function ReportCover({ report }: { report: CostPrintReport }) {
     : summary
       ? totalPlanned - lihTotal - totalActual
       : asNumber(latestComparison.balance) - unappliedMudDelta
-  const progressRows = report.reportKind === 'daily' && latest.progress ? [latest.progress] : (summary?.progress ?? (latest.progress ? [latest.progress] : []))
   const spud = progressRows.find(row => row.spud_at)?.spud_at
   const actualDays = progressRows.reduce((total, row) => total + asNumber(row.actual_days), 0)
   const plannedDays = progressRows.reduce((total, row) => total + asNumber(row.planned_days), 0)
@@ -847,7 +859,7 @@ function ReportCover({ report }: { report: CostPrintReport }) {
     <div className="dcr-layout">
       <div className="dcr-left">
         <div className="dcr-topline">
-          <section className="dcr-panel dcr-milestone"><h2>Reporting milestone</h2><dl><dt>{reportMilestoneLabel(report)}</dt><dd>{spud ? `${spud.replace('T', ' ').slice(0, 16)} hrs` : 'Not recorded'}</dd><dt>Current report date</dt><dd>{displayDate(reportDate)} · 23:59 hrs</dd></dl></section>
+          <section className="dcr-panel dcr-milestone"><h2>Reporting milestone</h2><dl><dt>{reportMilestoneLabel(report)}</dt><dd>{spud ? `${spud.replace('T', ' ').slice(0, 16)} hrs` : 'Not recorded'}</dd><dt>Current report date</dt><dd>{displayDate(reportDate)} · {progressCompletedAt ? progressCompletedAt.replace('T', ' ').slice(11, 16) : '23:59'} hrs</dd></dl></section>
           <section className="dcr-panel dcr-depth"><h2>Section-wise planned depth &amp; current depth</h2><p className="dcr-well-objective"><strong>Well objective</strong> {report.wellObjective?.trim() || '—'}</p><table><thead><tr><th>Section</th><th>Planned depth (m)</th><th>Current depth (m)</th></tr></thead><tbody>{sections.map(section => <tr key={section.hole_section_id}><td>{section.section_name}</td><td className="num">{depthText(section.to_depth, 'm')}</td><td className="num">{depthText(sectionDepths.get(section.hole_section_id), 'm')}</td></tr>)}</tbody></table></section>
           <section className="dcr-panel dcr-time"><h2>Time position</h2><dl><dt>Planned</dt><dd>{decimalText(plannedDays)} days</dd><dt>Actual</dt><dd>{decimalText(actualDays)} days</dd><dt>Actual against planned activities</dt><dd>{decimalText(plannedActivityDays)} days</dd><dt>NPT</dt><dd>{decimalText(nptDays)} days</dd><dt>UPA</dt><dd>{decimalText(upaDays)} days</dd></dl></section>
         </div>
@@ -880,7 +892,7 @@ function ReportCover({ report }: { report: CostPrintReport }) {
         {/* Bottom-right (under Consumption / losses): AFE vs actual summary and,
             only when records exist, NDT Inspection Details beneath it. */}
         <div className={`dcr-stack${ndtInspections.length ? ' dcr-stack--ndt' : ''}`}>
-          <section className="dcr-panel dcr-overall"><h2>AFE vs actual summary</h2><table><tbody><tr><th>Services</th><td>{printMoney(servicePosition.planned, currency)}</td><td>{printMoney(servicePosition.actual, currency)}</td></tr><tr><th>Consumables</th><td>{printMoney(consumablePosition.planned, currency)}</td><td>{printMoney(consumableComparisonActual, currency)}</td></tr><tr><th>Tangibles</th><td>{printMoney(tangiblePosition.planned, currency)}</td><td>{printMoney(tangiblePosition.actual, currency)}</td></tr><tr><th>Other expenses</th><td>—</td><td>{printMoney(otherExpenses, currency)}</td></tr><tr><th>LIH cost · register</th><td>—</td><td>{printMoney(lihTotal, currency)}</td></tr><tr className="dcr-total"><th>Total</th><td>{printMoney(totalPlanned, currency)}</td><td>{printMoney(actualIncludingLih, currency)}</td></tr></tbody></table><p>AFE available = {printMoney(balance, currency)} · {percent(actualIncludingLih, totalPlanned)} used</p><p style={{ fontSize: '10px', marginBottom: 0 }}>Tangibles are whole-well items charged to the well on the day they are recorded (the cost-incurring date, not the date of consumption); the group is compared by lump sum — AFE tangibles total vs actual tangibles total.</p></section>
+          <section className="dcr-panel dcr-overall"><h2>AFE vs actual summary</h2><table><tbody><tr><th>Services</th><td>{printMoney(servicePosition.planned, currency)}</td><td>{printMoney(servicePosition.actual, currency)}</td></tr><tr><th>Consumables</th><td>{printMoney(consumablePosition.planned, currency)}</td><td>{printMoney(consumableComparisonActual, currency)}</td></tr><tr><th>Tangibles</th><td>{printMoney(tangiblePosition.planned, currency)}</td><td>{printMoney(tangiblePosition.actual, currency)}</td></tr><tr><th>Other expenses</th><td>—</td><td>{printMoney(otherExpenses, currency)}</td></tr><tr><th>LIH cost · register</th><td>—</td><td>{printMoney(lihTotal, currency)}</td></tr><tr className="dcr-total"><th>Total</th><td>{printMoney(totalPlanned, currency)}</td><td>{printMoney(actualIncludingLih, currency)}</td></tr></tbody></table><p>AFE available = {printMoney(balance, currency)} · {percent(actualIncludingLih, totalPlanned)} used</p></section>
           {ndtInspections.length > 0 && <section className="dcr-panel dcr-ndt"><h2>NDT Inspection Details</h2><table><colgroup><col/><col/><col/><col/><col/></colgroup><thead><tr><th rowSpan={2}>Description</th><th rowSpan={2}>Received</th><th rowSpan={2}>Consumed</th><th colSpan={2}>Backloads</th></tr><tr><th>Good</th><th>Bad</th></tr></thead><tbody>{ndtInspections.map(row => <tr key={row.id}><td>{row.description}</td><td className="num">{quantityText(row.quantity_received)}</td><td className="num">{quantityText(row.quantity_consumed)}</td><td className="num">{quantityText(row.quantity_backloaded_good)}</td><td className="num">{quantityText(row.quantity_backloaded_bad)}</td></tr>)}</tbody></table></section>}
         </div>
       </div>
@@ -997,9 +1009,6 @@ function CumulativeReportDetails({ report }: { report: CostPrintReport }) {
         <CumulativeSchedule title="Service-wise cumulative cost" rows={rows.services.filter(row => asNumber(row.actual_to_date) !== 0)} currency={scope.currency}/>
         <CumulativeSchedule title="Consumables cumulative cost · four categories" rows={rows.consumables} currency={scope.currency}/>
         <CumulativeSchedule title="Tangibles cumulative cost · item-wise" rows={rows.tangibles.filter(row => asNumber(row.actual_to_date) !== 0)} currency={scope.currency}/>
-        <p style={{ fontSize: '10px', marginTop: '2px', marginBottom: '10px' }}>
-          Tangibles are whole-well items charged to the well on the day they are recorded (the cost-incurring date, not the date of consumption). The group is compared by lump sum: AFE tangibles total vs actual tangibles total; per-item rows are informational.
-        </p>
       </section>
     })}
     <DailyServiceCostItemDetails report={report}/>

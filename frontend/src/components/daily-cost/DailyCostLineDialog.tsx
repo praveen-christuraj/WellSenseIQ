@@ -158,7 +158,21 @@ function optionsForKind(
   const active = reference.catalogue_items.filter(item => item.item_kind === kind)
   const snapshots = baseline.catalogue_rates.filter(item => item.item_kind === kind)
   const merged = new Map<string, DailyCostCatalogueOption>()
-  for (const snapshot of snapshots) merged.set(snapshot.id, snapshot)
+  // Snapshot rows win on identity and price, but they predate the master-data
+  // detail (description, PO rate, manufacturer, category) — overlay it from the
+  // live reference item so locked-catalogue items still show their details.
+  for (const snapshot of snapshots) {
+    const live = active.find(item => item.id === snapshot.id)
+    merged.set(snapshot.id, live ? {
+      ...snapshot,
+      description: live.description || snapshot.description,
+      unit_rate: live.unit_rate ?? snapshot.unit_rate,
+      po_number: live.po_number ?? snapshot.po_number,
+      manufacturer_name: live.manufacturer_name ?? snapshot.manufacturer_name,
+      category_name: live.category_name ?? snapshot.category_name,
+      subcategory_name: live.subcategory_name ?? snapshot.subcategory_name,
+    } : snapshot)
+  }
   for (const item of active) if (!merged.has(item.id)) merged.set(item.id, item)
   if (initialId && !merged.has(initialId)) {
     merged.set(initialId, {
@@ -530,16 +544,38 @@ export function DailyCostLineDialog({
   // The selector works on plain rows so the same component serves the AFE estimate.
   const advancedSelectorItems: AdvancedSelectorItem[] = advancedItems.map(item => {
     const snapshot = itemSnapshot(item, baseline) ?? item
+    const rowCurrency = snapshot.currency || baseline.standard_currency
+    // Tangibles also surface their PO rate beside the priced catalogue rate the
+    // Unit price column shows (final cost = rate as per PO × uplift ÷ 100).
+    const poRate = item.item_kind === 'tangible' && item.unit_rate != null && item.unit_rate !== ''
+      ? `Rate as per PO ${rowCurrency} ${item.unit_rate}`
+      : ''
     return {
       id: item.id,
       code: item.item_code,
       name: item.item_name,
       description: item.description,
+      details: [
+        item.manufacturer_name,
+        [item.category_name, item.subcategory_name].filter(Boolean).join(' › '),
+        poRate,
+      ].filter(Boolean).join(' · '),
       uom: item.uom,
       rate: snapshot.captured_rate,
-      currency: snapshot.currency || baseline.standard_currency,
+      currency: rowCurrency,
     }
   })
+  // The one-by-one tangible picker's detail card: short description, PO rate,
+  // manufacturer and category of the selected item (blank fields print "—").
+  const selectedTangibleId = kind === 'tangible' && nonServiceForm && 'tangible_id' in nonServiceForm
+    ? nonServiceForm.tangible_id
+    : ''
+  const tangibleOptions = kind === 'tangible'
+    ? optionsForKind('tangible', reference, baseline, selectedTangibleId || null)
+    : []
+  const selectedTangible = selectedTangibleId
+    ? tangibleOptions.find(opt => opt.id === selectedTangibleId)
+    : undefined
 
   if (!open || !kind) return null
 
@@ -1891,12 +1927,36 @@ export function DailyCostLineDialog({
                   }}
                   sx={{ gridColumn: '1 / -1' }}
                 >
-                  {optionsForKind('tangible', reference, baseline, 'tangible_id' in nonServiceForm ? nonServiceForm.tangible_id : null).map(opt => (
+                  {tangibleOptions.map(opt => (
                     <MenuItem key={opt.id} value={opt.id}>
                       {opt.display_name} · {opt.uom || 'unit'}
                     </MenuItem>
                   ))}
                 </TextField>
+
+                {selectedTangible && (
+                  <Box sx={{
+                    gridColumn: '1 / -1', border: '1px solid', borderColor: 'divider',
+                    borderRadius: 1, px: 1.25, py: 0.75, display: 'grid', gap: 0.25,
+                  }}>
+                    <Typography fontSize={11.5} fontWeight={700} color="text.secondary">Item details</Typography>
+                    <Typography fontSize={11.5} color="text.secondary">
+                      Short description: {selectedTangible.description || '—'}
+                    </Typography>
+                    <Typography fontSize={11.5} color="text.secondary">
+                      Rate as per PO:{' '}
+                      {selectedTangible.unit_rate != null && selectedTangible.unit_rate !== ''
+                        ? dailyMoney(selectedTangible.unit_rate, (selectedTangible.currency || baseline.standard_currency).toUpperCase())
+                        : '—'}
+                    </Typography>
+                    <Typography fontSize={11.5} color="text.secondary">
+                      Manufacturer / Make: {selectedTangible.manufacturer_name || '—'}
+                    </Typography>
+                    <Typography fontSize={11.5} color="text.secondary">
+                      Category: {[selectedTangible.category_name, selectedTangible.subcategory_name].filter(Boolean).join(' › ') || '—'}
+                    </Typography>
+                  </Box>
+                )}
 
                 {'tangible_id' in nonServiceForm && nonServiceForm.tangible_id &&
                   !hasLockedRate('tangible', nonServiceForm.tangible_id) &&
