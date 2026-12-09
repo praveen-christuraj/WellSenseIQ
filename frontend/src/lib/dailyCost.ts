@@ -93,6 +93,9 @@ export type DailyCostCatalogueOption = {
   id: string; item_kind: ConsumableKind | 'tangible'; category: ConsumableCategory | 'Tangibles'
   item_code: string; item_name: string; description: string; uom: string; captured_rate: string
   currency: string; revision_number: number; effective_date: string | null; display_name: string
+  /** Master-data detail shown while adding a line; live reference rows only (baseline snapshots omit it). */
+  unit_rate?: string | null; po_number?: string
+  manufacturer_name?: string; category_name?: string; subcategory_name?: string
 }
 export type DailyCostVendorOption = {
   id: string; vendor_code: string; vendor_name: string; vendor_type: string; status: string; display_name: string

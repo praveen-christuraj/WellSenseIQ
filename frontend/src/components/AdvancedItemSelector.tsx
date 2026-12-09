@@ -66,7 +66,8 @@ const QUANTITY_PATTERN = /^\d+(?:\.\d{1,3})?$/
  * scrolling and typing therefore stay immediate.
  */
 const WINDOW_SIZE = 24
-const ROW_HEIGHT = 62
+/** Estimated row height: name + code + short description + details line + quantity input. */
+const ROW_HEIGHT = 78
 const VIEWPORT_HEIGHT = 408
 /** Re-render the window once per animation frame at most while scrolling. */
 const SCROLL_THROTTLE_MS = 40
@@ -406,6 +407,7 @@ const SelectorRow = memo(function SelectorRow({
         {alreadyAdded && <Tag tone="info">Already added</Tag>}
       </Box>
       <Typography fontSize={11} color="text.secondary">{item.code}</Typography>
+      {item.description && <Typography fontSize={11} color="text.secondary">{item.description}</Typography>}
       {item.details && <Typography fontSize={11} color="text.secondary">{item.details}</Typography>}
     </TableCell>
     {!selectionOnly && <TableCell>{item.uom || 'unit'}</TableCell>}

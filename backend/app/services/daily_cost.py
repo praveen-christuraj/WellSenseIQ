@@ -1087,6 +1087,11 @@ def reference_data(db: Session, organization_id: str) -> DailyCostReference:
         ))
 
     catalogue_items: list[DailyCostCatalogueOption] = []
+    # Category / subcategory / manufacturer labels shown while adding a line.
+    option_names: dict[str, str] = dict(db.execute(
+        select(CatalogueOption.id, CatalogueOption.value)
+        .where(CatalogueOption.organization_id == organization_id)
+    ).all())
     specs = (
         ("mud_chemical", MudChemical, "chemical_code", "chemical_name", "Mud Chemicals"),
         ("cement_additive", CementAdditive, "additive_code", "additive_name", "Cement Additives"),
@@ -1107,6 +1112,11 @@ def reference_data(db: Session, organization_id: str) -> DailyCostReference:
                 revision_number=int(getattr(row, "current_revision_number", 0) or 0),
                 effective_date=getattr(row, "effective_date", None),
                 display_name=_label(getattr(row, code_attr), getattr(row, name_attr)),
+                unit_rate=Decimal(getattr(row, "unit_rate", 0) or 0),
+                po_number=getattr(row, "po_number", "") or "",
+                manufacturer_name=option_names.get(getattr(row, "manufacturer_id", None) or "") or "",
+                category_name=option_names.get(getattr(row, "category_id", None) or "") or "",
+                subcategory_name=option_names.get(getattr(row, "subcategory_id", None) or "") or "",
             ))
     rig_ids = {row.id for row in rigs}
     return DailyCostReference(
@@ -2512,12 +2522,27 @@ def _line_snapshot_for_audit(fields: dict[str, Any]) -> tuple[Decimal | None, st
     return new_rate, reason, label
 
 
+def _line_fields_for(model: type[Any], fields: dict[str, Any]) -> dict[str, Any]:
+    """Keys of a priced-line dict the target ORM model actually maps.
+
+    ``_base_fields()`` always carries ``unplanned_section_id``, but only service
+    and consumable lines map that column; constructing a tangible or
+    other-expense line with it raises ``TypeError`` (preview → 500, save → 422).
+    Filtering at the two construction sites keeps any future field/model drift
+    from surfacing as an opaque error.
+    """
+    return {
+        key: value for key, value in fields.items()
+        if not key.startswith("_") and hasattr(model, key)
+    }
+
+
 def _persist_group(entry: DailyCostEntry, model: type[Any], fields_group: list[dict[str, Any]]) -> tuple[list[Any], list[tuple[Any, Any]]]:
     existing = {row.id: row for row in getattr(entry, LINE_RELATIONSHIP[model])}
     persisted: list[Any] = []
     overrides: list[tuple[Any, Any]] = []
     for fields in fields_group:
-        clean = {key: value for key, value in fields.items() if not key.startswith("_")}
+        clean = _line_fields_for(model, fields)
         row_id = clean["id"]
         row = existing.get(row_id)
         audit_change = fields.get("_override_audit")
@@ -4354,110 +4379,131 @@ def preview_day(
     entry_id: str,
     payload: DailyCostSaveIn,
 ) -> DailyCostPreviewOut:
-    entry = _get_entry(db, entry_id, organization_id, deleted=False)
-    if entry.status != "draft":
-        raise HTTPException(status_code=409, detail="Submitted daily cost sheets cannot be previewed for editing")
-    services_in, consumables_in, tangibles_in, other_in, _extra_rates, _entry_usd_fx = _normalize_payload(db, entry, payload)
-    existing_maps = _existing_line_maps(entry)
-    labels = _budget_label_map(entry.baseline)
+    try:
+        entry = _get_entry(db, entry_id, organization_id, deleted=False)
+        if entry.status != "draft":
+            raise HTTPException(status_code=409, detail="Submitted daily cost sheets cannot be previewed for editing")
+        services_in, consumables_in, tangibles_in, other_in, _extra_rates, _entry_usd_fx = _normalize_payload(db, entry, payload)
+        existing_maps = _existing_line_maps(entry)
+        labels = _budget_label_map(entry.baseline)
 
-    def output(model: type[Any], group: list[dict[str, Any]]) -> list[Any]:
-        rows: list[Any] = []
-        for fields in group:
-            clean = {key: value for key, value in fields.items() if not key.startswith("_")}
-            row = model(**clean)
-            # Transient request lines use their stored name snapshots. No lookup
-            # can alter the rate or label from the immutable baseline.
-            rows.append(row)
-        return rows
+        def output(model: type[Any], group: list[dict[str, Any]]) -> list[Any]:
+            rows: list[Any] = []
+            for fields in group:
+                clean = _line_fields_for(model, fields)
+                row = model(**clean)
+                # Transient request lines use their stored name snapshots. No lookup
+                # can alter the rate or label from the immutable baseline.
+                rows.append(row)
+            return rows
 
-    service_rows = output(DailyCostServiceLine, services_in)
-    consumable_rows = output(DailyCostConsumableLine, consumables_in)
-    tangible_rows = output(DailyCostTangibleLine, tangibles_in)
-    other_rows = output(DailyCostOtherExpenseLine, other_in)
-    temp = type("PreviewEntry", (), {})()
-    temp.baseline = entry.baseline
-    temp.service_lines = service_rows
-    temp.consumable_lines = consumable_rows
-    temp.tangible_lines = tangible_rows
-    temp.other_expense_lines = other_rows
-    temp.standard_currency = entry.standard_currency
-    # Mirror the stored output mapping without attaching preview rows to the session.
-    services_out = [_line_out(row, labels) for row in service_rows]
-    consumables_out = [_line_out(row, labels) for row in consumable_rows]
-    tangibles_out = [_line_out(row, labels) for row in tangible_rows]
-    other_out = [_line_out(row, labels) for row in other_rows]
-    all_rows = [*service_rows, *consumable_rows, *tangible_rows, *other_rows]
-    service_total = _sum_group(service_rows)
-    consumable_total = _sum_group(consumable_rows)
-    tangible_total = _sum_group(tangible_rows)
-    other_total = _sum_group(other_rows)
-    upa_total = _sum_classification(all_rows, "UPA")
-    npt_total = _sum_classification(all_rows, "NPT")
-    warnings: list[DailyCostWarnings] = []
-    total = _money(service_total + consumable_total + tangible_total + other_total)
-    total_usd = _money(
-        _sum_group_usd(service_rows)
-        + _sum_group_usd(consumable_rows)
-        + _sum_group_usd(tangible_rows)
-        + _sum_group_usd(other_rows)
-    )
-    by_section, by_day, _ = resolve_actual_depths(
-        db,
-        organization_id,
-        well_ids=[entry.well_id],
-        date_from=entry.cost_date,
-        date_to=entry.cost_date,
-        exclude_entry_id=entry.id,
-        preview_entry=(entry.well_id, entry.cost_date, entry.daily_cost_code, all_rows),
-    )
-    preview_section_depths = [
-        val for (w_id, c_date, _sec), val in by_section.items()
-        if w_id == entry.well_id and c_date == entry.cost_date
-    ]
-    preview_day_depth = by_day.get((entry.well_id, entry.cost_date))
-    if other_total:
-        warnings.append(DailyCostWarnings(
-            code="other-expenses-preview", severity="warning",
-            message=(
-                f"Other expenses in this preview: {entry.standard_currency} {other_total:,.3f} "
-                f"({_other_expense_label(other_rows)}). They have no AFE allowance and reduce the AFE amount."
-            ),
-        ))
-    if total > entry.baseline.total_amount:
-        warnings.append(DailyCostWarnings(code="daily-over-budget", severity="warning", message="This day's actual costs alone exceed the full AFE budget."))
-    if upa_total:
-        warnings.append(DailyCostWarnings(code="upa-preview", severity="info", message=f"UPA charges in this preview: {entry.standard_currency} {upa_total:,.3f}."))
-    if npt_total:
-        warnings.append(DailyCostWarnings(code="npt-preview", severity="warning", message=f"NPT charges in this preview: {entry.standard_currency} {npt_total:,.3f}."))
-    override_count = sum(1 for row in all_rows if row.override_rate is not None)
-    if override_count:
-        warnings.append(DailyCostWarnings(code="override-preview", severity="info", message=f"{override_count} daily rate override(s) are priced and will be auditable."))
-    # Advice only: values that look mistyped next to the other sheets of this
-    # AFE. The call never raises and never changes a priced figure above.
-    checks = entry_checks.checks_for_preview(
-        db, entry, service_rows, consumable_rows, tangible_rows, other_rows,
-        total=total, entry_usd_fx=_entry_usd_fx,
-    )
-    return DailyCostPreviewOut(
-        services=services_out,
-        consumables=consumables_out,
-        tangibles=tangibles_out,
-        other_expenses=other_out,
-        services_total=service_total,
-        consumables_total=consumable_total,
-        tangibles_total=tangible_total,
-        other_expenses_total=other_total,
-        total_cost=total,
-        upa_total=upa_total,
-        npt_total=npt_total,
-        total_cost_usd=total_usd,
-        actual_depth=preview_day_depth.actual_depth if preview_day_depth is not None else None,
-        depth_unit="m",
-        section_depths=preview_section_depths,
-        warnings=warnings,
-        entry_checks=checks,
-    )
+        service_rows = output(DailyCostServiceLine, services_in)
+        consumable_rows = output(DailyCostConsumableLine, consumables_in)
+        tangible_rows = output(DailyCostTangibleLine, tangibles_in)
+        other_rows = output(DailyCostOtherExpenseLine, other_in)
+        temp = type("PreviewEntry", (), {})()
+        temp.baseline = entry.baseline
+        temp.service_lines = service_rows
+        temp.consumable_lines = consumable_rows
+        temp.tangible_lines = tangible_rows
+        temp.other_expense_lines = other_rows
+        temp.standard_currency = entry.standard_currency
+        # Mirror the stored output mapping without attaching preview rows to the session.
+        services_out = [_line_out(row, labels) for row in service_rows]
+        consumables_out = [_line_out(row, labels) for row in consumable_rows]
+        tangibles_out = [_line_out(row, labels) for row in tangible_rows]
+        other_out = [_line_out(row, labels) for row in other_rows]
+        all_rows = [*service_rows, *consumable_rows, *tangible_rows, *other_rows]
+        service_total = _sum_group(service_rows)
+        consumable_total = _sum_group(consumable_rows)
+        tangible_total = _sum_group(tangible_rows)
+        other_total = _sum_group(other_rows)
+        upa_total = _sum_classification(all_rows, "UPA")
+        npt_total = _sum_classification(all_rows, "NPT")
+        warnings: list[DailyCostWarnings] = []
+        total = _money(service_total + consumable_total + tangible_total + other_total)
+        total_usd = _money(
+            _sum_group_usd(service_rows)
+            + _sum_group_usd(consumable_rows)
+            + _sum_group_usd(tangible_rows)
+            + _sum_group_usd(other_rows)
+        )
+        by_section, by_day, _ = resolve_actual_depths(
+            db,
+            organization_id,
+            well_ids=[entry.well_id],
+            date_from=entry.cost_date,
+            date_to=entry.cost_date,
+            exclude_entry_id=entry.id,
+            preview_entry=(entry.well_id, entry.cost_date, entry.daily_cost_code, all_rows),
+        )
+        preview_section_depths = [
+            val for (w_id, c_date, _sec), val in by_section.items()
+            if w_id == entry.well_id and c_date == entry.cost_date
+        ]
+        preview_day_depth = by_day.get((entry.well_id, entry.cost_date))
+        if other_total:
+            warnings.append(DailyCostWarnings(
+                code="other-expenses-preview", severity="warning",
+                message=(
+                    f"Other expenses in this preview: {entry.standard_currency} {other_total:,.3f} "
+                    f"({_other_expense_label(other_rows)}). They have no AFE allowance and reduce the AFE amount."
+                ),
+            ))
+        if total > entry.baseline.total_amount:
+            warnings.append(DailyCostWarnings(code="daily-over-budget", severity="warning", message="This day's actual costs alone exceed the full AFE budget."))
+        if upa_total:
+            warnings.append(DailyCostWarnings(code="upa-preview", severity="info", message=f"UPA charges in this preview: {entry.standard_currency} {upa_total:,.3f}."))
+        if npt_total:
+            warnings.append(DailyCostWarnings(code="npt-preview", severity="warning", message=f"NPT charges in this preview: {entry.standard_currency} {npt_total:,.3f}."))
+        override_count = sum(1 for row in all_rows if row.override_rate is not None)
+        if override_count:
+            warnings.append(DailyCostWarnings(code="override-preview", severity="info", message=f"{override_count} daily rate override(s) are priced and will be auditable."))
+        # Advice only: values that look mistyped next to the other sheets of this
+        # AFE. The call never raises and never changes a priced figure above.
+        checks = entry_checks.checks_for_preview(
+            db, entry, service_rows, consumable_rows, tangible_rows, other_rows,
+            total=total, entry_usd_fx=_entry_usd_fx,
+        )
+        return DailyCostPreviewOut(
+            services=services_out,
+            consumables=consumables_out,
+            tangibles=tangibles_out,
+            other_expenses=other_out,
+            services_total=service_total,
+            consumables_total=consumable_total,
+            tangibles_total=tangible_total,
+            other_expenses_total=other_total,
+            total_cost=total,
+            upa_total=upa_total,
+            npt_total=npt_total,
+            total_cost_usd=total_usd,
+            actual_depth=preview_day_depth.actual_depth if preview_day_depth is not None else None,
+            depth_unit="m",
+            section_depths=preview_section_depths,
+            warnings=warnings,
+            entry_checks=checks,
+        )
+    except HTTPException:
+        db.rollback()
+        raise
+    except SQLAlchemyError as error:
+        db.rollback()
+        raise _database_http_error(error, operation="previewing a daily cost sheet") from error
+    except (DecimalException, ValidationError, ValueError, TypeError, KeyError, AttributeError) as error:
+        db.rollback()
+        log.exception("Daily cost preview rejected data for entry %s", entry_id)
+        raise HTTPException(
+            status_code=422,
+            detail="The daily cost lines contain a value that cannot be previewed. Review the highlighted line data and retry.",
+        ) from error
+    except Exception as error:  # noqa: BLE001 - protect the editing workflow from opaque 500s
+        db.rollback()
+        log.exception("Unexpected Daily Cost preview failure for entry %s", entry_id)
+        raise HTTPException(
+            status_code=503,
+            detail="The daily cost preview could not be calculated right now. Refresh the sheet and retry; if it continues, contact the administrator.",
+        ) from error
 
 
 # ---------------------------------------------------------------------------

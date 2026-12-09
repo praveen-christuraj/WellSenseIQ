@@ -486,6 +486,13 @@ class DailyCostCatalogueOption(BaseModel):
     revision_number: int
     effective_date: date | None
     display_name: str
+    # Master-data detail shown while adding a line (live reference rows only;
+    # locked baseline snapshots predate these fields and leave them unset).
+    unit_rate: Decimal | None = None  # rate as per PO
+    po_number: str = ""
+    manufacturer_name: str = ""
+    category_name: str = ""
+    subcategory_name: str = ""
 
 
 class DailyCostVendorOption(BaseModel):
