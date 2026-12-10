@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from sqlalchemy import Boolean, Column, Date, DateTime, Float, Integer, Numeric, Table, Time, false, select
+from sqlalchemy import Boolean, Column, Date, DateTime, Float, Integer, Numeric, Table, Time, and_, false, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
@@ -96,6 +96,24 @@ class TableInfo:
     columns: dict[str, Column]
     primary_key: list[str]
     relations: dict[str, Relation] = field(default_factory=dict)
+    # Virtual sources (Backdated Records datasets) store typed SQL expressions
+    # here instead of physical columns; everything else reads through table.c.
+    expressions: dict[str, Column] = field(default_factory=dict)
+    # Designer labels for virtual columns ("Well" for well_name); physical
+    # sources humanise the column name instead.
+    column_labels: dict[str, str] = field(default_factory=dict)
+
+    def column_expr(self, name: str):
+        """The expression for one catalogue column — the engine's only column seam.
+
+        Physical tables resolve to ``table.c[name]`` exactly as before; a
+        dataset source resolves to the shared ``column_expression`` cast that
+        reads the value out of the row's JSON ``data``.
+        """
+        expression = self.expressions.get(name)
+        if expression is not None:
+            return expression
+        return self.table.c[name]
 
     @property
     def date_columns(self) -> list[str]:
@@ -119,7 +137,11 @@ class TableInfo:
         return {
             **self.summary(),
             "columns": [
-                {"column": name, "label": column_label(name), "data_type": value_type(column)}
+                {
+                    "column": name,
+                    "label": self.column_labels.get(name) or column_label(name),
+                    "data_type": value_type(column),
+                }
                 for name, column in self.columns.items()
             ],
             "relations": [relation.as_dict() for relation in sorted(self.relations.values(), key=lambda item: item.key_column)],
@@ -161,7 +183,93 @@ def _relations_for(info: TableInfo, browsable: dict) -> dict[str, Relation]:
     return relations
 
 
-def build_catalog(engine: Engine, *, capabilities: set[str] | frozenset[str] = frozenset(), user_id: str | None = None) -> dict[str, TableInfo]:
+def _dataset_sources(engine: Engine, organization_id: str) -> list[dict]:
+    """The workspace's live datasets, in designer order: id, slug, name, columns."""
+    from app.models import CustomDataset, CustomDatasetColumn
+
+    with engine.connect() as connection:
+        datasets = list(connection.execute(
+            select(CustomDataset.__table__.c.id, CustomDataset.__table__.c.slug, CustomDataset.__table__.c.name)
+            .where(
+                CustomDataset.__table__.c.organization_id == organization_id,
+                CustomDataset.__table__.c.is_deleted.is_(False),
+            )
+            .order_by(CustomDataset.__table__.c.name)
+        ).mappings())
+        if not datasets:
+            return []
+        columns_by_dataset: dict[str, list] = {}
+        rows = connection.execute(
+            select(CustomDatasetColumn.__table__)
+            .where(CustomDatasetColumn.__table__.c.dataset_id.in_([item["id"] for item in datasets]))
+            .order_by(CustomDatasetColumn.__table__.c.position)
+        ).mappings()
+        for row in rows:
+            columns_by_dataset.setdefault(row["dataset_id"], []).append(dict(row))
+    return [{**dict(item), "columns": columns_by_dataset.get(item["id"], [])} for item in datasets]
+
+
+def _append_dataset_sources(
+    catalog: dict[str, TableInfo],
+    browsable: dict,
+    engine: Engine,
+    organization_id: str,
+) -> None:
+    """One virtual source per Backdated Records dataset (§7).
+
+    The source reads through the shared ``column_expression`` seam over the
+    physical ``custom_dataset_rows`` table, so scope, ordering and the
+    well/rig/block relations all stay ordinary SQL — only the column list is
+    per-dataset. Gated on ``custom-data:read``, mirroring the Database Browser.
+    """
+    from app.models import CustomDatasetRow
+    from app.services.custom_data import column_expression
+
+    row_table = CustomDatasetRow.__table__
+    sqlite = engine.dialect.name == "sqlite"
+    for dataset in _dataset_sources(engine, organization_id):
+        if len(catalog) >= MAX_TABLES:
+            return
+        source_name = f"cd:{dataset['slug']}"
+        if source_name in catalog:
+            continue
+        expressions: dict[str, Column] = {}
+        for column in dataset["columns"]:
+            # .label(key) gives the expression the .name the engine's
+            # normalisation reads, without changing the SQL it compiles to.
+            expressions[column["key"]] = column_expression(
+                column["key"], column["data_type"], row_table.c.data, sqlite=sqlite
+            ).label(column["key"])
+        info = TableInfo(
+            name=source_name,
+            label=dataset["name"],
+            group="Backdated Records",
+            table=row_table,
+            scope=lambda org, ds=dataset["id"]: and_(
+                row_table.c.organization_id == org,
+                row_table.c.dataset_id == ds,
+            ),
+            scope_label=f"organization_id + dataset {dataset['slug']}",
+            columns=dict(expressions),
+            primary_key=["id"],
+            expressions=expressions,
+            column_labels={column["key"]: column["label"] for column in dataset["columns"]},
+        )
+        # The system timestamps are real columns of the row table, so reports
+        # can date-basis on them like any other source.
+        info.columns["created_at"] = row_table.c.created_at
+        info.columns["updated_at"] = row_table.c.updated_at
+        info.relations = _relations_for(info, browsable)
+        catalog[source_name] = info
+
+
+def build_catalog(
+    engine: Engine,
+    *,
+    capabilities: set[str] | frozenset[str] = frozenset(),
+    user_id: str | None = None,
+    organization_id: str | None = None,
+) -> dict[str, TableInfo]:
     """Only policy-approved tables and caller-scoped rows are reportable."""
     browsable = browsable_tables(engine, capabilities=capabilities, user_id=user_id)
     catalog: dict[str, TableInfo] = {}
@@ -180,11 +288,21 @@ def build_catalog(engine: Engine, *, capabilities: set[str] | frozenset[str] = f
         )
         info.relations = _relations_for(info, browsable)
         catalog[name] = info
+    if organization_id and ("custom-data:read" in capabilities or "*" in capabilities):
+        _append_dataset_sources(catalog, browsable, engine, organization_id)
     return catalog
 
 
-def catalog_payload(engine: Engine, *, capabilities: set[str] | frozenset[str] = frozenset(), user_id: str | None = None) -> dict:
-    catalog = build_catalog(engine, capabilities=capabilities, user_id=user_id)
+def catalog_payload(
+    engine: Engine,
+    *,
+    capabilities: set[str] | frozenset[str] = frozenset(),
+    user_id: str | None = None,
+    organization_id: str | None = None,
+) -> dict:
+    catalog = build_catalog(
+        engine, capabilities=capabilities, user_id=user_id, organization_id=organization_id
+    )
     groups: dict[str, list[str]] = {}
     for info in catalog.values():
         groups.setdefault(info.group, []).append(info.name)

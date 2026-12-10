@@ -156,12 +156,18 @@ def _run_payload(payload: ReportRunIn) -> dict:
 
 @router.get("/catalog", dependencies=[Depends(require_any(*DESIGNER_ANY))])
 def catalog(db: Db, user: Current) -> dict:
-    return catalog_payload(db.get_bind(), capabilities=_table_caps(user), user_id=user.id)
+    return catalog_payload(
+        db.get_bind(), capabilities=_table_caps(user), user_id=user.id,
+        organization_id=user.organization_id,
+    )
 
 
 @router.get("/catalog/{table_name}", dependencies=[Depends(require_any(*DESIGNER_ANY))])
 def catalog_table(table_name: str, db: Db, user: Current) -> dict:
-    catalog_index = build_catalog(db.get_bind(), capabilities=_table_caps(user), user_id=user.id)
+    catalog_index = build_catalog(
+        db.get_bind(), capabilities=_table_caps(user), user_id=user.id,
+        organization_id=user.organization_id,
+    )
     info = catalog_index.get(table_name)
     if info is None:
         raise HTTPException(404, "That table is not available for reports in this workspace.")
@@ -175,7 +181,10 @@ def lookups(db: Db, user: Current) -> dict:
 
 @router.get("/starters", dependencies=[Depends(require_any(*DESIGNER_ANY))])
 def starters(db: Db, user: Current) -> dict:
-    catalog_index = build_catalog(db.get_bind(), capabilities=_table_caps(user), user_id=user.id)
+    catalog_index = build_catalog(
+        db.get_bind(), capabilities=_table_caps(user), user_id=user.id,
+        organization_id=user.organization_id,
+    )
     items = []
     for design in engine.starter_designs():
         info = catalog_index.get(design["source_table"])

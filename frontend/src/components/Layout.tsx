@@ -88,6 +88,11 @@ const modules: NavModule[] = [
     { label: 'Ask & guide', path: '/operations/guide', icon: SupportAgentOutlined, anyOf: ['ops-report:read', 'ops-plan:read', 'ops-doc:read', 'ops-master:read'] },
     { label: 'Settings', path: '/operations/settings', icon: SettingsOutlined, permission: 'ops-settings:read' },
   ] },
+  // Backdated records: historical workbooks as datasets. Its group sits before
+  // Reports because correlating imported history with live data leads there.
+  { label: 'Backdated records', icon: HistoryOutlined, items: [
+    { label: 'Overview', path: '/backdated', icon: HistoryOutlined, permission: 'custom-data:read' },
+  ] },
   { label: 'Reports', icon: AssessmentOutlined, items: [
     { label: 'Overview', path: '/reports', icon: AssessmentOutlined, anyOf: ['rig-well:read', 'afe:read', 'daily-cost:read', 'report-builder:read', 'custom-reports:read'] },
     { label: 'Cost Intelligence', path: '/reports/cost-intelligence', icon: InsightsOutlined, permission: 'cost-intelligence:read' },
@@ -139,6 +144,7 @@ const DETAIL_LABELS: { prefix: string; label: string }[] = [
   { prefix: '/reports/custom-report/', label: 'Custom report' },
   { prefix: '/operations/reports/', label: 'Daily operations report' },
   { prefix: '/other-management/database/', label: 'Table view' },
+  { prefix: '/backdated/datasets/', label: 'Dataset' },
 ]
 
 function initials(name?: string) {

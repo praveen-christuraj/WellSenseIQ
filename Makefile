@@ -1,4 +1,4 @@
-.PHONY: test build design-lint graph up up-ai up-scale nginx-check seed-admin check-admin ui-check ui-rollback operations-codes-check daily-cost-check daily-cost-scope-check daily-cost-date-check cautions-check entry-checks-check entry-checks-simulation afe-scope-dialog-check afe-print-check well-lifecycle-check mud-cost-reconciliation-check mud-cost-kpi-check lih-worksheet-check fuel-cost-check usage-reports-check templates-check catalogue-check assistant-check chart-drill-check export-report-check cost-intelligence-check ollama-ai-check invoice-config-deleted-check well-visuals-check
+.PHONY: test build design-lint graph up up-ai up-scale nginx-check seed-admin check-admin ui-check ui-rollback operations-codes-check daily-cost-check daily-cost-scope-check daily-cost-date-check cautions-check entry-checks-check entry-checks-simulation afe-scope-dialog-check afe-print-check well-lifecycle-check mud-cost-reconciliation-check mud-cost-kpi-check lih-worksheet-check fuel-cost-check usage-reports-check templates-check catalogue-check assistant-check chart-drill-check export-report-check cost-intelligence-check ollama-ai-check invoice-config-deleted-check well-visuals-check custom-data-check
 
 test:
 	cd backend && ../.venv/bin/python -m pytest -q
@@ -237,6 +237,17 @@ catalogue-check:
 		--bundle --platform=node --format=esm --jsx=automatic \
 		--outfile=node_modules/.cache/catalogue-check.mjs --loader:.jsx=jsx --log-level=error \
 		--external:jsdom && node node_modules/.cache/catalogue-check.mjs
+
+# Backdated records: designer rules (frozen keys, duplicate/bad keys, link
+# copy), import mapping validation, typed filter operators, the manual link
+# flow and both themes (Backdated records module).
+.PHONY: custom-data-check
+custom-data-check:
+	cd frontend && npm ci && \
+		NODE_PATH="$$PWD/node_modules" ./node_modules/.bin/esbuild ../.agent/tools/custom-data-check.jsx \
+		--bundle --platform=node --format=esm --jsx=automatic \
+		--outfile=node_modules/.cache/custom-data-check.mjs --loader:.jsx=jsx --log-level=error \
+		--external:jsdom && node node_modules/.cache/custom-data-check.mjs
 
 # AFE one-dialog scope configuration: a Day Rate service priced per section and
 # phase in a single dialog, with its amount as the sum of those sections.

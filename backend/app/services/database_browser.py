@@ -59,6 +59,7 @@ TABLE_ACCESS_POLICY = {
     "Assistant": "assistant:read", "Notifications": "notifications:read",
     "Workflow": "tasks:read", "Report Builder": "custom-reports:read",
     "Backup & Recovery": "backup:read", "Templates": "template:read",
+    "Backdated Records": "custom-data:read",
 }
 MAX_SCOPE_DEPTH = 4
 
@@ -69,6 +70,8 @@ MODULE_GROUPS: tuple[tuple[str, str], ...] = (
     ("workflow_tasks", "Workflow"),
     ("report_definition", "Report Builder"),
     ("record_template", "Templates"),
+    # Backdated Records: the five custom_dataset* tables are one module.
+    ("custom_dataset", "Backdated Records"),
     ("backup", "Backup & Recovery"),
     ("cost_reconcil", "Daily Cost Management"),
     ("cost_intelligence", "Daily Cost Management"),

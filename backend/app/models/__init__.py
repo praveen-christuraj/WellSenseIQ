@@ -66,6 +66,13 @@ from app.models.catalogue import (
     TangibleRevision,
 )
 from app.models.costing_set import UserCostingSet, UserCostingSetItem
+from app.models.custom_data import (
+    CustomDataset,
+    CustomDatasetColumn,
+    CustomDatasetImport,
+    CustomDatasetLink,
+    CustomDatasetRow,
+)
 from app.models.record_template import (
     RecordTemplate,
     TemplateConsumableLine,

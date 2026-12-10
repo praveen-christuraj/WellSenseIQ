@@ -94,6 +94,12 @@ const ProgrammePage = lazy(() => import('./pages/operations/ProgrammePage'))
 const CalculatorPage = lazy(() => import('./pages/operations/CalculatorPage'))
 const OperationsWellPath = lazy(() => import('./pages/operations/WellPath'))
 const CostIntelligence = lazy(() => import('./pages/CostIntelligence'))
+const CustomDataOverview = lazy(() => import('./pages/CustomDataOverview'))
+const CustomDataGrid = lazy(() => import('./pages/CustomDataGrid'))
+const CustomDataDesigner = lazy(() => import('./pages/CustomDataDesigner'))
+const CustomDataImportReview = lazy(() => import('./pages/CustomDataImportReview'))
+const CustomDataImports = lazy(() => import('./pages/CustomDataImports'))
+const CustomDataDeleted = lazy(() => import('./pages/CustomDataDeleted'))
 
 /** The capabilities that make the combined view meaningful (it draws the costing half). */
 const COSTING_ROUTE_PERMISSIONS = ['rig-well:read', 'afe:read', 'daily-cost:read']
@@ -202,6 +208,12 @@ export default function App() {
           <Route path="invoice-processing/idvs/new" element={<Guard permission="invoice-processing:create"><InvoiceEditor/></Guard>}/>
           <Route path="invoice-processing/idvs/:id/view" element={<GuardAny permissions={['invoice-processing:read', 'invoice-processing:configure', ...DIGITAL_APPROVAL_PERMISSIONS]}><InvoiceDetail/></GuardAny>}/>
           <Route path="invoice-processing/idvs/:id" element={<Guard permission="invoice-processing:update"><InvoiceEditor/></Guard>}/>
+          <Route path="backdated" element={<Guard permission="custom-data:read"><CustomDataOverview/></Guard>}/>
+          <Route path="backdated/datasets/:datasetId" element={<Guard permission="custom-data:read"><CustomDataGrid/></Guard>}/>
+          <Route path="backdated/datasets/:datasetId/design" element={<Guard permission="custom-data:update"><CustomDataDesigner/></Guard>}/>
+          <Route path="backdated/datasets/:datasetId/import" element={<Guard permission="custom-data:import"><CustomDataImportReview/></Guard>}/>
+          <Route path="backdated/datasets/:datasetId/imports" element={<Guard permission="custom-data:import"><CustomDataImports/></Guard>}/>
+          <Route path="backdated/datasets/:datasetId/deleted" element={<Guard permission="custom-data:delete"><CustomDataDeleted/></Guard>}/>
           <Route path="reports" element={<GuardAny permissions={['rig-well:read', 'afe:read', 'daily-cost:read', 'report-builder:read', 'custom-reports:read']}><Reports/></GuardAny>}/>
           <Route path="reports/builder" element={<GuardAny permissions={['report-builder:read', 'report-builder:create', 'report-builder:update']}><ReportBuilder/></GuardAny>}/>
           <Route path="reports/builder/:reportId" element={<GuardAny permissions={['report-builder:read', 'report-builder:create', 'report-builder:update']}><ReportDesigner/></GuardAny>}/>
