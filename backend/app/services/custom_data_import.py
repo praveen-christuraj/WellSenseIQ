@@ -1,0 +1,602 @@
+"""The upload pipeline: parse → map → validate → commit (§5.3).
+
+The file is sent twice — once to **preview** (mapping suggestions, counts,
+per-cell errors, a sample) and once to **commit** — so no temp file ever sits
+on the server and the commit can re-validate against the final mapping. The
+commit is one transaction: batch record, rows, link matching, row count; a
+failure rolls back all of it and nothing is written twice.
+
+Modes:
+
+* **append** — add rows; a row whose key already exists is skipped and reported;
+* **update** — only rows whose key matches an existing row are updated (the
+  file's mapped columns overlay the stored values);
+* **upsert** — update matches, append the rest;
+* **replace** — clear the dataset, then load the file (two-step confirmed by
+  the caller).
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from fastapi import HTTPException
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from app.models import CustomDataset, CustomDatasetImport, CustomDatasetRow
+from app.models.custom_data import MAX_ERROR_SNAPSHOT, MAX_ROWS_PER_DATASET, MAX_ROWS_PER_IMPORT
+from app.services import audit
+from app.services.custom_data import (
+    _columns_of,
+    _commit,
+    _dataset_or_404,
+    _require_editable,
+    actor_name,
+    coerce_value,
+    refresh_links_core,
+    validate_values,
+)
+
+SAMPLE_ROWS = 10
+HEADER_ALIASES = {
+    # Common spellings in the legacy workbooks → dataset column keys.
+    "well": "well_name", "wellname": "well_name", "well name": "well_name",
+    "well_name": "well_name", "uwn": "well_name",
+    "rig": "rig_name", "rigname": "rig_name", "rig name": "rig_name",
+    "block": "block_name", "blockname": "block_name", "block name": "block_name",
+    "oml": "block_name", "omon": "block_name",
+    "spud": "spud_date", "spud date": "spud_date", "spud_date": "spud_date",
+    "spudded": "spud_date",
+    "planned days": "planned_days", "plan days": "planned_days", "pl. days": "planned_days",
+    "actual days": "actual_days", "act. days": "actual_days",
+    "npt days": "npt_days", "upa days": "upa_days",
+    "npt cost": "npt_cost_usd", "npt cost ($)": "npt_cost_usd", "npt_cost": "npt_cost_usd",
+    "upa cost": "upa_cost_usd", "upa cost ($)": "upa_cost_usd", "upa_cost": "upa_cost_usd",
+    "remarks": "remarks", "comment": "remarks", "comments": "remarks",
+    "month": "month", "period start": "period_start", "period end": "period_end",
+}
+
+
+def _normalise_header(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(value or "").strip().lower()).strip()
+
+
+def _read_file(filename: str, content: bytes) -> tuple[list[str], list[dict]]:
+    """(headers, rows) for an .xlsx or .csv upload; rows are header-keyed dicts."""
+    name = (filename or "").lower()
+    if name.endswith(".csv"):
+        text = None
+        for encoding in ("utf-8-sig", "utf-8", "latin-1"):
+            try:
+                text = content.decode(encoding)
+                break
+            except UnicodeDecodeError:
+                continue
+        if text is None:
+            raise HTTPException(status_code=409, detail="This CSV file's encoding could not be read.")
+        reader = csv.reader(io.StringIO(text))
+        try:
+            raw_headers = next(reader)
+        except StopIteration:
+            raise HTTPException(status_code=409, detail="The file contains no header row.") from None
+        headers = _dedupe([str(header).strip() for header in raw_headers])
+        rows = []
+        for raw in reader:
+            if not any(str(cell).strip() for cell in raw):
+                continue
+            rows.append({
+                headers[index]: (raw[index] if index < len(raw) else "")
+                for index in range(len(headers))
+            })
+            if len(rows) > MAX_ROWS_PER_IMPORT:
+                break
+    elif name.endswith(".xlsx"):
+        from openpyxl import load_workbook
+
+        try:
+            workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        except Exception as error:  # noqa: BLE001 - openpyxl raises many shapes
+            raise HTTPException(status_code=409, detail="This workbook could not be read. Use a plain .xlsx file.") from error
+        sheet = workbook.worksheets[0]
+        iterator = sheet.iter_rows(values_only=True)
+        try:
+            raw_headers = next(iterator)
+        except StopIteration:
+            raise HTTPException(status_code=409, detail="The file contains no header row.") from None
+        headers = _dedupe([str(header).strip() if header is not None else "" for header in raw_headers])
+        rows = []
+        for raw in iterator:
+            values = list(raw) + [""] * (len(headers) - len(raw))
+            if not any(cell not in (None, "") for cell in values[:len(headers)]):
+                continue
+            rows.append({
+                headers[index]: _cell_text(values[index])
+                for index in range(len(headers))
+            })
+            if len(rows) > MAX_ROWS_PER_IMPORT:
+                break
+        workbook.close()
+    else:
+        raise HTTPException(status_code=409, detail="Use an .xlsx or .csv file. Legacy .xls workbooks are not accepted.")
+    if len(rows) > MAX_ROWS_PER_IMPORT:
+        raise HTTPException(
+            status_code=409,
+            detail=f"One import holds at most {MAX_ROWS_PER_IMPORT:,} rows. Split the file and import it in parts.",
+        )
+    if not rows:
+        raise HTTPException(status_code=409, detail="The file contains no data rows.")
+    return headers, rows
+
+
+def _cell_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d")
+    return str(value)
+
+
+def _dedupe(headers: list[str]) -> list[str]:
+    seen: dict[str, int] = {}
+    result = []
+    for index, header in enumerate(headers):
+        base = header or f"column_{index + 1}"
+        if base in seen:
+            seen[base] += 1
+            result.append(f"{base} ({seen[base]})")
+        else:
+            seen[base] = 1
+            result.append(base)
+    return result
+
+
+def auto_map(headers: list[str], columns: list) -> dict[str, str]:
+    """header → column key. Every header appears; unmatched headers are ''."""
+    by_key = {column.key.lower(): column.key for column in columns}
+    by_label = {_normalise_header(column.label): column.key for column in columns}
+    by_norm_key = {_normalise_header(column.key): column.key for column in columns}
+    mapping: dict[str, str] = {}
+    used: set[str] = set()
+    for header in headers:
+        norm = _normalise_header(header)
+        candidate = (
+            by_label.get(norm)
+            or by_norm_key.get(norm)
+            or by_key.get(str(header).strip().lower())
+            or HEADER_ALIASES.get(norm)
+            or HEADER_ALIASES.get(str(header).strip().lower())
+        )
+        if candidate and candidate not in used:
+            mapping[header] = candidate
+            used.add(candidate)
+        else:
+            mapping[header] = ""
+    return mapping
+
+
+def _guess_date_order(rows: list[dict], headers: list[str]) -> str:
+    dmy = mdy = iso = 0
+    pattern = re.compile(r"^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$")
+    for row in rows[:200]:
+        for header in headers:
+            match = pattern.match(str(row.get(header, "")).strip())
+            if not match:
+                continue
+            first, second = int(match.group(1)), int(match.group(2))
+            if first > 12:
+                dmy += 1
+            elif second > 12:
+                mdy += 1
+            else:
+                iso += 1
+    if dmy >= mdy and dmy >= iso and dmy > 0:
+        return "dmy"
+    if mdy > dmy and mdy > iso:
+        return "mdy"
+    return "dmy"
+
+
+def _mapped_values(row: dict, mapping: dict[str, str]) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    for header, key in mapping.items():
+        if key:
+            values[key] = row.get(header, "")
+    return values
+
+
+def _validate_file(
+    columns: list,
+    rows: list[dict],
+    mapping: dict[str, str],
+    *,
+    date_order: str,
+    key_strict: bool,
+) -> tuple[list[dict], list[dict], int, dict]:
+    """Validate every row. Returns (valid, errors, duplicate_count, key_index)."""
+    by_key = {column.key: column for column in columns}
+    unknown = [key for key in mapping.values() if key and key not in by_key]
+    if unknown:
+        raise HTTPException(status_code=409, detail=f"Mapping refers to unknown columns: {', '.join(sorted(set(unknown)))}.")
+    key_columns = [column for column in columns if column.is_key]
+    valid: list[dict] = []
+    errors: list[dict] = []
+    duplicates = 0
+    seen_keys: dict[tuple, int] = {}
+    for index, row in enumerate(rows, start=1):
+        mapped = _mapped_values(row, mapping)
+        clean, problems = validate_values(columns, mapped, partial=True, date_order=date_order)
+        if problems:
+            for key, problem in problems.items():
+                errors.append({
+                    "row": index,
+                    "column": key,
+                    "label": by_key[key].label if key in by_key else key,
+                    "value": str(mapped.get(key, ""))[:80],
+                    "problem": problem,
+                })
+            continue
+        missing = [column.label for column in columns if column.required and clean.get(column.key) in (None, "")]
+        if missing:
+            errors.append({
+                "row": index,
+                "column": "",
+                "label": ", ".join(missing),
+                "value": "",
+                "problem": "Required" if len(missing) == 1 else f"Required: {', '.join(missing)}",
+            })
+            continue
+        if key_strict and key_columns:
+            signature = _key_signature(key_columns, clean)
+            if signature is not None:
+                if signature in seen_keys:
+                    duplicates += 1
+                    errors.append({
+                        "row": index,
+                        "column": key_columns[0].key,
+                        "label": " / ".join(column.label for column in key_columns),
+                        "value": " / ".join(str(clean.get(column.key, "")) for column in key_columns)[:80],
+                        "problem": f"Duplicate of row {seen_keys[signature]} in this file",
+                    })
+                    continue
+                seen_keys[signature] = index
+        valid.append({"row": index, "clean": clean})
+    return valid, errors, duplicates, seen_keys
+
+
+def _key_signature(key_columns: list, clean: dict) -> tuple | None:
+    values = []
+    for column in key_columns:
+        value = clean.get(column.key)
+        if value in (None, ""):
+            return None
+        values.append(str(value).lower() if column.data_type in {"text", "select"} else value)
+    return tuple(values)
+
+
+def preview(
+    db: Session,
+    user: Any,
+    dataset_id: str,
+    filename: str,
+    content: bytes,
+    date_order: str = "",
+    mapping: dict[str, str] | None = None,
+) -> dict:
+    dataset = _dataset_or_404(db, user, dataset_id)
+    _require_editable(dataset)
+    columns = _columns_of(db, dataset)
+    headers, rows = _read_file(filename, content)
+    # An explicit mapping means the caller has reviewed the header table; an
+    # empty one (the default) auto-maps, which is what a first look should do.
+    mapping = mapping or auto_map(headers, columns)
+    order = date_order or _guess_date_order(rows, headers)
+    valid, errors, duplicates, _ = _validate_file(columns, rows, mapping, date_order=order, key_strict=True)
+    last = db.scalar(
+        select(CustomDatasetImport)
+        .where(
+            CustomDatasetImport.dataset_id == dataset.id,
+            CustomDatasetImport.status == "committed",
+        )
+        .order_by(CustomDatasetImport.created_at.desc())
+        .limit(1)
+    )
+    digest = hashlib.sha256(content).hexdigest()
+    warning = ""
+    if last is not None and last.file_sha256 and last.file_sha256 == digest:
+        warning = (
+            f"{filename} is identical to the file imported on {last.created_at:%d %b %Y}. "
+            "Importing it again in Append mode will duplicate every row — use Update by key instead."
+        )
+    sample = [
+        {"row": item["row"], "values": item["clean"]}
+        for item in valid[:SAMPLE_ROWS]
+    ]
+    return {
+        "file_name": filename,
+        "file_size": len(content),
+        "file_sha256": digest,
+        "headers": headers,
+        "mapping": mapping,
+        "total_rows": len(rows),
+        "valid_rows": len(valid),
+        "error_rows": len({error["row"] for error in errors}),
+        "duplicate_rows": duplicates,
+        "errors": errors[:MAX_ERROR_SNAPSHOT],
+        "sample": sample,
+        "date_order": order,
+        "same_file_warning": warning,
+    }
+
+
+def commit(
+    db: Session,
+    user: Any,
+    dataset_id: str,
+    filename: str,
+    content: bytes,
+    payload: Any,
+    request: Any = None,
+) -> dict:
+    dataset = _dataset_or_404(db, user, dataset_id)
+    _require_editable(dataset)
+    if payload.mode not in {"append", "update", "upsert", "replace"}:
+        raise HTTPException(status_code=409, detail=f"{payload.mode!r} is not an import mode.")
+    columns = _columns_of(db, dataset)
+    key_columns = [column for column in columns if column.is_key]
+    if payload.mode in {"update", "upsert"} and not key_columns:
+        raise HTTPException(
+            status_code=409,
+            detail="Update by key and Upsert need a key column. Mark one in the designer first (the key column(s) identify a row across imports).",
+        )
+    headers, rows = _read_file(filename, content)
+    if payload.mapping:
+        mapping = {header: key for header, key in payload.mapping.items() if header in set(headers)}
+        for header in headers:
+            mapping.setdefault(header, "")
+    else:
+        # No mapping sent → the same suggestions the preview showed.
+        mapping = auto_map(headers, columns)
+    valid, errors, _, _ = _validate_file(
+        columns, rows, mapping, date_order=payload.date_order, key_strict=True
+    )
+    if payload.error_policy == "block" and errors:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": f"{len({e['row'] for e in errors})} row(s) have problems and the import was blocked.",
+                "errors": errors[:50],
+            },
+        )
+    projected = dataset.row_count + (len(valid) if payload.mode in {"append", "upsert", "replace"} else 0)
+    if payload.mode == "replace":
+        projected = len(valid)
+    if payload.mode == "update":
+        projected = dataset.row_count
+    if projected > MAX_ROWS_PER_DATASET:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{dataset.name} would pass its {MAX_ROWS_PER_DATASET:,}-row limit. Split the file.",
+        )
+
+    batch = CustomDatasetImport(
+        organization_id=user.organization_id,
+        dataset_id=dataset.id,
+        mode=payload.mode,
+        file_name=filename[:255],
+        file_size=len(content),
+        file_sha256=hashlib.sha256(content).hexdigest(),
+        status="committed",
+        schema_version=dataset.schema_version,
+        mapping={**mapping, "__date_order__": payload.date_order},
+        created_by=actor_name(user),
+        committed_at=datetime.now(timezone.utc),
+    )
+    db.add(batch)
+    db.flush()
+
+    # Rows the validator rejected are skipped too — they never reach the loop.
+    inserted = updated = 0
+    skipped = len(rows) - len(valid)
+    insert_errors = list(errors)
+
+    if payload.mode == "replace":
+        db.execute(delete(CustomDatasetRow).where(CustomDatasetRow.dataset_id == dataset.id))
+        dataset.row_count = 0
+
+    existing_index: dict[tuple, str] = {}
+    if payload.mode in {"update", "upsert", "append"}:
+        for row in db.execute(
+            select(CustomDatasetRow.id, CustomDatasetRow.data)
+            .where(
+                CustomDatasetRow.dataset_id == dataset.id,
+                CustomDatasetRow.is_deleted.is_(False),
+            ).execution_options(yield_per=1000)
+        ).all():
+            signature = _key_signature(key_columns, dict(row[1] or {}))
+            if signature is not None:
+                existing_index.setdefault(signature, row[0])
+
+    next_no = int(db.scalar(
+        select(func.max(CustomDatasetRow.row_no)).where(CustomDatasetRow.dataset_id == dataset.id)
+    ) or 0) + 1
+
+    for item in valid:
+        clean = item["clean"]
+        signature = _key_signature(key_columns, clean) if key_columns else None
+        target_id = existing_index.get(signature) if signature is not None else None
+        try:
+            if target_id is not None and payload.mode in {"update", "upsert"}:
+                row = db.get(CustomDatasetRow, target_id)
+                if row is None:  # pragma: no cover - index built from live rows
+                    skipped += 1
+                    continue
+                merged = dict(row.data or {})
+                merged.update(clean)
+                _, merge_errors = validate_values(columns, merged, partial=True, date_order=payload.date_order)
+                if merge_errors:
+                    skipped += 1
+                    insert_errors.append({
+                        "row": item["row"], "column": next(iter(merge_errors)), "label": "",
+                        "value": "", "problem": next(iter(merge_errors.values())),
+                    })
+                    continue
+                row.data = merged
+                row.updated_by = actor_name(user)
+                row.import_batch_id = batch.id
+                updated += 1
+                continue
+            if target_id is not None and payload.mode == "append":
+                skipped += 1
+                insert_errors.append({
+                    "row": item["row"],
+                    "column": key_columns[0].key if key_columns else "",
+                    "label": " / ".join(column.label for column in key_columns),
+                    "value": " / ".join(str(clean.get(column.key, "")) for column in key_columns)[:80],
+                    "problem": "A row with this key already exists — use Update by key",
+                })
+                continue
+            if payload.mode == "update":
+                skipped += 1
+                insert_errors.append({
+                    "row": item["row"],
+                    "column": key_columns[0].key if key_columns else "",
+                    "label": " / ".join(column.label for column in key_columns),
+                    "value": " / ".join(str(clean.get(column.key, "")) for column in key_columns)[:80],
+                    "problem": "No existing row matches this key",
+                })
+                continue
+            row = CustomDatasetRow(
+                organization_id=user.organization_id,
+                dataset_id=dataset.id,
+                row_no=next_no,
+                data=clean,
+                import_batch_id=batch.id,
+                created_by=actor_name(user),
+                updated_by=actor_name(user),
+            )
+            db.add(row)
+            next_no += 1
+            inserted += 1
+        except HTTPException as error:  # pragma: no cover - defensive
+            skipped += 1
+            insert_errors.append({"row": item["row"], "column": "", "label": "", "value": "", "problem": str(error.detail)})
+    db.flush()
+
+    imported = inserted + updated
+    batch.total_rows = len(rows)
+    batch.imported_rows = imported
+    batch.skipped_rows = skipped
+    batch.error_snapshot = {
+        "errors": insert_errors[:MAX_ERROR_SNAPSHOT],
+        "error_rows": len({e["row"] for e in insert_errors}),
+        "date_order": payload.date_order,
+    } if insert_errors else None
+
+    # Row count straight from the table — correct after replace/update/delete.
+    dataset.row_count = int(db.scalar(
+        select(func.count()).select_from(CustomDatasetRow).where(
+            CustomDatasetRow.dataset_id == dataset.id,
+            CustomDatasetRow.is_deleted.is_(False),
+        )
+    ) or 0)
+    dataset.updated_by = actor_name(user)
+    if dataset.status == "draft":
+        dataset.status = "active"
+
+    link_columns = [column for column in columns if column.link_target]
+    link_stats = refresh_links_core(db, user, dataset, link_columns) if link_columns else {
+        "matched": 0, "ambiguous": 0, "unmatched": 0,
+    }
+
+    audit.record(
+        db, organization_id=user.organization_id, actor=user, action="import",
+        entity_type="custom_dataset", entity_id=dataset.id, entity_label=dataset.name,
+        summary=(
+            f"Imported {imported} row(s) into {dataset.name} from {filename} "
+            f"({payload.mode}; {skipped} skipped of {len(rows)})"
+        ),
+        request=request,
+    )
+    _commit(db)
+    return {
+        "import_id": batch.id,
+        "mode": batch.mode,
+        "status": batch.status,
+        "total_rows": batch.total_rows,
+        "imported_rows": imported,
+        "skipped_rows": skipped,
+        "errors": insert_errors[:MAX_ERROR_SNAPSHOT],
+        "duplicates": len({e["row"] for e in insert_errors if "Duplicate" in e["problem"]}),
+        "links_matched": link_stats["matched"],
+        "same_file_warning": "",
+    }
+
+
+def export_errors_csv(db: Session, user: Any, dataset_id: str, batch_id: str):
+    """The skipped/error rows of one batch as a CSV — the loader's fix list."""
+    import io
+
+    from fastapi.responses import Response
+
+    dataset = _dataset_or_404(db, user, dataset_id, include_deleted=True)
+    batch = db.get(CustomDatasetImport, batch_id)
+    if batch is None or batch.dataset_id != dataset.id or batch.organization_id != user.organization_id:
+        raise HTTPException(status_code=404, detail="That import batch was not found in this workspace.")
+    snapshot = batch.error_snapshot or {}
+    errors = snapshot.get("errors", []) if isinstance(snapshot, dict) else []
+    buffer = io.StringIO()
+    buffer.write("\ufeff")
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow(["file_row", "column", "label", "value", "problem"])
+    for item in errors:
+        writer.writerow([
+            item.get("row", ""), item.get("column", ""), item.get("label", ""),
+            item.get("value", ""), item.get("problem", ""),
+        ])
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(batch.file_name or "import").stem)[:60] or "import"
+    return Response(
+        content=buffer.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}-skipped-rows.csv"'},
+    )
+
+
+def list_imports(db: Session, user: Any, dataset_id: str, limit: int = 50) -> dict:
+    dataset = _dataset_or_404(db, user, dataset_id, include_deleted=True)
+    total = int(db.scalar(
+        select(func.count()).select_from(CustomDatasetImport).where(
+            CustomDatasetImport.dataset_id == dataset.id
+        )
+    ) or 0)
+    items = db.scalars(
+        select(CustomDatasetImport)
+        .where(CustomDatasetImport.dataset_id == dataset.id)
+        .order_by(CustomDatasetImport.created_at.desc())
+        .limit(min(limit, 200))
+    ).all()
+    return {
+        "items": [
+            {
+                "id": item.id,
+                "mode": item.mode,
+                "file_name": item.file_name,
+                "status": item.status,
+                "total_rows": item.total_rows,
+                "imported_rows": item.imported_rows,
+                "skipped_rows": item.skipped_rows,
+                "created_by": item.created_by,
+                "created_at": item.created_at,
+            }
+            for item in items
+        ],
+        "total": total,
+    }

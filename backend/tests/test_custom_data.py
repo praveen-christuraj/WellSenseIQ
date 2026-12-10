@@ -1,0 +1,818 @@
+"""Backdated Records: datasets, the server-paged grid, the upload pipeline,
+entity matching, exports, RBAC and Report Builder correlation.
+
+The suite runs over a real SQLite schema with two workspaces so that every
+"north" assertion also proves "south" cannot see the same thing.
+"""
+
+import json
+import os
+import tempfile
+from datetime import datetime
+
+_db_path = tempfile.mktemp(suffix=".sqlite3")
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{_db_path}"
+os.environ["SECRET_KEY"] = "test-only-secret-do-not-deploy-12345"
+os.environ.setdefault("BACKUP_DIRECTORY", tempfile.mkdtemp(prefix="wcp-backups-"))
+os.environ.setdefault("BACKUP_SCHEDULER_ENABLED", "false")
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from app.core.database import Base, SessionLocal, engine
+from app.core.security import hash_password
+from app.main import app
+from app.models import (
+    AuditLog,
+    Block,
+    Organization,
+    Permission,
+    Rig,
+    Role,
+    User,
+    Well,
+)
+from app.services.report_catalog import build_catalog
+
+PASSWORD = "correct-password-123"
+CUSTOM_DATA_ACTIONS = (
+    "read", "create", "update", "delete", "import", "export", "restore", "permanent-delete",
+)
+PERMISSIONS = [f"custom-data:{action}" for action in CUSTOM_DATA_ACTIONS]
+
+BASE = "/api/v1/custom-data"
+
+COLUMNS = [
+    {"key": "well_name", "label": "Well", "data_type": "text", "required": True, "is_key": True},
+    {"key": "spud_date", "label": "Spud Date", "data_type": "date"},
+    {"key": "planned_days", "label": "Planned Days", "data_type": "number"},
+    {"key": "remarks", "label": "Remarks", "data_type": "text"},
+]
+
+
+@pytest.fixture(autouse=True)
+def fresh_database():
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+    with SessionLocal() as db:
+        north = Organization(slug="north", name="North Energy")
+        south = Organization(slug="south", name="South Energy")
+        db.add_all([north, south])
+        db.flush()
+        # Permission rows are unique per (organization, key) and shared by every
+        # role that grants them, so build them through one cache.
+        permission_cache: dict[tuple[str, str], Permission] = {}
+
+        def perm(organization_id: str, key: str) -> Permission:
+            cached = permission_cache.get((organization_id, key))
+            if cached is None:
+                cached = Permission(organization_id=organization_id, key=key, description=key)
+                permission_cache[(organization_id, key)] = cached
+                db.add(cached)
+            return cached
+
+        owner_roles = {}
+        for organization in (north, south):
+            role = Role(
+                organization_id=organization.id, name="Owner", is_owner=True,
+                permissions=[perm(organization.id, key) for key in PERMISSIONS],
+            )
+            db.add(role)
+            owner_roles[organization.id] = role
+        db.flush()
+        db.add(User(
+            organization_id=north.id, email="owner@example.com", full_name="Test Owner",
+            password_hash=hash_password(PASSWORD), roles=[owner_roles[north.id]],
+        ))
+        # A loader may import but never create or edit the library.
+        loader_role = Role(
+            organization_id=north.id, name="Loader",
+            permissions=[perm(north.id, key) for key in
+                         ("custom-data:read", "custom-data:import", "custom-data:export")],
+        )
+        db.add(User(
+            organization_id=north.id, email="loader@example.com", full_name="Data Loader",
+            password_hash=hash_password(PASSWORD), roles=[loader_role],
+        ))
+        # A report designer with no Backdated Records grant at all.
+        designer_role = Role(
+            organization_id=north.id, name="Designer",
+            permissions=[perm(north.id, key) for key in (
+                "report-builder:read", "report-builder:create", "report-builder:update",
+                "report-builder:publish", "custom-reports:read", "rig-well:read",
+            )],
+        )
+        db.add(User(
+            organization_id=north.id, email="designer@example.com", full_name="Report Designer",
+            password_hash=hash_password(PASSWORD), roles=[designer_role],
+        ))
+        # The south owner exists only to prove isolation.
+        db.add(User(
+            organization_id=south.id, email="south@example.com", full_name="South Owner",
+            password_hash=hash_password(PASSWORD), roles=[owner_roles[south.id]],
+        ))
+
+        block = Block(organization_id=north.id, block_code="NB1", block_name="North Block")
+        rig = Rig(organization_id=north.id, rig_code="NR1", rig_name="North Rig")
+        south_block = Block(organization_id=south.id, block_code="SB1", block_name="South Block")
+        south_rig = Rig(organization_id=south.id, rig_code="SR1", rig_name="South Rig")
+        db.add_all([block, rig, south_block, south_rig])
+        db.flush()
+        db.add_all([
+            Well(organization_id=north.id, rig_id=rig.id, block_id=block.id, well_code="W1",
+                 well_name="Alpha", well_location="Onshore", objective="Appraisal", status="active"),
+            Well(organization_id=north.id, rig_id=rig.id, block_id=block.id, well_code="W2",
+                 well_name="Beta", well_location="Offshore", objective="Development", status="active"),
+            Well(organization_id=north.id, rig_id=rig.id, block_id=block.id, well_code="W3",
+                 well_name="Gamma", well_location="Onshore", objective="Exploration", status="active"),
+            Well(organization_id=south.id, rig_id=south_rig.id, block_id=south_block.id,
+                 well_code="SW1", well_name="Secret", well_location="South",
+                 objective="Unknown", status="active"),
+        ])
+        db.commit()
+    yield
+
+
+def login(client: TestClient, email: str = "owner@example.com", organization: str = "north") -> dict:
+    response = client.post("/api/v1/auth/login", json={
+        "organization": organization, "email": email, "password": PASSWORD,
+    })
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+def make_dataset(client, headers, *, name="Well Summary 2016", columns=None, template=""):
+    payload = {"name": name, "description": "Historical planned vs actual.", "columns": columns or []}
+    if template:
+        payload["template"] = template
+        payload["columns"] = []
+    response = client.post(f"{BASE}/datasets", headers=headers, json=payload)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def csv_bytes(headers: list[str], rows: list[list]) -> bytes:
+    import csv
+    import io
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow(headers)
+    writer.writerows(rows)
+    return buffer.getvalue().encode("utf-8")
+
+
+def upload(client, headers, dataset_id, content: bytes, *, filename="history.csv", mode="append",
+           mapping=None, error_policy="skip", date_order="dmy", commit=True):
+    path = f"{BASE}/datasets/{dataset_id}/imports/{'commit' if commit else 'preview'}"
+    data = {"date_order": date_order}
+    if commit:
+        data.update({
+            "mapping": json.dumps(mapping or {}),
+            "mode": mode,
+            "error_policy": error_policy,
+        })
+    return client.post(
+        path, headers=headers,
+        data=data,
+        files=[("file", (filename, content, "text/csv"))],
+    )
+
+
+# ---------------------------------------------------------------------------#
+# Library & designer
+# ---------------------------------------------------------------------------#
+def test_starter_templates_and_create_from_template():
+    with TestClient(app) as client:
+        headers = login(client)
+        templates = client.get(f"{BASE}/starter-templates", headers=headers)
+        assert templates.status_code == 200, templates.text
+        keys = {item["key"] for item in templates.json()}
+        assert keys == {"well_summary", "npt_upa", "rig_availability"}
+
+        dataset = make_dataset(client, headers, name="Well Summary 2016", template="well_summary")
+        assert dataset["status"] == "draft"
+        assert dataset["row_count"] == 0
+        assert dataset["column_count"] == 16
+        column_keys = [column["key"] for column in dataset["columns"]]
+        assert "well_name" in column_keys and "spud_date" in column_keys
+        well_column = next(column for column in dataset["columns"] if column["key"] == "well_name")
+        assert well_column["is_key"] is True
+        assert well_column["link_target"] == "wells"
+        assert dataset["slug"]
+
+        # The name is unique per workspace.
+        duplicate = client.post(f"{BASE}/datasets", headers=headers, json={
+            "name": "Well Summary 2016", "template": "well_summary", "columns": [],
+        })
+        assert duplicate.status_code == 409
+
+        # South cannot see north's dataset.
+        south = login(client, email="south@example.com", organization="south")
+        hidden = client.get(f"{BASE}/datasets/{dataset['id']}", headers=south)
+        assert hidden.status_code == 404
+
+
+def test_manual_rows_grid_and_soft_delete():
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset = make_dataset(client, headers, name="Manual Backlog", columns=COLUMNS)
+        dataset_id = dataset["id"]
+
+        created = client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=headers, json={
+            "values": {"well_name": "Alpha", "spud_date": "2016-03-14", "planned_days": "45"},
+        })
+        assert created.status_code == 201, created.text
+        row_id = created.json()["id"]
+
+        # Validation: a bad date, a missing key, a duplicate key.
+        bad_date = client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=headers, json={
+            "values": {"well_name": "Beta", "spud_date": "31/02/2016"},
+        })
+        assert bad_date.status_code == 409
+        assert "Spud Date" in bad_date.json()["detail"]
+        missing_key = client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=headers, json={
+            "values": {"spud_date": "2016-01-01"},
+        })
+        assert missing_key.status_code == 409
+        duplicate_key = client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=headers, json={
+            "values": {"well_name": "alpha"},
+        })
+        assert duplicate_key.status_code == 409
+
+        second = client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=headers, json={
+            "values": {"well_name": "Beta", "spud_date": "2015-07-01", "planned_days": "120"},
+        })
+        assert second.status_code == 201, second.text
+
+        # The server-paged grid: page, search, typed filter, sort.
+        page = client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=headers, json={
+            "page": 1, "page_size": 1,
+        }).json()
+        assert page["total"] == 2 and page["pages"] == 2 and len(page["items"]) == 1
+        found = client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=headers, json={
+            "search": "bet",
+        }).json()
+        assert found["total"] == 1 and found["items"][0]["values"]["well_name"] == "Beta"
+        filtered = client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=headers, json={
+            "filters": [{"column": "planned_days", "operator": "gt", "value": "50"}],
+        }).json()
+        assert filtered["total"] == 1
+        assert filtered["items"][0]["values"]["well_name"] == "Beta"
+        dated = client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=headers, json={
+            "filters": [{"column": "spud_date", "operator": "between",
+                         "value": "2016-01-01", "value2": "2016-12-31"}],
+        }).json()
+        assert dated["total"] == 1 and dated["items"][0]["values"]["well_name"] == "Alpha"
+        sorted_page = client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=headers, json={
+            "sorts": [{"column": "planned_days", "direction": "desc"}],
+        }).json()
+        assert [item["values"]["well_name"] for item in sorted_page["items"]] == ["Beta", "Alpha"]
+
+        # Edit, soft-delete (recycle bin), restore.
+        updated = client.put(f"{BASE}/datasets/{dataset_id}/rows/{row_id}", headers=headers, json={
+            "values": {"well_name": "Alpha", "spud_date": "2016-03-14", "planned_days": "47",
+                       "remarks": "revised"},
+        })
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["values"]["planned_days"] == 47
+
+        assert client.delete(f"{BASE}/datasets/{dataset_id}/rows/{row_id}", headers=headers).status_code == 204
+        after_delete = client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()
+        assert after_delete["row_count"] == 1
+        visible = client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=headers, json={}).json()
+        assert visible["total"] == 1
+        with_deleted = client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=headers, json={
+            "include_deleted": True,
+        }).json()
+        assert with_deleted["total"] == 2
+
+        restored = client.post(f"{BASE}/datasets/{dataset_id}/rows/{row_id}/restore", headers=headers)
+        assert restored.status_code == 200, restored.text
+        assert client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()["row_count"] == 2
+
+        # Writes are audited.
+        with SessionLocal() as db:
+            actions = set(db.scalars(
+                select(AuditLog.action).where(
+                    AuditLog.organization_id == (db.scalar(select(Organization.id).where(Organization.slug == "north"))),
+                    AuditLog.entity_type.in_(["custom_dataset", "custom_dataset_row"]),
+                )
+            ))
+        assert {"create", "update", "delete", "restore"} <= actions
+
+
+def test_schema_is_frozen_once_the_dataset_holds_rows():
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset = make_dataset(client, headers, name="Schema Rules", columns=COLUMNS)
+        dataset_id = dataset["id"]
+
+        # A draft with no rows may change anything.
+        renamed = client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "columns": [
+                {"key": "well_name", "label": "Well Name", "data_type": "text", "required": True, "is_key": True},
+                {"key": "spud_date", "label": "Spud Date", "data_type": "date"},
+            ],
+        })
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json()["column_count"] == 2
+
+        # Put the full set back, then add a row.
+        assert client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "columns": COLUMNS,
+        }).status_code == 200
+        assert client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=headers, json={
+            "values": {"well_name": "Alpha", "spud_date": "2016-03-14", "planned_days": "45"},
+        }).status_code == 201
+
+        # With rows: keys and types are frozen, columns cannot be dropped,
+        # but labels, order, visibility and new columns stay editable.
+        frozen = client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "columns": [
+                {"key": "well_name", "label": "Well", "data_type": "number", "required": True, "is_key": True},
+                {"key": "spud_date", "label": "Spud Date", "data_type": "date"},
+                {"key": "planned_days", "label": "Planned Days", "data_type": "number"},
+                {"key": "remarks", "label": "Remarks", "data_type": "text"},
+            ],
+        })
+        assert frozen.status_code == 409
+        assert "cannot change while the dataset holds rows" in frozen.json()["detail"]
+
+        dropped = client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "columns": COLUMNS[:3],
+        })
+        assert dropped.status_code == 409
+
+        edited = client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "columns": [
+                {"key": "remarks", "label": "Notes", "data_type": "text", "default_visible": False},
+                {"key": "well_name", "label": "Well", "data_type": "text", "required": True, "is_key": True},
+                {"key": "spud_date", "label": "Spud Date", "data_type": "date"},
+                {"key": "planned_days", "label": "Planned Days", "data_type": "number"},
+                {"key": "actual_days", "label": "Actual Days", "data_type": "number"},
+            ],
+        })
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["column_count"] == 5
+        assert [column["key"] for column in edited.json()["columns"]][0] == "remarks"
+
+        # A number column cannot become a link column.
+        bad_link = client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "columns": [
+                {"key": "well_name", "label": "Well", "data_type": "text", "required": True, "is_key": True},
+                {"key": "spud_date", "label": "Spud Date", "data_type": "date"},
+                {"key": "planned_days", "label": "Planned Days", "data_type": "number", "link_target": "wells"},
+                {"key": "remarks", "label": "Remarks", "data_type": "text"},
+                {"key": "actual_days", "label": "Actual Days", "data_type": "number"},
+            ],
+        })
+        assert bad_link.status_code == 409
+        assert "text or select" in bad_link.json()["detail"]
+
+
+# ---------------------------------------------------------------------------#
+# The upload pipeline
+# ---------------------------------------------------------------------------#
+def test_import_preview_commit_update_upsert_and_replace():
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset = make_dataset(client, headers, name="Imported Summary", columns=COLUMNS)
+        dataset_id = dataset["id"]
+        file_csv = csv_bytes(
+            ["Well", "Spud Date", "Planned Days", "Remarks"],
+            [
+                ["W1", "14/03/2016", "45", "from the old tracker"],
+                ["W2", "01/07/2015", "120", ""],
+                ["Ghost", "not a date", "x", "bad row"],
+            ],
+        )
+
+        preview = upload(client, headers, dataset_id, file_csv, commit=False)
+        assert preview.status_code == 200, preview.text
+        body = preview.json()
+        assert body["total_rows"] == 3 and body["valid_rows"] == 2
+        assert body["error_rows"] == 1
+        assert body["mapping"]["Well"] == "well_name"
+        assert body["mapping"]["Spud Date"] == "spud_date"
+        assert body["date_order"] == "dmy"
+        assert len(body["sample"]) == 2
+        assert body["errors"][0]["row"] == 3
+        assert "Spud Date" in body["errors"][0]["label"] or body["errors"][0]["column"] == "spud_date"
+        assert body["same_file_warning"] == ""
+
+        # skip keeps going; block refuses the whole file.
+        blocked = upload(client, headers, dataset_id, file_csv, mode="append", error_policy="block")
+        assert blocked.status_code == 409
+        assert client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()["row_count"] == 0
+
+        committed = upload(client, headers, dataset_id, file_csv, mode="append", error_policy="skip")
+        assert committed.status_code == 200, committed.text
+        result = committed.json()
+        assert result["imported_rows"] == 2
+        assert result["skipped_rows"] == 1
+        assert result["status"] == "committed"
+        dataset_after = client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()
+        assert dataset_after["row_count"] == 2
+        assert dataset_after["status"] == "active"
+
+        grid = client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=headers, json={}).json()
+        assert grid["total"] == 2
+        alpha = next(item for item in grid["items"] if item["values"]["well_name"] == "W1")
+        assert alpha["values"]["spud_date"] == "2016-03-14"
+        assert alpha["values"]["planned_days"] == 45
+        assert alpha["import_batch_id"]
+
+        # The identical file warns on the next preview.
+        again = upload(client, headers, dataset_id, file_csv, commit=False)
+        assert "identical" in again.json()["same_file_warning"]
+
+        history = client.get(f"{BASE}/datasets/{dataset_id}/imports", headers=headers).json()
+        assert history["total"] == 1
+        assert history["items"][0]["mode"] == "append"
+        assert history["items"][0]["imported_rows"] == 2
+
+        # Update by key: change W1's planned days, keep everything else.
+        updated_csv = csv_bytes(
+            ["Well", "Spud Date", "Planned Days", "Remarks"],
+            [["W1", "14/03/2016", "52", "corrected"], ["NewCo", "01/02/2014", "30", "not in file key set"]],
+        )
+        updated = upload(client, headers, dataset_id, updated_csv, mode="update", error_policy="skip")
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["imported_rows"] == 1
+        assert updated.json()["skipped_rows"] == 1  # no existing row matches NewCo
+        grid = client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=headers, json={}).json()
+        assert grid["total"] == 2
+        alpha = next(item for item in grid["items"] if item["values"]["well_name"] == "W1")
+        assert alpha["values"]["planned_days"] == 52
+        assert alpha["values"]["remarks"] == "corrected"
+
+        # Upsert appends the new key and updates the existing one.
+        upsert_csv = csv_bytes(
+            ["Well", "Spud Date", "Planned Days", "Remarks"],
+            [["W1", "14/03/2016", "55", ""], ["NewCo", "01/02/2014", "30", "new well row"]],
+        )
+        upserted = upload(client, headers, dataset_id, upsert_csv, mode="upsert")
+        assert upserted.status_code == 200, upserted.text
+        assert upserted.json()["imported_rows"] == 2
+        assert client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()["row_count"] == 3
+
+        # Append with a key that already exists skips with a readable reason.
+        appended = upload(client, headers, dataset_id, csv_bytes(
+            ["Well", "Spud Date", "Planned Days"], [["W1", "14/03/2016", "99"]],
+        ), mode="append")
+        assert appended.status_code == 200
+        assert appended.json()["imported_rows"] == 0
+        assert appended.json()["skipped_rows"] == 1
+        assert "already exists" in appended.json()["errors"][0]["problem"]
+
+        # Replace: the file becomes the dataset.
+        replaced = upload(client, headers, dataset_id, csv_bytes(
+            ["Well", "Spud Date", "Planned Days"], [["Only", "05/05/2015", "10"]],
+        ), mode="replace")
+        assert replaced.status_code == 200, replaced.text
+        grid = client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=headers, json={}).json()
+        assert grid["total"] == 1
+        assert grid["items"][0]["values"]["well_name"] == "Only"
+
+        # Exports carry the filtered grid.
+        export = client.get(
+            f"{BASE}/datasets/{dataset_id}/export/csv",
+            headers=headers,
+            params={"q": json.dumps({"page": 1, "page_size": 50})},
+        )
+        assert export.status_code == 200, export.text
+        assert export.headers["content-type"].startswith("text/csv")
+        assert "attachment" in export.headers["content-disposition"]
+        assert "Well,Spud Date,Planned Days,Remarks" in export.text
+        assert "Only" in export.text
+        export_xlsx = client.get(
+            f"{BASE}/datasets/{dataset_id}/export/xlsx",
+            headers=headers,
+            params={"q": json.dumps({})},
+        )
+        assert export_xlsx.status_code == 200
+        assert "spreadsheetml" in export_xlsx.headers["content-type"]
+
+        with SessionLocal() as db:
+            actions = list(db.scalars(
+                select(AuditLog.action).where(
+                    AuditLog.entity_type == "custom_dataset",
+                    AuditLog.action.in_(["import", "export"]),
+                )
+            ))
+        assert "import" in actions and "export" in actions
+
+
+def test_import_rejects_unknown_modes_and_bad_files():
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset = make_dataset(client, headers, name="Guarded Import", columns=COLUMNS)
+        dataset_id = dataset["id"]
+
+        # Update needs a key column: strip is_key first.
+        assert client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "columns": [
+                {"key": "well_name", "label": "Well", "data_type": "text", "required": True},
+                {"key": "spud_date", "label": "Spud Date", "data_type": "date"},
+                {"key": "planned_days", "label": "Planned Days", "data_type": "number"},
+                {"key": "remarks", "label": "Remarks", "data_type": "text"},
+            ],
+        }).status_code == 200
+        response = upload(client, headers, dataset_id, csv_bytes(["Well"], [["Alpha"]]), mode="update")
+        assert response.status_code == 409
+        assert "key column" in response.json()["detail"]
+
+        # Not a spreadsheet.
+        wrong = client.post(
+            f"{BASE}/datasets/{dataset_id}/imports/preview",
+            headers=headers,
+            data={"date_order": "dmy"},
+            files=[("file", ("legacy.xls", b"old binary", "application/vnd.ms-excel"))],
+        )
+        assert wrong.status_code == 409
+        assert ".xlsx or .csv" in wrong.json()["detail"]
+
+        # A file with only headers has no data rows.
+        empty = client.post(
+            f"{BASE}/datasets/{dataset_id}/imports/preview",
+            headers=headers,
+            data={"date_order": "dmy"},
+            files=[("file", ("empty.csv", b"Well,Spud Date\r\n", "text/csv"))],
+        )
+        assert empty.status_code == 409
+
+
+# ---------------------------------------------------------------------------#
+# Entity matching — match, never create
+# ---------------------------------------------------------------------------#
+def test_entity_matching_links_and_never_creates_wells():
+    with TestClient(app) as client:
+        headers = login(client)
+        link_columns = [
+            {"key": "well_name", "label": "Well", "data_type": "text", "required": True,
+             "is_key": True, "link_target": "wells"},
+            {"key": "spud_date", "label": "Spud Date", "data_type": "date"},
+            {"key": "planned_days", "label": "Planned Days", "data_type": "number"},
+            {"key": "remarks", "label": "Remarks", "data_type": "text"},
+        ]
+        dataset = make_dataset(client, headers, name="Matched Summary", columns=link_columns)
+        dataset_id = dataset["id"]
+
+        wells_before = None
+        with SessionLocal() as db:
+            wells_before = len(list(db.scalars(select(Well))))
+
+        result = upload(client, headers, dataset_id, csv_bytes(
+            ["Well", "Spud Date", "Planned Days"],
+            [
+                ["W1", "14/03/2016", "45"],        # matches by well code
+                ["Beta", "01/07/2015", "120"],     # matches by name
+                ["Phantom", "02/02/2014", "60"],   # matches nothing
+            ],
+        ), mode="append")
+        assert result.status_code == 200, result.text
+        assert result.json()["links_matched"] >= 2
+
+        entities = client.get(
+            f"{BASE}/datasets/{dataset_id}/entities", headers=headers, params={"column": "well_name"},
+        )
+        assert entities.status_code == 200, entities.text
+        body = entities.json()
+        by_value = {item["value"]: item for item in body["entities"]}
+        assert by_value["W1"]["match_status"] == "auto"
+        assert by_value["W1"]["target_label"] == "Alpha"   # the well's name, matched via its code
+        assert by_value["Beta"]["match_status"] == "auto"
+        assert by_value["Phantom"]["match_status"] == "unmatched"
+        assert body["unmatched"] == 1
+
+        # Rows carry the matched well id, so reports can join on it.
+        grid = client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=headers, json={}).json()
+        linked = [item for item in grid["items"] if item["links"].get("wells")]
+        assert len(linked) == 2
+
+        # Manual link: Phantom → Gamma's well id.
+        with SessionLocal() as db:
+            gamma = db.scalar(select(Well).where(Well.well_code == "W3"))
+            gamma_id = gamma.id
+        manual = client.put(
+            f"{BASE}/datasets/{dataset_id}/rows/{grid['items'][0]['id']}/target",
+            headers=headers,
+            json={"column": "well_name", "value": "Phantom", "target_id": gamma_id},
+        )
+        assert manual.status_code == 200, manual.text
+        by_value = {item["value"]: item for item in manual.json()["entities"]}
+        assert by_value["Phantom"]["match_status"] == "manual"
+        assert by_value["Phantom"]["target_id"] == gamma_id
+
+        # Clearing the match goes back to unmatched.
+        cleared = client.put(
+            f"{BASE}/datasets/{dataset_id}/rows/{grid['items'][0]['id']}/target",
+            headers=headers,
+            json={"column": "well_name", "value": "Phantom", "target_id": None},
+        )
+        assert cleared.status_code == 200
+        by_value = {item["value"]: item for item in cleared.json()["entities"]}
+        assert by_value["Phantom"]["match_status"] == "unmatched"
+
+        # Two wells with the same name → ambiguous, flagged, still not created.
+        with SessionLocal() as db:
+            north = db.scalar(select(Organization).where(Organization.slug == "north"))
+            rig = db.scalar(select(Rig).where(Rig.organization_id == north.id))
+            block = db.scalar(select(Block).where(Block.organization_id == north.id))
+            db.add(Well(organization_id=north.id, rig_id=rig.id, block_id=block.id,
+                        well_code="W9", well_name="Alpha2",
+                        well_location="Onshore", objective="Appraisal", status="active"))
+            db.add(Well(organization_id=north.id, rig_id=rig.id, block_id=block.id,
+                        well_code="W10", well_name="Alpha2",
+                        well_location="Onshore", objective="Appraisal", status="active"))
+            db.commit()
+        assert upload(client, headers, dataset_id, csv_bytes(
+            ["Well", "Spud Date", "Planned Days"], [["Alpha2", "03/03/2013", "77"]],
+        ), mode="append").status_code == 200
+        entities = client.get(
+            f"{BASE}/datasets/{dataset_id}/entities", headers=headers, params={"column": "well_name"},
+        ).json()
+        by_value = {item["value"]: item for item in entities["entities"]}
+        assert by_value["Alpha2"]["match_status"] == "ambiguous"
+        assert by_value["Alpha2"]["target_id"] is None
+
+        # Nothing was ever created: the well register grew only by our two seeds.
+        with SessionLocal() as db:
+            wells_after = len(list(db.scalars(select(Well))))
+            phantom = db.scalar(select(Well).where(Well.well_name == "Phantom"))
+        assert phantom is None
+        assert wells_after == wells_before + 2
+
+
+# ---------------------------------------------------------------------------#
+# RBAC
+# ---------------------------------------------------------------------------#
+def test_permissions_gate_every_surface():
+    with TestClient(app) as client:
+        owner = login(client)
+        dataset = make_dataset(client, owner, name="Permission Test", columns=COLUMNS)
+        dataset_id = dataset["id"]
+        upload(client, owner, dataset_id, csv_bytes(
+            ["Well", "Spud Date", "Planned Days"], [["W1", "14/03/2016", "45"]],
+        ))
+
+        loader = login(client, email="loader@example.com")
+        # Read and import and export — but never create or edit.
+        assert client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=loader, json={}).status_code == 200
+        preview = upload(client, loader, dataset_id, csv_bytes(["Well"], [["W2"]]), commit=False)
+        assert preview.status_code == 200
+        assert client.post(f"{BASE}/datasets", headers=loader, json={
+            "name": "Loader attempt", "columns": COLUMNS,
+        }).status_code == 403
+        assert client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=loader, json={
+            "values": {"well_name": "Nope"},
+        }).status_code == 403
+        assert client.delete(f"{BASE}/datasets/{dataset_id}", headers=loader).status_code == 403
+        assert client.get(
+            f"{BASE}/datasets/{dataset_id}/export/csv", headers=loader, params={"q": "{}"},
+        ).status_code == 200
+
+        # No custom-data grant at all: the module is invisible.
+        designer = login(client, email="designer@example.com")
+        assert client.get(f"{BASE}/overview", headers=designer).status_code == 403
+        assert client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=designer, json={}).status_code == 403
+        assert client.get(
+            f"{BASE}/datasets/{dataset_id}/export/csv", headers=designer, params={"q": "{}"},
+        ).status_code == 403
+
+        # Soft delete needs its own hand, restore another, purge another.
+        assert client.delete(f"{BASE}/datasets/{dataset_id}", headers=loader).status_code == 403
+        assert client.delete(f"{BASE}/datasets/{dataset_id}", headers=owner).status_code == 204
+        deleted = client.get(f"{BASE}/datasets/deleted", headers=owner).json()
+        assert deleted and deleted[0]["name"] == "Permission Test"
+        assert client.post(f"{BASE}/datasets/{dataset_id}/restore", headers=loader).status_code == 403
+        assert client.post(f"{BASE}/datasets/{dataset_id}/restore", headers=owner).status_code == 200
+        # Purge only erases what is already in the bin.
+        assert client.delete(f"{BASE}/datasets/{dataset_id}/permanent", headers=owner).status_code == 409
+        assert client.delete(f"{BASE}/datasets/{dataset_id}", headers=owner).status_code == 204
+        assert client.delete(f"{BASE}/datasets/{dataset_id}/permanent", headers=loader).status_code == 403
+        assert client.delete(f"{BASE}/datasets/{dataset_id}/permanent", headers=owner).status_code == 204
+        assert client.get(f"{BASE}/datasets/{dataset_id}", headers=owner).status_code == 404
+
+
+# ---------------------------------------------------------------------------#
+# Report Builder correlation (§7)
+# ---------------------------------------------------------------------------#
+def _column(key, column_name, *, label=None, kind="DATA", data_type=None, aggregate="NONE",
+            show_total=False, related_key="", related_table="", formula="", conditions=None, decimals=2):
+    return {
+        "key": key, "label": label or key.replace("_", " ").title(), "kind": kind,
+        "column_name": column_name, "related_table": related_table, "related_key_column": related_key,
+        "formula": formula, "data_type": data_type or "text", "decimals": decimals, "prefix": "",
+        "suffix": "", "aggregate": aggregate, "show_total": show_total, "hidden": False,
+        "condition_logic": "AND", "width": 0, "conditions": conditions or [],
+    }
+
+
+def _report_design(**overrides):
+    base = {
+        "name": "Spud history", "description": "Backdated correlation", "report_type": "TABULAR",
+        "source_table": "", "date_basis": "COLUMN", "date_column": "spud_date",
+        "filter_logic": "AND", "show_totals": True, "page_size": 50, "empty_text": "",
+        "matrix_value_key": "", "matrix_aggregate": "SUM", "matrix_show_totals": True,
+        "visibility": "private",
+        "columns": [
+            _column("well", "well_name", label="Well"),
+            _column("days", "planned_days", label="Planned Days", data_type="number",
+                    aggregate="SUM", show_total=True),
+        ],
+        "filters": [], "runtime_filters": [], "groupings": [], "sorts": [], "grants": [],
+    }
+    base.update(overrides)
+    return base
+
+
+def test_report_builder_reads_a_dataset_as_a_virtual_source():
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset = make_dataset(client, headers, name="Correlate Me", columns=COLUMNS)
+        dataset_id = dataset["id"]
+        upload(client, headers, dataset_id, csv_bytes(
+            ["Well", "Spud Date", "Planned Days"],
+            [
+                ["W1", "14/03/2016", "45"],
+                ["W2", "01/07/2015", "120"],
+                ["W3", "20/11/2017", "60"],
+            ],
+        ))
+        source = f"cd:{dataset['slug']}"
+
+        # The catalogue lists the dataset as one Backdated Records source.
+        catalog = client.get("/api/v1/report-builder/catalog", headers=headers).json()
+        tables = {item["table"]: item for item in catalog["tables"]}
+        assert source in tables
+        assert tables[source]["group"] == "Backdated Records"
+        assert tables[source]["label"] == "Correlate Me"
+
+        detail = client.get(f"/api/v1/report-builder/catalog/{source}", headers=headers).json()
+        labels = {item["column"]: item["label"] for item in detail["columns"]}
+        assert labels["well_name"] == "Well"       # the designer's own label
+        assert labels["spud_date"] == "Spud Date"
+        assert "created_at" in labels              # system timestamps stay date-basis-able
+
+        # A report over the dataset runs and returns the imported values.
+        definition = client.post("/api/v1/report-builder/definitions", headers=headers, json=_report_design(
+            source_table=source,
+        ))
+        assert definition.status_code == 201, definition.text
+        record = definition.json()
+        run = client.post(
+            f"/api/v1/report-builder/definitions/{record['id']}/run",
+            headers=headers,
+            json={"page_size": 50, "date_from": "2016-01-01", "date_to": "2016-12-31"},
+        )
+        assert run.status_code == 200, run.text
+        body = run.json()
+        assert body["total_rows"] == 1
+        row = body["rows"][0]
+        assert row["well"] == "W1"
+        assert float(row["days"]) == 45
+
+        # A wider window sees every row; the date pushdown really ran.
+        full = client.post(
+            f"/api/v1/report-builder/definitions/{record['id']}/run",
+            headers=headers,
+            json={"page_size": 50, "date_from": "2015-01-01", "date_to": "2018-12-31"},
+        )
+        assert full.status_code == 200, full.text
+        assert full.json()["total_rows"] == 3
+        outside = client.post(
+            f"/api/v1/report-builder/definitions/{record['id']}/run",
+            headers=headers,
+            json={"page_size": 50, "date_from": "2020-01-01", "date_to": "2020-12-31"},
+        )
+        assert outside.status_code == 200
+        assert outside.json()["total_rows"] == 0
+
+        # A designer without custom-data:read never sees the source.
+        designer = login(client, email="designer@example.com")
+        designer_catalog = client.get("/api/v1/report-builder/catalog", headers=designer).json()
+        designer_tables = {item["table"] for item in designer_catalog["tables"]}
+        assert source not in designer_tables
+        denied = client.post("/api/v1/report-builder/definitions", headers=designer, json=_report_design(
+            source_table=source,
+        ))
+        assert denied.status_code in {403, 409, 422}
+
+        # And another workspace's owner never sees this dataset either.
+        south = login(client, email="south@example.com", organization="south")
+        south_catalog = client.get("/api/v1/report-builder/catalog", headers=south).json()
+        south_tables = {item["table"] for item in south_catalog["tables"]}
+        assert source not in south_tables
+
+        # The service-level gate agrees with the HTTP one.
+        with SessionLocal() as db:
+            north = db.scalar(select(Organization).where(Organization.slug == "north"))
+            caps = {f"custom-data:{action}" for action in CUSTOM_DATA_ACTIONS} | {"report-builder:read"}
+            index = build_catalog(engine, capabilities=caps, user_id=None, organization_id=north.id)
+            assert source in index
+            gated = build_catalog(engine, capabilities={"report-builder:read"}, user_id=None,
+                                  organization_id=north.id)
+            assert source not in gated

@@ -68,6 +68,10 @@ _COSTING_ENTRY = (
     "daily-cost:submit", "daily-cost:reopen",
     "costing-sets:read", "costing-sets:create", "costing-sets:update", "costing-sets:import",
     "template:read", "template:create",
+    # Backdated records: a costing engineer designs the datasets and loads the
+    # legacy workbooks; deleting the library stays with an administrator.
+    "custom-data:read", "custom-data:create", "custom-data:update",
+    "custom-data:import", "custom-data:export",
     "mud-cost:opening-stock-update",
     "dashboard:costing",
 )
@@ -85,10 +89,12 @@ _COSTING_RECONCILIATION = (
     "daily-cost:reconcile", "daily-cost:reconcile-finalize",
     "daily-cost:restore",
     "invoice-processing:read",
+    "custom-data:read",
     "dashboard:costing",
 )
 _COSTING_READ = tuple(f"{resource}:{action}" for resource in (
-    "rig-well", "afe", "daily-cost", "costing-sets", "template", "cost-intelligence", "custom-reports",
+    "rig-well", "afe", "daily-cost", "costing-sets", "template", "cost-intelligence",
+    "custom-reports", "custom-data",
 ) for action in _READ_ONLY if not (resource in {"cost-intelligence", "custom-reports"} and action == "export")) \
     + ("invoice-processing:read", "dashboard:costing", "assistant:read")
 
@@ -100,6 +106,8 @@ _OPS_ENTRY = (
     "ops-plan:read",
     "ops-analytics:read",
     "ops-doc:read", "ops-doc:upload", "ops-doc:download",
+    # The legacy rig/NPT logs are exactly what an operations role loads.
+    "custom-data:read", "custom-data:import", "custom-data:export",
     "dashboard:operations",
     "assistant:read",
 )
@@ -112,6 +120,7 @@ _OPS_SUPERVISOR = _OPS_ENTRY + (
 _OPS_READ = (
     "ops-dashboard:read", "ops-report:read", "ops-report:export", "ops-master:read",
     "ops-plan:read", "ops-analytics:read", "ops-analytics:export", "ops-doc:read", "ops-doc:download",
+    "custom-data:read",
     "dashboard:operations", "assistant:read",
 )
 

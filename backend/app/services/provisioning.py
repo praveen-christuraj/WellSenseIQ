@@ -97,6 +97,10 @@ CAPABILITIES = {resource: actions for resource, actions in {
     # Reusable templates (AFE estimate, well plan, daily sheet). Read is enough to
     # pick and apply one; changing the library needs its own rights.
     "template": ("read", "create", "update", "delete", "restore", "permanent-delete", "export"),
+    # Backdated Records: named custom datasets. Import is its own hand so a
+    # loader never needs edit rights over the library, and restore/purge are
+    # separate from ordinary deletes (§8).
+    "custom-data": ("read", "create", "update", "delete", "import", "export", "restore", "permanent-delete"),
     "ops-dashboard": ("read",),
     "ops-doc": ("read", "upload", "update", "delete", "restore", "permanent-delete", "download", "extract", "export"),
     "ops-report": (

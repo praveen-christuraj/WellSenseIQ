@@ -219,7 +219,9 @@ def validate_definition(db: Session, payload: dict, organization_id: str, capabi
         raise ReportError("Give the report a name.")
     if design["report_type"] not in REPORT_TYPES:
         raise ReportError("Choose either a tabular or a matrix report.")
-    catalog = build_catalog(db.get_bind(), capabilities=capabilities, user_id=user_id)
+    catalog = build_catalog(
+        db.get_bind(), capabilities=capabilities, user_id=user_id, organization_id=organization_id
+    )
     table = catalog.get(design["source_table"])
     if table is None:
         raise ReportError("Choose the table this report reads from. It is not available in this workspace.")
@@ -839,7 +841,9 @@ def _build_statement(catalog, design: dict, organization_id: str, fields: dict, 
     selected = []
     for ref in fields.values():
         if ref.source_kind == "DATA":
-            selected.append(base.table.c[ref.column_name].label(ref.alias))
+            # The seam: physical tables read table.c, dataset sources read their
+            # typed JSON expression — everything downstream is unchanged.
+            selected.append(base.column_expr(ref.column_name).label(ref.alias))
         else:
             selected.append(aliases[ref.related_key_column].c[ref.column_name].label(ref.alias))
     statement = statement.add_columns(*selected)
@@ -875,19 +879,20 @@ def _build_statement(catalog, design: dict, organization_id: str, fields: dict, 
         # Only real date columns are filtered in SQL; a text date is filtered after
         # loading so the comparison uses the same parser as the rest of the engine.
         if column is not None and isinstance(column_type, (SADateTime, SADate)):
+            date_expr = base.column_expr(column.name)
             if start:
                 if isinstance(column_type, SADateTime):
                     utc_start, _ = wat_day_bounds_utc(start, None)
-                    statement = statement.where(base.table.c[column.name] >= utc_start)
+                    statement = statement.where(date_expr >= utc_start)
                 else:
-                    statement = statement.where(base.table.c[column.name] >= start)
+                    statement = statement.where(date_expr >= start)
                 pushed = True
             if end:
                 if isinstance(column_type, SADateTime):
                     _, utc_end = wat_day_bounds_utc(None, end)
-                    statement = statement.where(base.table.c[column.name] < utc_end)
+                    statement = statement.where(date_expr < utc_end)
                 else:
-                    statement = statement.where(base.table.c[column.name] <= end)
+                    statement = statement.where(date_expr <= end)
                 pushed = True
     if base.primary_key:
         statement = statement.order_by(*(base.table.c[name] for name in base.primary_key))
@@ -980,7 +985,9 @@ def _calculation_order(columns: list[dict]) -> list[str]:
 def run_report(db: Session, design: dict, raw_params: dict, organization_id: str, capabilities: set[str] | frozenset[str] = frozenset(), user_id: str | None = None) -> dict:
     started = time.monotonic()
     deadline = started + TIME_BUDGET_SECONDS
-    catalog = build_catalog(db.get_bind(), capabilities=capabilities, user_id=user_id)
+    catalog = build_catalog(
+        db.get_bind(), capabilities=capabilities, user_id=user_id, organization_id=organization_id
+    )
     if design["source_table"] not in catalog:
         raise ReportError("The table this report reads from is no longer available in this workspace.", 409)
     params = _parse_params(design, raw_params or {})
