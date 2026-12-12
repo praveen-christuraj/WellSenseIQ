@@ -823,8 +823,31 @@ def _asks_for_explanation(text: str, question: str) -> bool:
     return any(cue in text for cue in EXPLANATION_CUES)
 
 
+# Questions that are clearly about something other than this application. The
+# list is deliberately narrow and checked *before* the domain needles: a false
+# "unrelated" is worse than a low-confidence in-domain answer, but a confident
+# answer about, say, the weather is worse still. Ambiguous words ("price",
+# "cost", "forecast") are deliberately absent — they collide with real domain
+# questions and must keep resolving to them.
+UNRELATED_MARKERS: tuple[str, ...] = (
+    "weather", "stock price", "share price", "stock market", "bitcoin", "crypto",
+    "cryptocurrency", "recipe", "cooking", "football", "soccer", "cricket",
+    "movie", "netflix", "capital of", "population of", "joke", "comedy",
+    "translate this", "translate to", "lyrics", "election", "politics",
+    "python code", "write code", "programming language", "tax return",
+    "holiday booking", "travel booking",
+)
+
+
+def _is_unrelated(text: str) -> bool:
+    """True when the question is outside the application's domain."""
+    return any(marker in text for marker in UNRELATED_MARKERS)
+
+
 def _detect_intent(question: str) -> str:
     text = question.lower()
+    if _is_unrelated(text):
+        return "unrelated"
     if _asks_for_explanation(text, question):
         return "knowledge"
     for intent, needles in INTENT_RULES:
@@ -1089,6 +1112,33 @@ def _permission_answer(key: str) -> AssistantAnswer:
         confidence="high",
         category="policy",
         follow_ups=["How do permissions work here?", "What is missing in my workspace?"],
+    )
+
+
+def _answer_unrelated() -> AssistantAnswer:
+    """A deliberate refusal, not a failed lookup.
+
+    This is the third distinct outcome alongside ``permission`` (legitimate
+    question, insufficient capability) and the cost-domain ``out_of_scope``
+    (which is *not* a topical refusal and must keep its existing meaning). It
+    states the boundary plainly and points at the topics the guide does cover,
+    so a refusal is still a useful next step.
+    """
+    return AssistantAnswer(
+        answer=(
+            "That question is outside what this guide covers. I answer about this "
+            "application's workflows, calculations, data entry and navigation, and "
+            "only from records in your own workspace under your permissions. I can "
+            "help with a specific well, a cost figure, a rule, or a page you are on."
+        ),
+        intent="unrelated",
+        confidence="high",
+        category="faq",
+        follow_ups=[
+            "How are actual days calculated?",
+            "What is missing in my workspace?",
+            "Where is the well cost analysis?",
+        ],
     )
 
 
@@ -2292,7 +2342,7 @@ def _enrich_with_ollama(
     from app.core.config import get_settings
     from app.services import ai_context, ai_knowledge, ollama as ollama_service
 
-    if base.intent == "permission":
+    if base.intent in ("permission", "unrelated"):
         return base
 
     top_memories = _matching_ai_memories(db, organization_id, question, route, permissions)
@@ -2434,6 +2484,8 @@ def ask(
                     answer = _answer_cost_position(db, organization_id, text, permissions)
             elif intent in ("actual_days", "forecast", "out_of_scope", "npt_upa", "cost_position", "status"):
                 answer = _permission_answer("daily-cost:read" if intent != "status" else "rig-well:read")
+            elif intent == "unrelated":
+                answer = _answer_unrelated()
             else:
                 if len(matched_wells) == 1 and comparison is not None and any(
                     k in text.lower() for k in ("total cost", "well cost", "cost of", "total spend", "how much")
@@ -2463,7 +2515,7 @@ def ask(
     if use_ai and operations is not None:
         from app.core.config import get_settings
 
-        if answer.intent != "permission":
+        if answer.intent not in ("permission", "unrelated"):
             try:
                 from app.services.ai_context import workflow_memory_context
                 from app.services.operations.ops_ai import enrich_operations_answer

@@ -105,6 +105,12 @@ visible to another workspace.
 | POST | `/api/v1/assistant/memory` | `assistant:manage` |
 | PATCH | `/api/v1/assistant/memory/{id}` | `assistant:manage` |
 | DELETE | `/api/v1/assistant/memory/{id}` | `assistant:manage` |
+| GET | `/api/v1/assistant/advice` | `assistant:read` |
+| POST | `/api/v1/assistant/advice/refresh` | `assistant:read` |
+| GET | `/api/v1/assistant/advice/{id}` | `assistant:read` |
+| POST | `/api/v1/assistant/advice/{id}/dismiss` | `assistant:read` |
+| POST | `/api/v1/assistant/advice/{id}/explain` | `assistant:read` |
+| GET | `/api/v1/assistant/page-guidance` | `assistant:read` |
 
 `POST /ask` takes `{question, route?, use_ai?}`; `route` is the page the user was
 on and only affects ranking, and `use_ai: true` engages the offline LAN Ollama
@@ -112,9 +118,17 @@ model over verified tenant-scoped records (audited with `action="ai-query"` on
 `assistant`). Every memory write is audited with action `create`, `update` or
 `delete` on entity `assistant_memory`.
 
+Durable advice is a separate surface: `POST /advice/refresh` turns open entry
+check findings into records, `/advice/{id}/explain` optionally rephrases one,
+and `/advice/{id}/dismiss` records a reader's dismissal. It is documented in
+[advisory-layer.md](advisory-layer.md).
+
 ## Rules for contributors
 
-1. **Never add a model call.** If the guide cannot answer, it must say so.
+1. **Never add a model call to answer a question.** If the guide cannot answer,
+   it must say so. The one exception is advisory rephrasing: an existing
+   finding may be paraphrased by the local model, but only after its figures
+   are checked against the evidence (see `advisory-layer.md`).
 2. **New knowledge goes in `SYSTEM_MEMORY`, not in prose in a handler.** Give it
    `keywords` people actually type, a `route`, and the `permission` a reader needs.
 3. **Never compute a figure twice.** Answer from the service the page uses, so the
@@ -122,7 +136,11 @@ model over verified tenant-scoped records (audited with `action="ai-query"` on
 4. **Score on keywords and titles, never on the body.** Scoring prose made "who won
    the world cup?" match every entry containing "the".
 5. **A refusal is a refusal.** `intent: "permission"` must name the capability and
-   carry no figure.
+   carry no figure. `intent: "unrelated"` marks a question outside the
+   application's domain; it is distinct from the cost-domain `out_of_scope`
+   intent, which keeps its own meaning.
+6. **Advice is evidence-bound.** A figure introduced by the model into advice
+   text is rejected, not shown.
 
 ## Verification
 

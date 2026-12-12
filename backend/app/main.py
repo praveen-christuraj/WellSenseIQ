@@ -11,6 +11,7 @@ from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import afe, assistant, auth, audit, backup, business_dashboard, casing_policy_reports, cost_intelligence, cost_reconciliation, costing_sets, custom_data, daily_cost, database_browser, fuel_cost, invoice_processing, lih_cost, master_data, mud_cost, ndt_inspection, rbac, record_templates, report_builder, rig_well, security, service_master, sow_adjustment, usage_reports, vendor_master
+from app.api.advisory import router as advisory_router
 from app.api.catalogue_items import ITEM_ROUTERS, catalogue_error_handler
 from app.api.catalogue_options import router as catalogue_options_router
 from app.bootstrap import bootstrap_admin
@@ -168,6 +169,7 @@ app.include_router(auth.router, prefix="/api/v1")
 app.include_router(security.router, prefix="/api/v1")
 app.include_router(business_dashboard.router, prefix="/api/v1")
 app.include_router(assistant.router, prefix="/api/v1")
+app.include_router(advisory_router, prefix="/api/v1")
 app.include_router(cost_intelligence.router, prefix="/api/v1")
 app.include_router(audit.router, prefix="/api/v1")
 app.include_router(database_browser.router, prefix="/api/v1")

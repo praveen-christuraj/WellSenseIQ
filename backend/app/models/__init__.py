@@ -162,6 +162,7 @@ from app.models.report_builder import (
     ReportDefinitionSort,
     ReportDefinitionVersion,
 )
+from app.models.advice import AdviceDismissal, AdviceEvidence, AdviceRecord
 from app.models.assistant import AssistantConversation, AssistantMemory
 from app.models.entry_check import DailyCostCheckReview, DailyCostItemProfile
 from app.models.operations import (  # noqa: F401

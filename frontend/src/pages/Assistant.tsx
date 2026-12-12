@@ -12,6 +12,7 @@ import {
 import { ErrorMessage, FormDialog, PageHeading, Tag } from '../components/Common'
 import { AiStatusAlert } from '../components/assistant/AiStatusAlert'
 import { AnswerCard, GuideIntro } from '../components/assistant/AnswerCard'
+import AdvisoryPanel from '../components/advisory/AdvisoryPanel'
 import { useAuth } from '../context/AuthContext'
 import { aiStatusBadge, type AiConnectionStatus } from '../lib/ai'
 import { reportApiError } from '../lib/api'
@@ -21,6 +22,7 @@ import {
   type AssistantAnswer, type AssistantConversation, type AssistantMemoryCategory,
   type AssistantMemoryEntry, type AssistantOverview,
 } from '../lib/assistant'
+import { advisoryList, dismissAdvice, refreshAdvice, type AdviceRecord } from '../lib/advisory'
 
 type MemoryDraft = {
   title: string
@@ -100,7 +102,7 @@ export default function Assistant() {
   const { can } = useAuth()
   const location = useLocation()
   const canManage = can('assistant:manage')
-  const [tab, setTab] = useState<'ask' | 'memory'>('ask')
+  const [tab, setTab] = useState<'ask' | 'memory' | 'advice'>('ask')
 
   const [overview, setOverview] = useState<AssistantOverview | null>(null)
   const [question, setQuestion] = useState('')
@@ -118,6 +120,12 @@ export default function Assistant() {
   const [memory, setMemory] = useState<AssistantMemoryEntry[]>([])
   const [memoryError, setMemoryError] = useState('')
   const [memoryLoading, setMemoryLoading] = useState(false)
+
+  const [advice, setAdvice] = useState<AdviceRecord[]>([])
+  const [adviceLoading, setAdviceLoading] = useState(false)
+  const [adviceBusy, setAdviceBusy] = useState(false)
+  const [adviceError, setAdviceError] = useState('')
+  const [adviceNotice, setAdviceNotice] = useState('')
   const [search, setSearch] = useState('')
   const [onlyWorkspace, setOnlyWorkspace] = useState(false)
   const [dialog, setDialog] = useState<{ mode: 'create' | 'edit'; entry?: AssistantMemoryEntry } | null>(null)
@@ -135,6 +143,47 @@ export default function Assistant() {
       setMemoryError((failure as Error).message)
     } finally {
       setMemoryLoading(false)
+    }
+  }, [])
+
+  const loadAdvice = useCallback(async () => {
+    setAdviceLoading(true)
+    setAdviceError('')
+    try {
+      const page = await advisoryList()
+      setAdvice(page.items)
+    } catch (failure) {
+      setAdviceError((failure as Error).message)
+    } finally {
+      setAdviceLoading(false)
+    }
+  }, [])
+
+  const refreshAdviceList = useCallback(async () => {
+    setAdviceBusy(true)
+    setAdviceError('')
+    setAdviceNotice('')
+    try {
+      const result = await refreshAdvice()
+      setAdviceNotice(
+        result.recorded
+          ? `Recorded ${result.recorded} item${result.recorded === 1 ? '' : 's'}${result.notifications ? ` and sent ${result.notifications} notification${result.notifications === 1 ? '' : 's'}` : ''}.`
+          : 'No new findings to record.',
+      )
+      await loadAdvice()
+    } catch (failure) {
+      setAdviceError((failure as Error).message)
+    } finally {
+      setAdviceBusy(false)
+    }
+  }, [loadAdvice])
+
+  const dismissAdviceItem = useCallback(async (id: string) => {
+    try {
+      await dismissAdvice(id)
+      setAdvice(current => current.filter(item => item.id !== id))
+    } catch (failure) {
+      setAdviceError((failure as Error).message)
     }
   }, [])
 
@@ -191,6 +240,7 @@ export default function Assistant() {
   }, [probeAiConnection, userToggledAi])
 
   useEffect(() => { void loadMemory() }, [loadMemory])
+  useEffect(() => { void loadAdvice() }, [loadAdvice])
 
   const handleToggleAi = useCallback((next: boolean) => {
     setUserToggledAi(true)
@@ -338,9 +388,10 @@ export default function Assistant() {
       </>}
     />
 
-    <Tabs value={tab} onChange={(_, value: 'ask' | 'memory') => setTab(value)} sx={{ mb: 2.2 }}>
+    <Tabs value={tab} onChange={(_, value: 'ask' | 'memory' | 'advice') => setTab(value)} sx={{ mb: 2.2 }}>
       <Tab value="ask" label="Ask" icon={<HelpOutlineRounded fontSize="small"/>} iconPosition="start"/>
       <Tab value="memory" label={`Memory (${memory.length})`} icon={<MenuBookOutlined fontSize="small"/>} iconPosition="start"/>
+      <Tab value="advice" label="Advice" icon={<PsychologyOutlined fontSize="small"/>} iconPosition="start"/>
     </Tabs>
 
     {tab === 'ask' && <Box display="grid" gap={2.2} gridTemplateColumns={{ xs: '1fr', lg: 'minmax(0, 1.85fr) minmax(0, 1fr)' }}>
@@ -554,6 +605,25 @@ export default function Assistant() {
       </Alert>
     </Box>}
 
+    {tab === 'advice' && <Box display="grid" gap={2}>
+      <Paper variant="outlined" sx={{ p: 1.8 }}>
+        <Typography fontSize={11.5} color="text.secondary" sx={{ whiteSpace: 'pre-line' }}>
+          Advice is recorded from findings the application has already computed — an entry check on a
+          daily sheet, for example. It is never generated from a guess, and it never changes a figure.
+          Dismissing hides it for you and stops it being regenerated while the underlying value is
+          unchanged.
+        </Typography>
+        {adviceLoading && advice.length === 0 && <Box display="flex" alignItems="center" gap={1}><CircularProgress size={15}/><Typography fontSize={12} color="text.secondary">Reading advice…</Typography></Box>}
+      </Paper>
+      <AdvisoryPanel
+        advice={advice}
+        onDismiss={item => void dismissAdviceItem(item)}
+        onRefresh={() => void refreshAdviceList()}
+        refreshing={adviceBusy}
+        error={adviceError}
+        notice={adviceNotice}
+      />
+    </Box>}
     <FormDialog
       open={!!dialog} title={dialog?.mode === 'edit' ? 'Edit workspace memory' : 'Add workspace memory'}
       subtitle="The guide quotes this entry word for word whenever a question matches it. Keep it factual and short."

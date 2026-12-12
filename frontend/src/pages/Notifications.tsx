@@ -321,7 +321,7 @@ export default function Notifications() {
         {loading ? <Box py={8} display="grid" sx={{ placeItems: 'center' }}><CircularProgress/></Box> : items.length === 0
           ? <Box sx={{ p: 6, textAlign: 'center' }}>
             <Typography color="text.secondary" fontSize={13}>
-              {activeFilters ? 'No notification matches these filters.' : 'Your inbox is empty. Security decisions and task assignments arrive here.'}
+              {activeFilters ? 'No notification matches these filters.' : 'Your inbox is empty. Security decisions, task assignments and advice worth a second look arrive here.'}
             </Typography>
             {activeFilters && <Button size="small" sx={{ mt: 1 }} onClick={clearFilters}>Clear filters</Button>}
           </Box>
