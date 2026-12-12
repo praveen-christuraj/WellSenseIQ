@@ -240,6 +240,13 @@ class Settings(BaseSettings):
     # long one is used before it is rebuilt.
     entry_check_profile_window_days: int = 730
     entry_check_profile_max_age_hours: int = 24
+    # Durable advice: how computed findings are recorded, rephrased and
+    # suppressed. The caps bound one refresh pass so a sheet with many findings
+    # cannot flood the notification centre or the advice tab.
+    advisory_max_per_run: int = 25
+    advisory_notify_max_per_run: int = 10
+    advisory_dismiss_suppress_hours: int = 168
+    advisory_retention_days: int = 180
     # Offline LAN AI model (Ollama running on this host or another machine on the
     # same local network). Off by default so every module runs deterministically
     # without any network call until an operator enables it in .env.
@@ -393,6 +400,14 @@ class Settings(BaseSettings):
             raise ValueError("ENTRY_CHECK_PROFILE_WINDOW_DAYS must be between 30 and 3650")
         if not 1 <= self.entry_check_profile_max_age_hours <= 720:
             raise ValueError("ENTRY_CHECK_PROFILE_MAX_AGE_HOURS must be between 1 and 720")
+        if not 1 <= self.advisory_max_per_run <= 200:
+            raise ValueError("ADVISORY_MAX_PER_RUN must be between 1 and 200")
+        if not 0 <= self.advisory_notify_max_per_run <= 200:
+            raise ValueError("ADVISORY_NOTIFY_MAX_PER_RUN must be between 0 and 200")
+        if not 0 <= self.advisory_dismiss_suppress_hours <= 8760:
+            raise ValueError("ADVISORY_DISMISS_SUPPRESS_HOURS must be between 0 and 8760")
+        if not 30 <= self.advisory_retention_days <= 3650:
+            raise ValueError("ADVISORY_RETENTION_DAYS must be between 30 and 3650")
         for name, low, high in (
             ("cache_dashboard_seconds", 0, 600),
             ("cache_reference_seconds", 0, 3600),

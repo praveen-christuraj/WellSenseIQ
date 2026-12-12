@@ -15,6 +15,7 @@ import type { ColDef, ICellRendererParams } from 'ag-grid-community'
 import { DataTable } from '../components/DataTable'
 import { ErrorMessage, FormDialog, PageHeading, Tag } from '../components/Common'
 import { Caution, RestoreCautions } from '../components/ui/Caution'
+import PageGuidanceBanner from '../components/advisory/PageGuidanceBanner'
 import { isOpenWellStatus } from '../lib/rigWell'
 import { WellCostPrintDialog } from '../components/daily-cost/WellCostPrintDialog'
 import { BulkDailyCostPrintDialog } from '../components/daily-cost/BulkDailyCostPrintDialog'
@@ -637,6 +638,8 @@ export default function DailyCostManagement() {
         {!deletedView && can('daily-cost:create') && <Button variant="contained" startIcon={<AddRounded/>} onClick={openCreate} disabled={!wells.length || !reference?.afes.length}>New daily sheet</Button>}
       </Box>}
     />
+
+    {!deletedView && <PageGuidanceBanner page="/daily-cost" />}
 
     {!deletedView && <Paper variant="outlined" data-testid="daily-cost-working-scope" sx={{ borderRadius: 1.5, mb: 2, overflow: 'hidden' }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.4, flexWrap: 'wrap', px: 2, py: 1.25 }}>
