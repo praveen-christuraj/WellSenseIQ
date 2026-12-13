@@ -36,13 +36,13 @@ def overview(db: Db, user: Current) -> AssistantOverview:
     dependencies=[Depends(require("assistant:read"))],
 )
 def ai_status(probe: bool = Query(default=False)) -> AiConnectionStatus:
-    """Configuration posture and optional LAN reachability check for Ollama."""
+    """Provider-neutral configuration posture and optional private endpoint probe."""
     return ollama.check_status(probe=probe)
 
 
 @router.post("/ask", response_model=AssistantAnswer, dependencies=[Depends(require("assistant:read"))])
 def ask(payload: AssistantAskIn, db: Db, user: Current, request: Request) -> AssistantAnswer:
-    """Answer one question from constant memory, workspace figures, and optional LAN Ollama AI."""
+    """Answer from application memory/workspace evidence and optional private AI planning."""
     answer = service.ask(
         db,
         user.organization_id,
@@ -50,20 +50,28 @@ def ask(payload: AssistantAskIn, db: Db, user: Current, request: Request) -> Ass
         payload.question,
         route=payload.route,
         use_ai=payload.use_ai,
+        context=payload.context,
+        request=request,
     )
-    if payload.use_ai and answer.intent != "permission" and not answer.memory_key.startswith("operations-"):
-        outcome = (
-            f"answered by {answer.ai_model}"
-            if answer.ai_used
-            else f"communication alert ({answer.ai_error_code or 'error'}), local fallback used"
-        )
+    if (
+        payload.use_ai
+        and (answer.ai_provider or answer.ai_error_code)
+        and answer.intent != "permission"
+        and not answer.memory_key.startswith("operations-")
+    ):
+        if answer.ai_error_code:
+            outcome = f"provider fallback ({answer.ai_error_code}); deterministic answer retained"
+        elif answer.ai_used:
+            outcome = "provider selected approved read tools; evidence rendered deterministically"
+        else:
+            outcome = "planner completed without an approved read; deterministic answer retained"
         audit.record(
             db,
             organization_id=user.organization_id,
             action="ai-query",
             entity_type="assistant",
             actor=user,
-            entity_label=answer.ai_model or "ollama",
+            entity_label=answer.ai_model or "private AI",
             summary=f"Guide AI query ({answer.intent}): {outcome}",
             request=request,
         )

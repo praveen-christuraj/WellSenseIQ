@@ -2331,7 +2331,7 @@ export type OpsStudy = {
   ai_error: string
   ai_error_code: import('./ai').AiErrorCode
 }
-export const opsAiStatus = () => api<import('./ai').AiConnectionStatus>('/operations/ai-status?probe=true', { action: 'Check offline AI connection' })
+export const opsAiStatus = () => api<import('./ai').AiConnectionStatus>('/operations/ai-status?probe=true', { action: 'Check WellSenseIQ AI connection' })
 export const reviewBrief = (id: string, useAi: boolean, includeDeleted = false) => api<OpsStudy>(`/operations/reports/${id}/brief${includeDeleted ? '?include_deleted=true' : ''}`, {
   method: 'POST', body: body({ use_ai: useAi }), action: 'Generate daily narrative',
 })

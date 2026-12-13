@@ -64,22 +64,22 @@ export function AiCostReviewPanel({
     try {
       const status = await costIntelligenceAiStatus(true)
       setAiStatus(status)
-      if (status.status === 'ready') {
+      if (status.status === 'ready' || (status.reachable && status.model_available === null)) {
         setCommError({ message: '', code: '' })
       } else if (status.message) {
         setCommError({ message: status.message, code: status.error_code })
-        if (notifyOnFailure) reportApiError(status.message, status.error_code === 'disabled' ? 503 : 503)
+        if (notifyOnFailure) reportApiError(status.message, 503)
       }
       return status
     } catch (failure) {
-      const msg = (failure as Error).message || 'AI communication error: unable to contact the Ollama service.'
+      const msg = (failure as Error).message || 'AI communication error: unable to contact the configured AI provider.'
       setCommError({ message: msg, code: 'unreachable' })
       setAiStatus(prev => ({
         enabled: prev?.enabled ?? true,
-        provider: 'ollama',
+        provider: prev?.provider ?? 'private',
         model: prev?.model ?? '',
         endpoint: prev?.endpoint ?? '',
-        api_path: prev?.api_path ?? '/api/chat',
+        api_path: prev?.api_path ?? '',
         timeout_seconds: prev?.timeout_seconds ?? 90,
         status: 'error',
         probed: true,
@@ -120,10 +120,10 @@ export function AiCostReviewPanel({
       updateReview(result)
       setAiStatus(prev => ({
         enabled: true,
-        provider: 'ollama',
+        provider: prev?.provider ?? 'private',
         model: result.model,
         endpoint: result.endpoint || prev?.endpoint || '',
-        api_path: prev?.api_path ?? '/api/chat',
+        api_path: prev?.api_path ?? '',
         timeout_seconds: prev?.timeout_seconds ?? 90,
         status: 'ready',
         probed: true,
@@ -136,7 +136,7 @@ export function AiCostReviewPanel({
       }))
     } catch (failure) {
       if (token !== activeRun.current) return
-      const msg = (failure as Error).message || 'AI communication error: failed to communicate with the Ollama host.'
+      const msg = (failure as Error).message || 'AI communication error: failed to communicate with the configured AI provider.'
       const lower = msg.toLowerCase()
       const inferred: AiErrorCode = lower.includes('not enabled') ? 'disabled'
         : lower.includes('refused') ? 'connection_refused'
@@ -171,7 +171,7 @@ export function AiCostReviewPanel({
       return
     }
     const status = await checkConnection(true)
-    if (status && status.status === 'ready') {
+    if (status?.reachable && status.model_available !== false) {
       void runReview()
     }
   }, [checkConnection, runReview, updateReview])
@@ -184,8 +184,8 @@ export function AiCostReviewPanel({
     <SectionCard
       title="AI Cost Analytic Review"
       subtitle={engaged
-        ? 'Offline LAN Ollama model engaged to inspect anomalies, suspected data-entry mistakes and budget risks across your permitted records.'
-        : 'Optional. Switch on only when you want the configured offline Ollama model to review anomalies, entry mistakes and cost performance.'}
+        ? 'WellSenseIQ AI engaged to inspect anomalies, suspected data-entry mistakes and budget risks across your permitted records.'
+        : 'Optional. Switch on only when you want the configured private AI provider to review anomalies, entry mistakes and cost performance.'}
       sx={{ mb: 2 }}
       meta={
         <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
@@ -209,7 +209,7 @@ export function AiCostReviewPanel({
         <Box display="flex" alignItems="center" gap={1}>
           <PsychologyOutlined sx={{ fontSize: 18, color: 'text.secondary', flexShrink: 0 }}/>
           <Typography fontSize={12.3} color="text.secondary">
-            Deterministic Cost Intelligence runs without any model by default. Enable the toggle above to run an on-demand review using the LAN Ollama model configured in <Box component="span" fontFamily="monospace">.env</Box>.
+            Deterministic Cost Intelligence runs without any model by default. Enable the toggle above to run an on-demand review using the private AI provider configured in <Box component="span" fontFamily="monospace">.env</Box>.
           </Typography>
         </Box>
       )}
@@ -305,7 +305,7 @@ export function AiCostReviewPanel({
                   Running automated cost analytic review{scope === 'well' && selectedWell ? ` on ${selectedWell.well_code}` : ` across ${wells.length} well(s)`}…
                 </Typography>
                 <Typography fontSize={11.5} color="text.secondary">
-                  Inspecting statistical findings, daily-sheet entry checks and budget balances via {aiStatus?.model || 'Ollama'}.
+                  Inspecting statistical findings, daily-sheet entry checks and budget balances via {aiStatus?.model || 'private AI'}.
                 </Typography>
               </Box>
             </Paper>

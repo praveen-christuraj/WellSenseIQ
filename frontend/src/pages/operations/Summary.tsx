@@ -38,6 +38,7 @@ import {
 import {
   DescriptionOutlined,
   DownloadOutlined,
+  HelpOutlineRounded,
   PictureAsPdfOutlined,
   SearchRounded,
   TableChartOutlined,
@@ -128,6 +129,7 @@ const statusTone = (status: string): Tone => {
 }
 
 const CAUTION_PAGE = 'operations-summary'
+const WELL_ASSISTANT_QUESTION = 'Summarize this well’s recent operations and current progress.'
 
 export default function OperationsSummary() {
   const { can } = useAuth()
@@ -688,6 +690,17 @@ export default function OperationsSummary() {
       facts={facts}
       actions={
         <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center" useFlexGap>
+          {well && can('assistant:read') && (
+            <Button
+              size="small"
+              variant="outlined"
+              component={RouterLink}
+              to={`/assistant?context=well&record_id=${encodeURIComponent(well)}&q=${encodeURIComponent(WELL_ASSISTANT_QUESTION)}`}
+              startIcon={<HelpOutlineRounded fontSize="small" />}
+            >
+              Ask Assistant
+            </Button>
+          )}
           {view === 'sequence' ? (
             <Button
               size="small"

@@ -135,14 +135,14 @@ export default function OperationsGuide() {
       {can('assistant:read') && (
         <SectionCard
           title="Ask Well Operations & Drilling/Completion AI"
-          subtitle="Searches your RBAC-authorized Well Operations database (depths MD/TVD, ROP, NPT/UPA, surveys, plans), OpenWells codes, and the D&C engineering reference. Toggle Offline AI for richer synthesis from your local LAN Ollama model."
+          subtitle="Searches your RBAC-authorized Well Operations database (depths MD/TVD, ROP, NPT/UPA, surveys, plans), OpenWells codes, and the D&C engineering reference. Toggle WellSenseIQ AI for optional synthesis from your configured private model."
           action={
             <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
               <FormControlLabel
                 control={<Switch size="small" checked={useAi} onChange={(_, v) => setUseAi(v)} disabled={loading} />}
                 label={
                   <Typography fontSize={12.5} fontWeight={600}>
-                    Offline AI (Ollama)
+                    WellSenseIQ AI
                   </Typography>
                 }
               />
@@ -159,12 +159,12 @@ export default function OperationsGuide() {
           }
         >
           <Stack spacing={1.5}>
-            {aiCheck && aiCheck.reachable && aiCheck.model_available && (
+            {aiCheck && aiCheck.reachable && aiCheck.model_available !== false && (
               <Alert severity="success" onClose={() => setAiCheck(null)}>
-                Offline AI ready — model <strong>{aiCheck.model}</strong> reachable at <code>{aiCheck.endpoint}</code>.
+                WellSenseIQ AI ready — model <strong>{aiCheck.model}</strong> reachable at <code>{aiCheck.endpoint}</code>.
               </Alert>
             )}
-            {aiCheck && (!aiCheck.reachable || !aiCheck.model_available) && (
+            {aiCheck && (!aiCheck.reachable || aiCheck.model_available === false) && (
               <AiStatusAlert
                 message={aiCheck.message}
                 errorCode={aiCheck.error_code}
@@ -403,9 +403,9 @@ export default function OperationsGuide() {
         </SectionCard>
       ))}
       <Alert severity="info">
-        All offline AI queries run exclusively against your organization’s local LAN Ollama server (zero public cloud
-        egress), enforce every Well Operations RBAC capability, and keep verified database calculations intact when the
-        AI model is unavailable. All operational timestamps are displayed in {WAT_LABEL}.
+        All WellSenseIQ AI requests go server-to-server to the configured provider. Well Operations reads enforce every
+        RBAC capability, and verified database calculations remain intact when the model is unavailable. All operational
+        timestamps are displayed in {WAT_LABEL}.
       </Alert>
     </OpsShellV2>
   )

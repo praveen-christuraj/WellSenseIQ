@@ -58,12 +58,16 @@ class OllamaCommunicationError(RuntimeError):
 
 @dataclass(frozen=True)
 class OllamaReply:
-    """Sanitized model reply plus diagnostic timing."""
+    """Backward-compatible normalized reply plus provider metadata."""
 
     content: str
     model: str
     endpoint: str
     duration_ms: int
+    tool_calls: tuple[Any, ...] = ()
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    finish_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -454,10 +458,18 @@ def _parse_model_names(payload: dict[str, Any]) -> list[str]:
 
 def ensure_enabled(settings: Settings | None = None) -> Settings:
     cfg = settings or get_settings()
-    if not cfg.ollama_enabled:
+    if cfg.ai_provider != "ollama":
+        if not cfg.ai_enabled:
+            raise OllamaCommunicationError(
+                "WellSenseIQ AI is disabled in server configuration. Deterministic workspace answers remain available.",
+                code="disabled",
+                endpoint="",
+                model=cfg.ai_model,
+            )
+        return cfg
+    if not (cfg.ai_enabled or cfg.ollama_enabled):
         raise OllamaCommunicationError(
-            "Offline AI model is not enabled in server configuration. "
-            "Set OLLAMA_ENABLED=true and OLLAMA_BASE_URL=http://<ollama-pc-ip>:11434 in .env, then restart the API.",
+            "WellSenseIQ AI is disabled in server configuration. Set OLLAMA_ENABLED=true (legacy) or AI_ENABLED=true, then restart the API.",
             code="disabled",
             endpoint=cfg.ollama_endpoint_label,
             model=cfg.ollama_model,
@@ -466,23 +478,44 @@ def ensure_enabled(settings: Settings | None = None) -> Settings:
 
 
 def check_status(*, probe: bool = False, settings: Settings | None = None) -> AiConnectionStatus:
-    """Return the configured Ollama posture and optionally verify LAN connectivity."""
+    """Return the normalized provider posture and optionally probe its endpoint."""
     cfg = settings or get_settings()
+    if cfg.ai_provider != "ollama":
+        from app.services.ai.providers import provider_status
+
+        result = provider_status(cfg, probe=probe)
+        try:
+            return AiConnectionStatus.model_validate(result)
+        except Exception as exc:  # noqa: BLE001 - malformed provider status must not break the UI
+            log.exception("AI provider returned an invalid status shape")
+            return AiConnectionStatus(
+                enabled=bool(cfg.ai_enabled),
+                provider=cfg.ai_provider,
+                model=cfg.ai_model,
+                endpoint="",
+                api_path=cfg.ai_chat_path,
+                timeout_seconds=cfg.ai_timeout_seconds,
+                status="error",
+                probed=bool(probe),
+                error_code="invalid_response",
+                message="AI provider status could not be normalized; verified local results remain available.",
+            )
+    enabled = bool(cfg.ai_enabled or cfg.ollama_enabled)
     endpoint = cfg.ollama_endpoint_label
     base = AiConnectionStatus(
-        enabled=bool(cfg.ollama_enabled),
+        enabled=enabled,
         provider="ollama",
         model=cfg.ollama_model,
         endpoint=endpoint,
         api_path=cfg.ollama_api_path,
         timeout_seconds=cfg.ollama_timeout_seconds,
     )
-    if not cfg.ollama_enabled:
+    if not enabled:
         base.status = "disabled"
         base.error_code = "disabled"
         base.message = (
-            "Offline Ollama AI is disabled. Set OLLAMA_ENABLED=true and OLLAMA_BASE_URL in .env "
-            "to connect to the LAN model host."
+            "WellSenseIQ AI is disabled. Set OLLAMA_ENABLED=true or AI_ENABLED=true in server configuration "
+            "to connect to the private model host."
         )
         return base
     if not probe:
@@ -650,8 +683,40 @@ def chat(
     settings: Settings | None = None,
     think: bool | None = None,
 ) -> OllamaReply:
-    """Send a single-turn grounded request to the configured LAN Ollama model."""
+    """Send a single-turn grounded request through the selected provider adapter."""
     cfg = ensure_enabled(settings)
+    if cfg.ai_provider != "ollama":
+        from app.services.ai.providers import ProviderError, ProviderRequest, normalized_chat
+
+        try:
+            reply = normalized_chat(
+                ProviderRequest(
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    json_mode=json_mode,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                ),
+                cfg,
+            )
+        except ProviderError as error:
+            raise OllamaCommunicationError(
+                error.message,
+                code=error.code,
+                endpoint=error.endpoint,
+                model=error.model,
+                status_code=error.status_code,
+            ) from error
+        return OllamaReply(
+            content=_clean_text(reply.content),
+            model=reply.model,
+            endpoint=reply.endpoint,
+            duration_ms=reply.duration_ms,
+            tool_calls=reply.tool_calls,
+            prompt_tokens=reply.prompt_tokens,
+            completion_tokens=reply.completion_tokens,
+            finish_reason=reply.finish_reason,
+        )
     protocol, payload = _build_payload(
         cfg,
         system_prompt=system_prompt,

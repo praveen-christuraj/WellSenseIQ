@@ -1,4 +1,4 @@
-"""Opt-in AI cost analysis for Cost Intelligence backed by offline LAN Ollama.
+"""Opt-in AI cost analysis for Cost Intelligence using the selected provider.
 
 Deterministic Cost Intelligence in ``services/cost_intelligence.py`` remains
 completely unchanged and runs without any model by default. This module is called
@@ -505,12 +505,12 @@ def generate_review(
     data: IntelligenceAiReviewIn,
     request: Request | None = None,
 ) -> IntelligenceAiReviewOut:
-    """Run an audited, opt-in Ollama cost analytic review over tenant records."""
+    """Run an audited, opt-in provider-assisted review over tenant records."""
     if data.scope == "well" and not data.well_id.strip():
         raise HTTPException(status_code=422, detail="Select a well before requesting a single-well AI review.")
 
-    # Verify Ollama is enabled before doing heavy inspection, so disabled setups
-    # return an immediate, actionable alert.
+    # Verify the selected provider is enabled before doing heavy inspection, so
+    # disabled setups return an immediate, actionable alert.
     try:
         cfg = ollama_service.ensure_enabled()
     except ollama_service.OllamaCommunicationError as exc:
@@ -577,6 +577,8 @@ def generate_review(
     )
 
     label_target = detail.well.well_code if detail is not None else f"portfolio ({overview.kpis.wells} well(s))"
+    # Release the read transaction and pooled connection before remote inference.
+    db.rollback()
     try:
         reply = ollama_service.chat(
             system_prompt=REVIEW_SYSTEM_PROMPT,

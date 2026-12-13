@@ -19,7 +19,7 @@ import { reportApiError } from '../lib/api'
 import {
   ASSISTANT_CATEGORIES, askGuide, assistantAiStatus, assistantHistory, assistantMemory, assistantOverview,
   createAssistantMemory, deleteAssistantMemory, updateAssistantMemory,
-  type AssistantAnswer, type AssistantConversation, type AssistantMemoryCategory,
+  type AssistantAnswer, type AssistantAskContext, type AssistantConversation, type AssistantMemoryCategory,
   type AssistantMemoryEntry, type AssistantOverview,
 } from '../lib/assistant'
 import { advisoryList, dismissAdvice, refreshAdvice, type AdviceRecord } from '../lib/advisory'
@@ -101,6 +101,24 @@ function MemoryRow({ entry, canManage, onEdit, onDelete }: {
 export default function Assistant() {
   const { can } = useAuth()
   const location = useLocation()
+  const contextHint = useMemo<AssistantAskContext | null>(() => {
+    const params = new URLSearchParams(location.search)
+    const module = params.get('context')
+    const record_id = (params.get('record_id') || '').trim().slice(0, 80)
+    if (!record_id) return null
+    if (module === 'invoice' || module === 'operations_report' || module === 'well') {
+      return { module, record_id }
+    }
+    return null
+  }, [location.search])
+  const contextQuestion = useMemo(() => new URLSearchParams(location.search).get('q')?.slice(0, 500) ?? '', [location.search])
+  const contextLabel = contextHint?.module === 'invoice'
+    ? 'Invoice / IDVS'
+    : contextHint?.module === 'operations_report'
+      ? 'Well Operations report'
+      : contextHint?.module === 'well'
+        ? 'Well'
+        : ''
   const canManage = can('assistant:manage')
   const [tab, setTab] = useState<'ask' | 'memory' | 'advice'>('ask')
 
@@ -198,13 +216,13 @@ export default function Assistant() {
       }
       return status
     } catch (failure) {
-      const msg = (failure as Error).message || 'AI communication error: unable to verify the Ollama host.'
+      const msg = (failure as Error).message || 'AI communication error: unable to verify the configured private endpoint.'
       setAiStatus(prev => ({
         enabled: prev?.enabled ?? true,
-        provider: 'ollama',
+        provider: prev?.provider ?? 'private',
         model: prev?.model ?? '',
         endpoint: prev?.endpoint ?? '',
-        api_path: prev?.api_path ?? '/api/chat',
+        api_path: prev?.api_path ?? '',
         timeout_seconds: prev?.timeout_seconds ?? 90,
         status: 'error',
         probed: true,
@@ -241,6 +259,9 @@ export default function Assistant() {
 
   useEffect(() => { void loadMemory() }, [loadMemory])
   useEffect(() => { void loadAdvice() }, [loadAdvice])
+  useEffect(() => {
+    if (contextHint && contextQuestion) setQuestion(contextQuestion)
+  }, [contextHint, contextQuestion])
 
   const handleToggleAi = useCallback((next: boolean) => {
     setUserToggledAi(true)
@@ -257,17 +278,22 @@ export default function Assistant() {
     setError('')
     setAsked(value)
     try {
-      const result = await askGuide(value, location.pathname === '/assistant' ? '' : location.pathname, engageAi)
+      const result = await askGuide(
+        value,
+        location.pathname === '/assistant' ? '' : location.pathname,
+        engageAi,
+        contextHint,
+      )
       setAnswer(result)
       setQuestion('')
       if (result.ai_error) {
         reportApiError(result.ai_error, 503)
         setAiStatus(prev => ({
           enabled: result.ai_error_code !== 'disabled',
-          provider: 'ollama',
+          provider: prev?.provider ?? 'private',
           model: result.ai_model || prev?.model || '',
           endpoint: prev?.endpoint ?? '',
-          api_path: prev?.api_path ?? '/api/chat',
+          api_path: prev?.api_path ?? '',
           timeout_seconds: prev?.timeout_seconds ?? 90,
           status: result.ai_error_code === 'disabled' ? 'disabled' : 'error',
           probed: true,
@@ -299,7 +325,7 @@ export default function Assistant() {
     } finally {
       setAsking(false)
     }
-  }, [asking, location.pathname, useAi])
+  }, [asking, contextHint, location.pathname, useAi])
 
   const openCreate = () => { setDraft(EMPTY_DRAFT); setDialogError(''); setDialog({ mode: 'create' }) }
   const openEdit = (entry: AssistantMemoryEntry) => { setDraft(draftFrom(entry)); setDialogError(''); setDialog({ mode: 'edit', entry }) }
@@ -397,6 +423,14 @@ export default function Assistant() {
     {tab === 'ask' && <Box display="grid" gap={2.2} gridTemplateColumns={{ xs: '1fr', lg: 'minmax(0, 1.85fr) minmax(0, 1fr)' }}>
       <Box display="grid" gap={2} alignContent="start">
         <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5 }}>
+          {contextHint && <Alert severity="info" sx={{ mb: 1.3 }}>
+            <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} flexWrap="wrap">
+              <Typography fontSize={12.2}>
+                Contextual read: <strong>{contextLabel}</strong>. The server re-resolves the record and checks your current permissions.
+              </Typography>
+              <Button component={RouterLink} to="/assistant" size="small" color="inherit">Clear context</Button>
+            </Box>
+          </Alert>}
           <Box display="flex" alignItems="center" justifyContent="space-between" gap={1.2} flexWrap="wrap" mb={1.4} pb={1.2} sx={{ borderBottom: '1px solid', borderColor: 'divider' }}>
             <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
               <PsychologyOutlined sx={{ fontSize: 19, color: useAi ? 'primary.main' : 'text.secondary' }}/>
@@ -407,10 +441,10 @@ export default function Assistant() {
                     size="small"
                     checked={useAi}
                     onChange={event => handleToggleAi(event.target.checked)}
-                    slotProps={{ input: { 'aria-label': 'Engage offline AI model' } }}
+                    slotProps={{ input: { 'aria-label': 'Use private AI tool selection' } }}
                   />
                 }
-                label={<Typography fontSize={12.5} fontWeight={700}>AI database & workflow mode</Typography>}
+                label={<Typography fontSize={12.5} fontWeight={700}>Private AI tool-selection</Typography>}
               />
               {(() => {
                 const badge = aiStatusBadge(aiStatus ?? overview?.ai, checkingAi)
@@ -436,7 +470,7 @@ export default function Assistant() {
                 model={aiStatus.model}
                 endpoint={aiStatus.endpoint}
                 busy={checkingAi || asking}
-                fallbackNote="Questions will still return exact verified workspace and memory figures until the Ollama PC responds."
+                fallbackNote="Verified workspace and memory results remain available while private AI is unavailable."
                 onCheckConnection={() => void probeAiConnection(true)}
                 onDismiss={() => setAiBannerDismissed(true)}
               />
@@ -479,7 +513,7 @@ export default function Assistant() {
             <Typography fontSize={12.8} fontWeight={700}>{asked}</Typography>
             <Typography fontSize={11.5} color="text.secondary">
               {useAi
-                ? `Searching permitted workspace records and consulting ${aiStatus?.model || overview?.ai?.model || 'the LAN Ollama model'}…`
+                ? `Selecting permitted read tools with ${aiStatus?.model || overview?.ai?.model || 'private AI'}…`
                 : 'Reading memory and the workspace figures you may see…'}
             </Typography>
           </Box>

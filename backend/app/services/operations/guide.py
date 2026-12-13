@@ -32,7 +32,7 @@ TOPICS = (
           'workflow extract extraction review reopen amend source draft submit approve daily report ddr dcr dmr rmr summary export',
           'ops-report:read', '/operations/reports',
           'File the original, extract or enter a draft, then review and submit the time log in West Africa Time (WAT, UTC+1:00). Submitted and approved reports count in analytics and can be reopened to draft with remarks when corrections are needed.',
-          ('Open the rig, well and optional drilling or completion scope. Choose a filed document or upload and extract a PDF or Excel report (with optional offline AI prefill refinement).',
+          ('Open the rig, well and optional drilling or completion scope. Choose a filed document or upload and extract a PDF or Excel report (with optional WellSenseIQ AI prefill refinement).',
            'Verify the extracted MD, TVD, bit depth, casing, mud properties, surveys, narrative fields and WAT activity clocks. Use the AI narrative generator to draft or polish 24-hr summaries and forecasts from extracted rows.',
            'Confirm suggested blocks, save, then submit and approve. Authorized users can click Reopen with audit remarks to return a submitted or approved report to draft. Open Operation Summary to export the full multi-day well summary as PDF, Excel or CSV.')),
     Topic('codes', 'Read the printed codes', 'What do OpenWells codes and source marks mean?',
@@ -440,7 +440,7 @@ def answers(question, route, permissions, *, db=None, organization_id=None):
     return AssistantAnswer(
         answer='I can search recorded Well Operations reports, timelines, depths (MD/TVD), ROP, NPT/UPA and surveys, '
                'and explain Drilling & Completion engineering principles, OpenWells codes and module workflows. '
-               'Name a well (or enable Offline AI) to run a deeper analysis.',
+               'Name a well (or enable WellSenseIQ AI) to run a deeper analysis.',
         intent='knowledge', confidence='low', category='faq', memory_key='operations-guide',
         follow_ups=[
             *(

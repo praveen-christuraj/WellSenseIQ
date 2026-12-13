@@ -261,7 +261,7 @@ AiFindingCategory = Literal["anomaly", "entry-mistake", "budget", "trend", "npt-
 
 
 class IntelligenceAiReviewIn(BaseModel):
-    """Opt-in request to engage the offline LAN Ollama model on Cost Intelligence."""
+    """Opt-in request to engage the configured AI provider for Cost Intelligence."""
 
     scope: AiReviewScope = "portfolio"
     focus: AiReviewFocus = "full"
@@ -307,7 +307,7 @@ class IntelligenceAiEntrySignal(BaseModel):
 
 
 class IntelligenceAiReviewOut(BaseModel):
-    """Automated cost analytic review generated on demand by Ollama."""
+    """Automated cost analytic review generated on demand by the selected provider."""
 
     generated_at: datetime
     as_of: date

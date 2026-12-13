@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { ArrowBack, ArrowForward, AttachFile, CheckCircleOutline, DeleteOutline, Download, EditOutlined, FileDownloadOutlined, PaymentOutlined, PictureAsPdfOutlined, ReplayRounded, SwapHoriz, UploadFile, VisibilityOutlined } from '@mui/icons-material'
+import { ArrowBack, ArrowForward, AttachFile, CheckCircleOutline, DeleteOutline, Download, EditOutlined, FileDownloadOutlined, HelpOutlineRounded, PaymentOutlined, PictureAsPdfOutlined, ReplayRounded, SwapHoriz, UploadFile, VisibilityOutlined } from '@mui/icons-material'
 import { Alert, Box, Button, Chip, IconButton, LinearProgress, Menu, MenuItem, Paper, Stack, Step, StepLabel, Stepper, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, TextField, Tooltip, Typography } from '@mui/material'
 import { FormDialog, PageHeading, Tag } from '../components/Common'
 import { IdvsSheet } from '../components/invoice/IdvsSheet'
@@ -126,6 +126,11 @@ export default function InvoiceDetailPage() {
   return <Box sx={{ pb: 4 }}>
     <PageHeading eyebrow="Invoice Processing / Saved IDVS" title={invoice.idvs_number} subtitle={`${invoice.vendor_name} · Invoice ${invoice.invoice_number} · ${invoice.service_description}`} meta={<>{invoice.is_deleted && <Tag tone="warning">Deleted entry</Tag>}<Tag tone={invoice.approval_status === 'approved' ? 'success' : invoice.approval_status === 'returned' ? 'error' : invoice.approval_status.startsWith('pending') ? 'warning' : 'neutral'}>{APPROVAL_STATUS_LABEL[invoice.approval_status]}</Tag><Tag tone={statusTone(invoice.display_status)}>{INVOICE_STATUS_LABEL[invoice.display_status]}</Tag><Tag>{invoice.currency_code}</Tag>{invoice.block_category && <Tag tone={invoice.block_category === 'jv' ? 'info' : 'success'}>{invoice.block_category === 'jv' ? 'JV Block' : 'Own Block'}</Tag>}{invoice.is_overdue && <Tag tone="error">Overdue</Tag>}<Tag>{invoice.attachment_count} attachment(s)</Tag></>} action={<Stack direction="row" gap={1} flexWrap="wrap">
       <Button variant="outlined" startIcon={<ArrowBack/>} onClick={() => navigate(can('invoice-processing:read') ? '/invoice-processing/register' : '/invoice-processing/approvals')}>{can('invoice-processing:read') ? 'Register' : 'My approvals'}</Button>
+      {can('assistant:read') && <Button
+        variant="outlined"
+        startIcon={<HelpOutlineRounded/>}
+        onClick={() => navigate(`/assistant?context=invoice&record_id=${encodeURIComponent(invoice.id)}&q=${encodeURIComponent(`Summarize IDVS ${invoice.idvs_number}`)}`)}
+      >Ask about this IDVS</Button>}
       {!invoice.is_deleted && invoice.can_edit && <Button variant="outlined" startIcon={<EditOutlined/>} onClick={() => navigate(`/invoice-processing/idvs/${invoice.id}`)}>Edit draft</Button>}
       {!invoice.is_deleted && invoice.can_submit_approval && <Button variant="contained" startIcon={<ArrowForward/>} onClick={() => openApproval('submit')}>Submit for approval</Button>}
       {!invoice.is_deleted && invoice.can_act_on_approval && <Button variant="contained" color="success" startIcon={<CheckCircleOutline/>} onClick={() => openApproval('approve')}>Approve {invoice.current_approval_role ? SIGNATURE_LABELS[invoice.current_approval_role] : 'stage'}</Button>}

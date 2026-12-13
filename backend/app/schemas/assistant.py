@@ -21,13 +21,41 @@ class AssistantFact(BaseModel):
     hint: str = ""
     route: str = ""
     permission: str = ""
+    source_module: str = ""
+    source_id: str = ""
+    source_key: str = ""
+    unit: str = ""
+    currency: str = ""
+    kind: str = "recorded"
+    as_of: datetime | None = None
 
 
 class AssistantSource(BaseModel):
-    """Where the answer comes from, as a page the user can open."""
+    """Where the answer comes from, as a page or approved reference."""
 
     label: str
     route: str
+    module: str = ""
+    record_id: str = ""
+    record_key: str = ""
+    kind: str = "workspace"
+
+
+class AssistantToolTrace(BaseModel):
+    """Privacy-minimized timing/result metadata for a server-executed read tool."""
+
+    tool: str
+    module: str
+    status: str = "ok"
+    duration_ms: int = 0
+    row_count: int = 0
+
+
+class AssistantAskContext(BaseModel):
+    """A UI hint resolved and re-authorized by the server; never a permission grant."""
+
+    module: Literal["invoice", "operations_report", "well"]
+    record_id: str = Field(min_length=1, max_length=80)
 
 
 class AssistantTable(BaseModel):
@@ -54,8 +82,13 @@ class AssistantAnswer(BaseModel):
     tables: list[AssistantTable] = Field(default_factory=list)
     steps: list[str] = Field(default_factory=list)
     sources: list[AssistantSource] = Field(default_factory=list)
+    filters: list[str] = Field(default_factory=list)
+    as_of: datetime | None = None
+    limits: list[str] = Field(default_factory=list)
+    tool_traces: list[AssistantToolTrace] = Field(default_factory=list)
     follow_ups: list[str] = Field(default_factory=list)
     ai_used: bool = False
+    ai_provider: str = ""
     ai_model: str = ""
     ai_duration_ms: int | None = None
     ai_error: str = ""
@@ -63,11 +96,12 @@ class AssistantAnswer(BaseModel):
 
 
 class AssistantAskIn(BaseModel):
-    """One question, optionally carrying the page route and offline AI switch."""
+    """One question, optionally carrying a page hint, scoped record, and AI switch."""
 
     question: str = Field(min_length=1, max_length=500)
     route: str = Field(default="", max_length=200)
     use_ai: bool = False
+    context: AssistantAskContext | None = None
 
 
 class AssistantMemoryOut(BaseModel):

@@ -84,6 +84,42 @@ def _ollama_path_problem(value: str, name: str) -> str | None:
     return None
 
 
+def _ai_base_url_problem(value: str) -> str | None:
+    """Validate a private AI provider base URL without embedded credentials."""
+    if not value:
+        return "AI_BASE_URL is required when AI_PROVIDER=openai_compatible and AI_ENABLED=true"
+    if "*" in value or any(ch.isspace() for ch in value):
+        return "AI_BASE_URL must not contain wildcards or spaces"
+    parts = urlsplit(value)
+    if parts.scheme.lower() not in {"http", "https"} or not parts.hostname:
+        return "AI_BASE_URL must contain an http(s) scheme and host"
+    if parts.username or parts.password:
+        return "credentials must not be embedded in AI_BASE_URL; use AI_API_KEY instead"
+    if parts.query or parts.fragment:
+        return "AI_BASE_URL must not contain query strings or fragments"
+    if ".." in (parts.path or "").split("/"):
+        return "AI_BASE_URL must not contain '..' path segments"
+    try:
+        port = parts.port
+    except ValueError:
+        return "AI_BASE_URL port must be between 1 and 65535"
+    if port is not None and not 1 <= port <= 65535:
+        return "AI_BASE_URL port must be between 1 and 65535"
+    return None
+
+
+def _ai_path_problem(value: str, name: str) -> str | None:
+    """Validate an absolute API path on the configured private host."""
+    if not value or not value.startswith("/") or value.startswith("//"):
+        return f"{name} must be a relative path beginning with '/', e.g. /v1/chat/completions"
+    if "://" in value or any(ch.isspace() for ch in value):
+        return f"{name} must be a relative path without a scheme or spaces"
+    parts = urlsplit(value)
+    if parts.query or parts.fragment or ".." in parts.path.split("/"):
+        return f"{name} must not contain query parameters, fragments, or '..' path segments"
+    return None
+
+
 def _origin_problem(value: str) -> str | None:
     """Return why ``value`` is not a browser origin, or ``None`` if it is.
 
@@ -247,9 +283,27 @@ class Settings(BaseSettings):
     advisory_notify_max_per_run: int = 10
     advisory_dismiss_suppress_hours: int = 168
     advisory_retention_days: int = 180
-    # Offline LAN AI model (Ollama running on this host or another machine on the
-    # same local network). Off by default so every module runs deterministically
-    # without any network call until an operator enables it in .env.
+    # Provider-neutral model switch. The existing Ollama settings remain the
+    # default adapter and OLLAMA_ENABLED is retained as a backwards-compatible
+    # enable flag for existing installations.
+    ai_provider: str = "ollama"
+    ai_enabled: bool = False
+    ai_base_url: str = ""
+    ai_chat_path: str = "/v1/chat/completions"
+    ai_models_path: str = "/v1/models"
+    ai_model: str = ""
+    ai_api_key: str = ""
+    ai_ca_cert: str = ""
+    ai_connect_timeout_seconds: int = 5
+    ai_timeout_seconds: int = 90
+    ai_temperature: float = 0.1
+    ai_max_tokens: int = 1200
+    ai_max_concurrent: int = 4
+    ai_agent_max_tool_calls: int = 4
+
+    # Legacy Ollama adapter (Ollama running on this host or another machine on
+    # the private network). Off by default so every module remains deterministic
+    # and local until an operator enables it in .env.
     ollama_enabled: bool = False
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_api_path: str = "/api/chat"
@@ -475,6 +529,79 @@ class Settings(BaseSettings):
         self.ollama_api_key = (self.ollama_api_key or "").strip()
         self.ollama_ca_cert = (self.ollama_ca_cert or "").strip()
 
+        self.ai_provider = (self.ai_provider or "").strip().lower()
+        if self.ai_provider not in {"ollama", "openai_compatible"}:
+            raise ValueError("AI_PROVIDER must be 'ollama' or 'openai_compatible'")
+        self.ai_base_url = (self.ai_base_url or "").strip().rstrip("/")
+        self.ai_chat_path = (self.ai_chat_path or "").strip() or "/v1/chat/completions"
+        self.ai_models_path = (self.ai_models_path or "").strip() or "/v1/models"
+        if len(self.ai_chat_path) > 1:
+            self.ai_chat_path = self.ai_chat_path.rstrip("/")
+        if len(self.ai_models_path) > 1:
+            self.ai_models_path = self.ai_models_path.rstrip("/")
+        for path, name in ((self.ai_chat_path, "AI_CHAT_PATH"), (self.ai_models_path, "AI_MODELS_PATH")):
+            path_problem = _ai_path_problem(path, name)
+            if path_problem:
+                raise ValueError(path_problem)
+        if not 1 <= self.ai_connect_timeout_seconds <= 60:
+            raise ValueError("AI_CONNECT_TIMEOUT_SECONDS must be between 1 and 60")
+        if not 5 <= self.ai_timeout_seconds <= 300:
+            raise ValueError("AI_TIMEOUT_SECONDS must be between 5 and 300")
+        if self.ai_connect_timeout_seconds > self.ai_timeout_seconds:
+            raise ValueError("AI_CONNECT_TIMEOUT_SECONDS must not exceed AI_TIMEOUT_SECONDS")
+        if not 0.0 <= self.ai_temperature <= 1.0:
+            raise ValueError("AI_TEMPERATURE must be between 0.0 and 1.0")
+        if not 128 <= self.ai_max_tokens <= 8192:
+            raise ValueError("AI_MAX_TOKENS must be between 128 and 8192")
+        if not 1 <= self.ai_max_concurrent <= 64:
+            raise ValueError("AI_MAX_CONCURRENT must be between 1 and 64")
+        if not 1 <= self.ai_agent_max_tool_calls <= 4:
+            raise ValueError("AI_AGENT_MAX_TOOL_CALLS must be between 1 and 4")
+        self.ai_model = (self.ai_model or "").strip()
+        self.ai_api_key = (self.ai_api_key or "").strip()
+        self.ai_ca_cert = (self.ai_ca_cert or "").strip()
+        if self.ai_provider == "openai_compatible" and self.ai_enabled:
+            ai_url_problem = _ai_base_url_problem(self.ai_base_url)
+            if ai_url_problem:
+                raise ValueError(ai_url_problem)
+            if not self.ai_model or not _OLLAMA_MODEL_RE.fullmatch(self.ai_model):
+                raise ValueError("AI_MODEL must be a valid provider model ID when company AI is enabled")
+            parsed_ai_base = urlsplit(self.ai_base_url)
+            ai_base_path = (parsed_ai_base.path or "").rstrip("/")
+            for suffix in ("/v1/chat/completions", "/chat/completions"):
+                if ai_base_path.lower().endswith(suffix):
+                    trimmed_prefix = ai_base_path[:-len(suffix)]
+                    host = (parsed_ai_base.hostname or "").lower()
+                    if ":" in host:
+                        host = f"[{host}]"
+                    netloc = f"{host}:{parsed_ai_base.port}" if parsed_ai_base.port is not None else host
+                    self.ai_base_url = f"{parsed_ai_base.scheme.lower()}://{netloc}{trimmed_prefix}"
+                    if self.ai_chat_path == "/v1/chat/completions":
+                        self.ai_chat_path = suffix
+                    break
+            if ai_base_path.lower().endswith("/v1"):
+                # OpenAI-compatible deployments commonly publish their base URL
+                # with /v1 already included; avoid duplicating it in default paths.
+                if self.ai_chat_path == "/v1/chat/completions":
+                    self.ai_chat_path = "/chat/completions"
+                if self.ai_models_path == "/v1/models":
+                    self.ai_models_path = "/models"
+
+        # AI credentials must never be sent in cleartext. Deployed staging and
+        # production endpoints also require TLS even when the provider is an
+        # unauthenticated private-network service.
+        selected_ai_enabled = self.ai_enabled or (
+            self.ai_provider == "ollama" and self.ollama_enabled
+        )
+        if selected_ai_enabled:
+            selected_url = self.ollama_base_url if self.ai_provider == "ollama" else self.ai_base_url
+            selected_key = self.ollama_api_key if self.ai_provider == "ollama" else self.ai_api_key
+            selected_scheme = urlsplit(selected_url).scheme.lower()
+            if selected_key and selected_scheme != "https":
+                raise ValueError("The selected AI provider API key requires an HTTPS endpoint")
+            if self.environment in {"staging", "production"} and selected_scheme != "https":
+                raise ValueError("The selected AI provider endpoint must use HTTPS in staging and production")
+
         if self.is_production:
             if not self.secret_key or self.secret_key in PLACEHOLDER_SECRETS or len(self.secret_key) < 32:
                 raise ValueError(
@@ -503,7 +630,7 @@ class Settings(BaseSettings):
         return self
 
     # ------------------------------------------------------------------ masking
-    _SECRET_FIELDS = ("secret_key", "seed_admin_password", "database_url", "seed_admin_email", "ollama_api_key")
+    _SECRET_FIELDS = ("secret_key", "seed_admin_password", "database_url", "seed_admin_email", "ollama_api_key", "ai_api_key")
 
     @classmethod
     def _mask(cls, value: str) -> str:

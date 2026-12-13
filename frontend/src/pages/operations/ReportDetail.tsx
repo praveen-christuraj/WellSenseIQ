@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link as RouterLink, useNavigate } from 'react-router-dom'
-import { AutoAwesomeOutlined, DownloadRounded, ExpandMoreRounded, LockOpenOutlined, MoreHorizRounded, UploadRounded } from '@mui/icons-material'
+import { AutoAwesomeOutlined, DownloadRounded, ExpandMoreRounded, HelpOutlineRounded, LockOpenOutlined, MoreHorizRounded, UploadRounded } from '@mui/icons-material'
 import {
   Alert,
   Box,
@@ -254,7 +254,7 @@ export default function OperationsReportDetail({
   const [timelineError, setTimelineError] = useState('')
   const [activityMenuAnchor, setActivityMenuAnchor] = useState<HTMLElement | null>(null)
 
-  // Offline AI narrative generator & AI extraction prefill state
+  // WellSenseIQ AI narrative generator & AI extraction prefill state
   const [narUseAi, setNarUseAi] = useState(true)
   const [narFocus, setNarFocus] = useState('')
   const [narBusy, setNarBusy] = useState(false)
@@ -486,8 +486,8 @@ export default function OperationsReportDetail({
         if (res.updated_block_count) parts.push(`${res.updated_block_count} activity block(s)`)
         setNotice(
           parts.length
-            ? `Offline AI refined ${parts.join(' and ')}. Review all suggestions and save when satisfied.`
-            : 'Offline AI checked the extracted draft — all available fields are already populated.',
+            ? `WellSenseIQ AI refined ${parts.join(' and ')}. Review all suggestions and save when satisfied.`
+            : 'WellSenseIQ AI checked the extracted draft — all available fields are already populated.',
         )
       }
     } catch (e) {
@@ -648,6 +648,14 @@ export default function OperationsReportDetail({
             <Button size="small" onClick={() => onClose(report)} disabled={busy} color="inherit">
               {editable ? 'Cancel' : 'Close'}
             </Button>
+            {can('assistant:read') && !dirty && <Button
+              size="small"
+              variant="outlined"
+              startIcon={<HelpOutlineRounded/>}
+              onClick={() => navigate(`/assistant?context=operations_report&record_id=${encodeURIComponent(report.id)}&q=${encodeURIComponent(`Summarize report ${report.report_no_text}`)}`)}
+            >
+              Ask about report
+            </Button>}
             {!dirty && (
               <>
                 <Button
@@ -1017,7 +1025,7 @@ export default function OperationsReportDetail({
             <Stack spacing={2}>
               <SectionCard
                 title="AI D&C Narrative Generator"
-                subtitle="Generate concise, engineering-grade 24-hr operation summary, forecast and HSE text strictly from this report’s saved data using your offline LAN Ollama model (with instant rule-based fallback)."
+                subtitle="Generate concise, engineering-grade 24-hr operation summary, forecast and HSE text strictly from this report’s saved data using your configured private AI provider (with instant rule-based fallback)."
               >
                 <Stack spacing={1.25}>
                   <TextField
@@ -1037,7 +1045,7 @@ export default function OperationsReportDetail({
                           disabled={narBusy}
                         />
                       }
-                      label={<Typography fontSize={12.5}>Offline AI (Ollama)</Typography>}
+                      label={<Typography fontSize={12.5}>WellSenseIQ AI</Typography>}
                     />
                     <Button
                       variant="contained"
@@ -1082,7 +1090,7 @@ export default function OperationsReportDetail({
                         <Chip
                           size="small"
                           color={narratives.ai_used ? 'primary' : 'default'}
-                          label={narratives.ai_used ? `Offline AI · ${narratives.ai_model}` : 'Rule-based D&C draft'}
+                          label={narratives.ai_used ? `WellSenseIQ AI · ${narratives.ai_model}` : 'Rule-based D&C draft'}
                         />
                         {editable && (
                           <Button size="small" variant="outlined" sx={{ ml: 'auto' }} onClick={applyNarratives}>

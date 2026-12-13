@@ -8,7 +8,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import String, cast, delete, or_, select
+from sqlalchemy import String, cast, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1267,6 +1267,9 @@ def get_report(
     *,
     lock=False,
     clock_notes: list[str] | None = None,
+    block_limit: int | None = None,
+    survey_limit: int | None = None,
+    include_auxiliary: bool = True,
 ):
     """One report with its blocks, surveys and source evidence attached.
 
@@ -1274,6 +1277,10 @@ def get_report(
     statements of any printed 23:59 close the save read as the day boundary, so
     the response names the correction instead of hiding it.
     """
+    if block_limit is not None and not 1 <= block_limit <= 250:
+        raise HTTPException(422, "Report activity block limit must be between 1 and 250")
+    if survey_limit is not None and not 1 <= survey_limit <= 250:
+        raise HTTPException(422, "Report survey station limit must be between 1 and 250")
     q = select(OpsDailyReport).where(
         OpsDailyReport.id == report_id, OpsDailyReport.organization_id == organization_id
     )
@@ -1282,60 +1289,86 @@ def get_report(
     report = db.scalar(q.with_for_update() if lock else q)
     if not report:
         raise HTTPException(404, "Report not found")
-    blocks = db.scalars(
-        select(OpsActivityBlock)
-        .where(OpsActivityBlock.report_id == report.id, OpsActivityBlock.is_deleted.is_(False))
-        .order_by(OpsActivityBlock.sequence_no)
-    ).all()
+    block_stats = db.execute(
+        select(
+            func.count(OpsActivityBlock.id),
+            func.coalesce(func.sum(OpsActivityBlock.duration_minutes), 0),
+        ).where(
+            OpsActivityBlock.organization_id == organization_id,
+            OpsActivityBlock.report_id == report.id,
+            OpsActivityBlock.is_deleted.is_(False),
+        )
+    ).one()
+    block_query = select(OpsActivityBlock).where(
+        OpsActivityBlock.organization_id == organization_id,
+        OpsActivityBlock.report_id == report.id,
+        OpsActivityBlock.is_deleted.is_(False),
+    ).order_by(OpsActivityBlock.sequence_no)
+    if block_limit is not None:
+        block_query = block_query.limit(block_limit)
+    blocks = db.scalars(block_query).all()
     report._blocks = blocks
-    report._total_block_minutes = sum(b.duration_minutes for b in blocks)
+    report._block_count = int(block_stats[0] or 0)
+    report._total_block_minutes = int(block_stats[1] or 0)
+    report._blocks_truncated = report._block_count > len(blocks)
     report._unaccounted_minutes = period_balance(
         report.report_type, report.period_minutes, report._total_block_minutes
     )
-    report._surveys = db.scalars(
-        select(OpsSurvey)
-        .where(
-            OpsSurvey.organization_id == organization_id,
-            OpsSurvey.report_id == report.id,
-            OpsSurvey.is_deleted.is_(False),
-        )
-        .order_by(OpsSurvey.station_no)
-    ).all()
-    jobs = db.execute(
-        select(OpsExtractionJob.findings, OpsDocument.id, OpsDocument.file_name)
-        .join(OpsDocument, OpsDocument.id == OpsExtractionJob.document_id)
-        .where(
-            OpsExtractionJob.organization_id == organization_id,
-            OpsExtractionJob.report_id == report.id,
-            OpsDocument.is_deleted.is_(False),
-        )
-        .order_by(OpsExtractionJob.created_at)
-    ).all()
-    report._extraction_notes = "\n".join(j.findings for j in jobs if j.findings)
-    report._plan_checkpoints = [
-        {
-            "id": i.id,
-            "description": f"{version.label} · {i.sequence_no}. {i.description}",
-            "days": str(i.cum_planned_days),
-        }
-        for i, version in db.execute(
-            select(OpsPlanItem, OpsPlanVersion)
-            .join(OpsPlanVersion, OpsPlanVersion.id == OpsPlanItem.plan_version_id)
-            .where(
-                OpsPlanVersion.organization_id == organization_id,
-                OpsPlanVersion.well_id == report.well_id,
-                OpsPlanVersion.scope == report.scope,
-                OpsPlanVersion.is_deleted.is_(False),
-                OpsPlanVersion.id == report.baseline_plan_id
-                if report.baseline_plan_id
-                else OpsPlanVersion.status == "active",
-            )
-            .order_by(OpsPlanItem.sequence_no)
-        )
-    ]
-    report._sources = [{"id": j.id, "file_name": j.file_name} for j in jobs]
+    survey_count = db.scalar(select(func.count(OpsSurvey.id)).where(
+        OpsSurvey.organization_id == organization_id,
+        OpsSurvey.report_id == report.id,
+        OpsSurvey.is_deleted.is_(False),
+    )) or 0
+    survey_query = select(OpsSurvey).where(
+        OpsSurvey.organization_id == organization_id,
+        OpsSurvey.report_id == report.id,
+        OpsSurvey.is_deleted.is_(False),
+    ).order_by(OpsSurvey.station_no)
+    if survey_limit is not None:
+        survey_query = survey_query.limit(survey_limit)
+    report._surveys = db.scalars(survey_query).all()
+    report._survey_count = int(survey_count)
+    report._surveys_truncated = report._survey_count > len(report._surveys)
     report._clock_notes = list(clock_notes or [])
-    _attach_milestone_context(db, [report], with_lead_lag=True)
+    if include_auxiliary:
+        jobs = db.execute(
+            select(OpsExtractionJob.findings, OpsDocument.id, OpsDocument.file_name)
+            .join(OpsDocument, OpsDocument.id == OpsExtractionJob.document_id)
+            .where(
+                OpsExtractionJob.organization_id == organization_id,
+                OpsExtractionJob.report_id == report.id,
+                OpsDocument.is_deleted.is_(False),
+            )
+            .order_by(OpsExtractionJob.created_at)
+        ).all()
+        report._extraction_notes = "\n".join(j.findings for j in jobs if j.findings)
+        report._plan_checkpoints = [
+            {
+                "id": i.id,
+                "description": f"{version.label} · {i.sequence_no}. {i.description}",
+                "days": str(i.cum_planned_days),
+            }
+            for i, version in db.execute(
+                select(OpsPlanItem, OpsPlanVersion)
+                .join(OpsPlanVersion, OpsPlanVersion.id == OpsPlanItem.plan_version_id)
+                .where(
+                    OpsPlanVersion.organization_id == organization_id,
+                    OpsPlanVersion.well_id == report.well_id,
+                    OpsPlanVersion.scope == report.scope,
+                    OpsPlanVersion.is_deleted.is_(False),
+                    OpsPlanVersion.id == report.baseline_plan_id
+                    if report.baseline_plan_id
+                    else OpsPlanVersion.status == "active",
+                )
+                .order_by(OpsPlanItem.sequence_no)
+            )
+        ]
+        report._sources = [{"id": j.id, "file_name": j.file_name} for j in jobs]
+        _attach_milestone_context(db, [report], with_lead_lag=True)
+    else:
+        report._extraction_notes = ""
+        report._plan_checkpoints = []
+        report._sources = []
     return report
 
 
@@ -1350,10 +1383,18 @@ def list_reports(
     date_from: date | None = None,
     date_to: date | None = None,
     include_deleted: bool = False,
+    limit: int | None = None,
+    current_only: bool = False,
+    include_blocks: bool = True,
+    include_auxiliary: bool = True,
 ):
+    if limit is not None and not 1 <= limit <= 500:
+        raise HTTPException(422, "Report result limit must be between 1 and 500")
     q = select(OpsDailyReport).where(OpsDailyReport.organization_id == organization_id)
     if not include_deleted:
         q = q.where(OpsDailyReport.is_deleted.is_(False))
+    if current_only:
+        q = q.where(OpsDailyReport.is_current.is_(True))
     if well_id:
         q = q.where(OpsDailyReport.well_id == well_id)
     if rig_id:
@@ -1368,28 +1409,53 @@ def list_reports(
         q = q.where(OpsDailyReport.report_date >= date_from)
     if date_to:
         q = q.where(OpsDailyReport.report_date <= date_to)
-    rows = db.scalars(q.order_by(OpsDailyReport.report_date.desc(), OpsDailyReport.created_at.desc())).all()
-    by_report = {}
-    for block in db.scalars(
-        select(OpsActivityBlock)
-        .where(
-            OpsActivityBlock.organization_id == organization_id,
-            OpsActivityBlock.report_id.in_(q.with_only_columns(OpsDailyReport.id)),
-            OpsActivityBlock.is_deleted.is_(False),
-        )
-        .order_by(OpsActivityBlock.sequence_no)
-    ):
-        by_report.setdefault(block.report_id, []).append(block)
+    q = q.order_by(OpsDailyReport.report_date.desc(), OpsDailyReport.created_at.desc())
+    if limit is not None:
+        q = q.limit(limit)
+    rows = db.scalars(q).all()
+    report_ids = [row.id for row in rows]
+    block_stats: dict[str, tuple[int, int]] = {}
+    by_report: dict[str, list[OpsActivityBlock]] = {}
+    if report_ids:
+        block_stats = {
+            report_id: (int(count or 0), int(minutes or 0))
+            for report_id, count, minutes in db.execute(
+                select(
+                    OpsActivityBlock.report_id,
+                    func.count(OpsActivityBlock.id),
+                    func.coalesce(func.sum(OpsActivityBlock.duration_minutes), 0),
+                ).where(
+                    OpsActivityBlock.organization_id == organization_id,
+                    OpsActivityBlock.report_id.in_(report_ids),
+                    OpsActivityBlock.is_deleted.is_(False),
+                ).group_by(OpsActivityBlock.report_id)
+            ).all()
+        }
+        if include_blocks:
+            for block in db.scalars(
+                select(OpsActivityBlock)
+                .where(
+                    OpsActivityBlock.organization_id == organization_id,
+                    OpsActivityBlock.report_id.in_(report_ids),
+                    OpsActivityBlock.is_deleted.is_(False),
+                )
+                .order_by(OpsActivityBlock.report_id, OpsActivityBlock.sequence_no)
+            ):
+                by_report.setdefault(block.report_id, []).append(block)
     for r in rows:
+        count, minutes = block_stats.get(r.id, (0, 0))
         r._blocks = by_report.get(r.id, [])
-        r._total_block_minutes = sum(b.duration_minutes for b in r._blocks)
+        r._block_count = count
+        r._blocks_truncated = count > len(r._blocks)
+        r._total_block_minutes = minutes
         r._unaccounted_minutes = period_balance(r.report_type, r.period_minutes, r._total_block_minutes)
-    _attach_milestone_context(
-        db,
-        list(rows),
-        with_lead_lag=not include_deleted,
-        with_scope_total=False,
-    )
+    if include_auxiliary:
+        _attach_milestone_context(
+            db,
+            list(rows),
+            with_lead_lag=not include_deleted,
+            with_scope_total=False,
+        )
     return rows
 
 

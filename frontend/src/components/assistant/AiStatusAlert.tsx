@@ -3,8 +3,7 @@ import { Alert, AlertTitle, Box, Button, Typography } from '@mui/material'
 import { AI_ERROR_LABEL, type AiErrorCode } from '../../lib/ai'
 
 /**
- * Explicit, accessible communication error alert whenever the offline LAN
- * Ollama host cannot be reached, times out, lacks the model, or rejects a call.
+ * Explicit, accessible communication error alert for the configured private AI provider.
  */
 export function AiStatusAlert({
   message,
@@ -30,10 +29,10 @@ export function AiStatusAlert({
   if (!message) return null
   const codeLabel = errorCode ? AI_ERROR_LABEL[errorCode] : ''
   const title = errorCode === 'disabled'
-    ? 'Offline AI model is not enabled'
+    ? 'WellSenseIQ AI is disabled'
     : errorCode === 'invalid_response'
       ? 'AI reply could not be used'
-      : `AI model communication error${codeLabel ? ` · ${codeLabel}` : ''}`
+      : `AI communication error${codeLabel ? ` · ${codeLabel}` : ''}`
   const meta = [
     model ? `Model: ${model}` : '',
     endpoint ? `Host: ${endpoint}` : '',

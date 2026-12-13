@@ -1,4 +1,8 @@
-"""Offline LAN Ollama AI engine for Well Operations (tuned for ``qwen3:1.7b`` and ``qwen3:4b``).
+"""Provider-neutral AI enrichments for Well Operations.
+
+The deterministic service outputs remain authoritative; the selected provider
+can offer grounded explanations or draft suggestions but cannot perform writes.
+All live database reads are tenant-scoped and capability-gated.
 
 Capabilities (strictly tenant-scoped, RBAC-gated, isolated from costing tables):
 1. Live Well Operations database search & multi-well operational comparison + AI Q&A.
@@ -6,10 +10,10 @@ Capabilities (strictly tenant-scoped, RBAC-gated, isolated from costing tables):
    grounded directly in extracted DDR / DCR / DMR / RMR data.
 3. Precision AI-assisted extraction & prefilling of report headers, MDs, TVDs, fluid/casing
    attributes, activity classifications, allocations, taxonomy codes, vendors, and reasons —
-   with strict source-number and TVD<=MD grounding checks so compact 1.7B models never
-   introduce fabricated numbers.
-4. Automated deterministic + opt-in Ollama operational performance, NPT, ROP, survey DLS,
-   timeline lag, and data-quality analytic review.
+   with strict source-number and TVD<=MD grounding checks so model-generated text never
+   introduces fabricated numbers.
+4. Automated deterministic diagnostics and optional provider-generated commentary for performance,
+   NPT, ROP, survey DLS, timeline lag, and data-quality review.
 """
 
 from __future__ import annotations
@@ -54,12 +58,31 @@ from app.schemas.assistant import (
     AssistantTable,
 )
 from app.services import ai_knowledge, ollama
+from app.services.ai.providers import (
+    provider_enabled,
+    provider_endpoint as selected_provider_endpoint,
+    provider_max_tokens as selected_provider_max_tokens,
+    provider_model as selected_provider_model,
+)
 from app.services.audit import record as audit_record
 from app.services.operations import analytics as ops_analytics
 from app.services.operations import reports as ops_reports
 from app.services.operations import summary as ops_summary
 
 log = logging.getLogger(__name__)
+
+
+def _provider_model(cfg) -> str:
+    return selected_provider_model(cfg)
+
+
+def _provider_endpoint(cfg) -> str:
+    return selected_provider_endpoint(cfg)
+
+
+def _provider_max_tokens(cfg) -> int:
+    return selected_provider_max_tokens(cfg)
+
 
 _NUM_TOKEN_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _FT_TO_M = Decimal("0.3048")
@@ -724,7 +747,7 @@ def build_ops_context_block(
     *,
     include_dnc_primer: bool = True,
 ) -> str:
-    """Build a compact, high-signal, RBAC-scoped Well Operations DB context for ``qwen3:1.7b``."""
+    """Build a compact, high-signal, RBAC-scoped Well Operations context for the selected provider."""
     sections: list[str] = []
     if include_dnc_primer:
         sections.append(format_dnc_context(question, max_entries=2))
@@ -873,7 +896,7 @@ def enrich_operations_answer(
     workspace_notes: str = "",
     request=None,
 ) -> AssistantAnswer:
-    """Enhance a deterministic Well Operations answer using offline LAN Ollama (``qwen3:1.7b``)."""
+    """Optionally explain a deterministic Well Operations answer using the selected provider."""
     cfg = get_settings()
     if base.intent == "permission":
         return base
@@ -893,10 +916,10 @@ def enrich_operations_answer(
     references = ai_knowledge.retrieve(cfg.ai_knowledge_directory, org_id, question)
     base_excerpt = ai_knowledge.verified_context(base)
 
-    # Release read transaction before LAN inference.
+    # Release the read transaction and pooled connection before provider inference.
     db.rollback()
     system_prompt = (
-        "You are WellSenseIQ's senior Drilling & Completion Operations Engineer AI running offline on the workspace LAN. "
+        "You are WellSenseIQ's senior Drilling & Completion Operations Engineer AI using the configured private provider. "
         "Use the verified Well Operations database facts and application rules for workspace claims. "
         "Use the D&C engineering rules and PDF excerpts only for general background. Quote exact numbers, depths (m MD and m TVD), hours, ROP (m/h), Operations codes, and WAT "
         "timestamps directly from the provided records — never invent wells, reports, figures, costs, or events. "
@@ -913,7 +936,7 @@ def enrich_operations_answer(
         reply = ollama.chat(
             system_prompt=system_prompt,
             user_prompt=user_prompt[:6800],
-            max_tokens=min(int(cfg.ollama_max_tokens), 650),
+            max_tokens=min(int(_provider_max_tokens(cfg)), 650),
             temperature=0.1,
             settings=cfg,
         )
@@ -1108,7 +1131,7 @@ def generate_report_narratives(
     focus: str = "",
     request=None,
 ) -> dict[str, Any]:
-    """Generate engineer-ready daily report narratives from extracted data (deterministic + ``qwen3:1.7b``)."""
+    """Generate engineer-reviewed daily report draft text from saved data."""
     report = ops_reports.get_report(db, org_id, report_id)
     blocks = list(getattr(report, "_blocks", []))
     surveys = list(getattr(report, "_surveys", []))
@@ -1130,7 +1153,7 @@ def generate_report_narratives(
         result.update(ai_model=err.model, ai_error=err.message, ai_error_code=err.code)
         return result
 
-    # Build a compact, crystal-clear fact sheet tuned for qwen3:1.7b.
+    # Build a compact, explicit fact sheet for provider-neutral inference.
     footage, rot_hrs = penetration(report, blocks)
     rop = compute_rop(footage, rot_hrs, scope=report.scope)
     actual_days = getattr(report, "_actual_days", None)
@@ -1184,7 +1207,7 @@ def generate_report_narratives(
             system_prompt=system_prompt,
             user_prompt="\n".join(lines)[:5500],
             json_mode=True,
-            max_tokens=min(int(cfg.ollama_max_tokens), 900),
+            max_tokens=min(int(_provider_max_tokens(cfg)), 900),
             temperature=0.1,
             settings=cfg,
             think=False,
@@ -1217,7 +1240,7 @@ def generate_report_narratives(
     except Exception:
         log.exception("Unexpected error generating operations report narratives")
         result.update(
-            ai_model=cfg.ollama_model,
+            ai_model=_provider_model(cfg),
             ai_error="AI narrative generation encountered an unexpected error. Rule-based engineer narratives are provided below.",
             ai_error_code="server_error",
         )
@@ -1277,7 +1300,7 @@ def refine_report_prefill(
     request=None,
     from_extract: bool = False,
 ) -> dict[str, Any]:
-    """Use offline Ollama (``qwen3:1.7b``) to refine and prefill missing D&C report & block fields.
+    """Use the selected provider to suggest D&C report and block-field prefills for review.
 
     Safety & precision guarantees:
     - Works only on editable draft/in_review/rejected reports.
@@ -1300,7 +1323,7 @@ def refine_report_prefill(
         "updated_block_count": 0,
         "notes": [],
         "ai_used": False,
-        "ai_model": cfg.ollama_model,
+        "ai_model": _provider_model(cfg),
         "ai_error": "",
         "ai_error_code": "",
     }
@@ -1379,7 +1402,7 @@ def refine_report_prefill(
     )
     allowed_nums = _source_numbers(combined_evidence)
 
-    # Identify missing header slots so qwen3:1.7b targets exact gaps.
+    # Identify missing header slots so inference targets only the exact gaps.
     missing_header = [
         name
         for name in (
@@ -1484,7 +1507,7 @@ def refine_report_prefill(
             system_prompt=system_prompt,
             user_prompt="\n".join(prompt_lines)[:6500],
             json_mode=True,
-            max_tokens=min(int(cfg.ollama_max_tokens), 1000),
+            max_tokens=min(int(_provider_max_tokens(cfg)), 1000),
             temperature=0.05,
             settings=cfg,
         )
@@ -1692,7 +1715,7 @@ def run_ai_review(
     *,
     request=None,
 ) -> dict[str, Any]:
-    """Run deterministic D&C operational diagnostics plus optional offline Ollama analysis."""
+    """Run deterministic D&C diagnostics plus optional selected-provider commentary."""
     dash = ops_analytics.dashboard(
         db,
         org_id,
@@ -1917,8 +1940,8 @@ def run_ai_review(
         "anomalies": anomalies,
         "recommended_actions": actions,
         "ai_used": False,
-        "ai_model": cfg.ollama_model if cfg.ollama_enabled else "",
-        "ai_endpoint": cfg.ollama_base_url if cfg.ollama_enabled else "",
+        "ai_model": _provider_model(cfg) if provider_enabled(cfg) else "",
+        "ai_endpoint": _provider_endpoint(cfg) if provider_enabled(cfg) else "",
         "ai_error": "",
         "ai_error_code": "",
     }
@@ -1985,7 +2008,7 @@ def run_ai_review(
             system_prompt=system_prompt,
             user_prompt="\n".join(prompt_parts)[:5600],
             json_mode=True,
-            max_tokens=min(int(cfg.ollama_max_tokens), 750),
+            max_tokens=min(int(_provider_max_tokens(cfg)), 750),
             temperature=0.1,
             settings=cfg,
         )
@@ -2002,7 +2025,7 @@ def run_ai_review(
                     out["recommended_actions"] = ai_a
             out.update(ai_used=True, ai_model=reply.model, ai_endpoint=reply.endpoint)
         elif reply.content.strip():
-            # Graceful text fallback if qwen3:1.7b returned clean prose instead of JSON.
+            # Graceful text fallback if the configured model returns clean prose instead of JSON.
             out["executive_summary"] = " ".join(reply.content.split())[:2000]
             out.update(ai_used=True, ai_model=reply.model, ai_endpoint=reply.endpoint)
         else:
