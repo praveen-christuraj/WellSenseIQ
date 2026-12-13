@@ -1,4 +1,4 @@
-"""Shared contract for the offline LAN Ollama AI service."""
+"""Provider-neutral status and error contracts for WellSenseIQ AI."""
 
 from typing import Literal
 
@@ -23,7 +23,7 @@ AiErrorCode = Literal[
 
 
 class AiConnectionStatus(BaseModel):
-    """Current configuration and (when probed) reachability of the Ollama host."""
+    """Current selected-provider configuration and optional reachability probe."""
 
     enabled: bool = False
     provider: str = "ollama"

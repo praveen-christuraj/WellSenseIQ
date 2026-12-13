@@ -26,7 +26,7 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException, Request
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.units import depth_to_meters
@@ -1366,6 +1366,44 @@ def list_afes(db: Session, organization_id: str, *, deleted: bool) -> list[AfeOu
         ).all()
     )
     return _outs_for(db, organization_id, afes)
+
+
+def search_afes(
+    db: Session,
+    organization_id: str,
+    query: str,
+    *,
+    limit: int = 25,
+) -> tuple[list[AfeOut], bool]:
+    """Search active AFE and well labels, using the same persisted-pricing output path."""
+    if not 1 <= limit <= 50:
+        raise HTTPException(status_code=422, detail="AFE search limit must be between 1 and 50")
+    clean = " ".join((query or "").split())[:100]
+    if len(clean) < 2:
+        raise HTTPException(status_code=422, detail="AFE search needs at least two characters")
+    escaped = clean.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = f"%{escaped}%"
+    statement = (
+        select(Afe)
+        .join(Well, Well.id == Afe.well_id)
+        .where(
+            Afe.organization_id == organization_id,
+            Afe.is_deleted.is_(False),
+            Well.organization_id == organization_id,
+            Well.is_deleted.is_(False),
+            or_(
+                Afe.afe_code.ilike(pattern, escape="\\"),
+                Afe.afe_name.ilike(pattern, escape="\\"),
+                Well.well_code.ilike(pattern, escape="\\"),
+                Well.well_name.ilike(pattern, escape="\\"),
+            ),
+        )
+        .order_by(Afe.afe_code)
+        .limit(limit + 1)
+    )
+    rows = list(db.scalars(statement).all())
+    truncated = len(rows) > limit
+    return _outs_for(db, organization_id, rows[:limit]), truncated
 
 
 def _outs_for(db: Session, organization_id: str, afes: Sequence[Afe]) -> list[AfeOut]:

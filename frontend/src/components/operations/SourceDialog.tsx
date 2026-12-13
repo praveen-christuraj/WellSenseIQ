@@ -186,12 +186,12 @@ export function SourceDialog({
               control={<Switch size="small" checked={useAi} onChange={(_, v) => setUseAi(v)} disabled={busy} />}
               label={
                 <Typography fontSize={12.5} fontWeight={600}>
-                  Refine &amp; prefill missing fields with Offline AI (Ollama)
+                  Refine &amp; prefill missing fields with WellSenseIQ AI
                 </Typography>
               }
             />
             <Typography variant="caption" color="text.secondary" display="block">
-              Captures all MDs, TVDs, bit depth, casing, mud properties, BHA, surveys, codes and narratives deterministically first, then asks your local LAN AI model to fill any remaining header or Activity-type gaps on a block for your review.
+              Captures all MDs, TVDs, bit depth, casing, mud properties, BHA, surveys, codes and narratives deterministically first, then asks your configured private AI provider to fill any remaining header or Activity-type gaps on a block for your review.
             </Typography>
           </Box>
         )}

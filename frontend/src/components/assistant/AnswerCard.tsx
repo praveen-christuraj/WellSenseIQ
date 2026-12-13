@@ -12,9 +12,9 @@ import { confidenceLabel, isPermissionAnswer, type AssistantAnswer } from '../..
 /**
  * One answer, rendered exactly as the service returned it.
  *
- * Nothing here rephrases or rounds a figure: the sentence is the memory entry,
- * the computed statement, or the offline Ollama reply grounded in workspace data,
- * `facts` are the labelled numbers behind it, `steps` the order of work, and
+ * Nothing here rephrases or rounds a figure: the sentence is the memory entry or
+ * deterministic application result; optional private AI only selects approved
+ * read tools. `facts` are labelled values, `steps` the order of work, and
  * `sources` the pages that prove it. A permission refusal is styled as a refusal
  * so it can never be mistaken for a figure.
  */
@@ -45,7 +45,7 @@ export function AnswerCard({ answer, onAsk, onRetryAi, onCheckAi }: {
       <Tag tone={refused ? 'warning' : answer.confidence === 'low' ? 'neutral' : 'success'}>
         {refused ? 'Not permitted' : confidenceLabel(answer.confidence)}
       </Tag>
-      {answer.ai_used && <Tag tone="info">{`AI · ${answer.ai_model || 'Ollama'}${aiTiming ? ` (${aiTiming})` : ''}`}</Tag>}
+      {answer.ai_used && <Tag tone="info">{`AI tool selection · ${answer.ai_model || 'private model'}${aiTiming ? ` (${aiTiming})` : ''}`}</Tag>}
       {answer.ai_error && <Tag tone="warning">Local fallback</Tag>}
       {answer.memory_key && <Chip size="small" variant="outlined" label={answer.memory_key} sx={{ height: 22, fontSize: 10.5, fontFamily: 'monospace' }}/>}
       {answer.intent === 'data_health' && <Tag tone="info">Data health</Tag>}
@@ -58,7 +58,7 @@ export function AnswerCard({ answer, onAsk, onRetryAi, onCheckAi }: {
       <Typography className="eyebrow" sx={{ mb: .6 }}>Verified workspace result</Typography>
       <Typography variant="body2" sx={{ whiteSpace: 'pre-line' }}>{answer.verified_answer}</Typography>
     </Box>}
-    {answer.ai_used && <Typography className="eyebrow" sx={{ mb: .6 }}>AI interpretation · verify against sources</Typography>}
+    {answer.ai_used && <Typography className="eyebrow" sx={{ mb: .6 }}>AI selected the read tool · values below come from the cited application records</Typography>}
     <Typography sx={{ whiteSpace: 'pre-line', fontSize: 13.5, lineHeight: 1.65, color: 'text.primary' }}>
       {answer.answer}
     </Typography>
@@ -137,6 +137,24 @@ export function AnswerCard({ answer, onAsk, onRetryAi, onCheckAi }: {
       </List>
     </Box>}
 
+    {((answer.filters?.length ?? 0) > 0 || (answer.limits?.length ?? 0) > 0 || answer.as_of || (answer.tool_traces?.length ?? 0) > 0) && <Box sx={{ mt: 1.6, p: 1.1, borderRadius: 1.2, bgcolor: 'action.hover' }}>
+      <Box display="flex" alignItems="center" gap={.6} flexWrap="wrap">
+        {answer.as_of && <Typography fontSize={11.2} color="text.secondary">Evidence as of {new Date(answer.as_of).toLocaleString()}</Typography>}
+        {answer.tool_traces?.map((trace, index) => <Chip
+          key={`${trace.tool}-${index}`} size="small" variant="outlined"
+          label={`${trace.tool.replace(/_/g, ' ')} · ${trace.status} · ${trace.row_count} row(s)`}
+          sx={{ height: 22, fontSize: 10.5, textTransform: 'capitalize' }}
+        />)}
+      </Box>
+      {!!answer.filters?.length && <Box display="flex" gap={.5} flexWrap="wrap" mt={.8}>
+        <Typography fontSize={10.5} fontWeight={800} textTransform="uppercase" color="text.secondary" sx={{ alignSelf: 'center' }}>Filters</Typography>
+        {answer.filters.map((filter, index) => <Chip key={`${filter}-${index}`} size="small" label={filter} sx={{ height: 21, fontSize: 10.5, maxWidth: '100%' }}/>) }
+      </Box>}
+      {!!answer.limits?.length && <Box component="ul" sx={{ m: 0, mt: .7, pl: 2, color: 'text.secondary' }}>
+        {answer.limits.map((limit, index) => <Typography component="li" key={`${limit}-${index}`} fontSize={11.2}>{limit}</Typography>)}
+      </Box>}
+    </Box>}
+
     {pageSources.length > 0 && <Box sx={{ mt: 1.6 }}>
       <Divider sx={{ mb: 1 }}/>
       <Box display="flex" alignItems="center" gap={.7} flexWrap="wrap">
@@ -160,7 +178,7 @@ export function AnswerCard({ answer, onAsk, onRetryAi, onCheckAi }: {
       <Typography className="eyebrow" sx={{ mb: .6 }}>
         {referenceSources.some(source => /Well Engineering & Construction|Drilling Engineering Workbook/.test(source.label))
           ? 'From the drilling engineering study books'
-          : 'PDF reference excerpts provided to AI'}
+          : 'Reference sources'}
       </Typography>
       {referenceSources.map(source => <Typography key={source.label} variant="caption" display="block">
         {source.label}
@@ -212,13 +230,13 @@ export function GuideIntro({ prompts, onAsk }: { prompts: string[]; onAsk?: (que
     <Box display="flex" alignItems="center" gap={.6} mt={1.6}>
       <CheckCircleOutlined sx={{ fontSize: 13, color: 'text.disabled' }}/>
       <Typography fontSize={11.5} color="text.secondary">
-        No model is called: the same question always produces the same, checkable answer.
+        Figures are returned from approved application reads; private AI can suggest only bounded, permission-checked tools.
       </Typography>
     </Box>
     <Box display="flex" alignItems="center" gap={.6} mt={.6}>
       <RouteRounded sx={{ fontSize: 13, color: 'text.disabled' }}/>
       <Typography fontSize={11.5} color="text.secondary">
-        Answers carry the page that proves them, so a figure can always be traced to its register.
+        Answers carry the source page, filters and freshness so a figure can be traced back to its register.
       </Typography>
     </Box>
   </Paper>

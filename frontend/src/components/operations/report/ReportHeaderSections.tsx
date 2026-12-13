@@ -201,7 +201,7 @@ export function ReportHeaderSections({
             control={
               <Switch size="small" checked={narUseAi} onChange={(_, value) => onNarUseAi(value)} disabled={narBusy} />
             }
-            label={<Typography fontSize={12.5}>Offline AI (Ollama)</Typography>}
+            label={<Typography fontSize={12.5}>WellSenseIQ AI</Typography>}
           />
           <Box>
             <button
@@ -228,7 +228,7 @@ export function ReportHeaderSections({
           {narratives && (
             <Box sx={{ p: 1.25, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
               <Typography variant="caption" color="text.secondary" display="block" mb={0.75}>
-                {narratives.ai_used ? `Offline AI · ${narratives.ai_model}` : 'Rule-based D&C draft'}
+                {narratives.ai_used ? `WellSenseIQ AI · ${narratives.ai_model}` : 'Rule-based D&C draft'}
               </Typography>
               {narratives.operation_summary && (
                 <Typography variant="caption" display="block" mb={0.5}>

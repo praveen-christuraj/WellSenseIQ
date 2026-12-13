@@ -325,7 +325,7 @@ function notifyError(error: ApiError): void {
   window.dispatchEvent(new CustomEvent('api-error', { detail: { message: error.message, status: error.status } }))
 }
 
-// Surface a structured service-level failure (such as an offline LAN Ollama
+// Surface a structured service-level failure (such as a configured private AI
 // communication alert when the response also carries a safe local fallback)
 // through the same persistent top-right notification banner as failed requests.
 export function reportApiError(message: string, status = 503): void {

@@ -40,6 +40,7 @@ def well_operation_summary(
     date_from: date | None = None,
     date_to: date | None = None,
     include_drafts: bool = True,
+    current_only: bool = False,
 ) -> dict:
     """Compile a complete chronological Well Operation Summary for one well."""
     well = db.scalar(
@@ -62,6 +63,8 @@ def well_operation_summary(
     )
     if scope:
         q = q.where(OpsDailyReport.scope == scope)
+    if current_only:
+        q = q.where(OpsDailyReport.is_current.is_(True))
     if not include_drafts:
         q = q.where(OpsDailyReport.status.in_(("submitted", "approved")))
     if date_from:

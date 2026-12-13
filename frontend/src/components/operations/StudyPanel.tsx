@@ -80,7 +80,7 @@ export function StudyPanel({
       ) : null}
       <Box display="flex" flexWrap="wrap" alignItems="center" gap={1}>
         <FormControlLabel
-          label="Use offline AI"
+          label="Use WellSenseIQ AI"
           control={
             <Switch
               checked={useAi}
@@ -102,7 +102,7 @@ export function StudyPanel({
       </Box>
       {useAi && (
         <Typography variant="caption" color="text.secondary">
-          Sends the brief to the configured LAN model for wording only. It never edits records or changes calculations.
+          Sends the brief to the configured private AI provider for wording only. It never edits records or changes calculations.
         </Typography>
       )}
       {useAi && !study?.ai_text && (study?.ai_error || connectionError) && (

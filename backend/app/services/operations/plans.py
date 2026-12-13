@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.precision import rounded
@@ -35,8 +35,13 @@ def active_plan(db, org, well_id, scope):
 
 
 def list_plans(
-    db: Session, organization_id: str, well_id: str | None = None, scope: str | None = None, deleted=False
+    db: Session, organization_id: str, well_id: str | None = None, scope: str | None = None, deleted=False,
+    limit: int | None = None, item_limit: int | None = None,
 ):
+    if limit is not None and not 1 <= limit <= 100:
+        raise HTTPException(422, "Plan result limit must be between 1 and 100")
+    if item_limit is not None and not 1 <= item_limit <= 100:
+        raise HTTPException(422, "Plan activity result limit must be between 1 and 100")
     q = select(OpsPlanVersion).where(
         OpsPlanVersion.organization_id == organization_id, OpsPlanVersion.is_deleted.is_(deleted)
     )
@@ -44,11 +49,26 @@ def list_plans(
         q = q.where(OpsPlanVersion.well_id == well_id)
     if scope:
         q = q.where(OpsPlanVersion.scope == scope)
-    rows = db.scalars(q.order_by(OpsPlanVersion.version_no.desc())).all()
+    q = q.order_by(OpsPlanVersion.version_no.desc())
+    if limit is not None:
+        q = q.limit(limit)
+    rows = db.scalars(q).all()
     for r in rows:
-        items = db.scalars(
-            select(OpsPlanItem).where(OpsPlanItem.plan_version_id == r.id).order_by(OpsPlanItem.sequence_no)
-        ).all()
+        item_query = select(OpsPlanItem).where(
+            OpsPlanItem.organization_id == organization_id,
+            OpsPlanItem.plan_version_id == r.id,
+        ).order_by(OpsPlanItem.sequence_no)
+        if item_limit is not None:
+            r._items_count = int(db.scalar(
+                select(func.count(OpsPlanItem.id)).where(
+                    OpsPlanItem.organization_id == organization_id,
+                    OpsPlanItem.plan_version_id == r.id,
+                )
+            ) or 0)  # type: ignore
+            item_query = item_query.limit(item_limit)
+        items = db.scalars(item_query).all()
+        if item_limit is None:
+            r._items_count = len(items)  # type: ignore
         r._items = items  # type: ignore
         well = db.get(Well, r.well_id)
         r._well_code = well.well_code if well else ""  # type: ignore

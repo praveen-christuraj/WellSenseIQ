@@ -31,7 +31,10 @@ def list_documents(
     date_from: date | None = None,
     date_to: date | None = None,
     include_deleted: bool = False,
+    limit: int | None = None,
 ):
+    if limit is not None and not 1 <= limit <= 250:
+        raise HTTPException(422, "Document result limit must be between 1 and 250")
     q = (
         select(OpsDocument)
         .options(defer(OpsDocument.content))
@@ -51,8 +54,10 @@ def list_documents(
         q = q.where(OpsDocument.document_date >= date_from)
     if date_to:
         q = q.where(OpsDocument.document_date <= date_to)
-    rows = db.scalars(q.order_by(OpsDocument.created_at.desc())).all()
-    return rows
+    q = q.order_by(OpsDocument.created_at.desc())
+    if limit is not None:
+        q = q.limit(limit)
+    return db.scalars(q).all()
 
 
 def upload_limit(db, org):

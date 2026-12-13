@@ -1,4 +1,4 @@
-"""Opt-in wording assistance using the administrator-configured LAN model."""
+"""Opt-in wording assistance using the administrator-configured AI provider."""
 
 import logging
 import re
@@ -61,7 +61,7 @@ def with_ai(result, db, user, request, *, entity_type, entity_id, use_ai):
     if not use_ai:
         return result
     evidence = _qualitative_evidence(result, is_report=entity_type == 'ops_report')
-    # Do not keep the read transaction open while waiting on LAN inference.
+    # Do not keep the read transaction open while waiting on provider inference.
     org_id = user.organization_id
     db.rollback()
     try:

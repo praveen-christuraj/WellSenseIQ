@@ -96,7 +96,7 @@ export function OpsAiReviewPanel({
   return (
     <SectionCard
       title="Drilling & Completion AI Operations Review"
-      subtitle="Grounded operational, NPT/UPA, ROP, schedule-lag and data-quality diagnostics powered by rule-based engineering checks and your offline LAN Ollama model."
+      subtitle="Grounded operational, NPT/UPA, ROP, schedule-lag and data-quality diagnostics powered by rule-based engineering checks and your configured private AI provider."
     >
       <Stack spacing={1.75}>
         <Stack direction={{ xs: 'column', md: 'row' }} gap={1.25} alignItems={{ md: 'center' }} flexWrap="wrap">
@@ -110,7 +110,7 @@ export function OpsAiReviewPanel({
           />
           <FormControlLabel
             control={<Switch size="small" checked={useAi} onChange={(_, v) => setUseAi(v)} disabled={busy} />}
-            label={<Typography fontSize={12.5} fontWeight={600}>Use Offline AI (Ollama)</Typography>}
+            label={<Typography fontSize={12.5} fontWeight={600}>Use WellSenseIQ AI</Typography>}
           />
           <Button
             variant="contained"
@@ -131,12 +131,15 @@ export function OpsAiReviewPanel({
           </Button>
         </Stack>
 
-        {status && status.reachable && status.model_available && (
+        {status && status.status === 'ready' && status.reachable && status.model_available !== false && (
           <Alert severity="success" onClose={() => setStatus(null)}>
-            Offline AI ready — model <strong>{status.model}</strong> connected at <code>{status.endpoint}</code>.
+            WellSenseIQ AI ready — model <strong>{status.model}</strong> connected at <code>{status.endpoint}</code>.
           </Alert>
         )}
-        {status && (!status.reachable || !status.model_available) && (
+        {status && status.status === 'configured' && status.probed && status.reachable && status.model_available === null && (
+          <Alert severity="warning" onClose={() => setStatus(null)}>{status.message}</Alert>
+        )}
+        {status && (!status.reachable || status.model_available === false) && (
           <AiStatusAlert
             message={status.message}
             errorCode={status.error_code}
@@ -177,7 +180,7 @@ export function OpsAiReviewPanel({
                 <Chip
                   size="small"
                   color={review.ai_used ? 'primary' : 'default'}
-                  label={review.ai_used ? `Offline AI · ${review.ai_model}` : 'Verified rule-based D&C review'}
+                  label={review.ai_used ? `WellSenseIQ AI · ${review.ai_model}` : 'Verified rule-based D&C review'}
                 />
                 {review.scope_label && <Chip size="small" variant="outlined" label={review.scope_label} />}
                 <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>

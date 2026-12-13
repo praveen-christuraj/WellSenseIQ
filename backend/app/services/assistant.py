@@ -27,6 +27,7 @@ from collections import Counter
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
+from fastapi import Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -56,6 +57,7 @@ from app.models import (
 from app.models.assistant import AssistantConversation, AssistantMemory
 from app.schemas.assistant import (
     AssistantAnswer,
+    AssistantAskContext,
     AssistantFact,
     AssistantMemoryIn,
     AssistantMemoryOut,
@@ -2282,136 +2284,6 @@ def _maybe_well_comparison(
     return None, matched_wells, unmatched_wells, None
 
 
-def _default_ai_sources(question: str, permissions: set[str]) -> list[AssistantSource]:
-    lower = question.lower()
-    out: list[AssistantSource] = []
-    candidates = (
-        (("invoice", "idvs", "epicor", "payable"), "invoice-processing:read", "Invoice Processing", "/invoice-processing"),
-        (("fuel", "ago", "diesel", "rig saving"), "daily-cost:read", "Fuel Cost Register", "/daily-cost/fuel-cost-register"),
-        (("mud", "obm", "wbm", "sobm", "bbl"), "daily-cost:read", "Mud Cost Analysis", "/daily-cost/mud-cost-analysis"),
-        (("reconcil", "proforma", "true-up", "true up", "credit note", "lump sum", "reconciled cost"), "daily-cost:read", "Cost Reconciliation", "/daily-cost/reconciliation"),
-        (("lih", "lost in hole", "fish"), "daily-cost:read", "LIH Cost Register", "/daily-cost/lih-register"),
-        (("ndt", "inspection", "backload"), "daily-cost:read", "NDT Inspection Register", "/daily-cost/ndt-inspections"),
-        (("anomal", "spike", "drift", "health", "intelligence"), "cost-intelligence:read", "Cost Intelligence", "/reports/cost-intelligence"),
-        (("afe", "sow", "estimate"), "afe:read", "AFE Register", "/afe/register"),
-        (("vendor", "supplier", "po", "so"), "master-data:read", "Vendors & PO/SO", "/master-data/vendors"),
-        (("well", "cost", "budget", "npt", "upa"), "daily-cost:read", "Well Cost Comparison", "/reports/well-cost-comparison"),
-    )
-    for needles, perm, label, page_route in candidates:
-        if _can(permissions, perm) and any(n in lower for n in needles):
-            out.append(AssistantSource(label=label, route=page_route))
-        if len(out) >= 3:
-            break
-    return out
-
-
-def _matching_ai_memories(
-    db: Session, organization_id: str, question: str, route: str, permissions: set[str], *, workspace_only: bool = False,
-) -> list[AssistantMemory]:
-    stmt = select(AssistantMemory).where(
-        AssistantMemory.organization_id == organization_id,
-        AssistantMemory.is_active.is_(True),
-    )
-    if workspace_only:
-        stmt = stmt.where(AssistantMemory.is_system.is_(False))
-    mem_rows = db.scalars(stmt).all()
-    return [
-        row
-        for score, row in sorted(
-            ((_knowledge_score(r, question, route, permissions), r) for r in mem_rows if _can(permissions, r.permission)),
-            key=lambda item: (-item[0], item[1].sort_order),
-        )
-        if score >= 1.5
-    ][:5]
-
-
-def _enrich_with_ollama(
-    db: Session,
-    organization_id: str,
-    *,
-    user: User,
-    question: str,
-    route: str,
-    permissions: set[str],
-    base: AssistantAnswer,
-    matched_wells: list[Well],
-    unmatched_wells: list[str],
-    comparison: Any,
-) -> AssistantAnswer:
-    """Invoke the configured LAN Ollama model over verified workspace context."""
-    from app.core.config import get_settings
-    from app.services import ai_context, ai_knowledge, ollama as ollama_service
-
-    if base.intent in ("permission", "unrelated"):
-        return base
-
-    top_memories = _matching_ai_memories(db, organization_id, question, route, permissions)
-
-    dossier = ai_context.build_assistant_dossier(
-        db,
-        organization_id,
-        user=user,
-        question=question,
-        route=route,
-        capabilities=permissions,
-        matched_memories=top_memories,
-        focus_wells=matched_wells,
-        unmatched_wells=unmatched_wells,
-        comparison=comparison,
-    )
-    cfg = get_settings()
-    references = ai_knowledge.retrieve(cfg.ai_knowledge_directory, organization_id, question)
-    user_prompt = (
-        f"USER QUESTION: {question}\n\n"
-        f"{ai_knowledge.verified_context(base)}"
-        f"{ai_knowledge.prompt_context(references)}\n"
-        f"VERIFIED WORKSPACE DATABASE CONTEXT & WELLCOSTIQ WORKFLOW & MEMORY:\n{dossier}"
-    )
-    try:
-        reply = ollama_service.chat(
-            system_prompt=ai_context.ASSISTANT_SYSTEM_PROMPT,
-            user_prompt=user_prompt,
-            settings=cfg,
-        )
-    except ollama_service.OllamaCommunicationError as exc:
-        return base.model_copy(
-            update={
-                "ai_used": False,
-                "ai_model": exc.model,
-                "ai_error": exc.message,
-                "ai_error_code": exc.code,
-            }
-        )
-
-    sources = list(base.sources) or _default_ai_sources(question, permissions)
-    sources.extend(AssistantSource(label=p.citation, route="") for p in references)
-    facts = list(base.facts)
-    tables = list(base.tables)
-    if comparison is not None and not tables and base.intent not in ("price_lookup", "cost_search"):
-        tables = list(comparison.tables)
-        if not facts:
-            facts = list(comparison.facts)
-        for src in comparison.sources:
-            if src not in sources:
-                sources.append(src)
-
-    confidence = "high" if (facts or tables or top_memories or base.confidence == "high") else "medium"
-    return base.model_copy(
-        update={
-            "answer": reply.content,
-            "verified_answer": base.answer if base.facts or base.tables else "",
-            "confidence": confidence,
-            "facts": facts,
-            "tables": tables,
-            "sources": sources,
-            "ai_used": True,
-            "ai_model": reply.model,
-            "ai_duration_ms": reply.duration_ms,
-            "ai_error": "",
-            "ai_error_code": "",
-        }
-    )
-
 
 def ask(
     db: Session,
@@ -2422,8 +2294,10 @@ def ask(
     route: str = "",
     save: bool = True,
     use_ai: bool = False,
+    context: AssistantAskContext | None = None,
+    request: Request | None = None,
 ) -> AssistantAnswer:
-    """Answer one question from memory, workspace figures, and optional LAN Ollama AI."""
+    """Answer from application memory/data, with optional provider-neutral tool planning."""
     permissions = _permissions(user)
     if not _can(permissions, "assistant:read"):
         return _permission_answer("assistant:read")
@@ -2439,9 +2313,16 @@ def ask(
     matched_wells: list[Well] = []
     unmatched_wells: list[str] = []
     comparison: Any = None
-    operations = operations_answer(text, route, permissions, db=db, organization_id=organization_id)
+    operations = None if context is not None else operations_answer(text, route, permissions, db=db, organization_id=organization_id)
     try:
-        if operations is not None:
+        if context is not None:
+            answer = AssistantAnswer(
+                answer="The contextual record could not be verified yet; no record values are shown.",
+                intent="contextual_lookup",
+                confidence="low",
+                category="faq",
+            )
+        elif operations is not None:
             answer = operations
         else:
             # Costing and workspace analysis stay separate from Well Operations.
@@ -2512,74 +2393,61 @@ def ask(
             confidence="low",
             category="faq",
         )
-    if use_ai and operations is not None:
-        from app.core.config import get_settings
-
-        if answer.intent not in ("permission", "unrelated"):
-            try:
-                from app.services.ai_context import workflow_memory_context
-                from app.services.operations.ops_ai import enrich_operations_answer
-
-                cfg = get_settings()
-                notes = workflow_memory_context(_matching_ai_memories(
-                    db, organization_id, text, route, permissions, workspace_only=True,
-                )) if cfg.ollama_enabled else ""
-                answer = enrich_operations_answer(
-                    db,
-                    organization_id,
-                    user=user,
-                    question=text,
-                    permissions=permissions,
-                    base=answer,
-                    workspace_notes=notes,
-                )
-            except Exception:  # noqa: BLE001
-                import logging
-
-                logging.getLogger(__name__).exception("Unexpected operations assistant AI enrichment error")
-                cfg = get_settings()
-                answer = answer.model_copy(
-                    update={
-                        "ai_used": False,
-                        "ai_model": cfg.ollama_model,
-                        "ai_error": (
-                            "AI communication error: failed to complete the Well Operations AI request. "
-                            "Verified workspace answer shown below; check server logs and retry."
-                        ),
-                        "ai_error_code": "server_error",
-                    }
-                )
-    elif use_ai and operations is None:
+    if context is not None or use_ai:
         try:
-            answer = _enrich_with_ollama(
+            # Do not hold a read transaction or pooled connection while waiting
+            # for inference. Seeded memory is safe to persist independently; the
+            # tool reads/audit/conversation happen in the next transaction.
+            if use_ai and context is None:
+                db.flush()
+                db.commit()
+            from app.services.ai.agent import run_agent
+
+            agent_result = run_agent(
                 db,
                 organization_id,
-                user=user,
-                question=text,
+                user,
+                text,
                 route=route,
-                permissions=permissions,
-                base=answer,
-                matched_wells=matched_wells,
-                unmatched_wells=unmatched_wells,
-                comparison=comparison,
+                context_hint=context,
+                request=request,
+                use_model=use_ai,
             )
-        except Exception:  # noqa: BLE001 - preserve the verified deterministic answer on any unexpected failure
+            if agent_result.answer is not None:
+                answer = agent_result.answer
+            if agent_result.error is not None:
+                answer = answer.model_copy(update={
+                    "ai_used": False,
+                    "ai_provider": agent_result.error.provider or agent_result.provider,
+                    "ai_model": agent_result.error.model or agent_result.model,
+                    "ai_duration_ms": agent_result.duration_ms,
+                    "ai_error": agent_result.error.message,
+                    "ai_error_code": agent_result.error.code,
+                })
+            elif use_ai and agent_result.provider:
+                answer = answer.model_copy(update={
+                    "ai_used": agent_result.tool_count > 0,
+                    "ai_provider": agent_result.provider,
+                    "ai_model": agent_result.model,
+                    "ai_duration_ms": agent_result.duration_ms,
+                    "ai_error": "",
+                    "ai_error_code": "",
+                })
+        except Exception:  # noqa: BLE001 - preserve verified answers if planning or tool setup fails
             import logging
             from app.core.config import get_settings
 
-            logging.getLogger(__name__).exception("Unexpected assistant AI enrichment error")
+            db.rollback()
+            logging.getLogger(__name__).exception("Unexpected provider-neutral assistant agent error")
             cfg = get_settings()
-            answer = answer.model_copy(
-                update={
-                    "ai_used": False,
-                    "ai_model": cfg.ollama_model,
-                    "ai_error": (
-                        "AI communication error: failed to prepare or complete the AI request. "
-                        "Verified workspace answer shown below; check server logs and retry."
-                    ),
-                    "ai_error_code": "server_error",
-                }
-            )
+            model_name = cfg.ai_model if cfg.ai_provider != "ollama" else cfg.ollama_model
+            answer = answer.model_copy(update={
+                "ai_used": False,
+                "ai_provider": cfg.ai_provider,
+                "ai_model": model_name,
+                "ai_error": "AI agent could not complete this request. The verified application answer is unchanged; retry or open the cited module.",
+                "ai_error_code": "server_error",
+            })
     if save:
         db.add(AssistantConversation(
             organization_id=organization_id,

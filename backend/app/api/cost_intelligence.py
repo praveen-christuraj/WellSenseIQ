@@ -79,7 +79,7 @@ def export_audit(data: IntelligenceExportAudit, request: Request, db: Db, user: 
 
 @router.get("/ai-status", response_model=AiConnectionStatus)
 def ai_status(probe: bool = Query(default=False)) -> AiConnectionStatus:
-    """Offline LAN Ollama posture and optional live reachability probe."""
+    """Selected-provider posture and optional live reachability probe."""
     return ollama.check_status(probe=probe)
 
 

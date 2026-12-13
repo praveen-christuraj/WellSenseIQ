@@ -72,11 +72,12 @@ def explain(candidate: Candidate, *, settings=None) -> Explanation:
     """
     from app.core.config import get_settings
     from app.services import ollama
+    from app.services.ai.providers import provider_enabled, provider_max_tokens
 
     cfg = settings or get_settings()
     summary, detail = deterministic_text(candidate)
 
-    if not cfg.ollama_enabled:
+    if not provider_enabled(cfg):
         return Explanation(text=detail, source="deterministic", grounded=True)
 
     allowed = allowed_numerals(
@@ -95,7 +96,7 @@ def explain(candidate: Candidate, *, settings=None) -> Explanation:
         reply = ollama.chat(
             system_prompt=EXPLAIN_SYSTEM_PROMPT,
             user_prompt=prompt,
-            max_tokens=min(int(cfg.ollama_max_tokens), 260),
+            max_tokens=min(provider_max_tokens(cfg), 260),
             temperature=0.0,
             settings=cfg,
             think=False,
@@ -108,7 +109,7 @@ def explain(candidate: Candidate, *, settings=None) -> Explanation:
             source="deterministic",
             model="",
             grounded=False,
-            note="The offline model did not answer; the verified wording is shown.",
+            note="The configured AI provider did not answer; the verified wording is shown.",
         )
 
     stray = introduced_numerals(reply.content, allowed)
@@ -121,7 +122,7 @@ def explain(candidate: Candidate, *, settings=None) -> Explanation:
             duration_ms=reply.duration_ms,
             grounded=False,
             note=(
-                "The offline model restated the finding with a figure that is not "
+                "The configured AI provider restated the finding with a figure that is not "
                 "in the evidence, so the verified wording is shown instead."
             ),
         )

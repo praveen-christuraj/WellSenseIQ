@@ -1,4 +1,4 @@
-// Shared types and status helpers for the offline LAN Ollama integration.
+// Provider-neutral AI status and timing helpers.
 
 export type AiStatusState = 'disabled' | 'configured' | 'ready' | 'error'
 
@@ -35,15 +35,15 @@ export type AiConnectionStatus = {
 }
 
 export const AI_ERROR_LABEL: Record<Exclude<AiErrorCode, ''>, string> = {
-  disabled: 'Disabled in .env',
+  disabled: 'Disabled in server configuration',
   misconfigured: 'Configuration error',
   dns_error: 'Host lookup failed',
   connection_refused: 'Connection refused',
   timeout: 'Connection timeout',
   tls_error: 'TLS error',
-  unreachable: 'LAN host unreachable',
+  unreachable: 'AI endpoint unreachable',
   auth_error: 'Authentication rejected',
-  model_missing: 'Model not installed',
+  model_missing: 'Model unavailable',
   bad_endpoint: 'Invalid API path',
   server_error: 'Remote server error',
   invalid_response: 'Invalid model reply',
@@ -53,20 +53,23 @@ export function aiStatusBadge(
   status: AiConnectionStatus | null | undefined,
   checking = false,
 ): { label: string; tone: 'success' | 'warning' | 'error' | 'info' | 'neutral' } {
-  if (checking) return { label: 'Checking AI host…', tone: 'info' }
+  if (checking) return { label: 'Checking private AI…', tone: 'info' }
   if (!status) return { label: 'AI status unknown', tone: 'neutral' }
   if (!status.enabled || status.status === 'disabled') {
-    return { label: 'AI not enabled in .env', tone: 'neutral' }
+    return { label: 'WellSenseIQ AI disabled', tone: 'neutral' }
   }
   if (status.status === 'ready') {
     const latency = status.latency_ms != null ? ` · ${status.latency_ms} ms` : ''
-    return { label: `Connected · ${status.model}${latency}`, tone: 'success' }
+    return { label: `Connected · ${status.model || 'WellSenseIQ AI'}${latency}`, tone: 'success' }
+  }
+  if (status.status === 'configured' && status.probed && status.reachable && status.model_available === null) {
+    return { label: 'Connected · model not verified', tone: 'warning' }
   }
   if (status.status === 'error') {
     const reason = status.error_code ? AI_ERROR_LABEL[status.error_code] : 'Communication error'
-    return { label: `AI offline · ${reason}`, tone: 'error' }
+    return { label: `AI unavailable · ${reason}`, tone: 'error' }
   }
-  return { label: `Configured · ${status.model}`, tone: 'info' }
+  return { label: `Configured · ${status.model || 'WellSenseIQ AI'}`, tone: 'info' }
 }
 
 export function formatAiDuration(ms: number | null | undefined): string {

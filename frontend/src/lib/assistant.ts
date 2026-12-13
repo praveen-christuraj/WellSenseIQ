@@ -27,9 +27,36 @@ export type AssistantFact = {
   hint: string
   route: string
   permission: string
+  source_module?: string
+  source_id?: string
+  source_key?: string
+  unit?: string
+  currency?: string
+  kind?: string
+  as_of?: string | null
 }
 
-export type AssistantSource = { label: string; route: string }
+export type AssistantSource = {
+  label: string
+  route: string
+  module?: string
+  record_id?: string
+  record_key?: string
+  kind?: string
+}
+
+export type AssistantToolTrace = {
+  tool: string
+  module: string
+  status: string
+  duration_ms: number
+  row_count: number
+}
+
+export type AssistantAskContext = {
+  module: 'invoice' | 'operations_report' | 'well'
+  record_id: string
+}
 
 export type AssistantTable = {
   title: string
@@ -51,8 +78,13 @@ export type AssistantAnswer = {
   tables?: AssistantTable[]
   steps: string[]
   sources: AssistantSource[]
+  filters?: string[]
+  as_of?: string | null
+  limits?: string[]
+  tool_traces?: AssistantToolTrace[]
   follow_ups: string[]
   ai_used?: boolean
+  ai_provider?: string
   ai_model?: string
   ai_duration_ms?: number | null
   ai_error?: string
@@ -117,12 +149,21 @@ export const assistantAiStatus = (probe = false) =>
     action: 'Check AI model connection',
   })
 
-export const askGuide = (question: string, route = '', useAi = false) =>
-  api<AssistantAnswer>('/assistant/ask', {
-    method: 'POST',
-    body: body(useAi ? { question, route, use_ai: true } : { question, route }),
-    action: useAi ? 'Ask the AI guide' : 'Ask the guide',
-  })
+export const askGuide = (
+  question: string,
+  route = '',
+  useAi = false,
+  context?: AssistantAskContext | null,
+) => api<AssistantAnswer>('/assistant/ask', {
+  method: 'POST',
+  body: body({
+    question,
+    route,
+    ...(useAi ? { use_ai: true } : {}),
+    ...(context ? { context } : {}),
+  }),
+  action: useAi ? 'Ask WellSenseIQ AI' : 'Ask the guide',
+})
 
 export const assistantMemory = () => api<AssistantMemoryEntry[]>('/assistant/memory')
 

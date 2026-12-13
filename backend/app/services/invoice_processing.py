@@ -14,7 +14,7 @@ from typing import Any, Iterable
 
 from fastapi import HTTPException, Request, UploadFile
 from pydantic import ValidationError
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -1816,17 +1816,19 @@ def apply_approval_action(
 
 
 def approval_queue(
-    db: Session, organization_id: str, user: User, scope: str = "pending",
+    db: Session, organization_id: str, user: User, scope: str = "pending", *, limit: int | None = None,
 ) -> list[InvoiceApprovalQueueItem]:
     if scope not in {"pending", "completed", "all"}:
         raise HTTPException(422, "Unknown approval queue scope")
+    if limit is not None and not 1 <= limit <= 200:
+        raise HTTPException(422, "Approval queue result limit must be between 1 and 200")
     assigned_roles = [
         role for role in SIGNATURE_ROLES
         if _has_permission(user, APPROVAL_ROLE_PERMISSIONS[role])
     ]
     if not assigned_roles:
         raise HTTPException(403, "You do not have a digital approval responsibility")
-    rows = db.execute(
+    query = (
         select(InvoiceApprovalAssignment, Invoice)
         .join(Invoice, Invoice.id == InvoiceApprovalAssignment.invoice_id)
         .where(
@@ -1836,8 +1838,31 @@ def approval_queue(
             Invoice.organization_id == organization_id,
             Invoice.is_deleted.is_(False),
         )
-        .order_by(Invoice.created_at.desc(), InvoiceApprovalAssignment.sort_order)
-    ).all()
+    )
+    if scope == "pending":
+        current_stages = [
+            and_(
+                Invoice.approval_status == status_value,
+                InvoiceApprovalAssignment.signoff_role == role,
+                InvoiceApprovalAssignment.status == "pending",
+            )
+            for status_value, role in APPROVAL_STAGE_BY_STATUS.items()
+            if role in assigned_roles
+        ]
+        if "prepared" in assigned_roles:
+            current_stages.append(and_(
+                Invoice.approval_status.in_(("draft", "returned")),
+                InvoiceApprovalAssignment.signoff_role == "prepared",
+            ))
+        if not current_stages:
+            return []
+        query = query.where(or_(*current_stages))
+    elif scope == "completed":
+        query = query.where(InvoiceApprovalAssignment.status == "signed")
+    query = query.order_by(Invoice.created_at.desc(), InvoiceApprovalAssignment.sort_order)
+    if limit is not None:
+        query = query.limit(limit)
+    rows = db.execute(query).all()
     items: list[InvoiceApprovalQueueItem] = []
     for assignment, invoice in rows:
         current_role = _current_approval_role(invoice)
@@ -1878,10 +1903,40 @@ def list_invoices(
     approval_status: str = "", approval_user_id: str = "", awaiting_me: bool = False,
     user: User | None = None,
     date_field: str = "invoice_received_date", date_from: date | None = None, date_to: date | None = None,
+    idvs_number: str = "", invoice_number: str = "", vendor_name: str = "", well_code: str = "",
+    order_number: str = "", search: str = "", limit: int | None = None,
 ) -> list[InvoiceSummaryOut]:
     if date_from and date_to and date_to < date_from:
         raise HTTPException(422, "The To date must be on or after the From date")
     query = select(Invoice).where(Invoice.organization_id == organization_id, Invoice.is_deleted.is_(deleted))
+    if limit is not None:
+        if not 1 <= limit <= 500:
+            raise HTTPException(422, "Invoice result limit must be between 1 and 500")
+    text_filters = (
+        (Invoice.idvs_number, idvs_number),
+        (Invoice.invoice_number, invoice_number),
+        (Invoice.vendor_name_snapshot, vendor_name),
+        (Invoice.well_code_snapshot, well_code),
+        (Invoice.order_number_snapshot, order_number),
+    )
+    for column, value in text_filters:
+        cleaned = _clean_text(value)[:100]
+        if cleaned:
+            escaped = cleaned.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            query = query.where(column.ilike(f"%{escaped}%", escape="\\"))
+    if search:
+        cleaned = _clean_text(search)[:100]
+        if cleaned:
+            escaped = cleaned.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped}%"
+            query = query.where(or_(
+                Invoice.idvs_number.ilike(pattern, escape="\\"),
+                Invoice.invoice_number.ilike(pattern, escape="\\"),
+                Invoice.vendor_name_snapshot.ilike(pattern, escape="\\"),
+                Invoice.well_code_snapshot.ilike(pattern, escape="\\"),
+                Invoice.well_name_snapshot.ilike(pattern, escape="\\"),
+                Invoice.order_number_snapshot.ilike(pattern, escape="\\"),
+            ))
     if status:
         if status == "paid":
             query = query.where(Invoice.paid_date.is_not(None))
@@ -1945,8 +2000,71 @@ def list_invoices(
         query = query.where(column >= date_from)
     if date_to:
         query = query.where(column <= date_to)
-    rows = db.scalars(query.order_by(Invoice.invoice_received_date.desc(), Invoice.idvs_number.desc())).all()
+    query = query.order_by(Invoice.invoice_received_date.desc(), Invoice.idvs_number.desc())
+    if limit is not None:
+        query = query.limit(limit)
+    rows = db.scalars(query).all()
     return [_summary_out(row) for row in rows]
+
+
+def invoice_aging_summary(
+    db: Session,
+    organization_id: str,
+    *,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    currency_code: str = "",
+    vendor_name: str = "",
+    well_code: str = "",
+) -> dict[str, Any]:
+    """Bounded currency-separated overdue ageing using the saved IDVS totals."""
+    today = _today()
+    if date_from and date_to and date_to < date_from:
+        raise HTTPException(422, "The To date must be on or after the From date")
+    bucket = case(
+        (Invoice.due_date >= today - timedelta(days=30), "1–30 days"),
+        (Invoice.due_date >= today - timedelta(days=60), "31–60 days"),
+        (Invoice.due_date >= today - timedelta(days=90), "61–90 days"),
+        else_="Over 90 days",
+    ).label("age_bucket")
+    statement = select(
+        Invoice.currency_code,
+        bucket,
+        func.count(Invoice.id).label("invoice_count"),
+        func.coalesce(func.sum(Invoice.adjusted_verified_amount), 0).label("adjusted_verified_amount"),
+        func.coalesce(func.sum(Invoice.net_payable_amount), 0).label("net_payable_amount"),
+    ).where(
+        Invoice.organization_id == organization_id,
+        Invoice.is_deleted.is_(False),
+        Invoice.paid_date.is_(None),
+        Invoice.due_date < today,
+    )
+    if currency_code:
+        statement = statement.where(Invoice.currency_code == currency_code.upper())
+    if vendor_name:
+        escaped = _clean_text(vendor_name)[:100].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        statement = statement.where(Invoice.vendor_name_snapshot.ilike(f"%{escaped}%", escape="\\"))
+    if well_code:
+        escaped = _clean_text(well_code)[:100].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        statement = statement.where(Invoice.well_code_snapshot.ilike(f"%{escaped}%", escape="\\"))
+    if date_from:
+        statement = statement.where(Invoice.invoice_received_date >= date_from)
+    if date_to:
+        statement = statement.where(Invoice.invoice_received_date <= date_to)
+    rows = db.execute(statement.group_by(Invoice.currency_code, bucket).order_by(Invoice.currency_code, bucket)).all()
+    return {
+        "as_of": today,
+        "buckets": [
+            {
+                "currency_code": row.currency_code,
+                "age_bucket": row.age_bucket,
+                "invoice_count": int(row.invoice_count or 0),
+                "adjusted_verified_amount": Decimal(row.adjusted_verified_amount or 0),
+                "net_payable_amount": Decimal(row.net_payable_amount or 0),
+            }
+            for row in rows
+        ],
+    }
 
 
 # ---------------------------------------------------------------------------
