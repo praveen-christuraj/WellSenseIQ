@@ -115,7 +115,7 @@ are given.
    in the answer. Lexical search works best with specific terms; include the
    exact acronym or phrase from the manual when a broad question misses.
 
-5. Enable AI in either guide and ask a question that mentions a distinctive
+5. Enable AI in the Well Operations guide and ask a question that mentions a distinctive
    term from your PDFs. Check the listed pages and compare the answer against
    the source. Also ask for a known live value and verify that the answer shows
    the unchanged workspace result.
@@ -124,8 +124,13 @@ To update or remove documents, change the source folder and rerun the index
 command for that workspace. Publication replaces the index atomically and the
 API picks it up without a restart. To unpublish everything, remove that
 workspace's `reference-index.json`. The index command reports blank/image pages
-it skips. Files must be unencrypted; limits are 40 MiB per PDF, 2,400 pages per
-workspace index, and 8 MiB for the published index. Source PDFs and derived
+it skips. Study PDFs can have up to 1,000 pages and 40 MiB per file. The
+study worker can open PDFs encrypted with an empty password; other protected
+files need a usable unencrypted copy. The workspace index is limited to 20,000
+pages and 64 MiB. Exact duplicate PDFs are skipped. Independent text, stream,
+time and memory limits can reject unusually complex files. Report PDF limits
+are unchanged. Extracts are unverified study material: check formulas, tables,
+and operational guidance against the original and current approved procedures. Source PDFs and derived
 indexes are private deployment artifacts, not database backups; retain and
 protect them separately. Missing/unreadable indexes leave the ordinary guide
 available.
