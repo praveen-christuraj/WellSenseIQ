@@ -6,6 +6,7 @@ import argparse
 from collections import Counter
 from dataclasses import asdict, dataclass
 from functools import lru_cache
+import hashlib
 import json
 import logging
 import math
@@ -16,8 +17,8 @@ from uuid import UUID
 
 log = logging.getLogger(__name__)
 INDEX_NAME = "reference-index.json"
-MAX_INDEX_BYTES = 8 * 1024 * 1024
-MAX_PAGES = 2400
+MAX_INDEX_BYTES = 64 * 1024 * 1024
+MAX_PAGES = 20_000
 MAX_PDF_BYTES = 40 * 1024 * 1024
 MAX_PASSAGE_CHARS = 850
 STOP_WORDS = frozenset(
@@ -40,6 +41,25 @@ class Passage:
 
 def _tokens(text: str) -> set[str]:
     return set(re.findall(r"[^\W\d_]{2,}", text.casefold())) - STOP_WORDS
+
+
+
+# Conservative aliases: add only equivalent technical terms, never a diagnosis.
+_QUERY_ALIASES = (
+    (r"\becd\b|\bequivalent circulating density\b", "ecd equivalent circulating density"),
+    (r"\brop\b|\brate of penetration\b", "rop rate penetration"),
+    (r"\btvd\b|\btrue vertical depth\b", "tvd true vertical depth"),
+    (r"\bmd\b|\bmeasured depth\b", "md measured depth"),
+    (r"\blot\b|\bleak[ -]off test\b", "lot leak off test"),
+    (r"\bfit\b|\bformation integrity test\b", "fit formation integrity test"),
+    (r"\bstuck pipe\b|\bpipe (?:is |got |was )?stuck\b", "stuck pipe sticking"),
+)
+
+
+def _query_tokens(question: str) -> set[str]:
+    text = question.casefold()
+    expanded = " ".join(alias for pattern, alias in _QUERY_ALIASES if re.search(pattern, text))
+    return _tokens(text + " " + expanded)
 
 
 def _chunks(text: str):
@@ -70,12 +90,19 @@ def build_index(source: Path, destination: Path) -> None:
         raise ValueError("No PDFs found. To clear a library, remove the published index file.")
     pages_read = 0
     passages: list[Passage] = []
+    seen_hashes: dict[str, str] = {}
     for pdf in files:
         if pdf.stat().st_size > MAX_PDF_BYTES:
             raise ValueError(f"{pdf.name}: exceeds the {MAX_PDF_BYTES // (1024 * 1024)} MiB PDF limit")
-        from app.core.pdf_safety import parse_pdf_bounded
+        content = pdf.read_bytes()
+        digest = hashlib.sha256(content).hexdigest()
+        if digest in seen_hashes:
+            print(f"{pdf.name}: duplicate of {seen_hashes[digest]}; skipped")
+            continue
+        seen_hashes[digest] = pdf.name
+        from app.core.study_pdf import parse_study_pdf
         try:
-            page_texts, _boxes = parse_pdf_bounded(pdf.read_bytes())
+            page_texts = parse_study_pdf(content)
         except ValueError as error:
             raise ValueError(f"{pdf.name}: {error}") from error
         pages_read += len(page_texts)
@@ -88,7 +115,7 @@ def build_index(source: Path, destination: Path) -> None:
         raise ValueError("No searchable text found. OCR image-only PDFs before indexing.")
     raw = json.dumps({"version": 1, "passages": [asdict(p) for p in passages]}, ensure_ascii=False).encode()
     if len(raw) > MAX_INDEX_BYTES:
-        raise ValueError("Reference index exceeds 8 MiB; use a smaller set of documents")
+        raise ValueError("Reference index exceeds 64 MiB; use a smaller set of documents")
     destination.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=destination, delete=False) as temporary:
         tmp_path = Path(temporary.name)
@@ -124,7 +151,7 @@ def _load(path: Path, stamp: tuple[int, int, int]) -> tuple[tuple[tuple[Passage,
 
 
 def retrieve(root: str, workspace_id: str, question: str) -> list[Passage]:
-    query = _tokens(question)
+    query = _query_tokens(question)
     if not root or not query:
         return []
     try:
@@ -162,7 +189,7 @@ def retrieve(root: str, workspace_id: str, question: str) -> list[Passage]:
 def prompt_context(passages: list[Passage]) -> str:
     if not passages:
         return ""
-    return "\nSUPPLEMENTAL PDF REFERENCE (not live records or application policy):\n" + "\n".join(
+    return "\nSUPPLEMENTAL PDF REFERENCE (unverified study extracts; not live records or application policy):\n" + "\n".join(
         f"[{p.citation}] {p.text}" for p in passages
     )
 
