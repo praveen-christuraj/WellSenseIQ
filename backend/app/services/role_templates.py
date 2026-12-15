@@ -275,6 +275,77 @@ TEMPLATES: tuple[RoleTemplate, ...] = (
         capability_groups=((FAMILY_COSTING, _INVOICE_APPROVER),),
     ),
     RoleTemplate(
+        key="invoice-inbox-coordinator",
+        name="Invoice Inbox Coordinator",
+        summary=(
+            "Registers incoming vendor invoices in Invoice Inbox, uploads supporting documents, "
+            "screens completeness, creates IDVS drafts and tracks follow-ups. Cannot approve IDVS, "
+            "override exact duplicates or verify payments."
+        ),
+        capability_groups=((
+            FAMILY_COSTING,
+            (
+                "invoice-processing:read", "invoice-processing:inbox-register",
+                "invoice-processing:inbox-screen", "invoice-processing:create",
+                "invoice-processing:update", "invoice-processing:document-upload",
+                "invoice-processing:document-download", "invoice-processing:exception-manage",
+                "invoice-processing:followup-manage",
+                "master-data:read", "rig-well:read",
+            ),
+        ),),
+    ),
+    RoleTemplate(
+        key="invoice-accounts-tracker",
+        name="Invoice Accounts & Epicor Tracker",
+        summary=(
+            "Tracks Accounts submissions/returns, records reported Epicor milestones, manages "
+            "follow-ups and exceptions, and exports departmental reports. Cannot verify or reverse payments."
+        ),
+        capability_groups=((
+            FAMILY_COSTING,
+            (
+                "invoice-processing:read", "invoice-processing:accounts-track",
+                "invoice-processing:epicor-track", "invoice-processing:exception-manage",
+                "invoice-processing:followup-manage", "invoice-processing:document-upload",
+                "invoice-processing:document-download", "invoice-processing:export",
+                "master-data:read", "rig-well:read",
+            ),
+        ),),
+    ),
+    RoleTemplate(
+        key="invoice-payment-controller",
+        name="Invoice Payment Controller",
+        summary=(
+            "Records departmental payment transactions, allocates payments across invoices, "
+            "and manages vendor statements. Verification and reversal remain separate capabilities."
+        ),
+        capability_groups=((
+            FAMILY_COSTING,
+            (
+                "invoice-processing:read", "invoice-processing:payment-record",
+                "invoice-processing:adjustment-manage", "invoice-processing:followup-manage",
+                "invoice-processing:document-upload", "invoice-processing:document-download",
+                "invoice-processing:export", "master-data:read", "rig-well:read",
+            ),
+        ),),
+    ),
+    RoleTemplate(
+        key="invoice-reconciliation-analyst",
+        name="Invoice Reconciliation Analyst",
+        summary=(
+            "Uploads Epicor CSV/XLSX reports, configures column mappings, previews matches and "
+            "reviews conflicts. Committing batches to canonical records requires reconcile-commit."
+        ),
+        capability_groups=((
+            FAMILY_COSTING,
+            (
+                "invoice-processing:read", "invoice-processing:reconcile",
+                "invoice-processing:epicor-track", "invoice-processing:export",
+                "master-data:read", "rig-well:read",
+            ),
+        ),),
+    ),
+    RoleTemplate(
         key="team-head",
         name="Team Head / Manager",
         summary=(

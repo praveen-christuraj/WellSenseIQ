@@ -555,6 +555,7 @@ def reference_data(db: Session, organization_id: str) -> InvoiceReference:
         taxes=[_tax_config_out(row) for row in taxes],
         exchange_rates=[_exchange_out(row) for row in exchange_rates],
         approval_categories=_approval_category_data(db, organization_id),
+        users=[u for u in _user_options(db, organization_id) if u.is_active],
     )
 
 
@@ -1032,11 +1033,14 @@ def _split_out(row: InvoicePaymentSplit) -> InvoicePaymentSplitOut:
 
 def _attachment_out(row: InvoiceAttachment) -> InvoiceAttachmentOut:
     return InvoiceAttachmentOut(
-        id=row.id, invoice_id=row.invoice_id, file_name=row.file_name, content_type=row.content_type,
+        id=row.id, invoice_id=row.invoice_id, canonical_invoice_id=row.canonical_invoice_id,
+        file_name=row.file_name, content_type=row.content_type,
         size_bytes=row.size_bytes, checksum_sha256=row.checksum_sha256,
         is_pdf=row.content_type.lower() == "application/pdf",
         can_inline=row.content_type.lower() == "application/pdf",
-        label=row.label, notes=row.notes,
+        label=row.label, notes=row.notes, document_type=row.document_type,
+        version_number=row.version_number, supersedes_attachment_id=row.supersedes_attachment_id,
+        is_locked_evidence=row.is_locked_evidence,
         uploaded_by_name=row.uploaded_by_name, is_deleted=row.is_deleted, deleted_at=row.deleted_at,
         created_at=row.created_at, updated_at=row.updated_at,
     )
@@ -1122,6 +1126,9 @@ def _summary_out(row: Invoice) -> InvoiceSummaryOut:
         paid_date=row.paid_date, payment_reference=row.payment_reference, remarks=row.remarks,
         line_count=len(row.lines), attachment_count=sum(not item.is_deleted for item in row.attachments),
         payment_splits=[_split_out(item) for item in row.payment_splits],
+        canonical_invoice_id=row.canonical_invoice_id, is_active_idvs=row.is_active_idvs,
+        cancelled_at=row.cancelled_at, cancelled_by=row.cancelled_by,
+        cancellation_reason=row.cancellation_reason,
         is_deleted=row.is_deleted, deleted_at=row.deleted_at, created_by=row.created_by,
         updated_by=row.updated_by, created_at=row.created_at, updated_at=row.updated_at,
     )
@@ -1275,6 +1282,10 @@ def _line_days(item: InvoiceLineIn, day_count_enabled: bool) -> tuple[Decimal, D
 def _write_invoice(
     db: Session, organization_id: str, data: InvoiceSave, user: User,
     request: Request | None, row: Invoice | None = None,
+    *,
+    canonical_invoice_id: str | None = None,
+    allow_duplicate_override: bool = False,
+    source_method: str = "direct_idvs",
 ) -> Invoice:
     creating = row is None
     if row is not None:
@@ -1325,14 +1336,17 @@ def _write_invoice(
     if tenure is None:
         tenure = term.payment_days if term else (vendor.credit_terms_days or 0)
 
-    duplicate_query = select(Invoice.id).where(
-        Invoice.organization_id == organization_id, Invoice.vendor_id == vendor.id,
-        func.lower(Invoice.invoice_number) == data.invoice_number.lower(),
-    )
-    if row is not None:
-        duplicate_query = duplicate_query.where(Invoice.id != row.id)
-    if db.scalar(duplicate_query):
-        raise HTTPException(409, f"Invoice {data.invoice_number} is already registered for {vendor.vendor_name}")
+    if not allow_duplicate_override:
+        duplicate_query = select(Invoice.id).where(
+            Invoice.organization_id == organization_id, Invoice.vendor_id == vendor.id,
+            func.lower(Invoice.invoice_number) == data.invoice_number.lower(),
+            Invoice.is_active_idvs.is_(True),
+            Invoice.is_deleted.is_(False),
+        )
+        if row is not None:
+            duplicate_query = duplicate_query.where(Invoice.id != row.id)
+        if db.scalar(duplicate_query):
+            raise HTTPException(409, f"Invoice {data.invoice_number} is already registered for {vendor.vendor_name}")
 
     block_category = ""
     if block:
@@ -1345,6 +1359,8 @@ def _write_invoice(
     if creating:
         row = Invoice(
             organization_id=organization_id, idvs_number=data.idvs_number.upper() or _next_number(db, organization_id, data.idvs_date),
+            canonical_invoice_id=canonical_invoice_id,
+            is_duplicate_override=allow_duplicate_override,
             created_by=_actor(user), updated_by=_actor(user),
         )
         db.add(row)
@@ -1541,6 +1557,11 @@ def _write_invoice(
     if not creating:
         row.revision += 1
     db.flush()
+    from app.services.invoice_shared import ensure_canonical_for_direct_idvs, sync_canonical_from_idvs
+    if creating and row.canonical_invoice_id is None:
+        ensure_canonical_for_direct_idvs(db, row, user, source_method=source_method)
+    if row.canonical_invoice_id is not None:
+        sync_canonical_from_idvs(db, row, user, trigger="idvs_created" if creating else "idvs_updated")
     audit.record(
         db, organization_id=organization_id, actor=user, action="create" if creating else "update",
         entity_type="invoice_idvs", entity_id=row.id, entity_label=row.idvs_number,
@@ -1811,6 +1832,10 @@ def apply_approval_action(
         _reopen_approval(db, row, data, user, request)
     row.revision += 1
     row.updated_by = _actor(user)
+    if row.canonical_invoice_id is not None:
+        from app.services.invoice_shared import sync_canonical_from_idvs
+        db.flush()
+        sync_canonical_from_idvs(db, row, user, trigger="idvs_approval", remarks=data.remarks)
     _commit(db)
     return _detail_out(row, user)
 
@@ -1834,6 +1859,7 @@ def approval_queue(
         .where(
             InvoiceApprovalAssignment.organization_id == organization_id,
             InvoiceApprovalAssignment.user_id == user.id,
+            Invoice.is_active_idvs.is_(True),
             InvoiceApprovalAssignment.signoff_role.in_(assigned_roles),
             Invoice.organization_id == organization_id,
             Invoice.is_deleted.is_(False),
@@ -2097,6 +2123,10 @@ def transition_invoice(
         organization_id=organization_id, action=data.action, status_after=target,
         action_date=action_date, remarks=data.remarks, actor_user_id=user.id, actor_name=_actor(user),
     ))
+    if row.canonical_invoice_id is not None:
+        from app.services.invoice_shared import sync_canonical_from_idvs
+        db.flush()
+        sync_canonical_from_idvs(db, row, user, trigger=data.action, action_date=action_date, remarks=data.remarks)
     audit.record(
         db, organization_id=organization_id, actor=user, action=data.action, entity_type="invoice_idvs",
         entity_id=row.id, entity_label=row.idvs_number,
@@ -2125,6 +2155,14 @@ def record_payment(
             organization_id=organization_id, action="payment", status_after="paid",
             action_date=data.paid_date, remarks=data.remarks, actor_user_id=user.id, actor_name=_actor(user),
         ))
+    if row.canonical_invoice_id is not None:
+        from app.services.invoice_shared import sync_canonical_from_idvs
+        db.flush()
+        sync_canonical_from_idvs(
+            db, row, user,
+            trigger="legacy_payment",
+            action_date=data.paid_date, remarks=data.remarks,
+        )
     audit.record(
         db, organization_id=organization_id, actor=user, action="payment_clear" if clearing else "payment",
         entity_type="invoice_idvs", entity_id=row.id, entity_label=row.idvs_number,
@@ -2142,8 +2180,11 @@ def bulk_invoices(
     if len(rows) != len(set(ids)):
         raise HTTPException(404, "One or more IDVS records were not found")
     affected = 0
+    touched_canonical_ids: set[str] = set()
     timestamp = datetime.now(timezone.utc)
     for row in rows:
+        if row.canonical_invoice_id:
+            touched_canonical_ids.add(row.canonical_invoice_id)
         if action == "delete" and not row.is_deleted:
             row.is_deleted, row.deleted_at, row.updated_by = True, timestamp, _actor(user)
             affected += 1
@@ -2153,8 +2194,26 @@ def bulk_invoices(
         elif action == "permanent-delete":
             if not row.is_deleted:
                 raise HTTPException(409, "Only IDVS records in Deleted entries can be permanently removed")
+            # Preserve shared canonical invoice evidence; remove IDVS-only attachments so
+            # ck_invoice_attachments_parent is never violated on ON DELETE SET NULL or SQLite CASCADE.
+            for att in list(
+                db.scalars(select(InvoiceAttachment).where(InvoiceAttachment.invoice_id == row.id)).all()
+            ):
+                if att.canonical_invoice_id is not None:
+                    att.invoice_id = None
+                else:
+                    db.delete(att)
+            db.flush()
             db.delete(row)
             affected += 1
+    if touched_canonical_ids:
+        from app.models.invoice_management import CanonicalInvoice
+        from app.services.invoice_shared import recompute_canonical_state
+        db.flush()
+        for cid in touched_canonical_ids:
+            canonical = db.get(CanonicalInvoice, cid)
+            if canonical is not None and canonical.organization_id == organization_id:
+                recompute_canonical_state(db, canonical)
     audit.record(
         db, organization_id=organization_id, actor=user, action=action, entity_type="invoice_idvs",
         entity_label=f"{affected} IDVS record(s)", summary=f"{action.replace('-', ' ').title()}: {affected} IDVS record(s)", request=request,
@@ -2325,12 +2384,13 @@ def import_invoices(
                     Invoice.organization_id == organization_id,
                     Invoice.vendor_id == payload.vendor_id,
                     func.lower(Invoice.invoice_number) == payload.invoice_number.lower(),
+                    Invoice.is_active_idvs.is_(True),
                 ))
                 if existing and existing.idvs_number != payload.idvs_number and payload.idvs_number:
                     raise HTTPException(409, "The existing invoice has a different IDVS number")
                 if existing and existing.is_deleted:
                     raise HTTPException(409, "The invoice is in Deleted entries; restore it before importing changes")
-                row = _write_invoice(db, organization_id, payload, user, request, existing)
+                row = _write_invoice(db, organization_id, payload, user, request, existing, source_method="import")
                 successful.append(row)
                 line_count += len(group["lines"])
         except (HTTPException, ValidationError, ValueError) as error:
@@ -2373,9 +2433,14 @@ def upload_attachments(
     if len(files) > 20:
         raise HTTPException(422, "Upload at most 20 documents at a time")
     saved: list[InvoiceAttachment] = []
+    checksum_filter = (
+        or_(InvoiceAttachment.invoice_id == invoice.id, InvoiceAttachment.canonical_invoice_id == invoice.canonical_invoice_id)
+        if invoice.canonical_invoice_id
+        else InvoiceAttachment.invoice_id == invoice.id
+    )
     existing_checksums = set(db.scalars(select(InvoiceAttachment.checksum_sha256).where(
         InvoiceAttachment.organization_id == organization_id,
-        InvoiceAttachment.invoice_id == invoice.id, InvoiceAttachment.is_deleted.is_(False),
+        checksum_filter, InvoiceAttachment.is_deleted.is_(False),
     )).all())
     batch_checksums: set[str] = set()
     for upload in files:
@@ -2398,7 +2463,9 @@ def upload_attachments(
         from app.core.file_safety import detected_mime
         content_type = detected_mime(file_name, content)[:120]
         row = InvoiceAttachment(
-            organization_id=organization_id, invoice_id=invoice.id, file_name=file_name,
+            organization_id=organization_id, invoice_id=invoice.id,
+            canonical_invoice_id=invoice.canonical_invoice_id,
+            file_name=file_name,
             content_type=content_type, size_bytes=len(content), checksum_sha256=checksum,
             label=_clean_text(label)[:200], notes=_clean_text(notes)[:500], content=content,
             uploaded_by_user_id=user.id, uploaded_by_name=_actor(user),
@@ -2424,10 +2491,18 @@ def download_attachment(db: Session, organization_id: str, attachment_id: str, u
     ))
     if row is None:
         raise HTTPException(404, "Invoice attachment not found in this workspace")
-    if row.invoice.is_deleted:
-        raise HTTPException(404, "Invoice attachment not found in this workspace")
-    if not _has_permission(user, "invoice-processing:document-download") and not _can_access_assigned_documents(row.invoice, user):
-        raise HTTPException(403, "You do not have access to this IDVS document")
+    if row.invoice is not None:
+        if row.invoice.is_deleted:
+            raise HTTPException(404, "Invoice attachment not found in this workspace")
+        if not _has_permission(user, "invoice-processing:document-download") and not _can_access_assigned_documents(row.invoice, user):
+            raise HTTPException(403, "You do not have access to this IDVS document")
+    else:
+        from app.models.invoice_management import CanonicalInvoice
+        canonical = db.get(CanonicalInvoice, row.canonical_invoice_id) if row.canonical_invoice_id else None
+        if canonical is None or canonical.is_deleted or canonical.organization_id != organization_id:
+            raise HTTPException(404, "Invoice attachment not found in this workspace")
+        if not _has_permission(user, "invoice-processing:document-download"):
+            raise HTTPException(403, "You do not have access to download this invoice document")
     audit.record(
         db, organization_id=organization_id, actor=user, action="document_download", entity_type="invoice_attachment",
         entity_id=row.id, entity_label=row.file_name, summary=f"Opened {row.file_name}", request=request,
@@ -2443,8 +2518,15 @@ def delete_attachment(db: Session, organization_id: str, attachment_id: str, use
     ))
     if row is None:
         raise HTTPException(404, "Invoice attachment not found in this workspace")
-    if row.invoice.is_deleted:
+    if row.invoice is not None and row.invoice.is_deleted:
         raise HTTPException(409, "Restore the IDVS before changing its supporting documents")
+    if row.invoice is None and row.canonical_invoice_id:
+        from app.models.invoice_management import CanonicalInvoice
+        canonical = db.get(CanonicalInvoice, row.canonical_invoice_id)
+        if canonical is not None and canonical.is_deleted:
+            raise HTTPException(409, "Restore the invoice record before changing its supporting documents")
+    if row.is_locked_evidence:
+        raise HTTPException(409, "This document is locked as approval evidence and cannot be removed")
     row.is_deleted = True
     row.deleted_at = datetime.now(timezone.utc)
     row.updated_by = _actor(user)

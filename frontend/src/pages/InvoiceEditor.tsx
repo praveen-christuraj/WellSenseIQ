@@ -70,6 +70,7 @@ export default function InvoiceEditor() {
   const [reference, setReference] = useState<InvoiceReference | null>(null)
   const [form, setForm] = useState<EditorForm>(initialForm)
   const [revision, setRevision] = useState(0)
+  const [canonicalInvoiceId, setCanonicalInvoiceId] = useState<string | null>(null)
   const [lines, setLines] = useState<EditorLine[]>([blankLine()])
   const [taxes, setTaxes] = useState<EditorTax[]>([])
   const [splits, setSplits] = useState<EditorSplit[]>([])
@@ -101,6 +102,7 @@ export default function InvoiceEditor() {
         if (sequence !== loadSequence.current) return
         if (invoice.status !== 'draft' || !invoice.can_edit) { navigate(`/invoice-processing/idvs/${id}/view`, { replace: true }); return }
         setRevision(invoice.revision)
+        setCanonicalInvoiceId(invoice.canonical_invoice_id ?? null)
         setBlockCategory(invoice.block_category)
         setForm({
           idvs_number: invoice.idvs_number, idvs_date: invoice.idvs_date, invoice_number: invoice.invoice_number,
@@ -438,7 +440,7 @@ export default function InvoiceEditor() {
   const guard = useUnsavedChangesGuard({ when: dirty && !saving, onSave: () => save(false), title: 'Leave this IDVS with unsaved changes?', message: 'Your commercial header, line edits, taxes or payment splits have not been saved. Save the draft before leaving, or discard your edits deliberately.' })
   if (loading) return <Box><PageHeading eyebrow="Invoice Processing" title={editing ? 'Edit IDVS' : 'New IDVS'} subtitle="Loading Master Data, operational scope and invoice configuration…"/><Typography color="text.secondary">Loading invoice workspace…</Typography></Box>
   return <Box sx={{ pb: 4 }}>
-    <PageHeading eyebrow="Invoice Processing / IDVS Entry" title={editing ? form.idvs_number || 'Edit IDVS' : 'Create IDVS'} subtitle="A spreadsheet-fast worksheet backed by Master Data, reusable vendor terms, configured taxes and server-verified calculations." meta={<><Tag tone="info">{editing ? `Revision ${revision}` : 'New draft'}</Tag>{form.currency_code && <Tag>{form.currency_code}</Tag>}{dueDate && <Tag tone="warning">Due {dueDate}</Tag>}</>} action={<Stack direction="row" gap={1} flexWrap="wrap"><Button variant="outlined" startIcon={<ArrowBack/>} onClick={() => navigate('/invoice-processing/register')}>Back to register</Button>{can('invoice-processing:configure') && <Button variant="outlined" startIcon={<SettingsOutlined/>} onClick={() => navigate('/invoice-processing/configuration')}>Configuration</Button>}<Button variant="outlined" startIcon={<SaveOutlined/>} disabled={saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save draft'}</Button>{canSubmitPrepared && <Button variant="contained" startIcon={<SaveOutlined/>} disabled={saving} onClick={() => void save(true, true)}>{saving ? 'Saving…' : 'Save & submit for approval'}</Button>}</Stack>}/>
+    <PageHeading eyebrow="Invoice Processing / IDVS Entry" title={editing ? form.idvs_number || 'Edit IDVS' : 'Create IDVS'} subtitle="A spreadsheet-fast worksheet backed by Master Data, reusable vendor terms, configured taxes and server-verified calculations." meta={<><Tag tone="info">{editing ? `Revision ${revision}` : 'New draft'}</Tag>{form.currency_code && <Tag>{form.currency_code}</Tag>}{dueDate && <Tag tone="warning">Due {dueDate}</Tag>}</>} action={<Stack direction="row" gap={1} flexWrap="wrap"><Button variant="outlined" startIcon={<ArrowBack/>} onClick={() => navigate('/invoice-processing/register')}>Back to register</Button>{canonicalInvoiceId && can('invoice-processing:read') && <Button variant="outlined" onClick={() => navigate(`/invoice-processing/canonical/${canonicalInvoiceId}`)}>Invoice Workspace</Button>}{can('invoice-processing:configure') && <Button variant="outlined" startIcon={<SettingsOutlined/>} onClick={() => navigate('/invoice-processing/configuration')}>Configuration</Button>}<Button variant="outlined" startIcon={<SaveOutlined/>} disabled={saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save draft'}</Button>{canSubmitPrepared && <Button variant="contained" startIcon={<SaveOutlined/>} disabled={saving} onClick={() => void save(true, true)}>{saving ? 'Saving…' : 'Save & submit for approval'}</Button>}</Stack>}/>
     {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}{notice && <Alert severity="info" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
     {!reference?.locations.length && <Alert severity="warning" sx={{ mb: 2 }}>Configure at least one Invoice Processing location before saving. Vendors, PO/SO, currencies and operational scope remain read-only references from their owning modules.</Alert>}
     <Box display="grid" gridTemplateColumns={{ xs: '1fr', xl: 'minmax(0,1fr) 285px' }} gap={2} alignItems="start">

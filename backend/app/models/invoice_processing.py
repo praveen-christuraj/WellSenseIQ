@@ -22,6 +22,7 @@ from sqlalchemy import (
     Numeric,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -401,7 +402,27 @@ class Invoice(InvoiceRecord):
     __tablename__ = "invoice_idvs"
     __table_args__ = (
         UniqueConstraint("organization_id", "idvs_number", name="uq_invoice_idvs_org_number"),
-        UniqueConstraint("organization_id", "vendor_id", "invoice_number", name="uq_invoice_idvs_org_vendor_invoice"),
+        # Active non-deleted, non-override IDVS rows remain unique per (org, vendor, invoice_number).
+        # Cancelled drafts and explicitly authorized duplicate overrides remain auditable without
+        # blocking a replacement IDVS or an overridden duplicate canonical invoice.
+        Index(
+            "uq_invoice_idvs_org_vendor_invoice",
+            "organization_id",
+            "vendor_id",
+            "invoice_number",
+            unique=True,
+            sqlite_where=text("is_active_idvs = 1 AND is_deleted = 0 AND is_duplicate_override = 0"),
+            postgresql_where=text("is_active_idvs = true AND is_deleted = false AND is_duplicate_override = false"),
+        ),
+        # At most one active non-deleted IDVS per canonical invoice (database-level concurrency guard).
+        Index(
+            "uq_invoice_idvs_one_active_per_canonical",
+            "organization_id",
+            "canonical_invoice_id",
+            unique=True,
+            sqlite_where=text("canonical_invoice_id IS NOT NULL AND is_active_idvs = 1 AND is_deleted = 0"),
+            postgresql_where=text("canonical_invoice_id IS NOT NULL AND is_active_idvs = true AND is_deleted = false"),
+        ),
         CheckConstraint("payment_tenure_days >= 0", name="ck_invoice_idvs_tenure"),
         CheckConstraint(
             "signature_space_mm >= 0 AND signature_space_mm <= 60", name="ck_invoice_idvs_signature_space"
@@ -427,6 +448,16 @@ class Invoice(InvoiceRecord):
     idvs_number: Mapped[str] = mapped_column(String(60), nullable=False)
     idvs_date: Mapped[date] = mapped_column(Date, nullable=False)
     revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+
+    # Permanent link to the canonical invoice identity (nullable for safe legacy downgrade).
+    canonical_invoice_id: Mapped[str | None] = mapped_column(
+        ForeignKey("invoice_records.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    is_active_idvs: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
+    is_duplicate_override: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_by: Mapped[str] = mapped_column(String(255), default="", server_default="", nullable=False)
+    cancellation_reason: Mapped[str] = mapped_column(String(500), default="", server_default="", nullable=False)
 
     invoice_number: Mapped[str] = mapped_column(String(120), nullable=False)
     invoice_date: Mapped[date] = mapped_column(Date, nullable=False)
@@ -524,7 +555,7 @@ class Invoice(InvoiceRecord):
         lazy="selectin", passive_deletes=True,
     )
     attachments: Mapped[list["InvoiceAttachment"]] = relationship(
-        back_populates="invoice", cascade="all, delete-orphan", lazy="selectin", passive_deletes=True,
+        back_populates="invoice", cascade="save-update, merge", lazy="selectin", passive_deletes=True,
     )
     signatures: Mapped[list["InvoiceSignature"]] = relationship(
         back_populates="invoice", cascade="all, delete-orphan", order_by="InvoiceSignature.sort_order",
@@ -665,18 +696,33 @@ class InvoiceAttachment(InvoiceRecord):
     __tablename__ = "invoice_attachments"
     __table_args__ = (
         CheckConstraint("size_bytes >= 0 AND size_bytes <= 26214400", name="ck_invoice_attachments_size"),
+        CheckConstraint(
+            "invoice_id IS NOT NULL OR canonical_invoice_id IS NOT NULL",
+            name="ck_invoice_attachments_parent",
+        ),
+        CheckConstraint("version_number >= 1", name="ck_invoice_attachments_version"),
         Index("ix_invoice_attachments_invoice_deleted", "invoice_id", "is_deleted"),
+        Index("ix_invoice_attachments_canonical_deleted", "canonical_invoice_id", "is_deleted"),
     )
 
-    invoice_id: Mapped[str] = mapped_column(ForeignKey("invoice_idvs.id", ondelete="CASCADE"), nullable=False)
+    invoice_id: Mapped[str | None] = mapped_column(ForeignKey("invoice_idvs.id", ondelete="SET NULL"), nullable=True)
+    canonical_invoice_id: Mapped[str | None] = mapped_column(
+        ForeignKey("invoice_records.id", ondelete="SET NULL"), nullable=True
+    )
     file_name: Mapped[str] = mapped_column(String(300), nullable=False)
     content_type: Mapped[str] = mapped_column(String(120), default="application/octet-stream", server_default="application/octet-stream", nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     checksum_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    document_type: Mapped[str] = mapped_column(String(40), default="other", server_default="other", nullable=False)
+    version_number: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    supersedes_attachment_id: Mapped[str | None] = mapped_column(
+        ForeignKey("invoice_attachments.id", ondelete="SET NULL"), nullable=True
+    )
+    is_locked_evidence: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     label: Mapped[str] = mapped_column(String(200), default="", server_default="", nullable=False)
     notes: Mapped[str] = mapped_column(String(500), default="", server_default="", nullable=False)
     content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, deferred=True)
     uploaded_by_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     uploaded_by_name: Mapped[str] = mapped_column(String(160), default="", server_default="", nullable=False)
 
-    invoice: Mapped[Invoice] = relationship(back_populates="attachments")
+    invoice: Mapped["Invoice | None"] = relationship(back_populates="attachments")

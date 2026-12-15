@@ -69,6 +69,7 @@ export type InvoiceReference = {
   descriptions: ConfigItem[]
   locations: ConfigItem[]; categories: ConfigItem[]; payment_terms: PaymentTerm[]
   taxes: TaxConfiguration[]; exchange_rates: ExchangeRate[]; approval_categories: ApprovalCategory[]
+  users: UserOption[]
 }
 export type InvoiceConfiguration = {
   vendors: VendorOption[]; currencies: CurrencyOption[]
@@ -109,7 +110,9 @@ export type WorkflowHistory = {
   remarks: string; actor_name: string; created_at: string
 }
 export type InvoiceAttachment = {
-  id: string; file_name: string; content_type: string; size_bytes: number; checksum_sha256: string
+  id: string; invoice_id?: string | null; canonical_invoice_id?: string | null
+  file_name: string; content_type: string; size_bytes: number; checksum_sha256: string
+  document_type?: string; version_number?: number; supersedes_attachment_id?: string | null; is_locked_evidence?: boolean
   label: string; notes: string; uploaded_by_name: string; created_at: string; is_pdf: boolean; can_inline: boolean
 }
 export type Invoice = {
@@ -139,7 +142,10 @@ export type Invoice = {
   submitted_date: string | null; sent_to_accounts_date: string | null
   epicor_received_date: string | null; epicor_approved_date: string | null; paid_date: string | null
   payment_reference: string; remarks: string; line_count: number; attachment_count: number
-  payment_splits: InvoicePaymentSplit[]; is_deleted: boolean; deleted_at: string | null
+  payment_splits: InvoicePaymentSplit[]
+  canonical_invoice_id?: string | null; is_active_idvs?: boolean
+  cancelled_at?: string | null; cancelled_by?: string; cancellation_reason?: string
+  is_deleted: boolean; deleted_at: string | null
   created_by: string; updated_by: string; created_at: string; updated_at: string
 }
 export type InvoiceDetail = Invoice & {

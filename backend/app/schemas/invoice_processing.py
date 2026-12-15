@@ -342,6 +342,7 @@ class InvoiceReference(_Strict):
     taxes: list[InvoiceTaxConfigurationOut]
     exchange_rates: list[InvoiceExchangeRateOut]
     approval_categories: list[InvoiceApprovalCategoryOut]
+    users: list[InvoiceUserOption] = Field(default_factory=list)
 
 
 class InvoiceConfiguration(_Strict):
@@ -651,11 +652,16 @@ class InvoicePaymentSplitOut(_Strict):
 
 class InvoiceAttachmentOut(_Strict):
     id: str
-    invoice_id: str
+    invoice_id: str | None = None
+    canonical_invoice_id: str | None = None
     file_name: str
     content_type: str
     size_bytes: int
     checksum_sha256: str
+    document_type: str = "other"
+    version_number: int = 1
+    supersedes_attachment_id: str | None = None
+    is_locked_evidence: bool = False
     is_pdf: bool
     can_inline: bool
     label: str
@@ -679,6 +685,11 @@ class InvoiceWorkflowHistoryOut(_Strict):
 
 class InvoiceSummaryOut(_Strict):
     id: str
+    canonical_invoice_id: str | None = None
+    is_active_idvs: bool = True
+    cancelled_at: datetime | None = None
+    cancelled_by: str = ""
+    cancellation_reason: str = ""
     idvs_number: str
     idvs_date: date
     revision: int
@@ -847,7 +858,11 @@ class InvoiceImportOut(_Strict):
 
 
 class InvoiceExportAudit(_Strict):
-    module: Literal["register", "deleted", "dashboard", "configuration", "idvs"]
+    module: Literal[
+        "register", "deleted", "deleted_entries", "dashboard", "configuration", "idvs",
+        "inbox", "payments", "reconciliation", "statements", "ageing", "analytics",
+        "exceptions", "workflow_tracker",
+    ]
     format: ExportFormat
     record_count: int = Field(ge=0)
     detail: str = Field(default="", max_length=200)
