@@ -186,4 +186,26 @@ from app.models.operations import (  # noqa: F401
     OpsSurvey,
     OpsUnaccountedTime,
 )
+from app.models.invoice_management import (  # noqa: F401
+    CanonicalInvoice,
+    InvoiceAccountsEvent,
+    InvoiceAdjustment,
+    InvoiceDocumentChecklist,
+    InvoiceEpicorEvent,
+    InvoiceException,
+    InvoiceFollowup,
+    InvoiceHoliday,
+    InvoiceLifecycleEvent,
+    InvoiceOperationalAllocation,
+    InvoicePayment,
+    InvoicePaymentAllocation,
+    InvoiceReconciliationBatch,
+    InvoiceReconciliationMapping,
+    InvoiceReconciliationRow,
+    InvoiceSavedView,
+    InvoiceSettlementObligation,
+    InvoiceSlaRule,
+    InvoiceWorkspaceSettings,
+)
+
 

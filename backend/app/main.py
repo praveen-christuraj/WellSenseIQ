@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api import afe, assistant, auth, audit, backup, business_dashboard, casing_policy_reports, cost_intelligence, cost_reconciliation, costing_sets, custom_data, daily_cost, database_browser, fuel_cost, invoice_processing, lih_cost, master_data, mud_cost, ndt_inspection, rbac, record_templates, report_builder, rig_well, security, service_master, sow_adjustment, usage_reports, vendor_master
+from app.api import afe, assistant, auth, audit, backup, business_dashboard, casing_policy_reports, cost_intelligence, cost_reconciliation, costing_sets, custom_data, daily_cost, database_browser, fuel_cost, invoice_management, invoice_processing, lih_cost, master_data, mud_cost, ndt_inspection, rbac, record_templates, report_builder, rig_well, security, service_master, sow_adjustment, usage_reports, vendor_master
 from app.api.advisory import router as advisory_router
 from app.api.catalogue_items import ITEM_ROUTERS, catalogue_error_handler
 from app.api.catalogue_options import router as catalogue_options_router
@@ -193,6 +193,7 @@ app.include_router(lih_cost.router, prefix="/api/v1")
 app.include_router(fuel_cost.router, prefix="/api/v1")
 app.include_router(ndt_inspection.router, prefix="/api/v1")
 app.include_router(invoice_processing.router, prefix="/api/v1")
+app.include_router(invoice_management.router, prefix="/api/v1")
 app.include_router(usage_reports.router, prefix="/api/v1")
 app.include_router(casing_policy_reports.router, prefix="/api/v1")
 # Tangibles, consumables and catalogue lists are registered before the generic routes too.

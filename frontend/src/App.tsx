@@ -57,6 +57,16 @@ const InvoiceEditor = lazy(() => import('./pages/InvoiceEditor'))
 const InvoiceDetail = lazy(() => import('./pages/InvoiceDetail'))
 const InvoiceApprovals = lazy(() => import('./pages/InvoiceApprovals'))
 const InvoiceConfiguration = lazy(() => import('./pages/InvoiceConfiguration'))
+const InvoiceInbox = lazy(() => import('./pages/InvoiceInbox'))
+const InvoiceUnifiedRegister = lazy(() => import('./pages/InvoiceUnifiedRegister'))
+const InvoiceWorkspace = lazy(() => import('./pages/InvoiceWorkspace'))
+const InvoiceWorkflowTracker = lazy(() => import('./pages/InvoiceWorkflowTracker'))
+const InvoicePaymentRegister = lazy(() => import('./pages/InvoicePaymentRegister'))
+const InvoiceEpicorReconciliation = lazy(() => import('./pages/InvoiceEpicorReconciliation'))
+const InvoiceVendorStatements = lazy(() => import('./pages/InvoiceVendorStatements'))
+const InvoiceAgeingAnalysis = lazy(() => import('./pages/InvoiceAgeingAnalysis'))
+const InvoiceExceptions = lazy(() => import('./pages/InvoiceExceptions'))
+const InvoiceReportsAnalytics = lazy(() => import('./pages/InvoiceReportsAnalytics'))
 const CostingSets = lazy(() => import('./pages/CostingSets'))
 const Templates = lazy(() => import('./pages/Templates'))
 const Reports = lazy(() => import('./pages/Reports'))
@@ -201,6 +211,16 @@ export default function App() {
           <Route path="daily-cost/analysis" element={<Guard permission="daily-cost:read"><DailyCostAnalysis/></Guard>}/>
           <Route path="daily-cost/analysis/:wellId" element={<Guard permission="daily-cost:read"><DailyCostAnalysis/></Guard>}/>
           <Route path="invoice-processing" element={<Guard permission="invoice-processing:read"><InvoiceProcessingDashboard/></Guard>}/>
+          <Route path="invoice-processing/inbox" element={<Guard permission="invoice-processing:read"><InvoiceInbox/></Guard>}/>
+          <Route path="invoice-processing/all-invoices" element={<Guard permission="invoice-processing:read"><InvoiceUnifiedRegister/></Guard>}/>
+          <Route path="invoice-processing/canonical/:id" element={<Guard permission="invoice-processing:read"><InvoiceWorkspace/></Guard>}/>
+          <Route path="invoice-processing/workflow-tracker" element={<Guard permission="invoice-processing:read"><InvoiceWorkflowTracker/></Guard>}/>
+          <Route path="invoice-processing/payments" element={<Guard permission="invoice-processing:read"><InvoicePaymentRegister/></Guard>}/>
+          <Route path="invoice-processing/reconciliation" element={<Guard permission="invoice-processing:read"><InvoiceEpicorReconciliation/></Guard>}/>
+          <Route path="invoice-processing/statements" element={<Guard permission="invoice-processing:read"><InvoiceVendorStatements/></Guard>}/>
+          <Route path="invoice-processing/ageing" element={<Guard permission="invoice-processing:read"><InvoiceAgeingAnalysis/></Guard>}/>
+          <Route path="invoice-processing/exceptions" element={<Guard permission="invoice-processing:read"><InvoiceExceptions/></Guard>}/>
+          <Route path="invoice-processing/reports" element={<Guard permission="invoice-processing:read"><InvoiceReportsAnalytics/></Guard>}/>
           <Route path="invoice-processing/register" element={<Guard permission="invoice-processing:read"><InvoiceRegister/></Guard>}/>
           <Route path="invoice-processing/deleted" element={<Guard permission="invoice-processing:read"><InvoiceRegister deletedView/></Guard>}/>
           <Route path="invoice-processing/configuration" element={<Guard permission="invoice-processing:configure"><InvoiceConfiguration/></Guard>}/>

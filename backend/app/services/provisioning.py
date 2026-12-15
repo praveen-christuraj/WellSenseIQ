@@ -85,6 +85,11 @@ CAPABILITIES = {resource: actions for resource, actions in {
         # Digital IDVS sign-off is deliberately separate from milestone grants.
         "prepare", "check", "verify-approval", "approve-approval",
         "document-upload", "document-download", "document-delete",
+        # Enterprise Invoice Inbox, tracking, reconciliation, payment & governance.
+        "inbox-register", "inbox-screen", "duplicate-override", "idvs-cancel",
+        "accounts-track", "epicor-track", "reconcile", "reconcile-commit",
+        "payment-record", "payment-verify", "payment-reverse", "adjustment-manage",
+        "exception-manage", "followup-manage", "close",
     ),
     # The in-application guide: read answers from memory and the workspace's own
     # figures; manage lets a workspace record its own memory entries.

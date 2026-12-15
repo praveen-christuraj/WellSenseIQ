@@ -8,6 +8,7 @@ import { ChartPanel } from '../components/ui/ChartPanel'
 import { InteractiveChart } from '../components/ui/InteractiveChart'
 import { SectionCard } from '../components/ui/SectionCard'
 import { StatCard } from '../components/ui/StatCard'
+import { InvoiceControlCentreBand } from '../components/invoice/InvoiceControlCentreBand'
 import { useAuth } from '../context/AuthContext'
 import { api, body } from '../lib/api'
 import { chartPalette } from '../designSystem'
@@ -84,6 +85,7 @@ export default function InvoiceProcessingDashboard() {
       {can('invoice-processing:create') && <Button variant="contained" startIcon={<Add/>} onClick={() => navigate('/invoice-processing/idvs/new')}>New IDVS</Button>}
     </Stack>}/>
     {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+    <InvoiceControlCentreBand />
     <Paper variant="outlined" sx={{ p: 1.5, mb: 2, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>
       <Box><Typography fontWeight={750} fontSize={13}>Financial view</Typography><Typography variant="caption" color="text.secondary">Amounts are deliberately separated by currency; no exchange-rate conversion is applied to dashboard totals.</Typography></Box>
       <TextField select size="small" label="Currency" value={total?.currency_code ?? ''} onChange={event => setCurrency(event.target.value)} disabled={!data?.currency_totals.length} sx={{ minWidth: 170 }}><MenuItem value="" disabled>No invoice amounts</MenuItem>{data?.currency_totals.map(row => <MenuItem key={row.currency_code} value={row.currency_code}>{row.currency_code} · {row.invoice_count} invoice{row.invoice_count === 1 ? '' : 's'}</MenuItem>)}</TextField>

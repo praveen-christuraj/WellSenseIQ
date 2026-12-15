@@ -13,8 +13,9 @@ import {
   InsightsOutlined, SettingsOutlined, StorageOutlined, PlaylistAddCheckRounded, WaterDropOutlined,
   AssessmentOutlined, LocalGasStationOutlined, ScienceOutlined, Inventory2Outlined, ScheduleRounded,
   FactCheckOutlined, SecurityRounded, NotificationsOutlined, TuneRounded, BackupOutlined, HomeOutlined,
-  ReceiptLongOutlined, PostAddOutlined, ContentCopyOutlined, SupportAgentOutlined, TimelineOutlined, SearchRounded,
-  SpaceDashboardOutlined, HubOutlined, BalanceOutlined,
+  ReceiptLongOutlined, ContentCopyOutlined, SupportAgentOutlined, TimelineOutlined, SearchRounded,
+  SpaceDashboardOutlined, HubOutlined, BalanceOutlined, InboxOutlined, SyncOutlined,
+  AccountBalanceWalletOutlined, WarningAmberOutlined,
 } from '@mui/icons-material'
 import Brand, { BrandIcon } from './Brand'
 import CommandSearch from './CommandSearch'
@@ -44,12 +45,19 @@ const modules: NavModule[] = [
     { label: 'Deleted entries', path: '/master-data/deleted', icon: DeleteOutlineRounded, permission: 'master-data:read' },
   ] },
   { label: 'Invoices', icon: ReceiptLongOutlined, items: [
-    { label: 'Dashboard', path: '/invoice-processing', icon: DashboardOutlined, permission: 'invoice-processing:read' },
-    { label: 'New IDVS', path: '/invoice-processing/idvs/new', icon: PostAddOutlined, permission: 'invoice-processing:create' },
-    { label: 'My digital approvals', path: '/invoice-processing/approvals', icon: FactCheckOutlined, anyOf: [...DIGITAL_APPROVAL_PERMISSIONS] },
-    { label: 'Saved IDVS & Tracking', path: '/invoice-processing/register', icon: ReceiptLongOutlined, permission: 'invoice-processing:read' },
-    { label: 'Deleted Entries', path: '/invoice-processing/deleted', icon: DeleteOutlineRounded, permission: 'invoice-processing:read' },
-    { label: 'Invoice Configuration', path: '/invoice-processing/configuration', icon: TuneRounded, permission: 'invoice-processing:configure' },
+    { label: 'Invoice Dashboard', path: '/invoice-processing', icon: DashboardOutlined, permission: 'invoice-processing:read' },
+    { label: 'Invoice Inbox', path: '/invoice-processing/inbox', icon: InboxOutlined, permission: 'invoice-processing:read' },
+    { label: 'Invoice Register', path: '/invoice-processing/all-invoices', icon: TableChartOutlined, permission: 'invoice-processing:read' },
+    { label: 'IDVS Processing', path: '/invoice-processing/register', icon: ReceiptLongOutlined, permission: 'invoice-processing:read' },
+    { label: 'My Approvals', path: '/invoice-processing/approvals', icon: FactCheckOutlined, anyOf: [...DIGITAL_APPROVAL_PERMISSIONS] },
+    { label: 'Workflow Tracker', path: '/invoice-processing/workflow-tracker', icon: TimelineOutlined, permission: 'invoice-processing:read' },
+    { label: 'Payment Register', path: '/invoice-processing/payments', icon: AccountBalanceWalletOutlined, permission: 'invoice-processing:read' },
+    { label: 'Epicor Reconciliation', path: '/invoice-processing/reconciliation', icon: SyncOutlined, permission: 'invoice-processing:read' },
+    { label: 'Vendor Statements', path: '/invoice-processing/statements', icon: DescriptionOutlined, permission: 'invoice-processing:read' },
+    { label: 'Ageing Analysis', path: '/invoice-processing/ageing', icon: HourglassBottomOutlined, permission: 'invoice-processing:read' },
+    { label: 'Exceptions and Disputes', path: '/invoice-processing/exceptions', icon: WarningAmberOutlined, permission: 'invoice-processing:read' },
+    { label: 'Reports and Analytics', path: '/invoice-processing/reports', icon: AssessmentOutlined, permission: 'invoice-processing:read' },
+    { label: 'Configuration', path: '/invoice-processing/configuration', icon: TuneRounded, permission: 'invoice-processing:configure' },
   ] },
   { label: 'Rigs & wells', icon: BusinessOutlined, items: [
     { label: 'Overview', path: '/rig-well', icon: BusinessOutlined, permission: 'rig-well:read' },
@@ -135,6 +143,7 @@ const modules: NavModule[] = [
  * bar and the tab title. Longest prefix wins, so the order here matters.
  */
 const DETAIL_LABELS: { prefix: string; label: string }[] = [
+  { prefix: '/invoice-processing/canonical/', label: 'Invoice workspace' },
   { prefix: '/invoice-processing/idvs/', label: 'IDVS entry & output' },
   { prefix: '/afe/estimate/', label: 'AFE cost estimate' },
   { prefix: '/daily-cost/entries/', label: 'Daily cost sheet' },
@@ -336,7 +345,10 @@ export default function Layout() {
               </Tooltip>
               {showText && open && <div className="rail-children" role="group" aria-label={`${module.label} pages`}>
                 {module.items.map(item => {
-                  const selected = location.pathname === item.path || location.pathname.startsWith(`${item.path}/`)
+                  const bestPath = module.items
+                    .filter(candidate => location.pathname === candidate.path || location.pathname.startsWith(`${candidate.path}/`))
+                    .sort((a, b) => b.path.length - a.path.length)[0]?.path
+                  const selected = bestPath === item.path
                   return <RouterLink
                     key={item.path}
                     to={item.path}
