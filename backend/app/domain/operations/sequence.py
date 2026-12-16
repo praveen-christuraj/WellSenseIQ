@@ -166,9 +166,10 @@ class Policy:
     #: and 100 h burned without finishing the hole are not the same event.
     auto_close: bool = False
     #: Close a code that has run **over** its plan when the report carrying the
-    #: overrunning lines is submitted. On by default: a code left open means the month
-    #: has no verdict at all. The submission is the human act; the close records which
-    #: report accepted the overrun, as ``close_source = "system-overrun"``.
+    #: overrunning lines is submitted. The bare dataclass defaults to ``False``
+    #: for pure unit callers; workspace settings (``OpsSettings`` /
+    #: ``sequence_policy.policy_for``) default to ``True``. The close records which
+    #: report accepted the overrun (``closed_by_report_id``, ``close_source = "system-overrun"``).
     auto_confirm_overrun: bool = False
     #: Whether the SP / NPT / UPA provenance split is printed beside the outcome.
     lag_provenance: str = "shown"
@@ -207,6 +208,8 @@ class PlanRow:
     closed_by: str = ""
     close_source: str = ""
     close_note: str = ""
+    #: Report whose submission auto-closed this code (``system-overrun``), if any.
+    closed_by_report_id: str | None = None
     #: The actual the engineer confirmed at close, when they disagreed with the sum.
     closed_actual_hours: Decimal | None = None
     #: How a skip was meant: ``not_needed`` / ``completed_elsewhere`` / ``charge_time``.
@@ -259,6 +262,7 @@ class CodeRow:
     closed_at: datetime | None
     close_source: str
     close_note: str
+    closed_by_report_id: str | None
     saved_planned_hours: Decimal | None
     skip_reason: str
     skipped_by: str
@@ -648,6 +652,7 @@ def build_ledger(
                 closed_at=row.closed_at,
                 close_source=row.close_source,
                 close_note=row.close_note,
+                closed_by_report_id=row.closed_by_report_id,
                 saved_planned_hours=planned if state == SKIPPED else None,
                 skip_reason=row.skip_reason,
                 skipped_by=row.skipped_by,
@@ -745,8 +750,9 @@ def build_ledger(
     closed_planned = _sum(
         _dec(row.planned_hours) for row in ordered if not row.skipped and _is_closed(row, confirmed.get(row.item_id, []), policy)
     )
-    # Slow progress (SP) hours logged on any touched sequence or unplanned work
-    # reduce the lead (or add to lag), and are also reported in provenance.
+    # Slow progress (SP) is a non-additive label on hours that are already inside
+    # actual time: it is reported in totals/provenance and never deducted a second
+    # time from realised variance (matching the per-code rule above).
     slow_progress_total = _sum(
         [
             *(row.slow_progress_hours for row in codes if row.state in (COMPLETE, IN_PROGRESS, OVERRUN_OPEN)),
@@ -756,7 +762,7 @@ def build_ledger(
 
     finished = _sum(row.variance_hours for row in codes if row.state == COMPLETE)
     realised = None
-    if finished is not None or subtractable is not None or slow_progress_total is not None:
+    if finished is not None or subtractable is not None:
         realised = rounded((finished or Decimal(0)) - (subtractable or Decimal(0)))
     if realised is not None and policy.skipped_credit == "net" and planned_saved is not None:
         realised = rounded(realised + planned_saved)
@@ -771,8 +777,6 @@ def build_ledger(
     credited = _sum(row.planned_hours for row in ordered if row.skipped and row.skip_credit)
     if credited and policy.skipped_credit != "net":
         realised = rounded((realised if realised is not None else Decimal(0)) + credited)
-    if slow_progress_total is not None:
-        realised = rounded((realised if realised is not None else Decimal(0)) - slow_progress_total)
     realised_days = to_days(realised)
     comparison = "on"
     if realised is not None:

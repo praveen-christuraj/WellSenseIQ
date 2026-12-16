@@ -163,12 +163,12 @@ def test_a_skipped_activity_releases_its_hours_and_shifts_the_curve():
                 params={"well_id": well["id"], "scope": "drilling"},
             )
         )
-        assert set(summary["provenance"]) == {"overrun", "sp", "npt", "upa", "other"}
+        assert set(summary["provenance"]) == {"overrun", "sp", "coded_npt", "coded_upa", "npt", "upa", "other"}
 
         initial_rollup = _rollup(client, headers, plan)
         before = _codes(initial_rollup)
         assert before[3]["effective_cum_days"] == before[3]["saved_cum_days"] == "7.167"
-        assert set(initial_rollup["provenance"]) == {"overrun", "sp", "npt", "upa", "other"}
+        assert set(initial_rollup["provenance"]) == {"overrun", "sp", "coded_npt", "coded_upa", "npt", "upa", "other"}
         assert "planned_overrun_hours" in initial_rollup["totals"]
         assert "credited_hours" in initial_rollup["totals"]
         assert all("skip_credit" in code for code in initial_rollup["codes"])
@@ -657,5 +657,5 @@ def test_the_export_carries_the_buckets_and_the_arithmetic_note():
         assert export["rows"][-1]["sequence_no"] == "—"
         assert export["rows"][-1]["state"] == "unplanned"
         assert export["rows"][-1]["actual_hours"] == "6.000"
-        assert any("planned − actual" in note for note in export["notes"])
+        assert any("planned minus confirmed hours" in note for note in export["notes"])
         assert export["policy"]["skipped_credit"] in ("separate", "net")

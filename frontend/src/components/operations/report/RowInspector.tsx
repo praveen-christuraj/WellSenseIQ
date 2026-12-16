@@ -150,6 +150,9 @@ export function RowInspector({
           <Typography sx={{ fontSize: 12, color: 'var(--ops-text-muted)', mt: 0.2 }}>
             {block.phase_label || 'Unphased'}
             {block.timeline_split_state === 'split' ? ' · split between codes' : ''}
+            {block.split_group_id && block.split_part && block.split_count
+              ? ` · boundary split ${block.split_part}/${block.split_count}`
+              : ''}
           </Typography>
         </Box>
         <Button size="small" onClick={onClose} aria-label="Close the inspector">
@@ -318,11 +321,18 @@ export function RowInspector({
                 label="Cause"
                 disabled={!editable}
                 value={block.cause_code}
-                required={block.classification === 'NPT' || block.classification === 'UPA'}
+                required={
+                  block.classification === 'NPT' ||
+                  block.classification === 'UPA' ||
+                  block.allocation === 'NPT' ||
+                  block.allocation === 'UPA'
+                }
                 helperText={
-                  block.classification === 'NPT' || block.classification === 'UPA'
-                    ? `Required for ${block.classification} time.`
-                    : 'Not needed for planned time.'
+                  block.classification === 'NPT' || block.allocation === 'NPT'
+                    ? 'Required for NPT time.'
+                    : block.classification === 'UPA' || block.allocation === 'UPA'
+                      ? 'Required for UPA time.'
+                      : 'Not needed for planned time.'
                 }
                 onChange={(e) => onPatch({ cause_code: e.target.value } as Patch)}
               >
@@ -466,7 +476,7 @@ export function RowInspector({
                 disabled={!editable || !code || effectiveState === 'complete' || effectiveState === 'skipped' || block.timeline_split_state === 'split' || block.allocation !== 'PT' || !block.is_productive}
                 error={Number(block.slow_progress_hours ?? 0) < 0 || (own !== null && Number(block.slow_progress_hours ?? 0) > Number(own.toFixed(3)))}
                 slotProps={{ htmlInput: { min: 0, max: own == null ? undefined : Number(own.toFixed(3)), step: '0.001' } }}
-                helperText={effectiveState === 'complete' || effectiveState === 'skipped' ? 'Reopen the activity to change slow progress.' : block.timeline_split_state === 'split' ? 'Not available on split lines.' : `Part of this line’s productive hours, not extra time (maximum ${hours(own)} h). Save the draft to apply.`}
+                helperText={effectiveState === 'complete' || effectiveState === 'skipped' ? 'Reopen the activity to change slow progress.' : block.timeline_split_state === 'split' ? 'Not available on split lines.' : `Label-only subset of this line’s PT hours, not extra time and not deducted from plan (max ${hours(own)} h). Stored in whole minutes; save the draft to apply.`}
                 onChange={(e) => onPatch({ slow_progress_hours: e.target.value || '0' })}
               />
               {code && effectiveState === 'complete' && editable && codes?.plan_version_id && <Button size="small" disabled={reopening || dirty} title={dirty ? "Save your draft before reopening." : undefined} onClick={async () => {

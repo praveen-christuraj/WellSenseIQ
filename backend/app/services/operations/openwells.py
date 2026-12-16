@@ -359,7 +359,7 @@ def _status_block(header: str, label: str, next_pattern: str) -> str:
     return _strip_footer_lines(m[1]) if m else ""
 
 
-def parse_pdf(content, fallback_day=None):
+def parse_pdf(content, fallback_day=None, day_boundary_hour: int = 0):
     from app.core.pdf_safety import parse_pdf_bounded
     pages, boxes = parse_pdf_bounded(content)
     source_boxes_by_page: dict[int, dict[tuple[str, str], str]] = {
@@ -387,9 +387,15 @@ def parse_pdf(content, fallback_day=None):
     if not day:
         raise ValueError("No readable report date. Select a date or enter the report manually.")
 
+    boundary_h = max(0, min(23, int(day_boundary_hour or 0)))
+
     def at(clock):
         h, m = map(int, clock.split(":"))
-        return datetime.combine(day, time.min) + timedelta(hours=h, minutes=m)
+        base = datetime.combine(day, time.min) + timedelta(hours=h, minutes=m)
+        if boundary_h and h < boundary_h:
+            # Clocks before the operating-day boundary belong to the next calendar morning.
+            base += timedelta(days=1)
+        return base
 
     # Report number: guard against capturing adjacent "Report date" label when blank.
     raw_report_no = _left_field(header, r"Report no\.?", ("Report date",))
@@ -765,7 +771,11 @@ def parse_pdf(content, fallback_day=None):
     # printed minute, the close is read as the next-day 00:00 so the DDR stores
     # exactly 24 h — and the last block carries the minute, never a fabricated row.
     period_day = day.date() if isinstance(day, datetime) else day
-    period_close = datetime.combine(period_day + timedelta(days=1), time.min) if period_day else None
+    period_close = (
+        datetime.combine(period_day + timedelta(days=1), time.min) + timedelta(hours=boundary_h)
+        if period_day
+        else None
+    )
     logged = sum(int((b["end"] - b["start"]).total_seconds()) // 60 for b in result["blocks"])
     if closes_printed_day(logged):
         closes = [

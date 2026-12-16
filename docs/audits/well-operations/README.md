@@ -1,6 +1,6 @@
 # Well Operations review
 
-The audit describes revision [1e88706](https://github.com/praveen-christuraj/WellSenseIQ/commit/1e8870661919eb248e3265dd314789e1d030eff0). The subsequent plan incorporates the hours-first allocation rule. It is a proposal for review.
+The historical audit under `1e88706/` records the read-only baseline at revision [1e88706](https://github.com/praveen-christuraj/WellSenseIQ/commit/1e8870661919eb248e3265dd314789e1d030eff0) (its CSV snapshots under `1e88706/evidence/` remain unchanged as the baseline record). Approved remediation on branch `arena/999319d7-wellsenseiq` (2026-12-16, **API `0.42.0` · Alembic head `f3a9c1e24b78`**) is documented inline in the updated summary, progress log, findings register, decisions log, regression report and implementation plan.
 
 ## Audit
 

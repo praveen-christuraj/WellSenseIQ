@@ -139,7 +139,10 @@ def checkpoint(
                 # earlier historical days or a different report's day.
                 or (confirmed_report_id is not None
                     and code.close_source == sequence.CLOSE_SYSTEM_OVERRUN
-                    and f"(report {confirmed_report_id})" in (code.close_note or ""))
+                    and (
+                        getattr(code, "closed_by_report_id", None) == confirmed_report_id
+                        or f"(report {confirmed_report_id})" in (code.close_note or "")
+                    ))
             )
         }
         ordered = sorted(

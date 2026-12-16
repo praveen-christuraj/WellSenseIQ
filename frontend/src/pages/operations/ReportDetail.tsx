@@ -42,7 +42,9 @@ import {
   generateReportNarratives,
   getBrief,
   getReport,
+  listReportRevisions,
   opsReference,
+  reconcileMinutes,
   reportTimelineCodes,
   opsReviewTimeline,
   rejectReport,
@@ -56,6 +58,7 @@ import {
   type OpsNarratives,
   type OpsReference,
   type OpsReport,
+  type OpsReportRevision,
   type OpsSubmitReadiness,
   type OpsReportTimelineCodes,
   type OpsSurvey,
@@ -212,8 +215,24 @@ export default function OperationsReportDetail({
   const { can } = useAuth()
   // The page is one work area: the activity log. Everything else is a
   // collapsible band under the header — never a tab that hides the grid.
-  const [band, setBand] = useState<'' | 'measurements' | 'sources'>('')
-  const openBand = (name: 'measurements' | 'sources') => setBand((current) => (current === name ? '' : name))
+  const [band, setBand] = useState<'' | 'measurements' | 'sources' | 'revisions'>('')
+  const [revisions, setRevisions] = useState<OpsReportRevision[] | null>(null)
+  const [revisionsBusy, setRevisionsBusy] = useState(false)
+  const [assignConfirmIds, setAssignConfirmIds] = useState<string[] | null>(null)
+  const [splitNotes, setSplitNotes] = useState<string[]>([])
+  const openBand = (name: 'measurements' | 'sources' | 'revisions') => {
+    setBand((current) => {
+      const next = current === name ? '' : name
+      if (next === 'revisions' && report && revisions === null && !revisionsBusy) {
+        setRevisionsBusy(true)
+        listReportRevisions(report.id)
+          .then(setRevisions)
+          .catch((e) => setError((e as Error).message))
+          .finally(() => setRevisionsBusy(false))
+      }
+      return next
+    })
+  }
   const [report, setReport] = useState<OpsReport | null>(null)
   const [ref, setRef] = useState<OpsReference | null>(null)
   const [brief, setBrief] = useState('')
@@ -373,15 +392,19 @@ export default function OperationsReportDetail({
   const openAssign = async (lines: Block[]) => {
     const ids = lines.map((b) => b.id).filter(Boolean)
     if (!ids.length) return
-    // Sequence assignment is a separate page/API write. Persist the whole draft
-    // first so it cannot replace newer unsaved activity codes or other edits with
-    // stale server state when the assignment page loads.
     if (dirty) {
-      const proceed = window.confirm('Save this daily-report draft before opening sequence assignment?')
-      if (!proceed) return
-      const saved = await persist()
-      if (!saved) return
+      setAssignConfirmIds(ids)
+      return
     }
+    navigate(`/operations/reports/${report?.id ?? id}/assign?blocks=${encodeURIComponent(ids.join(','))}`)
+  }
+
+  const confirmSaveAndAssign = async () => {
+    const ids = assignConfirmIds
+    if (!ids) return
+    setAssignConfirmIds(null)
+    const saved = await persist()
+    if (!saved) return
     navigate(`/operations/reports/${report?.id ?? id}/assign?blocks=${encodeURIComponent(ids.join(','))}`)
   }
 
@@ -413,6 +436,7 @@ export default function OperationsReportDetail({
       reset(r)
       void reportTimelineCodes(r.id).then(setTimelineCodes).catch(() => {})
       setClockNotes(r.clock_notes ?? [])
+      setSplitNotes(r.split_notes ?? [])
       void refreshBrief()
       void refreshReadiness(r.id)
       void onChanged()
@@ -439,13 +463,14 @@ export default function OperationsReportDetail({
     try {
       const r =
         action === 'submit'
-          ? await submitReport(report.id)
+          ? await submitReport(report.id, report.updated_at)
           : action === 'approve'
             ? await approveReport(report.id)
             : action === 'reject'
               ? await rejectReport(report.id, reason)
               : await reopenReport(report.id, reopenRemarks.trim())
       reset(r)
+      if (action === 'reopen') setRevisions(null)
       void refreshReadiness()
       void onChanged()
       void refreshBrief()
@@ -605,7 +630,32 @@ export default function OperationsReportDetail({
   }
 
   const totals = { Planned: 0, UPA: 0, NPT: 0 }
-  for (const b of blocks) totals[b.classification] += b.duration_minutes
+  const allocTotals = { PT: 0, UPA: 0, NPT: 0 }
+  let spMinutesTotal = 0
+  for (const b of blocks) {
+    const mins = Math.round(b.duration_minutes || 0)
+    totals[b.classification] += mins
+    if (b.allocation === 'NPT') allocTotals.NPT += mins
+    else if (b.allocation === 'UPA') allocTotals.UPA += mins
+    else if (b.allocation === 'SP') {
+      allocTotals.PT += mins
+      spMinutesTotal += mins
+    } else {
+      allocTotals.PT += mins
+      const spm = Math.round(Number(b.slow_progress_hours ?? 0) * 60)
+      spMinutesTotal += Math.max(0, Math.min(mins, spm))
+    }
+  }
+  const actDays = reconcileMinutes(
+    [['Planned', totals.Planned], ['UPA', totals.UPA], ['NPT', totals.NPT]] as const,
+    1440,
+    3,
+  )
+  const allocDays = reconcileMinutes(
+    [['PT', allocTotals.PT], ['UPA', allocTotals.UPA], ['NPT', allocTotals.NPT]] as const,
+    1440,
+    3,
+  )
   const gap = report.period_minutes - totals.Planned - totals.UPA - totals.NPT
 
   const numField = (k: keyof OpsReport, label: string, helper?: string) => (
@@ -772,6 +822,16 @@ export default function OperationsReportDetail({
           {clockNotes.length > 0 && <Caution cautionKey="printed-close-normalised" page={CAUTION_PAGE} signature={[report.id, report.updated_at, ...clockNotes]}>
             {clockNotes.join(' ')} The block records the corrected instant and its evidence; no submitted or approved report was changed.
           </Caution>}
+          {splitNotes.length > 0 && (
+            <Alert severity={splitNotes.some((n) => n.toLowerCase().includes('quarantine')) ? 'warning' : 'info'} onClose={() => setSplitNotes([])}>
+              <Typography fontWeight={700} fontSize={13} mb={0.25}>Cross-boundary split notes</Typography>
+              <Box component="ul" sx={{ m: 0, pl: 2.25, fontSize: 12.5, lineHeight: 1.5 }}>
+                {splitNotes.map((note, idx) => (
+                  <li key={idx}>{note}</li>
+                ))}
+              </Box>
+            </Alert>
+          )}
           {notice && (
             <Alert severity="success" onClose={() => setNotice('')}>
               {notice}
@@ -901,7 +961,59 @@ export default function OperationsReportDetail({
           >
             Sources & surveys ({surveys.length})
           </Button>
+          {(report.revision_count ?? 0) > 0 && (
+            <Button
+              size="small"
+              variant={band === 'revisions' ? 'contained' : 'outlined'}
+              onClick={() => openBand('revisions')}
+              aria-expanded={band === 'revisions'}
+              startIcon={<ExpandMoreRounded sx={{ transform: band === 'revisions' ? 'rotate(180deg)' : 'none', transition: 'transform 160ms' }} />}
+            >
+              Prior revisions ({report.revision_count})
+            </Button>
+          )}
         </Box>
+
+        {band === 'revisions' && (
+          <Box mb={2}>
+            <SectionCard
+              title="Immutable prior revisions"
+              subtitle="Captured automatically before each reopen. Submitted/approved snapshots are read-only."
+            >
+              {revisionsBusy ? (
+                <Box display="flex" alignItems="center" gap={1}>
+                  <CircularProgress size={16} />
+                  <Typography fontSize={13} color="text.secondary">Loading prior revisions…</Typography>
+                </Box>
+              ) : !revisions?.length ? (
+                <Typography fontSize={13} color="text.secondary">No prior revisions recorded.</Typography>
+              ) : (
+                <Stack spacing={1.25}>
+                  {revisions.map((rev) => (
+                    <Box key={rev.id} sx={{ p: 1.25, borderRadius: 1.25, border: '1px solid', borderColor: 'divider' }}>
+                      <Stack direction="row" justifyContent="space-between" flexWrap="wrap" gap={1}>
+                        <Typography fontWeight={700} fontSize={13}>
+                          Revision {rev.revision_no} · {rev.status_snapshot} · {rev.block_count} block(s)
+                        </Typography>
+                        <Typography fontSize={12} color="text.secondary">
+                          Captured {formatWatDateTime(rev.captured_at)} by {rev.captured_by || 'user'}
+                        </Typography>
+                      </Stack>
+                      <Typography fontSize={12} className="ops2-mono" sx={{ mt: 0.4 }}>
+                        Logged {(rev.logged_minutes / 60).toFixed(3)} h · Activity type: Planned {(rev.planned_minutes / 60).toFixed(3)} / UPA {(rev.upa_minutes / 60).toFixed(3)} / NPT {(rev.npt_minutes / 60).toFixed(3)} h · Allocation: PT {(rev.pt_minutes / 60).toFixed(3)} / UPA {(rev.alloc_upa_minutes / 60).toFixed(3)} / NPT {(rev.alloc_npt_minutes / 60).toFixed(3)} h{rev.sp_minutes > 0 ? ` · SP (of PT) ${(rev.sp_minutes / 60).toFixed(3)} h` : ''}
+                      </Typography>
+                      {rev.reopen_reason && (
+                        <Typography fontSize={12} color="text.secondary" sx={{ mt: 0.25 }}>
+                          Reopen reason: {rev.reopen_reason}
+                        </Typography>
+                      )}
+                    </Box>
+                  ))}
+                </Stack>
+              )}
+            </SectionCard>
+          </Box>
+        )}
 
         {band === 'measurements' && (
           <Box display="grid" gap={2} gridTemplateColumns={{ xs: 'minmax(0,1fr)', lg: 'minmax(0,3fr) minmax(0,2fr)' }}>
@@ -1573,6 +1685,23 @@ export default function OperationsReportDetail({
           </FormDialog>
         )}
 
+        {assignConfirmIds && (
+          <FormDialog
+            open
+            title="Save draft before assigning sequences?"
+            subtitle="Sequence assignment runs on its own page and writes directly to the server. Saving first prevents your unsaved edits from being overwritten."
+            onClose={() => setAssignConfirmIds(null)}
+            submitLabel="Save & continue"
+            busy={busy}
+            onSubmit={() => void confirmSaveAndAssign()}
+            maxWidth="xs"
+          >
+            <Typography fontSize={13} color="text.secondary">
+              {assignConfirmIds.length} block{assignConfirmIds.length === 1 ? '' : 's'} selected for sequence assignment.
+            </Typography>
+          </FormDialog>
+        )}
+
         {reopenOpen && (
           <FormDialog
             open
@@ -1622,9 +1751,15 @@ export default function OperationsReportDetail({
             flexWrap: 'wrap',
           }}
         >
-          {Object.entries(totals).map(([k, v]) => (
-            <Chip key={k} size="small" label={`${k}: ${(v / 60).toFixed(3)} h · ${(v / 1440).toFixed(3)} d`} />
+          {(['Planned', 'UPA', 'NPT'] as const).map((k) => (
+            <Chip key={`act-${k}`} size="small" label={`Type ${k}: ${(totals[k] / 60).toFixed(3)} h · ${actDays[k].toFixed(3)} d`} />
           ))}
+          {(['PT', 'UPA', 'NPT'] as const).map((k) => (
+            <Chip key={`alloc-${k}`} size="small" variant="outlined" label={`Alloc ${k}: ${(allocTotals[k] / 60).toFixed(3)} h · ${allocDays[k].toFixed(3)} d`} />
+          ))}
+          {spMinutesTotal > 0 && (
+            <Chip size="small" color="warning" variant="outlined" label={`SP (of PT): ${(spMinutesTotal / 60).toFixed(3)} h`} />
+          )}
           <Chip
             size="small"
             label={`Productive ${(blocks.reduce((n, b) => n + (b.is_productive ? b.duration_minutes : 0), 0) / 60).toFixed(3)} h · Nonproductive ${(blocks.reduce((n, b) => n + (b.is_productive ? 0 : b.duration_minutes), 0) / 60).toFixed(3)} h`}

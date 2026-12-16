@@ -38,7 +38,7 @@ export function SummaryReading({ summary, lineId, onSelectLine }: {
     {summary.milestone_origins.map(origin => <p key={origin.scope}>{origin.scope} · {origin.label}: {formatOriginWat(origin.origin_at)} · Actual Days {f(origin.actual_days, ' d')}{origin.date_only_legacy ? ' · date-only legacy' : ''}{origin.finding ? ` · ${origin.finding}` : ''}</p>)}
     <h2>Per-report as-of lead / lag</h2>
     <p>{signed(k.lead_lag_hours, ' h')} · {signed(k.lead_lag_days, ' d')}{k.lead_lag_provisional ? ' · provisional draft reading' : ''} · {k.lead_lag_scope} · {k.lead_lag_as_of ? formatWatDateTime(k.lead_lag_as_of) : 'as-of unknown'}</p>
-    <p>Actual Days {f(k.actual_days, ' d')} · cumulative Actual Hours {f(k.actual_hours, ' h')} · SP deducted from planned side {f(k.slow_progress_hours, ' h')}.</p>
+    <p>Actual Days {f(k.actual_days, ' d')} · cumulative Actual Hours {f(k.actual_hours, ' h')} · SP (of PT, label only) {f(k.slow_progress_hours, ' h')}.</p>
     <p>Scope total · latest verified (secondary): {signed(k.scope_lead_hours, ' h')} · {signed(k.scope_lead_days, ' d')} · {k.scope_lead_scope} · {k.scope_lead_as_of ? formatWatDateTime(k.scope_lead_as_of) : 'as-of unknown'}.</p>
     <h2>Schedule position &amp; sequence outcome · secondary</h2>
     <p>Schedule position: {f(k.schedule_position_days, ' d')} (positive = lead) · {k.schedule_position_basis} · {k.schedule_position_source}</p>
@@ -47,7 +47,7 @@ export function SummaryReading({ summary, lineId, onSelectLine }: {
     <h2>The daily record, in words</h2>
     {summary.daily_rollup.map(day => <section key={day.report_id} className="summary-print-day">
       <h3>{day.report_date} · Day {day.day_number ?? '—'} · {day.report_type} {day.report_no} · {day.status} · {formatWatShort(day.period_start_at) || '—'} → {formatWatShort(day.period_end_at) || '—'}</h3>
-      <p>Actual Days {f(day.actual_days, ' d')} · Actual Hours {f(day.actual_hours, ' h')} · per-report lead / lag {signed(day.lead_hours, ' h')} · {signed(day.lead_days, ' d')}{day.lead_provisional ? ' · provisional' : ''} · cumulative SP deducted {f(day.slow_progress_hours, ' h')}</p>
+      <p>Actual Days {f(day.actual_days, ' d')} · Actual Hours {f(day.actual_hours, ' h')} · per-report lead / lag {signed(day.lead_hours, ' h')} · {signed(day.lead_days, ' d')}{day.lead_provisional ? ' · provisional' : ''} · cumulative SP (of PT, label only) {f(day.slow_progress_hours, ' h')}</p>
       <p>MD {f(day.depth_start_m, ' m')} → {f(day.depth_end_m, ' m')} · TVD {f(day.tvd_m, ' m')} · Logged {f(day.logged_hours, ' h')} · PT {f(day.pt_hours, ' h')} · UPA {f(day.upa_hours, ' h')} · NPT {f(day.npt_hours, ' h')}</p>
       <p>Current status: {day.current_status || 'Not recorded'}</p><p>Operation summary: {day.operation_summary || 'Not recorded'}</p>
       <p>24-hour forecast: {day.forward_plan || 'Not recorded'}</p><p>HSE summary: {day.hse_summary || 'Not recorded'}</p>
@@ -84,9 +84,9 @@ export function SummaryReading({ summary, lineId, onSelectLine }: {
             <Typography fontSize={11} color="text.secondary">{k.lead_lag_report_status || 'No report'} as of the report end</Typography>
           </Box>
           <Box>
-            <Typography fontSize={12} color="text.secondary">SP deducted from planned side</Typography>
+            <Typography fontSize={12} color="text.secondary">SP (of PT · label only)</Typography>
             <Typography fontWeight={700}>{f(k.slow_progress_hours, ' h')}</Typography>
-            <Typography fontSize={11} color="text.secondary">Shown beside the lead / lag result</Typography>
+            <Typography fontSize={11} color="text.secondary">Non-additive subset of PT; not deducted</Typography>
           </Box>
           <Box>
             <Typography fontSize={12} color="text.secondary">Scope total · latest verified (secondary)</Typography>

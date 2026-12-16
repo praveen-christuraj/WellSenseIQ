@@ -100,7 +100,9 @@ from app.schemas.operations import (
     OpsReopenIn,
     OpsReportCreate,
     OpsReportOut,
+    OpsReportRevisionOut,
     OpsReportSaveIn,
+    OpsReportSubmitIn,
     OpsSettingsIn,
     OpsSettingsOut,
     OpsStudyOut,
@@ -531,6 +533,12 @@ def _block_out(b, db=None, organization_id: str | None = None) -> dict:
         "timeline_reviewed_at": getattr(b, "timeline_reviewed_at", None),
         # Plan-vs-actual hours: the figures the engineer compares and edits.
         "slow_progress_hours": getattr(b, "slow_progress_hours", 0),
+        "slow_progress_minutes": int(getattr(b, "slow_progress_minutes", 0) or 0),
+        "split_group_id": getattr(b, "split_group_id", None),
+        "split_part": getattr(b, "split_part", None),
+        "split_count": getattr(b, "split_count", None),
+        "origin_started_at": getattr(b, "origin_started_at", None),
+        "origin_ended_at": getattr(b, "origin_ended_at", None),
         "timeline_code": getattr(b, "timeline_code", None),
         "timeline_plan_item_id": getattr(b, "timeline_plan_item_id", None),
         "timeline_plan_step_no": getattr(b, "timeline_plan_step_no", None),
@@ -686,6 +694,11 @@ def _to_report_out(report, db=None):
         "blocks": [_block_out(b, db, organization_id) for b in blocks],
         "unaccounted_minutes": unacc,
         "total_block_minutes": total,
+        "revision_count": int(getattr(report, "_revision_count", 0) or 0),
+        "split_notes": list(getattr(report, "_split_notes", []) or []),
+        "time_breakdown": getattr(report, "_time_breakdown", None) or (
+            reports_svc.time_breakdown_dict(blocks, unaccounted_minutes=unacc) if blocks else {}
+        ),
     }
 
 
@@ -956,10 +969,33 @@ def submit_readiness(report_id: str, db: Db, user: Current):
 @router.post(
     "/reports/{report_id}/submit", response_model=OpsReportOut, dependencies=[Depends(require("ops-report:submit"))]
 )
-def submit_report(report_id: str, request: Request, db: Db, user: Current):
-    r = reports_svc.submit_report(db, user.organization_id, report_id, user, request)
+def submit_report(
+    report_id: str,
+    request: Request,
+    db: Db,
+    user: Current,
+    data: OpsReportSubmitIn | None = None,
+):
+    r = reports_svc.submit_report(
+        db,
+        user.organization_id,
+        report_id,
+        user,
+        request,
+        expected_updated_at=data.expected_updated_at if data else None,
+    )
     full = reports_svc.get_report(db, user.organization_id, r.id)
     return _to_report_out(full, db)
+
+
+@router.get(
+    "/reports/{report_id}/revisions",
+    response_model=list[OpsReportRevisionOut],
+    dependencies=[Depends(require("ops-report:read"))],
+)
+def list_report_revisions(report_id: str, db: Db, user: Current):
+    """Immutable prior-revision snapshots recorded before each reopen, newest first."""
+    return reports_svc.list_revisions(db, user.organization_id, report_id)
 
 
 @router.post(
@@ -1727,7 +1763,7 @@ def well_summary(
     scope: Literal["", "drilling", "completion"] = "",
     date_from: Annotated[date | None, Query(alias="from")] = None,
     date_to: Annotated[date | None, Query(alias="to")] = None,
-    include_drafts: bool = True,
+    include_drafts: bool = False,
 ):
     return summary_svc.well_operation_summary(
         db,
@@ -1772,7 +1808,7 @@ def elapsed_days(
     scope: Literal["", "drilling", "completion"] = "",
     date_from: Annotated[date | None, Query(alias="from")] = None,
     date_to: Annotated[date | None, Query(alias="to")] = None,
-    include_drafts: bool = True,
+    include_drafts: bool = False,
 ):
     """Elapsed days by hole section, phase, sub-phase and activity. Operations data only (D5/D6)."""
     return elapsed_svc.elapsed_days_summary(

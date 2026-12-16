@@ -157,7 +157,12 @@ export default function OperationsSettings() {
                 label="Maximum daily hours"
                 value={draft.max_daily_hours}
                 disabled={!write}
-                onChange={(e) => change({ max_daily_hours: Number(e.target.value) })}
+                slotProps={{ htmlInput: { min: 1, max: 24, step: 0.5 } }}
+                helperText="1 to 24 hours per operating day. Entries crossing the day boundary split onto the next day."
+                onChange={(e) => {
+                  const v = Number(e.target.value)
+                  if (!Number.isNaN(v)) change({ max_daily_hours: Math.min(24, Math.max(1, v)) })
+                }}
               />
             </Box>
           </SectionCard>

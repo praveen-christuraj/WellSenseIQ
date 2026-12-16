@@ -59,7 +59,7 @@ def test_report_checkpoint_then_deeper_closed_code_then_depth_then_unknown():
 def test_elapsed_basis_ladder_names_each_source():
     start = datetime(2026, 11, 1, tzinfo=UTC)
     end = start + timedelta(days=2, hours=12)
-    assert schedule.elapsed_from(planned_start_at=start, dfs_days=Decimal(9), scope="drilling", as_of=end) == (Decimal("2.500"), schedule.BASIS_PROGRAMME_START)
-    assert schedule.elapsed_from(planned_start_at=None, dfs_days=Decimal("3.5"), scope="drilling", as_of=end) == (Decimal("3.500"), schedule.BASIS_REPORTED_DFS)
-    assert schedule.elapsed_from(planned_start_at=None, dfs_days=None, scope="completion", first_period_start=start, as_of=end) == (Decimal("2.500"), schedule.BASIS_FIRST_REPORT)
-    assert schedule.elapsed_from(planned_start_at=None, dfs_days=None, scope="completion", as_of=end) == (None, "")
+    assert schedule.elapsed_from(origin_at=start, planned_start_at=start + timedelta(days=1), scope="drilling", as_of=end) == (Decimal("2.500"), schedule.BASIS_ACTUAL_DAYS)
+    assert schedule.elapsed_from(origin_at=None, planned_start_at=start, scope="drilling", as_of=end) == (Decimal("2.500"), schedule.BASIS_PROGRAMME_START)
+    assert schedule.elapsed_from(origin_at=None, planned_start_at=None, scope="completion", first_period_start=start, as_of=end) == (Decimal("2.500"), schedule.BASIS_FIRST_REPORT)
+    assert schedule.elapsed_from(origin_at=None, planned_start_at=None, scope="completion", as_of=end) == (None, "")

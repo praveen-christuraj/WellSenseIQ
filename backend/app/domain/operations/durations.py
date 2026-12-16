@@ -5,6 +5,8 @@ from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 COMPLETENESS_TOLERANCE_MINUTES = 2
+MAX_DAILY_HOURS = 24
+MAX_PERIOD_MINUTES = 1440
 
 #: The clock a printed daily report uses to close its day. 23:59 is one minute
 #: short of midnight, and a log that reads ``00:00–23:59`` therefore sums to 1,439
@@ -109,13 +111,18 @@ def duration_minutes(started_at: datetime, ended_at: datetime) -> int:
 def completeness_check(
     sum_minutes: int, period_minutes: int, tolerance: int = COMPLETENESS_TOLERANCE_MINUTES
 ) -> tuple[bool, int]:
-    """Return (is_complete, unaccounted_minutes)."""
+    """Return ``(is_complete, balance_minutes)``.
+
+    Over-logging above ``period_minutes`` (or above ``MAX_PERIOD_MINUTES``) is
+    **never** absorbed by tolerance: ``completeness_tolerance_minutes`` only
+    permits a small shortfall beneath ``period_minutes``.
+    """
+    if sum_minutes > period_minutes or sum_minutes > MAX_PERIOD_MINUTES:
+        return False, period_minutes - sum_minutes  # negative = over-logged
     diff = period_minutes - sum_minutes
-    if abs(diff) <= tolerance:
+    if diff <= tolerance:
         return True, 0
-    if diff > 0:
-        return False, diff
-    return False, diff  # over-logged
+    return False, diff
 
 
 def has_overlap(blocks: list[tuple[datetime, datetime]]) -> tuple[bool, int | None, int | None]:

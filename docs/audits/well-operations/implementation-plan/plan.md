@@ -1,6 +1,8 @@
 # WellSenseIQ | Well Operations improvement plan
 
-**For product review • Based on 1e88706 • No application changes**
+**Implemented on `arena/999319d7-wellsenseiq` • 2026-12-16 • API `0.42.0` · Alembic `f3a9c1e24b78`**
+
+> *Companion artifacts:* `allocation.html` and `Daily-allocation.xlsx` were updated on 2026-12-16 to enforce slow progress `<= Planned / PT` (not total logged hours) and exact integer half-up Hamilton reconciliation across both days (3 dp) and `% of 24 h` (2 dp). Note: `WellSenseIQ-Operations-Plan.docx` is the pre-implementation review snapshot and has not been regenerated.
 
 ## 1. Daily reporting rule
 
@@ -91,25 +93,25 @@ Run old and proposed calculations side by side on approved sample data. Report d
 
 ## 4. Acceptance cases
 
-| Input or event | Expected behavior |
-|---|---|
-| 10 Planned, 11 UPA, 4 NPT | 25 h. Reject submission with 60 min excess. |
-| 10 Planned, 10 UPA, 4 NPT | 24 h. Total 1 day even at display precision. |
-| 6 Planned, 3 UPA, 3 NPT | 12 h. Total 0.5 days. Flag 12 h missing on a full day. |
-| 1 hour in each category | 3 h or 0.125 days. No equal credit for merely appearing. |
-| 8 h in each category | Exactly 1 day. Balance displayed fractions only. |
-| 24 h plus one minute | Reject even if display rounding or tolerance would conceal it. |
-| 10 h including 2 slow hours | 10 credited hours, 2 disclosed separately. Reject 11 slow hours. |
-| One Planned hour allocated NPT | One credited hour. Each explicitly named view follows its approved definition. |
-| 05:30–06:30 with 06:00 boundary | 30 minutes per date, one source interval. |
-| Adjacent entries vs one-minute overlap | Accept adjacency, reject overlap regardless of total. |
-| Exact printed close vs genuine gap | Normalize only the documented 23:59 case. Keep the actual gap otherwise. |
-| Missing, negative, zero or mismatched duration | Require correction for timed rows. Preserve measurement-only exception. |
-| Two dates containing 6 h and 12 h | 2 dates with logs, 18 hours or 0.75 days. |
-| Reimport or revised report | One effective set of intervals. No duplicate contribution. |
-| Overlapping drilling and completion | Preserve each scope. Flag combined conflict pending review. |
-| Two independent wells each logged 24 h | 1 day per well, 2 well-days across portfolio. |
-| Two users edit the same draft | Stale save refused, first change and audit history preserved. |
+| Input or event | Expected behavior | Status (2026-12-16) |
+|---|---|---|
+| 10 Planned, 11 UPA, 4 NPT | 25 h. Reject submission with 60 min excess. | **Verified** (`test_dual_axis_and_legacy_sp`, `test_settings_24h_cap`, `submit_refusals`) |
+| 10 Planned, 10 UPA, 4 NPT | 24 h. Total 1 day even at display precision. | **Verified** (`test_hamilton_reconciliation_and_tie_break`: `0.417 / 0.417 / 0.166`) |
+| 6 Planned, 3 UPA, 3 NPT | 12 h. Total 0.5 days. Flag 12 h missing on a full day. | **Verified** (`test_remaining_acceptance_cases_and_reject_reversal`) |
+| 1 hour in each category | 3 h or 0.125 days. No equal credit for merely appearing. | **Verified** (`test_remaining_acceptance_cases_and_reject_reversal`) |
+| 8 h in each category | Exactly 1 day. Balance displayed fractions only. | **Verified** (`test_hamilton_reconciliation_and_tie_break`: `0.334 / 0.333 / 0.333`) |
+| 24 h plus one minute | Reject even if display rounding or tolerance would conceal it. | **Verified** (`test_remaining_acceptance_cases_and_reject_reversal`: 1441 min -> 422) |
+| 10 h including 2 slow hours | 10 credited hours, 2 disclosed separately. Reject 11 slow hours. | **Verified** (`slow_progress_unittest.py`, `test_pairing_blocked_on_save...`, `test_remaining_acceptance_cases...`) |
+| One Planned hour allocated NPT | Contradictory pair blocked on save (422) and skipped in bulk assign; `UPA+PT` and `NPT+UPA` allowed and reported on each named axis. | **Verified** (`test_pairing_validation`, `test_pairing_blocked_on_save...`, `test_bulk_assign_rules_and_concurrency`) |
+| 05:30–06:30 with 06:00 boundary | 30 minutes per date, one source interval. | **Verified** (`test_split_interval_across_boundaries`, `test_openwells_boundary_aware_clock`, `test_cross_boundary_split_and_quarantine`) |
+| Adjacent entries vs one-minute overlap | Accept adjacency, reject overlap (409) regardless of total. | **Verified** (`test_remaining_acceptance_cases_and_reject_reversal`) |
+| Exact printed close vs genuine gap | Normalize only the documented 23:59 case. Keep the actual gap otherwise. | **Verified** (`test_pairing_blocked_on_save...`, `test_remaining_acceptance_cases...`) |
+| Missing, negative, zero or mismatched duration | Require correction (422) for timed rows. Preserve measurement-only DMR exception. | **Verified** (`test_remaining_acceptance_cases_and_reject_reversal`) |
+| Two dates containing 6 h and 12 h | 2 dates with logs, 18 hours or 0.75 days. | **Verified** (`test_remaining_acceptance_cases_and_reject_reversal` on `/elapsed-days`) |
+| Reimport or revised report | One effective set of intervals. No duplicate contribution; immutable snapshot on reopen. | **Verified** (`test_submit_concurrency_reopen_revisions_and_system_overrun_reversal`) |
+| Overlapping drilling and completion | Preserve each scope as separate `scope_sections` (with `well-scope-days` label) rather than silently merging concurrent scopes. | **Verified** (`test_include_drafts_default_rejected_exclusion_and_scope_sections`, `test_remaining_acceptance_cases...`) |
+| Two independent wells each logged 24 h | 1 day per well, 48 h (2 well-days) across portfolio. | **Verified** (`test_remaining_acceptance_cases_and_reject_reversal` on `/dashboard`) |
+| Two users edit the same draft | Stale save/submit/bulk-assign refused (409), first change and audit history preserved. | **Verified** (`test_bulk_assign_rules_and_concurrency`, `test_submit_concurrency_reopen_revisions...`) |
 
 ## 5. Suggested work packages
 

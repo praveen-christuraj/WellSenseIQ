@@ -125,17 +125,28 @@ export default function CommandCentre() {
 
   const todaySplit = useMemo(() => {
     if (!todayReport) return null
-    const split = { PT: 0, SP: 0, NPT: 0, UPA: 0, other: 0 }
+    const split = { PT: 0, SP: 0, NPT: 0, UPA: 0 }
     let logged = 0
     for (const block of todayReport.blocks ?? []) {
       if (block.is_deleted) continue
-      logged += block.duration_minutes
-      const key =
-        block.allocation === 'PT' || block.allocation === 'SP' || block.allocation === 'NPT' || block.allocation === 'UPA'
-          ? block.allocation
-          : 'other'
-      split[key] += block.duration_minutes
-      if (key !== 'SP') split.SP += Number(block.slow_progress_hours ?? 0) * 60
+      const mins = Math.round(block.duration_minutes || 0)
+      logged += mins
+      if (block.allocation === 'NPT') {
+        split.NPT += mins
+      } else if (block.allocation === 'UPA') {
+        split.UPA += mins
+      } else if (block.allocation === 'SP') {
+        // Legacy allocation='SP' folds into PT; SP stays a non-additive subset of PT.
+        split.PT += mins
+        split.SP += mins
+      } else {
+        split.PT += mins
+        const spMins =
+          block.slow_progress_minutes != null
+            ? Number(block.slow_progress_minutes)
+            : Math.round(Number(block.slow_progress_hours ?? 0) * 60)
+        split.SP += Math.max(0, Math.min(mins, spMins))
+      }
     }
     return { split, logged }
   }, [todayReport])
@@ -303,15 +314,15 @@ export default function CommandCentre() {
             value={String(k.total_reports)}
             badge={k.reports_awaiting_review ? `${k.reports_awaiting_review} review` : 'Clear'}
             accent={k.reports_awaiting_review ? 'amber' : 'emerald'}
-            detail={`${k.wells_covered} of ${k.wells_total || k.wells_covered} wells reporting`}
+            detail={`${k.wells_covered} of ${k.wells_total || k.wells_covered} wells reporting${(k.rejected_reports ?? 0) > 0 ? ` · ${k.rejected_reports} rejected` : ''}`}
           />
           <OpsKpiTile
             label="Verified hours"
             value={k.total_logged_hours.toFixed(2)}
-            unit="h"
+            unit={k.hour_unit_label && k.hour_unit_label !== 'hours' ? k.hour_unit_label : 'h'}
             accent="cyan"
             sparkValues={loggedSpark}
-            detail={`${k.planned_hours} PT · ${k.npt_hours} NPT · ${k.upa_hours} UPA`}
+            detail={`PT ${k.allocation_hours?.PT ?? 0} · UPA ${k.allocation_hours?.UPA ?? 0} · NPT ${k.allocation_hours?.NPT ?? 0}${(k.sp_hours_of_pt ?? 0) > 0 ? ` · SP (of PT) ${k.sp_hours_of_pt}` : ''}`}
           />
           <OpsKpiTile
             label="Schedule position"
@@ -319,7 +330,11 @@ export default function CommandCentre() {
             unit={k.lag_days === null ? '' : 'd'}
             accent={k.lag_days === null ? 'neutral' : k.lag_days < 0 ? 'crimson' : 'emerald'}
             badge={k.lag_days === null ? 'No checkpoint' : k.lag_days < 0 ? 'Behind curve' : k.lag_days > 0 ? 'Ahead' : 'On baseline'}
-            detail={[k.schedule_position_basis, k.schedule_position_source].filter(Boolean).join(" · ") || "No comparable programme checkpoint"}
+            detail={[
+              k.schedule_position_basis,
+              k.schedule_position_source,
+              k.sequence_variance_days != null ? `Seq outcome: ${k.sequence_variance_days >= 0 ? '+' : ''}${k.sequence_variance_days} d` : '',
+            ].filter(Boolean).join(' · ') || 'No comparable programme checkpoint'}
           />
           <OpsKpiTile
             label="Productive share"
@@ -584,7 +599,7 @@ export default function CommandCentre() {
                 <Stack spacing={1.5}>
                   <Box display="flex" justifyContent="space-between" alignItems="baseline" flexWrap="wrap" gap={1}>
                     <Typography className="ops2-mono" sx={{ fontSize: 22, fontWeight: 800 }}>
-                      {((todaySplit?.logged ?? 0) / 60).toFixed(2)} <Box component="span" sx={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ops-text-muted)' }}>/ 24.00 h</Box>
+                      {((todaySplit?.logged ?? 0) / 60).toFixed(2)} <Box component="span" sx={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ops-text-muted)' }}>/ {((todayReport.period_minutes || 1440) / 60).toFixed(2)} h</Box>
                     </Typography>
                     <Typography className="ops2-mono" sx={{ fontSize: 12.5, color: 'var(--ops-text-secondary)' }}>
                       {formatTourWindow(todayReport.period_start_at, todayReport.period_end_at, todayReport.report_date)}

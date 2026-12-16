@@ -169,6 +169,8 @@ from app.models.operations import (  # noqa: F401
     OpsActivityBlock,
     OpsActivityBlockCode,
     OpsDailyReport,
+    OpsDailyReportRevision,
+    OpsDailyReportRevisionBlock,
     OpsDocument,
     OpsExtractionJob,
     OpsSettings,

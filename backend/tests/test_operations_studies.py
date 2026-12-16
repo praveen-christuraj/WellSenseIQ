@@ -86,7 +86,7 @@ def test_review_studies_and_guide_permissions(monkeypatch):
         assert 'Wiper trip and reaming' in good(c.post(ask, json={**question, 'use_ai': True}, headers=h))['answer']
         assert good(c.post(ask, json=question, headers=report_read))['intent'] == 'permission'
         assert c.get(OPS + '/default-codes', headers=report_read).status_code == 403
-        assert {t['id'] for t in good(c.get(OPS + '/guide', headers=report_read))} == {'workflow', 'calculations'}
+        assert {t['id'] for t in good(c.get(OPS + '/guide', headers=report_read))} == {'workflow', 'calculations', 'well-path'}
         draft = [{'description': 'Make a wiper trip and pressure test the BOP', 'planned_hours': '2.508', 'sequence_no': 1}]
         study_path = OPS + f'/plans/{pid}/study'
         report_path = next(MODELS.glob('DDR- 55*'))

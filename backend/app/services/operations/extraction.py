@@ -3,13 +3,16 @@
 import re
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from app.core.time import format_wat
 from app.domain.operations import milestone
+from app.domain.operations.accounting import exact_interval_minutes, split_interval_across_boundaries
 from app.domain.operations.classify import suggest
 from app.domain.operations.default_codes import describe_code, find_code
 from app.domain.operations.durations import resolve_period, utc
@@ -61,7 +64,7 @@ def extract(db, org, document_id, requested_day, user, request, target_id=None, 
     day = requested_day or doc.document_date
     try:
         if doc.file_name.lower().endswith(".pdf"):
-            parsed = parse_pdf(doc.content, day)
+            parsed = parse_pdf(doc.content, day, cfg.day_boundary_hour)
         elif doc.file_name.lower().endswith((".xlsx", ".xlsm", ".xls")):
             parsed = daily_workbook(doc.content, day, cfg.day_boundary_hour)
         else:
@@ -524,9 +527,126 @@ def extract(db, org, document_id, requested_day, user, request, target_id=None, 
     zone = ZoneInfo(cfg.operating_timezone)
     unmapped_codes = set()
     new_blocks: list[OpsActivityBlock] = []
+    spill_reports: dict[date, OpsDailyReport] = {}
+    quarantined_spills: list[str] = []
+    seq_counters: dict[str, int] = {
+        report.id: int(
+            db.scalar(
+                select(func.max(OpsActivityBlock.sequence_no)).where(
+                    OpsActivityBlock.organization_id == org,
+                    OpsActivityBlock.report_id == report.id,
+                    OpsActivityBlock.is_deleted.is_(False),
+                )
+            )
+            or 0
+        )
+    }
+
+    def _next_seq(target_report_id: str) -> int:
+        seq_counters[target_report_id] = seq_counters.get(target_report_id, 0) + 1
+        return seq_counters[target_report_id]
+
+    def _has_overlap(target_report_id: str, seg_a: datetime, seg_z: datetime) -> bool:
+        existing_spans = db.execute(
+            select(OpsActivityBlock.started_at, OpsActivityBlock.ended_at).where(
+                OpsActivityBlock.organization_id == org,
+                OpsActivityBlock.report_id == target_report_id,
+                OpsActivityBlock.is_deleted.is_(False),
+            )
+        ).all()
+        for ea, ez in existing_spans:
+            if utc(seg_a) < utc(ez) and utc(seg_z) > utc(ea):
+                return True
+        return False
+
+    def _resolve_spill_report(target_day: date, seg_a: datetime, seg_z: datetime, group_id: str) -> OpsDailyReport | None:
+        if target_day in spill_reports:
+            cand = spill_reports[target_day]
+        else:
+            cand = db.scalar(
+                select(OpsDailyReport).where(
+                    OpsDailyReport.organization_id == org,
+                    OpsDailyReport.well_id == well.id,
+                    OpsDailyReport.scope == doc.scope,
+                    OpsDailyReport.report_date == target_day,
+                )
+            )
+        span_lbl = f"{format_wat(seg_a, '%Y-%m-%d %H:%M')}–{format_wat(seg_z, '%H:%M')} WAT ({exact_interval_minutes(seg_a, seg_z)} min)"
+        if cand is not None:
+            if cand.is_deleted:
+                msg = (
+                    f"Quarantined cross-boundary spill onto {target_day} [{span_lbl}, split {group_id[:8]}]: "
+                    "target report is in Deleted entries. Restore it before transferring."
+                )
+                warnings.append(msg)
+                quarantined_spills.append(msg)
+                return None
+            if cand.status not in ("draft", "in_review", "rejected"):
+                msg = (
+                    f"Quarantined cross-boundary spill onto {target_day} [{span_lbl}, split {group_id[:8]}]: "
+                    f"target report is {cand.status} and cannot be mutated automatically. Reopen it before transferring."
+                )
+                warnings.append(msg)
+                quarantined_spills.append(msg)
+                return None
+            db.flush()
+            if _has_overlap(cand.id, seg_a, seg_z):
+                msg = (
+                    f"Quarantined cross-boundary spill onto {target_day} [{span_lbl}, split {group_id[:8]}]: "
+                    "interval overlaps an existing block on the target draft."
+                )
+                warnings.append(msg)
+                quarantined_spills.append(msg)
+                return None
+            spill_reports[target_day] = cand
+            if cand.id not in seq_counters:
+                seq_counters[cand.id] = int(
+                    db.scalar(
+                        select(func.max(OpsActivityBlock.sequence_no)).where(
+                            OpsActivityBlock.organization_id == org,
+                            OpsActivityBlock.report_id == cand.id,
+                            OpsActivityBlock.is_deleted.is_(False),
+                        )
+                    )
+                    or 0
+                )
+            return cand
+        sp_start, sp_end = resolve_period(target_day, cfg.day_boundary_hour, cfg.operating_timezone)
+        cand = OpsDailyReport(
+            organization_id=org,
+            well_id=well.id,
+            rig_id=rig.id,
+            well_code_snapshot=well.well_code,
+            well_name_snapshot=well.well_name,
+            rig_code_snapshot=rig.rig_code,
+            rig_name_snapshot=rig.rig_name,
+            scope=doc.scope,
+            report_type=report.report_type,
+            report_date=target_day,
+            period_start_at=sp_start,
+            period_end_at=sp_end,
+            period_minutes=exact_interval_minutes(sp_start, sp_end),
+            source_document_id=doc.id,
+            status="draft",
+            extraction_status="needs_review",
+            created_by=user.email,
+            updated_by=user.email,
+        )
+        db.add(cand)
+        db.flush()
+        spill_reports[target_day] = cand
+        seq_counters[cand.id] = 0
+        warnings.append(
+            f"Created draft for {target_day} to hold cross-boundary spill [{span_lbl}, split {group_id[:8]}]."
+        )
+        return cand
+
     for seq, b in enumerate(parsed["blocks"], 1):
         a = b["start"].replace(tzinfo=zone).astimezone(UTC)
         z = b["end"].replace(tzinfo=zone).astimezone(UTC)
+        if z <= a:
+            warnings.append(f"Skipped block {seq}: end clock is not after start clock.")
+            continue
         raw_activity = b["code"].strip()
         activity_family = "OpenWells code token" if b.get("source_page") else "Activity"
         code = activities.get(code_key(raw_activity))
@@ -617,87 +737,127 @@ def extract(db, org, document_id, requested_day, user, request, target_id=None, 
             first_sentence = re.split(r"(?<=[.;])\s+", b["narrative"].strip(), maxsplit=1)[0]
             reason_txt = first_sentence[:240]
 
-        block = OpsActivityBlock(
-            organization_id=org,
-            report_id=report.id,
-            sequence_no=seq,
-            started_at=a,
-            ended_at=z,
-            duration_minutes=round((z - a).total_seconds() / 60),
-            phase_raw=b["phase_raw"][:20],
-            source_activity_code=raw_activity[:100],
-            source_operation_code=raw_operation[:100],
-            source_cause_code=raw_cause[:50],
-            source_mark=raw_mark[:30],
-            activity_id=printed_activity.id if printed_activity else None,
-            operation_id=direct_operation.id if direct_operation else None,
-            operation_snapshot=direct_operation.operation_code if direct_operation else "",
-            cause_code=cause.cause_code if cause else raw_cause[:50],
-            hole_section_id=hole_section.id if hole_section else None,
-            phase_id=phase.id if phase else None,
-            sub_phase_id=sub_phase.id if sub_phase else None,
-            responsible_agency_id=responsible_agency.id if responsible_agency else None,
-            vendor_id=matched_vendor.id if matched_vendor else None,
-            responsible_party=matched_vendor.vendor_name if matched_vendor else (party[:200] if party else ""),
-            reason=reason_txt,
-            bit_depth_m=b.get("bit_depth_m"),
-            mud_weight_ppg=b.get("mud_weight_ppg") if b.get("mud_weight_ppg") is not None else report.mud_weight_ppg,
-            rotating_hours=rot_b,
-            footage_m=footage,
-            rop_m_per_hr=rop_b,
-            depth_from_m=d_from,
-            depth_to_m=d_to,
-            tvd_from_m=tvd_from,
-            tvd_to_m=tvd_to,
-            source_page=b.get("source_page", 0),
-            source_bbox=b["source"],
-            narrative=b["narrative"],
-            review_state="suggested",
-            **classification,
-        )
-        # Workspace correlations fill only what the source left empty. The
-        # evidence names the correlation so the engineer can tell a pre-selection
-        # from a printed code, and the block stays a suggestion.
-        correlation_tokens = {
-            "operation": (raw_operation, raw_cause, raw_mark),
-            "cause": (raw_cause, raw_mark),
-            "sub-phase": (b.get("phase_raw", ""),),
-            "responsible-party": (party,),
-            "agency": (party,),
-        }
-        # OpenWells PDFs put the operation number in the Code column, which
-        # the parser preserves as source_activity_code. Never interpret an
-        # identically numbered workbook Activity as an OpenWells operation.
-        if b.get("source_page") and raw_activity:
-            pdf_code = code_key(raw_activity)  # e.g. [2] or (02) is printed code 02
-            if pdf_code.isdigit():
-                pdf_code = pdf_code.zfill(2)
-            pdf_rule = correlation_map.get(("operation", pdf_code))
-            if pdf_rule and pdf_rule.source_family == "OpenWells operation code":
-                correlation_tokens["operation"] += (pdf_code,)
-        correlation_evidence = correlation_svc.apply_to_block(
-            block,
-            correlation_map,
-            db=db,
-            report_scope=doc.scope,
-            tokens_by_kind=correlation_tokens,
-        )
-        if not block.operation_id:
-            block.operation_id = operation.id if operation else None
-            block.operation_snapshot = operation.operation_code if operation else (default_operation.code if default_operation else "")
-        link_evidence = correlation_svc.apply_code_links_to_block(
-            db, block, code_links, report_scope=doc.scope
-        )
-        all_evidence = [*correlation_evidence, *link_evidence]
-        if all_evidence:
-            note = block.classification_evidence or ""
-            block.classification_evidence = " · ".join(filter(None, [note, *all_evidence]))[:500]
-        db.add(block)
-        new_blocks.append(block)
+        slices = split_interval_across_boundaries(a, z, cfg.day_boundary_hour, cfg.operating_timezone)
+        is_split = len(slices) > 1 or (len(slices) == 1 and slices[0][0] != day)
+        group_id = str(uuid4()) if is_split else None
+        split_count = len(slices) if is_split else None
+        if len(slices) > 1:
+            warnings.append(
+                f"Block {seq} ({format_wat(a, '%H:%M')}–{format_wat(z, '%H:%M')} WAT) crossed the "
+                f"{cfg.day_boundary_hour:02d}:00 boundary and was split into {len(slices)} parts "
+                f"(split {group_id[:8]}); depth/footage/rotating hours kept on part 1."
+            )
+
+        for part_idx, (slice_day, seg_a, seg_z) in enumerate(slices, 1):
+            seg_minutes = exact_interval_minutes(seg_a, seg_z)
+            if seg_minutes <= 0:
+                continue
+            if slice_day == day:
+                dest_report = report
+            else:
+                dest_report = _resolve_spill_report(slice_day, seg_a, seg_z, group_id or str(uuid4()))
+                if dest_report is None:
+                    continue
+            # Never duplicate footage, rotating hours, or depth interval across split parts.
+            keep_cumulative = part_idx == 1
+            seg_d_from = d_from if keep_cumulative else None
+            seg_d_to = d_to if keep_cumulative else None
+            seg_tvd_from = tvd_from if keep_cumulative else None
+            seg_tvd_to = tvd_to if keep_cumulative else None
+            seg_footage = footage if keep_cumulative else None
+            seg_rot = rot_b if keep_cumulative else None
+            seg_rop = rop_b if keep_cumulative else None
+            seg_cls = dict(classification)
+            if is_split and part_idx > 1:
+                split_note = (
+                    f"Split {part_idx}/{split_count} across {cfg.day_boundary_hour:02d}:00 boundary; "
+                    "depth/rotating hours retained on part 1 — verify"
+                )
+                seg_cls["classification_evidence"] = " · ".join(
+                    filter(None, [split_note, seg_cls.get("classification_evidence", "")])
+                )[:500]
+            block = OpsActivityBlock(
+                organization_id=org,
+                report_id=dest_report.id,
+                sequence_no=_next_seq(dest_report.id),
+                started_at=seg_a,
+                ended_at=seg_z,
+                duration_minutes=seg_minutes,
+                phase_raw=b["phase_raw"][:20],
+                source_activity_code=raw_activity[:100],
+                source_operation_code=raw_operation[:100],
+                source_cause_code=raw_cause[:50],
+                source_mark=raw_mark[:30],
+                activity_id=printed_activity.id if printed_activity else None,
+                operation_id=direct_operation.id if direct_operation else None,
+                operation_snapshot=direct_operation.operation_code if direct_operation else "",
+                cause_code=cause.cause_code if cause else raw_cause[:50],
+                hole_section_id=hole_section.id if hole_section else None,
+                phase_id=phase.id if phase else None,
+                sub_phase_id=sub_phase.id if sub_phase else None,
+                responsible_agency_id=responsible_agency.id if responsible_agency else None,
+                vendor_id=matched_vendor.id if matched_vendor else None,
+                responsible_party=matched_vendor.vendor_name if matched_vendor else (party[:200] if party else ""),
+                reason=reason_txt,
+                bit_depth_m=b.get("bit_depth_m") if keep_cumulative else None,
+                mud_weight_ppg=b.get("mud_weight_ppg") if b.get("mud_weight_ppg") is not None else report.mud_weight_ppg,
+                rotating_hours=seg_rot,
+                footage_m=seg_footage,
+                rop_m_per_hr=seg_rop,
+                depth_from_m=seg_d_from,
+                depth_to_m=seg_d_to,
+                tvd_from_m=seg_tvd_from,
+                tvd_to_m=seg_tvd_to,
+                source_page=b.get("source_page", 0),
+                source_bbox=b["source"],
+                split_group_id=group_id,
+                split_part=part_idx if is_split else None,
+                split_count=split_count,
+                origin_started_at=a if is_split else None,
+                origin_ended_at=z if is_split else None,
+                narrative=b["narrative"],
+                review_state="suggested",
+                **seg_cls,
+            )
+            correlation_tokens = {
+                "operation": (raw_operation, raw_cause, raw_mark),
+                "cause": (raw_cause, raw_mark),
+                "sub-phase": (b.get("phase_raw", ""),),
+                "responsible-party": (party,),
+                "agency": (party,),
+            }
+            if b.get("source_page") and raw_activity:
+                pdf_code = code_key(raw_activity)
+                if pdf_code.isdigit():
+                    pdf_code = pdf_code.zfill(2)
+                pdf_rule = correlation_map.get(("operation", pdf_code))
+                if pdf_rule and pdf_rule.source_family == "OpenWells operation code":
+                    correlation_tokens["operation"] += (pdf_code,)
+            correlation_evidence = correlation_svc.apply_to_block(
+                block,
+                correlation_map,
+                db=db,
+                report_scope=doc.scope,
+                tokens_by_kind=correlation_tokens,
+            )
+            if not block.operation_id:
+                block.operation_id = operation.id if operation else None
+                block.operation_snapshot = operation.operation_code if operation else (default_operation.code if default_operation else "")
+            link_evidence = correlation_svc.apply_code_links_to_block(
+                db, block, code_links, report_scope=doc.scope
+            )
+            all_evidence = [*correlation_evidence, *link_evidence]
+            if all_evidence:
+                note = block.classification_evidence or ""
+                block.classification_evidence = " · ".join(filter(None, [note, *all_evidence]))[:500]
+            db.add(block)
+            if dest_report.id == report.id:
+                new_blocks.append(block)
     if unmapped_codes:
         warnings.append('Unmapped numeric activity codes: ' + ', '.join(sorted(unmapped_codes)[:20])
                         + '. Compare with the source or configure a workspace code.')
-        job.findings = '\n'.join(warnings)
+    if warnings:
+        job.findings = '\n'.join(dict.fromkeys(filter(None, warnings)))
     # Supplemental mud measurements follow, rather than renumber, the previous source's stations.
     last_station = (
         db.scalar(
@@ -716,7 +876,30 @@ def extract(db, org, document_id, requested_day, user, request, target_id=None, 
     # The visible comparison is generated as soon as the draft exists, so the
     # engineer reviews the suggested lead/lag with the same pass that reviews the codes.
     db.flush()
-    reports_svc._suggest_comparison(db, report)
+    for affected in [report, *spill_reports.values()]:
+        affected_blocks = list(
+            db.scalars(
+                select(OpsActivityBlock).where(
+                    OpsActivityBlock.organization_id == org,
+                    OpsActivityBlock.report_id == affected.id,
+                    OpsActivityBlock.is_deleted.is_(False),
+                )
+            ).all()
+        )
+        reports_svc._compute_metrics(db, affected, affected_blocks)
+        reports_svc._suggest_comparison(db, affected)
+    if quarantined_spills:
+        record(
+            db,
+            organization_id=org,
+            actor=user,
+            action="quarantine",
+            entity_type="ops_report",
+            entity_id=report.id,
+            entity_label=doc.file_name,
+            summary=f"Quarantined {len(quarantined_spills)} cross-boundary spill(s) during extraction",
+            request=request,
+        )
     doc.status = "extracted"
     doc.extraction_job_id = job.id
     record(

@@ -2,18 +2,18 @@
 
 Revision 1e8870661919eb248e3265dd314789e1d030eff0. All findings await review. S denotes a localized change, M a coordinated change across layers. Severity reflects demonstrated impact. No P0 or P1 established. See [CSV](evidence/findings.csv) and [workbook](review.xlsx).
 
-| ID | Priority | Page | Workflow | Effort |
-| --- | --- | --- | --- | --- |
-| WO-CALC-01 | P2 | Analytics and Elapsed days | Classify time | M |
-| WO-CALC-02 | P2 | Analytics | Plot actual days | M |
-| WO-WF-01 | P2 | Report editor | Close or correct a coded line | M |
-| WO-TEST-01 | P2 | Assign sequence and bulk edit | Select eligible lines | S |
-| WO-TEST-02 | P3 | Guide and sequence summary | Compare API contracts | S |
-| WO-TEST-03 | P2 | Command centre | Render recent reports | S |
-| WO-UX-01 | P3 | Daily reports | First use | S |
-| WO-TEST-04 | P3 | Code library | Read correlation advice | S |
-| WO-DOC-01 | P3 | Settings | Validate downtime | S |
-| WO-PERF-01 | P4 | Operations Dashboard | Load a long history | M |
+| ID | Priority | Page | Workflow | Effort | Post-remediation status (2026-12-16) |
+| --- | --- | --- | --- | --- | --- |
+| WO-CALC-01 | P2 | Analytics and Elapsed days | Classify time | M | **Implemented & verified** (`accounting.py`, dual-axis API/UI/exports, pairing guard, `operations_accounting_unittest.py`) |
+| WO-CALC-02 | P2 | Analytics | Plot actual days | M | **Implemented & verified** (milestone-first `schedule.elapsed_from`, `BASIS_REPORTED_DFS` removed, DFS shown as cross-check) |
+| WO-WF-01 | P2 | Report editor | Close or correct a coded line | M | **Implemented & verified** (code-level variance only; `timeline_variance_hours` / `variance_hours` = `None` on lines/open; `total_variance_hours` over distinct closed codes; immutable reopen revisions & `closed_by_report_id` overrun reversal) |
+| WO-TEST-01 | P2 | Assign sequence and bulk edit | Select eligible lines | S | **Updated** (`test_operations_codes.py` selects real Planned row; verified live via `operations_accounting_unittest.py`; `pytest` not run) |
+| WO-TEST-02 | P3 | Guide and sequence summary | Compare API contracts | S | **Updated** (`test_operations_sequence_codes.py` & `test_operations_studies.py` updated to 7 provenance keys, `"planned minus confirmed hours"`, `'well-path'`; `pytest` not run) |
+| WO-TEST-03 | P2 | Command centre | Render recent reports | S | **Fixed & passing** (`.agent/tools/operations-overview-check.jsx` rewritten against live components) |
+| WO-UX-01 | P3 | Daily reports | First use | S | **Fixed & built** (`ScopeDirectory.tsx` distinguishes empty workspace/access vs empty rig vs active filter) |
+| WO-TEST-04 | P3 | Code library | Read correlation advice | S | **Fixed & passing** (`.agent/tools/operations-codes-check.jsx` aligned with `CorrelationsPanel.tsx` & `Analytics.tsx`) |
+| WO-DOC-01 | P3 | Settings | Validate downtime | S | **Fixed** (`requirements.py` docstring & `docs/operations/daily-workflow.md` distinguish invariant matrix vs `OpsSettings` submit gates) |
+| WO-PERF-01 | P4 | Operations Dashboard | Load a long history | M | **Deferred** (awaits D4 workload sizing and PostgreSQL benchmark) |
 
 ## WO-CALC-01 · Classify time
 P2 · Runtime helper reproduction · Well Operations / Analytics and Elapsed days · WO-CALC

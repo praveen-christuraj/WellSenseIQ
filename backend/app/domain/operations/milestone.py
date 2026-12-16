@@ -14,17 +14,17 @@ calculates.
 
       planned_considered = Σ planned  for COMPLETE codes
                          + Σ actual   for IN_PROGRESS / OVERRUN_OPEN codes
-      planned_adjusted   = planned_considered − slow_progress_cum
+      planned_adjusted   = planned_considered   (SP is a label, never subtracted twice)
       lead_hours         = planned_adjusted − actual_hours_cum
       lead_days          = lead_hours / 24        (+ lead, − lag)
 
   Only an explicitly closed code (``closed_at`` set) earns its planned hours;
   an open code contributes the hours actually logged, so it is neutral until
-  closed. Slow progress is deducted from the planned side (it is already
-  inside actual hours, so the deduction is shown explicitly beside the
-  result). Uncoded / NPT / UPA / unaccounted time sits inside the clock
-  elapsed but not in planned, so it reads as lag without a separate
-  subtraction.
+  closed. Slow progress (SP) is reported beside the result as a non-additive
+  label on hours already inside actual time — it is never deducted a second
+  time from ``planned_considered``. Uncoded / NPT / UPA / unaccounted time sits
+  inside the clock elapsed but not in planned, so it reads as lag without a
+  separate subtraction.
 
 Pure and deterministic: no session, no clock, no query. Callers pass the
 origin instant (naive WAT as stored, or aware UTC), the report end (aware
@@ -45,7 +45,7 @@ SECONDS_PER_HOUR = Decimal(3600)
 HOURS_PER_DAY = Decimal(24)
 
 BASIS_ACTUAL_DAYS = "actual days from milestone"
-BASIS_LEAD_LAG = "planned (complete) + actual (in progress) − slow progress − actual days"
+BASIS_LEAD_LAG = "planned (complete) + actual (in progress) − actual days (SP shown as label only)"
 
 
 def origin_to_utc(origin: datetime | None) -> datetime | None:
@@ -277,7 +277,8 @@ def compute_lead_lag(
         )
 
     planned_considered_r = rounded(planned_considered)
-    planned_adjusted = rounded(planned_considered_r - sp_total)
+    # Slow progress is already inside actual time (label-only, never deducted twice).
+    planned_adjusted = planned_considered_r
     if hours is None:
         origin_utc = origin_to_utc(origin)
         end_utc = _as_utc(period_end)

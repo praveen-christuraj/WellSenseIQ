@@ -533,6 +533,89 @@ export type OpsReport = {
   total_block_minutes: number
   /** Returned on a draft save when a printed 23:59 close was read as 24:00. */
   clock_notes: string[]
+  /** Number of immutable prior-revision snapshots captured before reopens. */
+  revision_count?: number
+  /** Informational or quarantine notes for cross-boundary interval splits. */
+  split_notes?: string[]
+  /** Single-source dual-axis time breakdown returned by the server. */
+  time_breakdown?: Record<string, unknown>
+}
+
+export type OpsReportRevisionBlock = {
+  id: string
+  revision_id: string
+  source_block_id: string | null
+  sequence_no: number
+  started_at: string
+  ended_at: string
+  duration_minutes: number
+  classification: string
+  allocation: string
+  is_productive: boolean
+  slow_progress_minutes: number
+  slow_progress_hours: string
+  hole_section_label: string
+  phase_label: string
+  sub_phase_label: string
+  activity_label: string
+  operation_snapshot: string
+  cause_code: string
+  responsible_party: string
+  depth_from_m: string | null
+  depth_to_m: string | null
+  footage_m: string | null
+  rotating_hours: string | null
+  timeline_plan_item_id: string | null
+  timeline_actual_hours: string | null
+  split_group_id: string | null
+  split_part: number | null
+  split_count: number | null
+  narrative: string
+  reason: string
+  review_state: string
+}
+
+export type OpsReportRevision = {
+  id: string
+  report_id: string
+  revision_no: number
+  status_snapshot: string
+  report_type: string
+  report_date: string
+  scope: string
+  period_start_at: string | null
+  period_end_at: string | null
+  period_minutes: number
+  baseline_plan_id: string | null
+  completed_plan_item_id: string | null
+  depth_start_m: string | null
+  depth_end_m: string | null
+  tvd_m: string | null
+  progress_m: string | null
+  rotating_hours: string | null
+  operation_summary: string
+  forward_plan: string
+  hse_summary: string
+  remarks: string
+  submitted_at: string | null
+  submitted_by: string
+  approved_at: string | null
+  approved_by: string
+  logged_minutes: number
+  planned_minutes: number
+  upa_minutes: number
+  npt_minutes: number
+  pt_minutes: number
+  alloc_upa_minutes: number
+  alloc_npt_minutes: number
+  legacy_sp_minutes: number
+  sp_minutes: number
+  unaccounted_minutes: number
+  block_count: number
+  reopen_reason: string
+  captured_at: string
+  captured_by: string
+  blocks: OpsReportRevisionBlock[]
 }
 
 export type OpsMilestoneResponse = {
@@ -640,8 +723,16 @@ export type OpsBlock = {
   timeline_plan_step_no?: number | null
   timeline_plan_label?: string
   timeline_planned_hours?: string | null
-  /** Productive hours on this line classified as slow progress. */
+  /** Productive hours on this line flagged as slow progress (non-additive subset of PT). */
   slow_progress_hours?: string | null
+  /** Exact whole-minute slow progress subset of PT. */
+  slow_progress_minutes?: number
+  /** Cross-boundary split lineage (shared across sibling parts). */
+  split_group_id?: string | null
+  split_part?: number | null
+  split_count?: number | null
+  origin_started_at?: string | null
+  origin_ended_at?: string | null
   timeline_actual_hours?: string | null
   timeline_system_actual_hours?: string | null
   /** This line's own share of the code's plan (display only). */
@@ -669,15 +760,24 @@ export type OpsKpi = {
   productive_hours: number
   nonproductive_hours: number
   allocation_hours: Record<string, number>
+  allocation_days?: Record<string, number>
+  legacy_sp_hours?: number
+  sp_hours_of_pt?: number
   total_reports: number
   draft_reports: number
+  in_review_reports?: number
+  rejected_reports?: number
   submitted_reports: number
   approved_reports: number
   reports_awaiting_review: number
   total_logged_hours: number
+  total_logged_days?: number
   planned_hours: number
+  planned_days_logged?: number
   npt_hours: number
+  npt_days_logged?: number
   upa_hours: number
+  upa_days_logged?: number
   productive_pct: number
   npt_pct: number
   unaccounted_hours: number
@@ -685,6 +785,10 @@ export type OpsKpi = {
   lag_days: number | null
   schedule_position_basis: string
   schedule_position_source: string
+  sequence_variance_days?: number | null
+  sequence_variance_basis?: string
+  time_unit_label?: string
+  hour_unit_label?: string
   lead_lag_hours: number | null
   lead_lag_days: number | null
   lead_lag_comparison: 'ahead' | 'behind' | 'on'
@@ -1900,12 +2004,15 @@ export function saveReport(
   return api<OpsReport>(`/operations/reports/${id}`, { method: 'PUT', body: body(data), action: 'Save report' })
 }
 
-// Submit and approve carry no fields, but they still travel as a JSON POST
-// (`{}` body): a proxy or web filter that mishandles body-less POSTs — the
-// usual cause of a submit arriving as GET — is sidestepped, and the API ignores
-// the body on these routes.
-export function submitReport(id: string) {
-  return api<OpsReport>(`/operations/reports/${id}/submit`, { method: 'POST', body: body({}), action: 'Submit report' })
+// Submit travels as a JSON POST (so proxies never rewrite body-less POSTs to GET)
+// and carries optional optimistic-concurrency `expected_updated_at`.
+export function submitReport(id: string, expectedUpdatedAt?: string | null) {
+  const payload = expectedUpdatedAt ? { expected_updated_at: expectedUpdatedAt } : {}
+  return api<OpsReport>(`/operations/reports/${id}/submit`, { method: 'POST', body: body(payload), action: 'Submit report' })
+}
+
+export function listReportRevisions(id: string) {
+  return api<OpsReportRevision[]>(`/operations/reports/${id}/revisions`, { action: 'Load report revision history' })
 }
 
 /** What still stops this report being submitted; the same list the refusal carries. */
@@ -2604,8 +2711,23 @@ export type OpsWellSummary = {
   customer: string
   uwi: string
   datum: string
+  scope?: string
   scope_label: string
+  scopes_present?: string[]
+  scope_sections?: {
+    scope: string
+    time_unit_label: string
+    hour_unit_label: string
+    rejected_reports: number
+    kpis: Record<string, number>
+    daily_rollup: OpsSummaryDay[]
+    phase_breakdown: OpsSummaryPhase[]
+    pt_npt_breakdown: OpsSummaryBreakdown[]
+  }[]
   include_drafts: boolean
+  rejected_reports?: number
+  time_unit_label?: string
+  hour_unit_label?: string
   milestone_origins: {
     scope: 'drilling' | 'completion'
     label: string
@@ -2627,6 +2749,7 @@ export type OpsWellSummary = {
     drilling_reports: number
     completion_reports: number
     draft_reports: number
+    rejected_reports?: number
     submitted_reports: number
     approved_reports: number
     reopened_reports: number
@@ -2664,14 +2787,18 @@ export type OpsWellSummary = {
     scope_lead_scope: string
     scope_lead_as_of: string | null
     sequence_variance_days: number | null
+    sequence_variance_basis?: string
+    lag_basis?: string
     /** Alias of schedule_position_days for legacy Command centre readers. */
     lag_days: number | null
     productive_hours: number
     nonproductive_hours: number
+    planned_hours?: number
     pt_hours: number
     upa_hours: number
     npt_hours: number
     sp_hours: number
+    legacy_sp_hours?: number
     productive_pct: number
     npt_pct: number
     upa_pct: number
@@ -2711,7 +2838,7 @@ export function getWellOperationSummary(params: {
   if (params.scope) q.set('scope', params.scope)
   if (params.from) q.set('from', params.from)
   if (params.to) q.set('to', params.to)
-  q.set('include_drafts', String(params.include_drafts ?? true))
+  q.set('include_drafts', String(params.include_drafts ?? false))
   return api<OpsWellSummary>(`/operations/summary?${q.toString()}`, { action: 'Load well operation summary' })
 }
 
@@ -2724,9 +2851,10 @@ export function auditSummaryExport(format: 'csv' | 'xlsx' | 'pdf', record_count:
 }
 
 // ---------------------------------------------------------------------------
-// Elapsed days (Operations): days only, from ops_* tables (D5/D6).
+// Elapsed time (Operations): exact hours + reconciled days, from ops_* tables.
 // ---------------------------------------------------------------------------
 export type OpsElapsedRow = {
+  scope?: string
   hole_section_label: string
   phase_label: string
   sub_phase_label: string
@@ -2734,35 +2862,75 @@ export type OpsElapsedRow = {
   activity_type: string
   entries: number
   reports: number
+  elapsed_minutes?: number
+  elapsed_hours?: number
   elapsed_days: number
   share_pct: number
+  pt_hours?: number
   pt_days: number
+  upa_hours?: number
   upa_days: number
+  npt_hours?: number
   npt_days: number
+  sp_hours?: number
+  sp_days?: number
+  legacy_sp_hours?: number
+  planned_hours?: number
+  planned_days?: number
+  act_upa_hours?: number
+  act_upa_days?: number
+  act_npt_hours?: number
+  act_npt_days?: number
 }
 
 export type OpsElapsedKpis = {
+  total_minutes?: number
+  total_hours?: number
   total_days: number
   entries: number
   reports: number
+  confirmed_reports?: number
+  draft_reports?: number
+  rejected_reports?: number
   days_with_logs: number
   phases: number
   activities: number
+  pt_hours?: number
+  pt_days?: number
+  upa_hours?: number
+  upa_days?: number
+  npt_hours?: number
+  npt_days?: number
+  sp_hours?: number
+  sp_days?: number
+  sp_share_of_pt_pct?: number
+  legacy_sp_hours?: number
   pt_share_pct: number
   upa_share_pct: number
   npt_share_pct: number
+  time_unit_label?: string
+  hour_unit_label?: string
   first_date: string | null
   last_date: string | null
 }
 
+export type OpsElapsedScopeSection = {
+  scope: string
+  kpis: OpsElapsedKpis
+  rows: OpsElapsedRow[]
+}
+
 export type OpsElapsedDays = {
   generated_at: string
+  timezone?: string
   timezone_label: string
   well_id: string
   well_code: string
   well_name: string
   rig_code: string
   scope: string
+  scopes_present?: string[]
+  scope_sections?: OpsElapsedScopeSection[]
   date_from: string | null
   date_to: string | null
   include_drafts: boolean
@@ -2781,7 +2949,7 @@ export function getElapsedDays(params: {
   if (params.scope) q.set('scope', params.scope)
   if (params.from) q.set('from', params.from)
   if (params.to) q.set('to', params.to)
-  q.set('include_drafts', String(params.include_drafts ?? true))
+  q.set('include_drafts', String(params.include_drafts ?? false))
   return api<OpsElapsedDays>(`/operations/elapsed-days?${q.toString()}`, { action: 'Load elapsed days' })
 }
 
@@ -2793,33 +2961,125 @@ export function auditElapsedDaysExport(format: 'csv' | 'xlsx' | 'pdf', record_co
   })
 }
 
-/** Totals for the Operations Log strip. Same NPT → UPA → PT precedence as the backend. */
+/**
+ * Reconcile integer minutes across canonical buckets so rounded decimal values
+ * sum exactly to the rounded total (Hamilton largest-remainder).
+ * Tie-break: largest remainder -> largest minute count -> canonical order.
+ * Matches backend ``accounting.reconcile_minutes``.
+ */
+export function reconcileMinutes<K extends string>(
+  buckets: readonly [K, number][],
+  divisor: number,
+  places = 3,
+): Record<K, number> {
+  const factor = 10 ** places
+  const totalMin = buckets.reduce((s, [, m]) => s + Math.max(0, Math.round(m)), 0)
+  const targetUnits = Math.round((totalMin * factor) / divisor)
+  const rows = buckets.map(([key, raw], idx) => {
+    const minutes = Math.max(0, Math.round(raw))
+    const exactNum = minutes * factor
+    const floorUnits = Math.floor(exactNum / divisor)
+    const remNum = exactNum - floorUnits * divisor
+    return { key, minutes, idx, units: floorUnits, remNum }
+  })
+  let deficit = targetUnits - rows.reduce((s, r) => s + r.units, 0)
+  if (deficit > 0) {
+    const order = [...rows].sort((a, b) => (b.remNum - a.remNum) || (b.minutes - a.minutes) || (a.idx - b.idx))
+    for (let i = 0; i < deficit; i += 1) order[i % order.length].units += 1
+  } else if (deficit < 0) {
+    const order = [...rows].sort((a, b) => (a.remNum - b.remNum) || (a.minutes - b.minutes) || (b.idx - a.idx))
+    for (let i = 0; i < -deficit; i += 1) order[i % order.length].units -= 1
+  }
+  const out = {} as Record<K, number>
+  for (const r of rows) out[r.key] = r.units / factor
+  return out
+}
+
+/** Dual-axis totals for the Operations Log strip (matching backend TimeBreakdown). */
 export type OpsLogTotals = {
   rows: number
   totalMinutes: number
+  // Allocation axis: PT + UPA + NPT == totalMinutes (legacy SP folds into PT)
   ptMinutes: number
   upaMinutes: number
   nptMinutes: number
+  legacySpMinutes: number
+  // Activity-type axis: Planned + UPA + NPT == totalMinutes
+  plannedMinutes: number
+  actUpaMinutes: number
+  actNptMinutes: number
+  // Reconciled 3-decimal hours and days on the allocation axis
+  totalHours: number
+  ptHours: number
+  upaHours: number
+  nptHours: number
+  totalDays: number
+  ptDays: number
+  upaDays: number
+  nptDays: number
   holeSections: number
   phases: number
 }
 
 export function operationsLogTotals(rows: OpsSummaryActivity[]): OpsLogTotals {
-  const totals: OpsLogTotals = {
-    rows: rows.length, totalMinutes: 0, ptMinutes: 0, upaMinutes: 0, nptMinutes: 0, holeSections: 0, phases: 0,
-  }
+  let totalMinutes = 0
+  let ptMinutes = 0
+  let upaMinutes = 0
+  let nptMinutes = 0
+  let legacySpMinutes = 0
+  let plannedMinutes = 0
+  let actUpaMinutes = 0
+  let actNptMinutes = 0
   const sections = new Set<string>()
   const phases = new Set<string>()
   for (const row of rows) {
-    const minutes = Number(row.duration_minutes) || 0
-    totals.totalMinutes += minutes
-    if (row.classification === 'NPT' || row.allocation === 'NPT') totals.nptMinutes += minutes
-    else if (row.classification === 'UPA' || row.allocation === 'UPA') totals.upaMinutes += minutes
-    else totals.ptMinutes += minutes
+    const minutes = Math.round(Number(row.duration_minutes) || 0)
+    totalMinutes += minutes
+    const alloc = (row.allocation || '').toUpperCase()
+    if (alloc === 'NPT') nptMinutes += minutes
+    else if (alloc === 'UPA') upaMinutes += minutes
+    else if (alloc === 'SP') {
+      ptMinutes += minutes
+      legacySpMinutes += minutes
+    } else {
+      ptMinutes += minutes
+    }
+    const cls = row.classification || ''
+    if (cls === 'NPT') actNptMinutes += minutes
+    else if (cls === 'UPA') actUpaMinutes += minutes
+    else plannedMinutes += minutes
     if (row.hole_section_label) sections.add(row.hole_section_label)
     if (row.phase_label) phases.add(row.phase_label)
   }
-  totals.holeSections = sections.size
-  totals.phases = phases.size
-  return totals
+  const allocH = reconcileMinutes(
+    [['PT', ptMinutes], ['UPA', upaMinutes], ['NPT', nptMinutes]] as const,
+    60,
+    3,
+  )
+  const allocD = reconcileMinutes(
+    [['PT', ptMinutes], ['UPA', upaMinutes], ['NPT', nptMinutes]] as const,
+    1440,
+    3,
+  )
+  return {
+    rows: rows.length,
+    totalMinutes,
+    ptMinutes,
+    upaMinutes,
+    nptMinutes,
+    legacySpMinutes,
+    plannedMinutes,
+    actUpaMinutes,
+    actNptMinutes,
+    totalHours: Math.round((totalMinutes * 1000) / 60) / 1000,
+    ptHours: allocH.PT,
+    upaHours: allocH.UPA,
+    nptHours: allocH.NPT,
+    totalDays: Math.round((totalMinutes * 1000) / 1440) / 1000,
+    ptDays: allocD.PT,
+    upaDays: allocD.UPA,
+    nptDays: allocD.NPT,
+    holeSections: sections.size,
+    phases: phases.size,
+  }
 }

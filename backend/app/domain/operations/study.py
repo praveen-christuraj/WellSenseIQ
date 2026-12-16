@@ -71,17 +71,23 @@ def daily_brief(report, blocks, footage, rotating_hours, rop, *, labels=None):
     if any(b.review_state == 'suggested' for b in blocks) or report.extraction_status == 'needs_review':
         lines.append('Draft suggestions: verify classifications, allocations and measurements against the source.')
     if blocks:
-        totals = {kind: sum(b.duration_minutes for b in blocks if b.allocation == kind) for kind in ('PT', 'UPA', 'NPT', 'SP')}
-        names = {'PT': 'Productive Time', 'UPA': 'Unplanned Activity', 'NPT': 'Non-Productive Time', 'SP': 'Slow Progress'}
-        lines.append('Allocated time: ' + ' · '.join(f'{names[kind]} {format_value(Decimal(minutes) / 60, "h")}' for kind, minutes in totals.items()) + '.')
-        balance = report.period_minutes - sum(totals.values())
+        from app.domain.operations.accounting import hours_decimal, is_npt_either, summarise_blocks
+        tb = summarise_blocks(blocks)
+        alloc_parts = [
+            f'Productive Time {format_value(hours_decimal(tb.pt_minutes), "h")}',
+            f'Unplanned Activity {format_value(hours_decimal(tb.alloc_upa_minutes), "h")}',
+            f'Non-Productive Time {format_value(hours_decimal(tb.alloc_npt_minutes), "h")}',
+        ]
+        sp_note = f' (includes Slow Progress {format_value(hours_decimal(tb.sp_minutes), "h")})' if tb.sp_minutes else ''
+        lines.append('Allocated time: ' + ' · '.join(alloc_parts) + sp_note + '.')
+        balance = report.period_minutes - tb.logged_minutes
         if balance:
             lines.append(f'Log is {abs(balance)} min {"short of" if balance > 0 else "over"} the report period.')
         top = sorted(sorted(blocks, key=lambda b: b.duration_minutes, reverse=True)[:3], key=lambda b: b.sequence_no)
         for block in top:
             label = labels.get('activity', {}).get(getattr(block, 'activity_id', None)) or 'Logged activity'
-            lines.append(f'- {label} ({format_value(Decimal(block.duration_minutes) / 60, "h")}): {excerpt(block.narrative, 130)}')
-        npt = sorted((b for b in blocks if b.classification == 'NPT' or b.allocation == 'NPT'), key=lambda b: -b.duration_minutes)
+            lines.append(f'- {label} ({format_value(hours_decimal(block.duration_minutes), "h")}): {excerpt(block.narrative, 130)}')
+        npt = sorted((b for b in blocks if is_npt_either(b)), key=lambda b: -b.duration_minutes)
         if npt:
             reasons = [
                 ' · '.join(filter(None, (labels.get('npt', {}).get(getattr(b, 'operation_id', None)), excerpt(b.reason or b.narrative, 115)))) + (f' ({b.responsible_party})' if b.responsible_party else '')

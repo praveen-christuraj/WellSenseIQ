@@ -172,7 +172,16 @@ def test_bulk_assign_respects_the_activity_type_matrix():
         codes = _codes(client, headers)
         _folder, report = _setup(client, headers)
         url = OPS + f"/reports/{report['id']}"
-        base = {"report_ids": [report["id"]], "block_ids": []}
+        all_ids = [b["id"] for b in report["blocks"]]
+        # Assign a Planned activity to block 1 so the planned-cause rule is tested on a real Planned row.
+        good(
+            client.post(
+                OPS + "/reports/bulk-assign",
+                headers=headers,
+                json={"report_ids": [report["id"]], "block_ids": [all_ids[0]], "activity_id": codes["activity"]["id"]},
+            )
+        )
+        base = {"report_ids": [report["id"]], "block_ids": [all_ids[0]]}
 
         # Planned work may not carry a cause in bulk: nothing went wrong.
         refused = good(
@@ -184,6 +193,7 @@ def test_bulk_assign_respects_the_activity_type_matrix():
         )
         assert refused["changed_count"] == 0
         assert refused["skipped"] and "Planned" in refused["skipped"][0]["reason"]
+        base = {"report_ids": [report["id"]], "block_ids": all_ids}
 
         # Preview reports the exact before/after without writing.
         preview = good(
@@ -292,7 +302,18 @@ def test_bulk_assign_refuses_a_cause_on_planned_work():
         headers = login(client)
         codes = _codes(client, headers)
         _folder, report = _setup(client, headers, "BULK-WELL-02")
-        planned = [b for b in report["blocks"] if b["classification"] == "Planned"]
+        # Assign a Planned activity to block 1 so the fixture carries a real Planned row.
+        first_id = report["blocks"][0]["id"]
+        good(
+            client.post(
+                OPS + "/reports/bulk-assign",
+                headers=headers,
+                json={"report_ids": [report["id"]], "block_ids": [first_id], "activity_id": codes["activity"]["id"]},
+            )
+        )
+        refreshed_rep = good(client.get(OPS + f"/reports/{report['id']}", headers=headers))
+        planned = [b for b in refreshed_rep["blocks"] if b["classification"] == "Planned"]
+        assert planned, "Expected at least one Planned block in fixture"
         result = good(
             client.post(
                 OPS + "/reports/bulk-assign",

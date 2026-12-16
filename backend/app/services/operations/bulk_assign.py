@@ -23,6 +23,8 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.domain.operations.accounting import pairing_problem
+from app.domain.operations.durations import utc
 from app.domain.operations.requirements import BULK_ALLOWED, FIELD_LABELS, bulk_refusal, describe_missing
 from app.models import User
 from app.models.master_data import Activity, HoleSection, Phase
@@ -143,6 +145,21 @@ def _blocks(db: Session, organization_id: str, report_ids: list[str], block_ids:
     if len(rows) != len(set(block_ids)):
         raise HTTPException(422, "One or more selected blocks are no longer in the selected report(s). Reload and select again.")
     return rows
+
+
+def _all_report_blocks(db: Session, organization_id: str, report_id: str) -> list[OpsActivityBlock]:
+    """Return every active block in one report (for post-apply recompute & checks)."""
+    return list(
+        db.scalars(
+            select(OpsActivityBlock)
+            .where(
+                OpsActivityBlock.organization_id == organization_id,
+                OpsActivityBlock.report_id == report_id,
+                OpsActivityBlock.is_deleted.is_(False),
+            )
+            .order_by(OpsActivityBlock.sequence_no)
+        ).all()
+    )
 
 
 def _resolve_values(db: Session, organization_id: str, data) -> tuple[dict, dict]:
@@ -302,9 +319,16 @@ def _apply_to_block(block, values: dict) -> list[str]:
     if "cause_code" in values and "cause_code" not in forbidden:
         block.cause_code = values["cause_code"]
     if "allocation" in values and "allocation" not in forbidden:
-        block.allocation = values["allocation"]
-        if values["allocation"] == "NPT":
-            block.is_productive = False
+        requested_alloc = values["allocation"]
+        if requested_alloc == "SP" and block.allocation != "SP":
+            raise HTTPException(422, "Select PT and record slow-progress minutes/hours under Programme instead of allocation SP.")
+        conflict = pairing_problem(block.classification, requested_alloc)
+        if conflict:
+            notes.append(f"Allocation {requested_alloc} skipped: {conflict}")
+        else:
+            block.allocation = requested_alloc
+            if requested_alloc == "NPT":
+                block.is_productive = False
     if "responsible_party" in values:
         block.responsible_party = values["responsible_party"]
     if "operation_id" in values and (operation := values["operation_id"]) is not None:
@@ -387,6 +411,15 @@ def apply(db: Session, organization_id: str, data, user: User, request=None) -> 
     ):
         raise HTTPException(422, "Choose at least one value to assign.")
     reports = _reports(db, organization_id, data.report_ids or [])
+    expected_map = getattr(data, "expected_updated_at", None) or {}
+    for report in reports:
+        expected_ts = expected_map.get(report.id)
+        if expected_ts is not None and utc(report.updated_at) != utc(expected_ts):
+            raise HTTPException(
+                409,
+                f"Report {report.well_code_snapshot or report.id} ({report.report_date}) "
+                "changed since it was opened. Reload before applying bulk edits.",
+            )
     blocks = _blocks(db, organization_id, [r.id for r in reports], data.block_ids or [])
     if not blocks:
         raise HTTPException(422, "No activity blocks match this selection.")
@@ -394,6 +427,7 @@ def apply(db: Session, organization_id: str, data, user: User, request=None) -> 
     _validate_activity_causes(picks, values)
     now = datetime.now(UTC)
     changed = 0
+    touched_report_ids: set[str] = set()
     for block in picks:
         before = _snapshot(block)
         notes = _apply_to_block(block, values)
@@ -413,17 +447,21 @@ def apply(db: Session, organization_id: str, data, user: User, request=None) -> 
         block.reviewer_user_id = user.id
         block.reviewed_at = now
         changed += 1
+        touched_report_ids.add(block.report_id)
+    from app.services.operations import reports as reports_svc
+
+    db.flush()
     remaining = []
     for report in reports:
-        for block in _blocks(db, organization_id, [report.id], []):
+        all_blocks = _all_report_blocks(db, organization_id, report.id)
+        for block in all_blocks:
             if message := describe_missing(block):
                 remaining.append(message)
-        report.updated_by = _actor(user)
-        report.updated_at = now
-        if report.extraction_status == "needs_review" and not any(
-            b.review_state == "suggested" for b in _blocks(db, organization_id, [report.id], [])
-        ):
-            report.extraction_status = "reviewed"
+        if report.id in touched_report_ids:
+            report.updated_by = _actor(user)
+            report.updated_at = now
+            reports_svc._compute_metrics(db, report, all_blocks)
+            reports_svc._suggest_comparison(db, report)
     audit_record(
         db,
         organization_id=organization_id,

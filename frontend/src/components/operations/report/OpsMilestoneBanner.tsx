@@ -239,19 +239,18 @@ export function OpsMilestoneBanner({
           <Metric label="Actual Days" value={fmt(report.actual_days, ' d')} />
           <Metric label="Cumulative Actual Hours" value={fmt(report.actual_hours, ' h')} />
           <Metric label="Per-report as-of lead / lag" value={leadText} tone={tone(report.lead_comparison)} />
-          <Metric label="SP deducted" value={fmt(report.slow_progress_total_hours, ' h')} tone="warning" />
+          <Metric label="SP (of PT · label only)" value={fmt(report.slow_progress_total_hours, ' h')} tone="warning" />
           <Metric label="Scope total · latest verified" value={scopeLeadText} tone={tone(report.scope_lead_comparison)} />
         </Box>
 
         <Typography variant="caption" color="text.secondary">
-          Formula: planned hours for explicitly closed codes + actual logged hours for in-progress/overrun-open codes − cumulative SP − cumulative Actual Hours to report end. Positive is lead; negative is lag.
+          Formula: planned hours for explicitly closed codes + actual logged hours for in-progress/overrun-open codes − cumulative Actual Hours to report end. Slow progress (SP) is a non-additive label inside PT and is not deducted from planned hours. Positive is lead; negative is lag.
         </Typography>
         {report.lead_basis && (
           <Typography variant="caption" color="text.secondary">Reading basis: {report.lead_basis}</Typography>
         )}
         <Stack direction="row" gap={1.5} flexWrap="wrap">
           <Typography variant="caption" color="text.secondary">Planned considered: {fmt(report.planned_considered_hours, ' h')}</Typography>
-          <Typography variant="caption" color="text.secondary">Planned after SP: {fmt(report.planned_adjusted_hours, ' h')}</Typography>
           <Typography variant="caption" color="text.secondary">Logged: {fmt(report.lead_logged_hours, ' h')}</Typography>
           <Typography variant="caption" color="text.secondary">Unplanned: {fmt(report.lead_unplanned_hours, ' h')}</Typography>
           <Typography variant="caption" color="text.secondary">Unaccounted: {fmt(report.lead_unaccounted_hours, ' h')}</Typography>
