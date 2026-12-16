@@ -11,6 +11,8 @@ The historical audit under `1e88706/` records the read-only baseline at revision
 
 ## Implementation plan
 
+- [Master implementation prompt for the PR #228 follow-up](implementation-plan/WellSenseIQ-master-prompt.md)
+
 - [Read the plan](implementation-plan/plan.md) or [download the Word document](implementation-plan/WellSenseIQ-Operations-Plan.docx)
 - [Daily allocation workbook](implementation-plan/Daily-allocation.xlsx)
 - [Interactive calculator](implementation-plan/allocation.html) — download the HTML file and open locally.
