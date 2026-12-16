@@ -1,0 +1,297 @@
+file,line,candidate control or label (source excerpt)
+frontend/src/components/operations/BulkAssignDialog.tsx,175,<FormDialog
+frontend/src/components/operations/BulkAssignDialog.tsx,177,"title=""Assign criteria in bulk"""
+frontend/src/components/operations/BulkAssignDialog.tsx,195,"aria-label=""Bulk assignment steps"""
+frontend/src/components/operations/BulkAssignDialog.tsx,198,"<Tab value=""what"" label=""1 · What"" />"
+frontend/src/components/operations/BulkAssignDialog.tsx,199,"<Tab value=""where"" label=""2 · Where"" />"
+frontend/src/components/operations/BulkAssignDialog.tsx,200,"<Tab value=""preview"" label=""3 · Preview"" />"
+frontend/src/components/operations/CorrelationTree.tsx,55,aria-label={`${expanded ? 'Collapse' : 'Expand'} ${node.label}`}
+frontend/src/components/operations/CorrelationTree.tsx,126,aria-label={label}
+frontend/src/components/operations/CorrelationsPanel.tsx,603,"aria-label=""Correlation view"""
+frontend/src/components/operations/CorrelationsPanel.tsx,640,"title=""Operational hierarchy"""
+frontend/src/components/operations/CorrelationsPanel.tsx,666,"title=""Source mapping"""
+frontend/src/components/operations/CorrelationsPanel.tsx,694,"title=""Library coverage & unlinked codes"""
+frontend/src/components/operations/CorrelationsPanel.tsx,733,title={deleted ? 'Deleted correlations' : 'Printed-code correlations'}
+frontend/src/components/operations/CorrelationsPanel.tsx,803,title={deleted ? 'Deleted multi-criteria code links' : 'Multi-criteria workspace code links'}
+frontend/src/components/operations/CorrelationsPanel.tsx,864,<FormDialog
+frontend/src/components/operations/CorrelationsPanel.tsx,866,title={form.rowId ? 'Edit a correlation' : 'Correlate a printed code'}
+frontend/src/components/operations/CorrelationsPanel.tsx,882,<FormDialog
+frontend/src/components/operations/CorrelationsPanel.tsx,885,"title=""Batch correlate printed codes"""
+frontend/src/components/operations/CorrelationsPanel.tsx,905,aria-label={`Remove row ${index + 1}`}
+frontend/src/components/operations/CorrelationsPanel.tsx,928,<FormDialog
+frontend/src/components/operations/CorrelationsPanel.tsx,931,title={linkForm.rowId ? 'Edit a multi-criteria code link' : 'Link workspace code criteria'}
+frontend/src/components/operations/CorrelationsPanel.tsx,1029,<FormDialog
+frontend/src/components/operations/CorrelationsPanel.tsx,1032,title={
+frontend/src/components/operations/DoglegIntervals.tsx,90,"aria-label=""Dogleg severity by survey interval"""
+frontend/src/components/operations/DoglegIntervals.tsx,130,aria-label={label}
+frontend/src/components/operations/OpsAiReviewPanel.tsx,98,"title=""Drilling & Completion AI Operations Review"""
+frontend/src/components/operations/PlannedSurveyPanel.tsx,85,"<SectionCard title=""Planned directional survey"""
+frontend/src/components/operations/PlannedSurveyPanel.tsx,104,"<SectionCard title=""Saved planned stations"">"
+frontend/src/components/operations/PlannedSurveyPanel.tsx,156,"<FormDialog open title={`Edit planned survey · v${plan.version_no}`} subtitle=""Review the directional design for this draft. Saving does not activate the plan or change the daily r"
+frontend/src/components/operations/PlannedSurveyPanel.tsx,177,"<Table size=""small"" stickyHeader aria-label=""Planned survey stations"">"
+frontend/src/components/operations/PlannedSurveyPanel.tsx,195,<TableCell><IconButton disabled={busy} aria-label={`Remove station ${index + 1}`} onClick={() => {
+frontend/src/components/operations/PlannedSurveyPanel.tsx,208,"{clear && <FormDialog open title=""Remove all planned stations from the draft?"" submitLabel=""Remove stations"" onClose={() => setClear(false)}"
+frontend/src/components/operations/PlannedSurveyPanel.tsx,212,{upload && <SurveyImportDialog open planId={plan.id} existingCount={rows.length} busy={busy} onClose={() => setUpload(false)}
+frontend/src/components/operations/RegisterActions.tsx,78,<Tooltip title={label}>
+frontend/src/components/operations/RegisterActions.tsx,82,aria-label={label}
+frontend/src/components/operations/RegisterActions.tsx,115,<FormDialog
+frontend/src/components/operations/RegisterActions.tsx,117,title={
+frontend/src/components/operations/ScopeDirectory.tsx,270,"aria-label=""Rig and well folders"""
+frontend/src/components/operations/ScopeDirectory.tsx,413,"<Typography sx={{ fontSize: 12.5, color: 'var(--ops-text-secondary)' }} noWrap title={w.name}>"
+frontend/src/components/operations/ScopeDirectory.tsx,424,aria-label={`Open well ${w.code}`}
+frontend/src/components/operations/SourceDialog.tsx,88,<FormDialog
+frontend/src/components/operations/SourceDialog.tsx,90,title={extract ? 'Extract a report draft' : 'Upload source document'}
+frontend/src/components/operations/SurveyImportDialog.tsx,133,<FormDialog
+frontend/src/components/operations/SurveyImportDialog.tsx,135,"title={planId ? ""Import planned directional survey"" : ""Import directional survey""}"
+frontend/src/components/operations/SurveyImportDialog.tsx,228,}} aria-label={`Remove station ${idx + 1}`}>
+frontend/src/components/operations/SurveyImportDialog.tsx,248,"aria-label=""How to apply the imported stations"""
+frontend/src/components/operations/SurveyImportDialog.tsx,267,"{confirmPreview && <FormDialog open title=""Discard reviewed preview edits?"""
+frontend/src/components/operations/TimelineEditor.tsx,113,<FormDialog
+frontend/src/components/operations/TimelineEditor.tsx,115,title={`Review timeline · ${plan.label}`}
+frontend/src/components/operations/TimelineEditor.tsx,303,<FormDialog
+frontend/src/components/operations/TimelineEditor.tsx,305,"title=""Replace the timeline in the editor?"""
+frontend/src/components/operations/TimelineHoursReview.tsx,320,<PanelDialog
+frontend/src/components/operations/TimelineHoursReview.tsx,323,"title=""Planned and actual hours"""
+frontend/src/components/operations/TimelineHoursReview.tsx,518,<Typography fontSize={12.5} fontWeight={700} noWrap title={row.narrative || row.timeline_plan_label || ''}>
+frontend/src/components/operations/TimelineHoursReview.tsx,561,"<Tooltip title=""Restore the hours this report actually logged"">"
+frontend/src/components/operations/TimelineHoursReview.tsx,566,aria-label={`Restore logged hours for block ${row.sequence_no}`}
+frontend/src/components/operations/TrajectoryComparison.tsx,33,return <SectionCard title={title} subtitle={subtitle}
+frontend/src/components/operations/TrajectoryComparison.tsx,37,<TrajectoryExpand path={path} part={part} title={title} subtitle={subtitle} window={window} selectedMd={selectedMd} />}
+frontend/src/components/operations/TrajectoryComparison.tsx,196,<InteractiveChart option={option('map')} onEvents={{ click }} expandable={false} />
+frontend/src/components/operations/TrajectoryComparison.tsx,198,<Box sx={{ height: plotSize }}><InteractiveChart option={option('section')} onEvents={{ click }} expandable={false} /></Box>
+frontend/src/components/operations/TrajectoryComparison.tsx,200,<Box sx={{ height: expanded ? plotSize : 245 }}><InteractiveChart option={option('inc')} onEvents={{ click }} expandable={false} /></Box>
+frontend/src/components/operations/TrajectoryComparison.tsx,201,<Box sx={{ height: expanded ? plotSize : 245 }}><InteractiveChart option={option('azi')} onEvents={{ click }} expandable={false} /></Box>
+frontend/src/components/operations/WellDiagram.tsx,280,aria-label={label}
+frontend/src/components/operations/WellDiagram.tsx,690,"<DiagramLegend title=""Construction · measured depth"" entries={legend} />"
+frontend/src/components/operations/WellDiagram.tsx,946,"<DiagramLegend title=""Trajectory · true vertical depth"" entries={legend} />"
+frontend/src/components/operations/WellPathPanel.tsx,65,title={title ?? `Well diagram — ${path?.well_code ?? ''} (${scope})`}
+frontend/src/components/operations/WellPathVisuals.tsx,45,"<Box component=""svg"" role=""img"" aria-label={`Well construction on measured depth for ${path.well_code}`} viewBox=""0 0 600 390"" sx={{ width: '100%', height: 'auto', maxHeight: 460 }"
+frontend/src/components/operations/WellPathVisuals.tsx,84,"{seats.map((seat, i) => <Chip key={`${seat.casing_label}-${i}`} size=""small"" variant=""outlined"" label={`${seat.casing_label} · shoe ${fmtDepth(seat.to_depth_m, 2)} m MD`} title={se"
+frontend/src/components/operations/WellPathVisuals.tsx,113,"<Box component=""svg"" role=""img"" aria-label={`Surveyed vertical section trajectory for ${path.well_code}`} viewBox=""0 0 600 390"" sx={{ width: '100%', height: 'auto', maxHeight: 460 "
+frontend/src/components/operations/WellSourceDialog.tsx,41,"return <PanelDialog open={open} onClose={onClose} maxWidth=""md"""
+frontend/src/components/operations/WellSourceDialog.tsx,42,title={mark ? titleFor(mark) : 'Explain this mark'}
+frontend/src/components/operations/WellTrajectory.tsx,326,<InteractiveChart expandable={false} option={planOption} style={{ height: '100%' }} onEvents={{ click }} />
+frontend/src/components/operations/WellTrajectory.tsx,334,<InteractiveChart expandable={false} option={sectionOption} style={{ height: '100%' }} onEvents={{ click }} />
+frontend/src/components/operations/WellTrajectory.tsx,460,<InteractiveChart expandable={false} option={incOption} style={{ height: '100%' }} onEvents={{ click }} />
+frontend/src/components/operations/WellTrajectory.tsx,463,<InteractiveChart expandable={false} option={aziOption} style={{ height: '100%' }} onEvents={{ click }} />
+frontend/src/components/operations/WellVisualInspectors.tsx,15,{() => <DoglegInspector path={path} initialMd={selectedMd} initialWindow={window} />}
+frontend/src/components/operations/WellVisualInspectors.tsx,54,{() => <ConstructionInspector path={path} initialMd={selectedMd} initialWindow={window} />}
+frontend/src/components/operations/WellVisualInspectors.tsx,94,{() => <TrajectoryInspector path={path} initialMd={selectedMd} initialWindow={window} />}
+frontend/src/components/operations/console/BudgetBar.tsx,44,aria-label={
+frontend/src/components/operations/console/BudgetBar.tsx,79,"return title ? <Tooltip title={title} placement=""top"">{bar}</Tooltip> : bar"
+frontend/src/components/operations/console/SourcePane.tsx,123,"<IconButton size=""small"" aria-label=""Previous page"" onClick={() => setPage((p) => bounded(p - 1))} disabled={page <= 1}>"
+frontend/src/components/operations/console/SourcePane.tsx,127,"<IconButton size=""small"" aria-label=""Next page"" onClick={() => setPage((p) => bounded(p + 1))} disabled={page >= totalPages}>"
+frontend/src/components/operations/console/SourcePane.tsx,130,"<IconButton size=""small"" aria-label=""Zoom out"" onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}>"
+frontend/src/components/operations/console/SourcePane.tsx,133,"<IconButton size=""small"" aria-label=""Zoom in"" onClick={() => setZoom((z) => Math.min(3, z + 0.25))}>"
+frontend/src/components/operations/console/SourcePane.tsx,139,"{loading && <CircularProgress size={22} sx={{ mt: 6 }} aria-label=""Rendering page"" />}"
+frontend/src/components/operations/console/SourcePane.tsx,160,title={box.label ?? 'source line'}
+frontend/src/components/operations/console/SplitCodeButton.tsx,42,"aria-label=""Assign a sequence code to this line"""
+frontend/src/components/operations/console/SplitCodeButton.tsx,55,"aria-label={`Sequence ${code}, ${balance ?? '—'} h left. Open the sequence picker.`}"
+frontend/src/components/operations/console/SplitCodeButton.tsx,62,aria-label={`Quick-code line: sequence ${code}. Open the in-cell list.`}
+frontend/src/components/operations/console/SplitCodeButton.tsx,87,aria-label={`Open the sequence picker for sequence ${code}`}
+frontend/src/components/operations/programme/DecisionBoards.tsx,101,"<DecisionBoard eyebrow={`SKIP SEQUENCE ${code.sequence_no}`} title={code.description} onBack={onBack} backLabel=""Back to the register"">"
+frontend/src/components/operations/programme/DecisionBoards.tsx,113,title={code.description}
+frontend/src/components/operations/programme/DecisionBoards.tsx,210,"<Box role=""group"" aria-label=""What happens to the released hours"" display=""flex"" gap={1} flexWrap=""wrap"">"
+frontend/src/components/operations/programme/DecisionBoards.tsx,332,title={code.description}
+frontend/src/components/operations/programme/DecisionBoards.tsx,428,title={code.description}
+frontend/src/components/operations/report/ActivityGrid.tsx,199,aria-label={`From and to times for line ${block.sequence_no}`}
+frontend/src/components/operations/report/ActivityGrid.tsx,277,aria-label={`Actions for line ${block.sequence_no}`}
+frontend/src/components/operations/report/ActivityGrid.tsx,494,title={data.narrative}
+frontend/src/components/operations/report/ActivityGrid.tsx,499,"<Typography sx={{ fontSize: 11.5, color: 'var(--ops-text-secondary)' }} noWrap title={data.narrative}>"
+frontend/src/components/operations/report/ProgrammeRail.tsx,76,"title={`${outcome.detail} — the verdict belongs to the finished codes, once each.`}"
+frontend/src/components/operations/report/ProgrammeRail.tsx,92,"title=""A different question from the outcome: where the well is against the curve today."""
+frontend/src/components/operations/report/ProgrammeRail.tsx,99,"title=""Already inside the lag: SP names the reason, it is never added twice."""
+frontend/src/components/operations/report/ProgrammeRail.tsx,175,<Typography fontSize={12.5} fontWeight={700} noWrap title={description}>
+frontend/src/components/operations/report/ReportHeaderSections.tsx,77,"<Section title=""Depths (MD & TVD) & drilling performance"">"
+frontend/src/components/operations/report/ReportHeaderSections.tsx,95,"<Section title=""Wellbore, casing, drilling fluid & BHA"">"
+frontend/src/components/operations/report/ReportHeaderSections.tsx,125,"<Section title={`Report metadata, period (${WAT_LABEL}) & narratives`}>"
+frontend/src/components/operations/report/ReportHeaderSections.tsx,194,"<Section title=""AI D&C narrative generator"">"
+frontend/src/components/operations/report/ReportSequenceSummary.tsx,51,title={outcome.detail}
+frontend/src/components/operations/report/ReportSequenceSummary.tsx,61,title={summary.schedule_position_basis || 'Where the well is against the programme curve today.'}
+frontend/src/components/operations/report/ReportSequenceSummary.tsx,111,<Typography fontSize={12.5} fontWeight={700} noWrap title={code.description}>
+frontend/src/components/operations/report/RowInspector.tsx,155,"<Button size=""small"" onClick={onClose} aria-label=""Close the inspector"">"
+frontend/src/components/operations/report/RowInspector.tsx,472,"{code && effectiveState === 'complete' && editable && codes?.plan_version_id && <Button size=""small"" disabled={reopening || dirty} title={dirty ? ""Save your draft before reopening."
+frontend/src/components/operations/summary/ActivityDetailRail.tsx,17,"return <Paper component=""aside"" aria-label=""Activity detail"" variant=""outlined"" sx={{ p: 2, minWidth: 0, position: 'sticky', top: 16, maxHeight: 'min(78vh, 900px)', overflowY: 'aut"
+frontend/src/components/operations/summary/SummaryReading.tsx,112,"<Box role=""listbox"" tabIndex={0} aria-label=""Activity lines; use up and down arrows"" aria-activedescendant={selected ? `summary-line-${selected.id}` : undefined}"
+frontend/src/components/operations/v2/OpsShellV2.tsx,227,"aria-label=""Well Operations modules"""
+frontend/src/components/operations/v2/OpsShellV2.tsx,380,"aria-label=""Filter by rig"""
+frontend/src/components/operations/v2/OpsShellV2.tsx,395,"aria-label=""Select well"""
+frontend/src/components/operations/v2/OpsShellV2.tsx,413,"aria-label=""Operation scope"""
+frontend/src/components/operations/v2/OpsShellV2.tsx,519,"<Dialog open={jumpOpen} onClose={() => setJumpOpen(false)} maxWidth=""sm"" fullWidth>"
+frontend/src/components/operations/v2/OpsShellV2.tsx,539,"<DialogContent sx={{ p: 0, maxHeight: 380 }}>"
+frontend/src/components/operations/v2/OpsSlideDrawer.tsx,27,<Drawer
+frontend/src/components/operations/v2/OpsSlideDrawer.tsx,66,"<IconButton size=""small"" onClick={onClose} aria-label=""Close drawer"" sx={{ color: 'var(--ops-text-secondary)' }}>"
+frontend/src/components/operations/v2/TourTimelineBar.tsx,228,<Tooltip key={seg.key} title={seg.label} arrow>
+frontend/src/pages/OperationsDashboard.tsx,101,const trendOption = useMemo<EChartsOption | null>(() => {
+frontend/src/pages/OperationsDashboard.tsx,121,const timeDepthOption = useMemo<EChartsOption | null>(() => {
+frontend/src/pages/OperationsDashboard.tsx,152,const wellPathOption = useMemo<EChartsOption | null>(() => {
+frontend/src/pages/OperationsDashboard.tsx,196,"<SectionCard title=""Scope"" subtitle=""The range applies to the KPI strip and the daily trend; the geometry panels follow the selected well."" bodyPadding={1.75}>"
+frontend/src/pages/OperationsDashboard.tsx,218,"<SectionCard title=""Operations figures"">"
+frontend/src/pages/OperationsDashboard.tsx,221,"title=""Operations figures are not permitted for this account"""
+frontend/src/pages/OperationsDashboard.tsx,226,"<SectionCard title=""Operations figures"">"
+frontend/src/pages/OperationsDashboard.tsx,230,"<SectionCard title=""Operations figures""><DatasetState kind=""loading"" title=""Loading operations figures...""/></SectionCard>"
+frontend/src/pages/OperationsDashboard.tsx,269,"<SectionCard title=""Daily time distribution"" subtitle=""Logged hours split into productive, unplanned (UPA) and non-productive (NPT) time. Baseline is the planned 24-hour day."">"
+frontend/src/pages/OperationsDashboard.tsx,271,"? <ChartPanel title=""Daily time distribution"" height={280} caption=""Stacked logged hours by day. Each bar is one operating day in range."" figureKey=""ops-daily-time""><InteractiveCha"
+frontend/src/pages/OperationsDashboard.tsx,272,": <DatasetState kind=""empty"" title=""No daily trend in this range"" message=""Widen the date range or clear the rig and well filters."" compact/>}"
+frontend/src/pages/OperationsDashboard.tsx,277,"<SectionCard title=""Downtime by code"" subtitle=""Hours lost, grouped by the Code Library operations code."">"
+frontend/src/pages/OperationsDashboard.tsx,287,") : <DatasetState kind=""empty"" title=""No coded downtime"" compact/>}"
+frontend/src/pages/OperationsDashboard.tsx,289,"<SectionCard title=""Downtime by operation"" subtitle=""The operation that was running when the time was lost."">"
+frontend/src/pages/OperationsDashboard.tsx,299,") : <DatasetState kind=""empty"" title=""No downtime by operation"" compact/>}"
+frontend/src/pages/OperationsDashboard.tsx,308,"title=""Time versus depth"""
+frontend/src/pages/OperationsDashboard.tsx,313,"<DatasetState kind=""denied"" title=""Time-versus-depth is not permitted"" message=""It needs ops-analytics:read or dashboard:operations."" compact/>"
+frontend/src/pages/OperationsDashboard.tsx,315,"<DatasetState kind=""empty"" title=""Choose a well to draw its time-versus-depth curve"" compact/>"
+frontend/src/pages/OperationsDashboard.tsx,319,"<DatasetState kind=""loading"" title=""Loading time-versus-depth..."" compact/>"
+frontend/src/pages/OperationsDashboard.tsx,321,"<ChartPanel title=""Time versus depth"" height={300} caption=""Cumulative days against measured depth: plan, projection and actual."" figureKey=""ops-time-depth""><InteractiveChart optio"
+frontend/src/pages/OperationsDashboard.tsx,323,"<DatasetState kind=""empty"" title=""No time-versus-depth data for this well"" compact/>"
+frontend/src/pages/OperationsDashboard.tsx,329,"title=""Well path"""
+frontend/src/pages/OperationsDashboard.tsx,334,"<DatasetState kind=""denied"" title=""Well geometry is not permitted"" message=""It needs ops-dashboard:read, ops-report:read or ops-analytics:read."" compact/>"
+frontend/src/pages/OperationsDashboard.tsx,336,"<DatasetState kind=""empty"" title=""Choose a well to draw its path"" compact/>"
+frontend/src/pages/OperationsDashboard.tsx,340,"<DatasetState kind=""loading"" title=""Loading well path..."" compact/>"
+frontend/src/pages/OperationsDashboard.tsx,343,"<ChartPanel title=""Well path"" height={320} caption={`Vertical section against TVD. Azimuth ${num(wellPath.vertical_section_azimuth_deg, 0)} deg, datum ${wellPath.datum || 'not reco"
+frontend/src/pages/OperationsDashboard.tsx,357,"<DatasetState kind=""empty"" title=""No survey stations for this well"" compact/>"
+frontend/src/pages/operations/Analytics.tsx,192,"title=""Operations analytics"""
+frontend/src/pages/operations/Analytics.tsx,209,<WellBundlePdfDialog open={bundleOpen} onClose={() => setBundleOpen(false)} initialWellId={well} initialScope={scope === 'completion' ? 'completion' : 'drilling'} />
+frontend/src/pages/operations/Analytics.tsx,262,<ChartPanel
+frontend/src/pages/operations/Analytics.tsx,263,title={ordinal ? 'Time vs completion progress' : 'Time vs measured depth'}
+frontend/src/pages/operations/Analytics.tsx,277,"aria-label=""Reset axes"""
+frontend/src/pages/operations/Analytics.tsx,430,<InteractiveChart option={depthOption ?? {}} onEvents={events} style={{ height: '100%' }} />
+frontend/src/pages/operations/Analytics.tsx,433,<ChartPanel
+frontend/src/pages/operations/Analytics.tsx,434,"title=""Time allocation by report · PT / NPT / UPA / SP"""
+frontend/src/pages/operations/Analytics.tsx,440,<InteractiveChart
+frontend/src/pages/operations/Analytics.tsx,446,<ChartPanel
+frontend/src/pages/operations/Analytics.tsx,447,"title=""Rate of penetration"""
+frontend/src/pages/operations/Analytics.tsx,461,<InteractiveChart
+frontend/src/pages/operations/AssignSequencePage.tsx,222,title={`Assign a sequence · ${blocks.length} ${single ? 'line' : 'lines'} · ${selection.toFixed(3)} h`}
+frontend/src/pages/operations/AssignSequencePage.tsx,263,"<Typography sx={{ fontSize: 13.5, fontWeight: 700, mt: 0.4 }} noWrap title={single ? blocks[0]?.narrative : undefined}>"
+frontend/src/pages/operations/AssignSequencePage.tsx,301,"<Box role=""group"" aria-label=""Which sequences to list"" sx={{ display: 'inline-flex', border: '1px solid var(--ops-border-strong)', borderRadius: '6px', overflow: 'hidden' }}>"
+frontend/src/pages/operations/CalculatorPage.tsx,99,"title=""The calculation, on one page"""
+frontend/src/pages/operations/CommandCentre.tsx,180,"title=""Command centre"""
+frontend/src/pages/operations/CommandCentre.tsx,679,"aria-label={`Additive lag decomposition: ${provRows.map((r) => `${r.label} ${r.value.toFixed(2)} h`).join(', ')}`}"
+frontend/src/pages/operations/Documents.tsx,31,title={deleted ? 'Deleted documents' : 'Documents'}
+frontend/src/pages/operations/Documents.tsx,104,aria-label={`Download ${r.file_name}`}
+frontend/src/pages/operations/Documents.tsx,135,<SourceDialog
+frontend/src/pages/operations/Documents.tsx,147,<FormDialog
+frontend/src/pages/operations/Documents.tsx,149,"title=""Edit document details"""
+frontend/src/pages/operations/ElapsedDays.tsx,119,"title=""Elapsed days · by phase and activity"""
+frontend/src/pages/operations/ExtractionReviewPage.tsx,284,title={report ? `Review extraction · ${report.report_type}${report.report_no_text ? `-${report.report_no_text}` : ''} · ${formatWatDisplayDate(report.report_date) || report.report_
+frontend/src/pages/operations/ExtractionReviewPage.tsx,461,<Typography fontSize={12.5} fontWeight={flagged ? 700 : 600} noWrap title={block.narrative}>
+frontend/src/pages/operations/ExtractionReviewPage.tsx,464,"<Typography sx={{ fontSize: 11.5, color: 'var(--ops-text-secondary)' }} noWrap title={block.narrative}>"
+frontend/src/pages/operations/ExtractionReviewPage.tsx,558,<Typography sx={{ fontSize: 12.5 }} noWrap title={link.summary_label || link.rule_name}>
+frontend/src/pages/operations/ExtractionReviewPage.tsx,604,"<Dialog open={Boolean(activityFor)} onClose={() => setActivityFor(null)} maxWidth=""sm"" fullWidth aria-labelledby=""choose-activity-title"">"
+frontend/src/pages/operations/ExtractionReviewPage.tsx,605,"<DialogTitle id=""choose-activity-title"" sx={{ fontSize: 15, fontWeight: 800 }}>"
+frontend/src/pages/operations/ExtractionReviewPage.tsx,608,<DialogContent>
+frontend/src/pages/operations/ExtractionReviewPage.tsx,648,<DialogActions>
+frontend/src/pages/operations/Guide.tsx,122,"title=""Ask & guide"""
+frontend/src/pages/operations/Guide.tsx,137,"title=""Ask Well Operations & Drilling/Completion AI"""
+frontend/src/pages/operations/Guide.tsx,256,"title=""Drilling engineering reference books"""
+frontend/src/pages/operations/Guide.tsx,388,title={topic.title}
+frontend/src/pages/operations/Library.tsx,307,"title=""Code library"""
+frontend/src/pages/operations/Library.tsx,328,"aria-label=""Code library tabs"""
+frontend/src/pages/operations/Library.tsx,331,"<Tab value=""default-codes"" label=""Default Codes"" />"
+frontend/src/pages/operations/Library.tsx,332,"<Tab value=""correlations"" label=""Correlations"" />"
+frontend/src/pages/operations/Library.tsx,334,<Tab key={k} value={k} label={kinds[k].label} />
+frontend/src/pages/operations/Library.tsx,426,aria-label={`Show the ${count} rule${count === 1 ? '' : 's'} linked to ${String(r[spec.code])}`}
+frontend/src/pages/operations/Library.tsx,455,aria-label={deleted ? 'Restore' : `Delete ${String(r[spec.code])}`}
+frontend/src/pages/operations/Library.tsx,466,aria-label={`Delete ${String(r[spec.code])} permanently`}
+frontend/src/pages/operations/Library.tsx,491,<FormDialog
+frontend/src/pages/operations/Library.tsx,493,title={`${id ? 'Edit' : 'New'} code`}
+frontend/src/pages/operations/Library.tsx,551,<FormDialog
+frontend/src/pages/operations/Library.tsx,554,title={
+frontend/src/pages/operations/Library.tsx,591,<ImportDialog
+frontend/src/pages/operations/Library.tsx,593,title={`Import ${spec.label.toLowerCase()}`}
+frontend/src/pages/operations/Plans.tsx,165,title={deleted ? 'Deleted plan versions' : 'Plans & timeline'}
+frontend/src/pages/operations/Plans.tsx,319,<FormDialog
+frontend/src/pages/operations/Plans.tsx,321,"title=""New operations plan"""
+frontend/src/pages/operations/Plans.tsx,351,<FormDialog
+frontend/src/pages/operations/Plans.tsx,353,title={`Edit plan details · ${metaEdit?.label ?? ''}`}
+frontend/src/pages/operations/Plans.tsx,383,<FormDialog
+frontend/src/pages/operations/Plans.tsx,385,title={`Reopen ${reopenTarget?.label ?? 'timeline'} (v${reopenTarget?.version_no ?? ''})?`}
+frontend/src/pages/operations/Plans.tsx,411,<FormDialog
+frontend/src/pages/operations/Plans.tsx,413,title={`${
+frontend/src/pages/operations/ProgrammePage.tsx,187,"<OpsShellV2 eyebrow=""Well Operations · Programme"" title=""Timeline unavailable"">"
+frontend/src/pages/operations/ProgrammePage.tsx,198,"<OpsShellV2 eyebrow=""Well Operations · Programme"" title=""Timeline"">"
+frontend/src/pages/operations/ProgrammePage.tsx,215,title={`Timeline · ${plan.label}`}
+frontend/src/pages/operations/ProgrammePage.tsx,371,aria-label={`Sequence ${row.sequence_no}: ${row.description}. Load its decision board.`}
+frontend/src/pages/operations/ProgrammePage.tsx,383,"<Typography sx={{ fontSize: 12.5, fontWeight: 700 }} noWrap title={row.description}>"
+frontend/src/pages/operations/ProgrammePage.tsx,434,"<Box display=""flex"" gap={0.75} px={1.75} pt={1.25} role=""group"" aria-label=""Decision"">"
+frontend/src/pages/operations/ReportDetail.tsx,244,"const [inspectorMode, setInspectorMode] = useState<InspectorMode>('line')"
+frontend/src/pages/operations/ReportDetail.tsx,591,"<PanelDialog open title=""Daily report"" maxWidth={false} onClose={() => onClose(null)}>"
+frontend/src/pages/operations/ReportDetail.tsx,885,"<Box display=""flex"" gap={0.75} mb={1.25} flexWrap=""wrap"" role=""group"" aria-label=""Report sections"">"
+frontend/src/pages/operations/ReportDetail.tsx,910,"title=""Depths (MD & TVD) & Drilling Performance"""
+frontend/src/pages/operations/ReportDetail.tsx,935,"title=""Wellbore, Casing, Drilling Fluid & BHA"""
+frontend/src/pages/operations/ReportDetail.tsx,954,"title={`Report Metadata, Period (${WAT_LABEL}) & Engineer Narratives`}"
+frontend/src/pages/operations/ReportDetail.tsx,1027,"title=""AI D&C Narrative Generator"""
+frontend/src/pages/operations/ReportDetail.tsx,1142,"title=""Daily brief"""
+frontend/src/pages/operations/ReportDetail.tsx,1161,"title=""Source documents & extraction notes"""
+frontend/src/pages/operations/ReportDetail.tsx,1219,"title=""Directional survey stations"""
+frontend/src/pages/operations/ReportDetail.tsx,1305,<SourceDialog
+frontend/src/pages/operations/ReportDetail.tsx,1374,"<IconButton size=""small"" aria-label=""More activity actions"" onClick={(event) => setActivityMenuAnchor(event.currentTarget)}>"
+frontend/src/pages/operations/ReportDetail.tsx,1411,<ActivityGrid
+frontend/src/pages/operations/ReportDetail.tsx,1451,<RowInspector
+frontend/src/pages/operations/ReportDetail.tsx,1481,<BulkAssignDialog
+frontend/src/pages/operations/ReportDetail.tsx,1493,<SurveyImportDialog
+frontend/src/pages/operations/ReportDetail.tsx,1545,<FormDialog
+frontend/src/pages/operations/ReportDetail.tsx,1548,title={`Remove block ${remove.sequence_no} from this draft?`}
+frontend/src/pages/operations/ReportDetail.tsx,1562,<FormDialog
+frontend/src/pages/operations/ReportDetail.tsx,1564,"title=""Return report for correction"""
+frontend/src/pages/operations/ReportDetail.tsx,1577,<FormDialog
+frontend/src/pages/operations/ReportDetail.tsx,1579,title={`Reopen ${report.report_type} ${report.report_no_text} (${report.report_date})?`}
+frontend/src/pages/operations/ReportDetail.tsx,1664,<PanelDialog
+frontend/src/pages/operations/ReportDetail.tsx,1668,title={reportHeading}
+frontend/src/pages/operations/ReportDetail.tsx,1683,title={title}
+frontend/src/pages/operations/ReportDetail.tsx,1769,"title=""Report snapshot"""
+frontend/src/pages/operations/ReportImportPage.tsx,114,"title=""Import daily report headers"""
+frontend/src/pages/operations/ReportReopenPage.tsx,61,title={title}
+frontend/src/pages/operations/Reports.tsx,124,title={deleted ? 'Deleted daily reports' : 'Daily reports register'}
+frontend/src/pages/operations/Reports.tsx,189,"aria-label=""Report register views"""
+frontend/src/pages/operations/Reports.tsx,192,"<Tab value=""days"" label=""By day (WAT tour)"" />"
+frontend/src/pages/operations/Reports.tsx,193,"<Tab value=""programme"" label=""By programme activity"" />"
+frontend/src/pages/operations/Reports.tsx,271,"<Box display=""flex"" flexDirection=""column"" justifyContent=""center"" title={"
+frontend/src/pages/operations/Reports.tsx,308,"<Box display=""flex"" flexDirection=""column"" justifyContent=""center"" title={title || r.milestone_finding || 'No lead/lag reading'}>"
+frontend/src/pages/operations/Reports.tsx,364,aria-label={`Peek at the daily report for ${r.report_date} without leaving the register`}
+frontend/src/pages/operations/Reports.tsx,365,"title=""Peek (read-only)"""
+frontend/src/pages/operations/Reports.tsx,393,<SourceDialog
+frontend/src/pages/operations/Reports.tsx,407,<FormDialog
+frontend/src/pages/operations/Reports.tsx,409,"title=""New daily report"""
+frontend/src/pages/operations/Settings.tsx,64,"title=""Operations settings"""
+frontend/src/pages/operations/Settings.tsx,79,"<SectionCard title=""Document vault"">"
+frontend/src/pages/operations/Settings.tsx,103,"title=""Reporting period"""
+frontend/src/pages/operations/Settings.tsx,130,"<SectionCard title=""Reporting defaults"">"
+frontend/src/pages/operations/Settings.tsx,165,"title=""Sequence outcome"""
+frontend/src/pages/operations/Settings.tsx,290,"<SectionCard title=""Submission checks"">"
+frontend/src/pages/operations/Summary.tsx,656,<Typography fontSize={12.5} fontWeight={600} noWrap title={line.narrative}>
+frontend/src/pages/operations/Summary.tsx,689,"title=""Operation summary · daily and sequence views"""
+frontend/src/pages/operations/Summary.tsx,720,startIcon={exporting === 'csv' ? <CircularProgress size={14} /> : <TableChartOutlined />}
+frontend/src/pages/operations/Summary.tsx,755,"aria-label=""Ledger views"""
+frontend/src/pages/operations/Summary.tsx,766,<WellBundlePdfDialog open={bundleOpen} onClose={() => setBundleOpen(false)} initialWellId={well} initialDateFrom={from} initialDateTo={to} initialIncludeDraft={includeDrafts} initi
+frontend/src/pages/operations/Summary.tsx,826,"title={view === 'sequence' ? 'The ledger reads the programme, not a date window' : undefined}"
+frontend/src/pages/operations/Summary.tsx,837,"title={view === 'sequence' ? 'The ledger reads the programme, not a date window' : undefined}"
+frontend/src/pages/operations/Summary.tsx,843,title={view === 'sequence' ? 'Drafts are listed per sequence and never enter the confirmed total' : undefined}
+frontend/src/pages/operations/Summary.tsx,886,"aria-label=""Search sequences"""
+frontend/src/pages/operations/Summary.tsx,971,aria-label={`Sequence ${code.sequence_no}: ${code.description}. ${STATE_LABELS[code.state] ?? code.state}.`}
+frontend/src/pages/operations/Summary.tsx,985,<Typography fontSize={12.5} fontWeight={700} noWrap title={code.description} sx={{ maxWidth: 340 }}>
+frontend/src/pages/operations/Summary.tsx,1246,"title=""The register, by day"""
+frontend/src/pages/operations/Summary.tsx,1256,"<Tab value=""activities"" label={`Operations Log (${summary.activities.length})`} />"
+frontend/src/pages/operations/Summary.tsx,1257,"<Tab value=""daily"" label={`Daily Rollup (${summary.daily_rollup.length})`} />"
+frontend/src/pages/operations/Summary.tsx,1258,"<Tab value=""breakdown"" label={`PT / UPA / NPT Breakdown (${summary.pt_npt_breakdown.length})`} />"
+frontend/src/pages/operations/Summary.tsx,1259,"<Tab value=""phases"" label={`Phase & Section Summary (${summary.phase_breakdown.length})`} />"
+frontend/src/pages/operations/Summary.tsx,1260,"<Tab value=""surveys"" label={`Directional Surveys (${summary.surveys.length})`} />"
+frontend/src/pages/operations/WellPath.tsx,239,"title=""Well path & diagram"""
+frontend/src/pages/operations/WellPath.tsx,263,"<SectionCard title=""Well and scope"" subtitle=""One well and one scope at a time: a trajectory belongs to a single hole."">"
+frontend/src/pages/operations/WellPath.tsx,430,onSelectMd={setSelectedMd} window={depthWindow} /> : <ChartPanel
+frontend/src/pages/operations/WellPath.tsx,431,"title=""Trajectory — plan view and vertical section"""
+frontend/src/pages/operations/WellPath.tsx,433,"action={trajectory && <TrajectoryExpand path={trajectory} title=""Trajectory — plan view and vertical section"""
+frontend/src/pages/operations/WellPath.tsx,444,<ChartPanel
+frontend/src/pages/operations/WellPath.tsx,445,"title=""Dogleg severity by interval"""
+frontend/src/pages/operations/WellPath.tsx,494,onSelectMd={setSelectedMd} window={depthWindow} /> : <ChartPanel
+frontend/src/pages/operations/WellPath.tsx,495,"title=""Inclination and azimuth along measured depth"""
+frontend/src/pages/operations/WellPath.tsx,497,"action={trajectory && <TrajectoryExpand path={trajectory} part=""steering"" title=""Inclination and azimuth along measured depth"""
+frontend/src/pages/operations/WellPath.tsx,508,<ChartPanel
+frontend/src/pages/operations/WellPath.tsx,509,"title=""Well diagram · casing and hole (MD)"""
+frontend/src/pages/operations/WellPath.tsx,528,<ChartPanel
+frontend/src/pages/operations/WellPath.tsx,529,"title=""Trajectory · vertical section (TVD)"""
+frontend/src/pages/operations/WellPath.tsx,544,"title=""Survey stations"""
+frontend/src/pages/operations/WellPath.tsx,623,"title=""Report snapshot"""
+frontend/src/pages/operations/WellPath.tsx,668,"title=""Provenance"""
+frontend/src/pages/operations/WellPath.tsx,748,"title=""Printed TVD does not match the integration"""
+frontend/src/pages/operations/WellPath.tsx,784,<WellSourceDialog

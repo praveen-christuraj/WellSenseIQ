@@ -1,0 +1,35 @@
+# Graphify Integration
+
+**Installed and verified** for local code extraction. [Graphify Labs](https://github.com/Graphify-Labs/graphify/releases/tag/v0.9.130) v0.9.130, Apache 2.0, graphifyy package. Official README supports Linux, macOS and Windows and Python 3.11.5–3.14. The release mentions extractor and integrity fixes. See tools/graphify.lock.
+
+## Two independent maps
+.agent/tools/graphify.py:13–55 walks Python app imports via ast and relative TS imports via regex. make graph overwrites .agent/memory/architecture.dot. Tests and Alembic are excluded. The snapshot rerun matched the committed DOT. Render with dot -Tsvg .agent/memory/architecture.dot -o /tmp/architecture.svg. Keep this inexpensive import view. It cannot follow HTTP, dynamic dispatch, data dependencies or verify calculations.
+
+From the root, bash docs/audits/well-operations/1e88706/tools/prepare.sh installs both tools in /workspace/ws-audit. Run bash docs/audits/well-operations/1e88706/tools/map.sh to refresh from committed HEAD. Compare the printed directory's revision to git rev-parse HEAD and check git status for unindexed edits. Never treat this as a map of uncommitted work. Use a new snapshot for deletions. The CLI also supports update . in an existing snapshot. No agent hooks, MCP, hosted inference or semantic document processing enabled. Optional MCP extra and platform skills are separate upstream features. These instructions are manual for Codex and other agents.
+
+In the printed directory run /workspace/ws-audit/graph/bin/graphify query "submit_report" and disambiguate by path. Query returned both API and service. ID search also expanded to 2,606 candidates and truncated. For precise impact filter [symbols](evidence/symbols.csv) then [edges](evidence/edges.csv) by source or target ID. Check importers, call sites, schema and tests against memory and live source. Open graphify-out/graph.html locally for the aggregated community map. Preserve graph.json locally only. Two builds gave 14,249 nodes and 50,082 edges (47,245 extracted and 2,837 inferred), 300 communities. Warnings included incomplete MudCostAnalysis.tsx parsing and empty barrel files. Documentation, model relationships and request wiring need manual verification.
+
+## Workflow checks
+| Question | Graph symbol result | Direct source check | Confidence and gap |
+| --- | --- | --- | --- |
+| Where is Well Operations registered in frontend routing? | frontend/src/App.tsx:L143 App | App.tsx · App.tsx:252–269 registers guarded routes | High on source, graph does not prove runtime flow |
+| Which page opens the daily report editor? | frontend/src/pages/operations/Reports.tsx:L47 OperationsReports | Reports.tsx · Register navigates by ID, ReportPage.tsx:14 wraps ReportDetail | High on source, graph does not prove runtime flow |
+| Which frontend functions submit daily reports? | frontend/src/lib/operations.ts:L1907 submitReport | operations.ts · ReportDetail.tsx:435–442 transition calls client at 1907 | High on source, graph does not prove runtime flow |
+| Which API routes receive daily report submissions? | backend/app/api/operations.py:L959 submit_report | api/operations.py · 957–960 POST /api/v1/operations/reports/{report_id}/submit | High on source, graph does not prove runtime flow |
+| Which backend services validate reported time intervals? | backend/app/services/operations/reports.py:L335 _validate_blocks | operations/reports.py · 335–347 orders UTC bounds, rejects overlap | High on source, graph does not prove runtime flow |
+| Which database models store daily reports? | backend/app/models/operations.py:L503 OpsDailyReport | models/operations.py · 503 header, 600 blocks, 778 metrics | High on source, graph does not prove runtime flow |
+| Where are operational codes and correlations resolved? | backend/app/services/operations/correlations.py:L1419 apply_to_block | correlations.py · 1419 and 1472 apply rules then links, classify.suggest supplies evidence | High on source, graph does not prove runtime flow |
+| Where is planned time calculated? | backend/app/services/operations/plans.py:L157 replace_items | operations/plans.py · 274–276, 313–315 sum hours / 24 | High on source, graph does not prove runtime flow |
+| Where are actual time and depth calculated? | backend/app/services/operations/analytics.py:L341 time_depth | analytics.py · 341 onward, schedule.elapsed_from and reports._compute_metrics distinguish time/depth | High on source, graph does not prove runtime flow |
+| Where is ROP calculated? | backend/app/domain/operations/metrics.py:L37 compute_rop | metrics.py · penetration pairs measurements first | High on source, graph does not prove runtime flow |
+| Where are drilling and completion scopes separated? | backend/app/services/operations/scope.py:L30 resolve | operations/scope.py · 30–45 checks drilling/completion on well | High on source, graph does not prove runtime flow |
+| Which services populate the Operations Dashboard? | backend/app/services/operations/analytics.py:L110 dashboard | analytics.py · 110 onward loads reports and blocks | High on source, graph does not prove runtime flow |
+| Which components render operational charts? | frontend/src/pages/OperationsDashboard.tsx:L46 OperationsDashboard | OperationsDashboard.tsx · Dashboard page plus lib/operationsCharts.ts, WellPathVisuals.tsx | High on source, graph does not prove runtime flow |
+| Which functions process PDF and Excel source documents? | backend/app/services/operations/openwells.py:L362 parse_pdf | openwells.py · 362 plus workbooks.daily_workbook:194 through extraction.extract:41 | High on source, graph does not prove runtime flow |
+| Which tests cover these functions? | backend/tests/test_operations_workflow.py:L77 test_real_programme_to_reviewed_daily_kpis | test_operations_workflow.py · 77 and parser cases 345–410, 501 | High on source, graph does not prove runtime flow |
+| What happens when a submitted report is amended? | backend/app/services/operations/reports.py:L2450 reopen_report | operations/reports.py · 2450–2502 resets approval and increments revision | High on source, graph does not prove runtime flow |
+| What dependencies exist between Operations and Rig & Well? | backend/app/services/operations/scope.py:L23 available | operations/scope.py · 23 reads well.scope_value and scope_is_deleted | High on source, graph does not prove runtime flow |
+| Which shared components would be affected by a change to the daily report editor? | frontend/src/pages/operations/ReportDetail.tsx:L194 OperationsReportDetail | ReportDetail.tsx · ReportPage wrapper, Common dialogs/guard, ActivityGrid and RowInspector. See surface imports. | High on source, graph does not prove runtime flow |
+
+## Direct edge checks
+In evidence/edges.csv the EXTRACTED calls from backend_app_api_operations_submit_report at operations.py:960–962 to the service, get_report and to_report_out agree with the handler. The service calls scope.resolve, submit_refusals, auto_confirm_overruns and audit_record in reports.py:2301–2339. Verified in source. The client URL to router join is a manual relationship. Do not merge the two submit_report nodes.

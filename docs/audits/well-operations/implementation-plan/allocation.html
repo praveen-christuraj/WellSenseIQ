@@ -1,0 +1,30 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Well Operations • Daily time check</title>
+<style>
+*{box-sizing:border-box}body{background:#eff4f9;color:#112d48;font:16px/1.5 system-ui;margin:0}main{max-width:780px;margin:4vh auto;padding:clamp(14px,4vw,38px);background:white;border-top:6px solid #153857;border-radius:10px}small{letter-spacing:.12em;font-weight:700;color:#236c78}h1{font-size:clamp(24px,4vw,33px);margin:.3em 0}button,input{font:inherit;color:inherit;padding:8px;border:1px solid #b5c9dc;background:white;border-radius:6px}button{margin:2px;cursor:pointer;font-size:14px}button:hover{background:#edfaff}input{width:100%;max-width:110px;background:#f3f8ff}table{width:100%;border-collapse:collapse;margin:18px 0}th,td{text-align:right;padding:10px 3px;border-bottom:1px solid #dce5ed}th:first-child{text-align:left}#msg{padding:14px;background:#def6ed;border-radius:6px;font-weight:600}#msg.bad{background:#ffeadf;color:#863500}#bar{display:flex;height:18px;border-radius:4px;overflow:hidden;background:#e2eaf1;margin:12px 0}i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}footer{color:#47647b;font-size:14px}label{display:block;margin-bottom:14px}@media(max-width:480px){table{font-size:14px}input{max-width:75px}}
+</style><main><small>WELL OPERATIONS · REVIEW EXAMPLE</small><h1>Daily time allocation</h1>
+<p>One well, one scope, one operating date. Enter decimal hours in whole-minute increments. Use 1.5 for 1 h 30 min.</p>
+<div id="buttons"></div><table><thead><tr><th>Activity</th><th>Hours</th><th>Days</th><th>% of 24 h</th></tr></thead><tbody id="rows"></tbody><tfoot><tr><th>Total</th><td id="hours"></td><td id="days"></td><td id="pct"></td></tr></tfoot></table>
+<label>Slow progress already included in logged time (h) <input id="sp" type="number" min="0" step="any" value="0"></label>
+<div id="msg" role="status"></div><div id="bar"></div><p id="detail"></p>
+<footer>The gray portion represents unlogged time. Slow progress is shown separately and adds no hours. This example checks totals only. The application must also check intervals, eligible parent lines, report status and operating-day boundaries. No data is saved.</footer></main>
+<script>
+const el=id=>document.getElementById(id), colors=['#265f99','#148577','#b64c23'], names=['Planned','UPA','NPT'];
+el('rows').innerHTML=names.map((n,i)=>'<tr><th><i style="background:'+colors[i]+'"></i>'+n+'</th><td><input type="number" min="0" step="any" aria-label="'+n+'" id="h'+i+'"></td><td id="d'+i+'"></td><td id="p'+i+'"></td></tr>').join('');
+const inputs=['h0','h1','h2','sp'].map(el);
+function update(){
+ let raw=inputs.map(e=>e.valueAsNumber*60),valid=raw.every(v=>Number.isFinite(v)&&v>=0&&Math.abs(v-Math.round(v))<1e-7),[a,b,c,s]=raw.map(Math.round),v=[a,b,c],t=a+b+c;
+ let ok=valid&&t<=1440&&s<=t,ratio=t/1440;
+ el('hours').textContent=valid?(t/60).toFixed(2):'—';
+ el('days').textContent=ok?ratio.toFixed(3):'—';
+ el('pct').textContent=ok?(100*ratio).toFixed(2)+'%':'—';
+ let units=v.map(n=>Math.floor(n*1000/1440)),left=Math.round(1000*ratio)-units.reduce((x,y)=>x+y,0);
+ if(ok)[0,1,2].sort((x,y)=>v[y]*1000%1440-v[x]*1000%1440).slice(0,left).forEach(i=>units[i]++);
+ v.forEach((n,i)=>{el('d'+i).textContent=ok?(units[i]/1000).toFixed(3):'—';el('p'+i).textContent=ok?(n/14.4).toFixed(2)+'%':'—'});
+ el('bar').innerHTML=ok?v.map((n,i)=>'<span style="background:'+colors[i]+';width:'+n/14.4+'%"></span>').join(''):'';
+ el('msg').className=ok?'':'bad';
+ el('msg').textContent=!valid?'Enter nonnegative whole-minute durations.':t>1440?'Over limit by '+(t-1440)+' min. Review the source entries before submission.':s>t?'Slow progress exceeds logged time.':t===1440?'Balanced · 24 hours = 1 day':(1440-t)+' minutes unlogged. Check the expected reporting period.';
+ el('detail').textContent=ok?'Slow progress equivalent: '+(s/1440).toFixed(3)+' days, included above. Displayed day fractions are balanced to the rounded total. Percentages are rounded independently.':'No reportable day total until corrected.';
+}
+for(const [name,...values] of [['Full day',10,10,4,2],['25-hour example',10,11,4,0],['Partial day',6,3,3,0],['Equal hours',8,8,8,0]]){let b=document.createElement('button');b.textContent=name;b.onclick=()=>{inputs.forEach((x,i)=>x.value=values[i]);update()};el('buttons').append(b)}
+document.addEventListener('input',update);document.querySelector('button').click()
+</script></html>

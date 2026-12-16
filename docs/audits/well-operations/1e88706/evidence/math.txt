@@ -1,0 +1,27 @@
+06 Lagos -> 05 UTC 5 expected 5
+midnight crossing 120 expected 120
+printed candidate 1438 False expected False
+printed candidate 1439 True expected True
+printed candidate 1440 False expected False
+DMR without log 0 expected 0
+DDR short 60 expected 60
+lead 1.500 expected 1.5
+lag -2.000 expected -2
+unknown None expected None
+matched ROP 25.000 expected 25
+zero denominator None expected None
+completion None expected None
+dogleg degree 3.0 expected 3
+azimuth wrap 2.0 expected 2
+NPT True expected True
+UPA True expected True
+Planned False expected False
+adjacent reversed 24 0.026 ms
+adjacent reversed 1440 0.997 ms
+adjacent reversed 14400 11.965 ms
+interval refusal 409 expected 409
+interval refusal 422 expected 422
+interval refusal 422 expected 422
+Planned/NPT analytics NPT hours 0.0 expected 0
+Planned/NPT elapsed bucket npt expected npt
+milestone preferred over plan 1.000 expected 1

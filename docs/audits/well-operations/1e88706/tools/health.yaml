@@ -1,0 +1,36 @@
+version: api.keploy.io/v1beta1
+kind: Http
+name: test-1
+spec:
+  req:
+    method: GET
+    proto_major: 1
+    proto_minor: 1
+    url: http://127.0.0.1:18081/api/health
+    header:
+      Accept: application/json
+    body: ''
+  resp:
+    status_code: 200
+    header:
+      Server: uvicorn
+      Content-Length: '38'
+      Content-Type: application/json
+      Vary: Origin
+      X-Content-Type-Options: nosniff
+      X-Frame-Options: DENY
+      Referrer-Policy: no-referrer
+      Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+      Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri
+        'none'
+      Cross-Origin-Opener-Policy: same-origin
+      Cross-Origin-Resource-Policy: same-origin
+      Cache-Control: no-store
+      Pragma: no-cache
+    body: '{"status":"ok","api_version":"0.41.0"}'
+    status_message: OK
+    proto_major: 1
+    proto_minor: 1
+  assertions:
+    noise:
+      header.Date: []

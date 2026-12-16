@@ -1,0 +1,61 @@
+ID,Scenario,Result,Evidence or proposed target,Check or next assertion
+01,Select a rig and open an associated well.,Partial,studies folder_counts,Open rig A and ensure well B from rig C is absent
+02,Switch between drilling and completion scope.,Pass,probe.py first test,"Same well and day, two distinct scope IDs"
+03,Create a draft programme.,Pass,workflow 109,Draft persists
+04,Import a programme from Excel.,Pass,workflow 111–122,"118 items, 104 days before edits"
+05,Preview a programme without saving.,Pass,workflow 115,No saved rows before PUT
+06,Study a timeline without changing the source.,Pass,probe.py second test,"Study 3 rows, all 200 stored rows unchanged"
+07,Activate a programme version.,Pass,workflow 122–124,"105 days after 24 h adjustment, active edit refused"
+08,Supersede an active programme.,Pass,enhancements 46,Activate second version and inspect prior status
+09,Create a daily report manually.,Pass,probe.py first test,"Manual DDR, distinct DCR"
+10,File an original document without creating a report.,Pass,workflow 128–131,Original exists with no report
+11,Extract a daily report from PDF.,Pass,"workflow 141–148,368","Draft needs review, retain source boxes"
+12,Extract a daily report from Excel.,Pass,"workflow 446,501",DMR survey and tabular day
+13,Select a date from a multi-day workbook.,Pass,probe.py multiday,"Two dated rows, choose second, only second depth appears"
+14,Open an existing draft.,Pass,probe.py,GET persisted draft and stamp
+15,Add a supplemental source.,Pass,workflow 561–575,Supplemental mud sheet preserves DDR identity and blocks
+16,Review duplicate report handling.,Pass,probe.py,Duplicate same scope/day gives 409
+17,Edit daily report intervals.,Partial,workflow 222–234,"Change boundary in adjacent blocks, maintain total"
+18,Review overlapping intervals.,Pass,math and workflow 234,Overlapping entries rejected 409
+19,Review missing time intervals.,Partial,math and workflow 580,Remove 60 min and compare missing minutes and submission tolerance
+20,Review the 23:59 full-day convention.,Pass,workflow 145–153,1440 without new row
+21,Review a cross-midnight interval.,Pass,math,120 minutes across midnight
+22,Review a non-midnight operating-day boundary.,Pass,math,06 Lagos is 05 UTC
+23,Review missing target depths.,Pass,workflow 580,Dated checkpoint without depth
+24,Review zero rotating hours.,Pass,math,No rate for 0 rotating hours
+25,Review ROP calculation.,Pass,math and workflow 240,Matched pair rate and aggregate
+26,Review planned activity classification.,Pass,codes matrix and math,"Planned base fields, no cause"
+27,Review NPT classification and Cause Code.,Pass,workflow 216–221,Remove NPT cause and expect refusal
+28,Review UPA classification and Cause Code.,Pass,codes UPA and math,"UPA cause required, check policy separately"
+29,Apply a Code Library correlation.,Pass,codes correlation_controls,Only mapped criteria preselected
+30,Override an automatic suggestion.,Partial,workflow 198–230,"Override proposed type, save and verify reload"
+31,Save a draft without confirming review.,Pass,workflow 472,Correction alone still blocks submission
+32,Confirm source review.,Pass,workflow 222–231,Reviewed state retains source identity
+33,Submit a reviewed daily report.,Pass,workflow 235,Submitted and included in KPIs
+34,Review incomplete report submission behaviour.,Partial,workflow 155 and 221,Also submit reviewed day outside tolerance
+35,Review sequence budget calculations.,Partial,sequence_codes and timeline_hours,Compare remaining vs realized outcome
+36,Review skipped activity handling.,Partial,sequence_codes 144–166,Confirm released hours and inspect extra provenance keys
+37,Review activity overrun handling.,Pass,probe.py overrun,"14 h against 12 h, system-overrun source only when enabled"
+38,Review submitted report amendment behaviour.,Pass,enhancements 199,"Reopen, 30-day rule, approval and reason"
+39,Review dashboard refresh after submission.,Partial,workflow 237,"Fresh GET verified, check open tab invalidation"
+40,Reconcile dashboard KPIs to report data.,Pass,workflow 237–240,"24 hours, NPT and ROP match"
+41,Review drilling time-versus-depth charts.,Fail,workflow 242,"Time-depth returns 1.0 vs expected 54, chart pixels not tested"
+42,Review completion sequence charts.,Pass,completion.png,Two activity plan shows ordinal completion chart and ROP N/A
+43,Review survey and well path calculations.,Pass,well_path minimum_curvature,Compare integrated station and last surveyed depth
+44,Review dogleg calculations.,Pass,math and workflow 230,"Wrap azimuth, convert 1.60 to 1.575"
+45,Review deleted-entry restoration.,Pass,"workflow 288–300,489–491",Restore deleted drafts
+46,Review referenced document retention.,Pass,workflow 492–499,Referenced permanent deletion refused and bytes restored
+47,Review programme deletion restrictions.,Pass,codes plan_permanent_delete,Only eligible discarded drafts
+48,Review simultaneous ordinary draft edits.,Partial,probe.py first test,"Stale second writer 409, parallel PostgreSQL commits not executed"
+49,Review unsaved-change warnings.,Pass,dirty.png,"Change Starting MD, navigate to Analytics, continue retains value, discard and reload removes edit"
+50,Review large programme and report datasets.,Partial,scale.py and probe.py,"1000 headers, 4000 blocks and separate 200-row plan. Repeat on populated grids"
+51,Review empty workspace behaviour.,Pass,browser.csv,"Empty directories, inspect filter message"
+52,Review retired Master Data values.,Partial,probe.py overrun,"Retired Activity preserves submitted classification, new selection not tested"
+53,Review export consistency.,Fail,sequence_codes 660,6 h row passes but arithmetic note mismatch
+54,Review dark and light theme behaviour.,Pass,browser.csv,"Compare data-theme light and dark, visual contrasts not certified"
+55,Review UI behaviour at smaller screen sizes.,Pass,browser.csv,Check document width at 390 and 768
+56,Review historical programme and report consistency.,Partial,"enhancements 46,199",Compare issued PDF after reopening linked timeline
+57,Verify Operations and Costing remain appropriately separate.,Pass,workflow 334,"Foreign-key separation check, not full integration isolation"
+58,Review API response consistency.,Partial,dashboard and workflow,"Compare block lists, versioned paths and status envelopes"
+59,Repeat representative Keploy recordings and replays.,Partial,health.yaml,"Replay repeated, recording not executed. Repeat approved synthetic business capture"
+60,Compare application behaviour before and after tool installation.,Partial,baseline vs results,Same 12 Operations failures. Full behavioral equivalence not established

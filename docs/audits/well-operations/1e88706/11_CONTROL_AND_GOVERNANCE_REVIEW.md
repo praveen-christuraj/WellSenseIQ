@@ -1,0 +1,11 @@
+# Control And Governance Review
+
+## Existing requirements only
+README, docs/CYBERSEC_BASELINE.md, docs/SECURITY_MANUAL.md and docs/SECURITY_IMPLEMENTATION_2026-11-21.md describe workspace identity, cookie configuration, deployment boundaries and operational checks. App.tsx guards and Layout visibility are distinct from API requirements. See [route map](04_WELL_OPERATIONS_PAGE_INVENTORY.md) and [handler declarations](evidence/api.csv). A dependency marked inspect body requires direct review.
+
+* Workspace ID, email and password initiate normal sign-in. Frontend AuthProvider supplies identity. API handlers use Current and organization_id. Existing tests use isolated north/south workspaces. No access assurance inferred.
+* Separate report read, import, update, review, submit, approve, reopen and amend actions. reports.py:2450–2502 records reopen actor, time, reason and revision. Verify retention period and authorized records owner with governance before changing history.
+* Document download and extraction use workspace references. documents.py:223–249 checks deletion, legal hold and attached reports. Preserve audit events and original sources. Soft deletion is not permanent erasure.
+* The November 21 implementation report describes request-size handling, archive validation, a shared request ledger and an authentication inventory. Its remaining gates at line 151 explicitly leave provider evidence and R-2026-002 open at that date. Reconcile later status with the designated security team. Do not treat those historical documents as current certification.
+* Existing evidence includes security.yml, backend/tests/test_security_workflows.py, frontend/tests/security.mjs, docs/CYBERSEC_VALIDATION_2026-11-02.md and docs/SECURITY_RISK_REGISTER.md. Frontend export/import assertions passed. [Baseline failures](evidence/baseline-failures.csv) show unresolved suites. No dependency compliance or hosted environment certification performed.
+* AST processing stayed local. Raw test logs, runtime authentication material, databases and graph caches are excluded from deliverables. The replay fixture contains public health data only. Any specialized control assessment belongs with the authorized security team.
