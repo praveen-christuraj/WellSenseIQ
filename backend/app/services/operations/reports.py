@@ -130,6 +130,15 @@ def _actor(user: User) -> str:
     return user.email or user.full_name or str(user.id)
 
 
+def _advance_updated_at(previous: datetime | None) -> datetime:
+    """Return a UTC write stamp strictly newer than the prior persisted stamp."""
+    now = datetime.now(UTC)
+    if previous is None:
+        return now
+    prior = utc(previous)
+    return max(now, prior + timedelta(microseconds=1))
+
+
 def _ref(db, org, model, ident):
     if not ident:
         return None
@@ -151,6 +160,75 @@ def _resolve_period(report_date: date, organization_id: str, db: Session):
     settings = _ops_settings(db, organization_id)
     boundary = settings.day_boundary_hour if settings else 0
     return resolve_period(report_date, boundary, settings.operating_timezone if settings else "Africa/Lagos")
+
+
+def _validate_operating_window(
+    db: Session,
+    organization_id: str,
+    report_date: date,
+    period_start: datetime | None,
+    period_end: datetime | None,
+) -> None:
+    """Require the saved header interval to belong to its configured operating date."""
+    if period_start is None or period_end is None:
+        raise HTTPException(422, "Report period start and end are required.")
+    day_start, day_end = _resolve_period(report_date, organization_id, db)
+    start, end = utc(period_start), utc(period_end)
+    if end <= start:
+        raise HTTPException(422, "Report period end must be after its start.")
+    if start < utc(day_start) or end > utc(day_end):
+        raise HTTPException(
+            422,
+            f"Report date {report_date} permits {utc(day_start).isoformat()} through "
+            f"{utc(day_end).isoformat()} in the workspace operating day. "
+            "Choose a shorter period within that date; do not repeat another day's interval.",
+        )
+    minutes = exact_interval_minutes(start, end)
+    if minutes > MAX_PERIOD_MINUTES:
+        raise HTTPException(422, f"Report period exceeds the {MAX_PERIOD_MINUTES}-minute daily maximum.")
+
+
+def _validate_cross_report_intervals(
+    db: Session,
+    report: OpsDailyReport,
+    intervals: list[tuple[datetime, datetime, int]],
+) -> None:
+    """Reject actual instant overlaps with another current, active same-scope report."""
+    candidates = [(utc(start), utc(end), row_no) for start, end, row_no in intervals if utc(end) > utc(start)]
+    if not candidates:
+        return
+    low = min(start for start, _, _ in candidates)
+    high = max(end for _, end, _ in candidates)
+    other_rows = db.execute(
+        select(OpsDailyReport, OpsActivityBlock)
+        .join(OpsActivityBlock, OpsActivityBlock.report_id == OpsDailyReport.id)
+        .where(
+            OpsDailyReport.organization_id == report.organization_id,
+            OpsDailyReport.well_id == report.well_id,
+            OpsDailyReport.scope == report.scope,
+            OpsDailyReport.id != report.id,
+            OpsDailyReport.is_deleted.is_(False),
+            OpsDailyReport.is_current.is_(True),
+            OpsDailyReport.status.in_(("draft", "in_review", "submitted", "approved")),
+            OpsActivityBlock.organization_id == report.organization_id,
+            OpsActivityBlock.is_deleted.is_(False),
+            OpsActivityBlock.started_at < high,
+            OpsActivityBlock.ended_at > low,
+        )
+    ).all()
+    for start, end, row_no in candidates:
+        for other_report, other_block in other_rows:
+            other_start, other_end = utc(other_block.started_at), utc(other_block.ended_at)
+            overlap_start, overlap_end = max(start, other_start), min(end, other_end)
+            if overlap_start < overlap_end:
+                minutes = exact_interval_minutes(overlap_start, overlap_end)
+                raise HTTPException(
+                    409,
+                    f"Block {row_no} overlaps {other_report.report_date} {other_report.scope} report "
+                    f"row {other_block.sequence_no} from {overlap_start.isoformat()} to "
+                    f"{overlap_end.isoformat()} ({minutes} minutes). Reload and reconcile the same-well log; "
+                    "the overlapping interval cannot be credited twice.",
+                )
 
 
 def _workspace_zone(db: Session, organization_id: str) -> ZoneInfo:
@@ -1035,7 +1113,23 @@ def _recompute_baseline(db: Session, baseline: OpsPlanVersion, basis: str) -> se
         # one comparison a line really owns: its hours against no plan at all.
         _set_if_changed(block, "timeline_variance_hours", None)
         _set_if_changed(block, "timeline_variance_days", None)
-        _set_if_changed(block, "timeline_comparison", "on")
+        # Line variance remains empty for coded work, but the displayed comparison
+        # follows the owning code once it is closed. A neutral line-level default
+        # must not misrepresent a behind/ahead closed code as "on".
+        if state_row.state == sequence.COMPLETE:
+            displayed_comparison = state_row.comparison
+            # A reviewer-entered directional comparison is an explicit judgement,
+            # not a cached automatic result; preserve it across later suggestion
+            # refreshes while keeping the code's numeric variance authoritative.
+            if (
+                block.timeline_review_state == "edited"
+                and (block.timeline_note or "").strip()
+                and block.timeline_comparison in ("ahead", "behind")
+            ):
+                displayed_comparison = block.timeline_comparison
+        else:
+            displayed_comparison = "on"
+        _set_if_changed(block, "timeline_comparison", displayed_comparison)
         # The line's own effective hours against the code's plan (using the
         # engineer-corrected actual when edited, otherwise the logged duration).
         # Never a verdict — the code's verdict lives on the programme register.
@@ -1257,6 +1351,7 @@ def create_report(db: Session, organization_id: str, data, user: User, request=N
         period_start = data.period_start_at
     if data.period_end_at:
         period_end = data.period_end_at
+    _validate_operating_window(db, organization_id, data.report_date, period_start, period_end)
     period_start, period_end = utc(period_start), utc(period_end)
     period_minutes = exact_interval_minutes(period_start, period_end)
     if not 0 < period_minutes <= MAX_PERIOD_MINUTES:
@@ -1676,8 +1771,10 @@ def save_report(
         report.period_start_at = utc(upd.period_start_at)
     if upd.period_end_at:
         report.period_end_at = utc(upd.period_end_at)
-    if report.period_start_at and report.period_end_at:
-        report.period_minutes = exact_interval_minutes(report.period_start_at, report.period_end_at)
+    _validate_operating_window(
+        db, organization_id, report.report_date, report.period_start_at, report.period_end_at
+    )
+    report.period_minutes = exact_interval_minutes(report.period_start_at, report.period_end_at)
     # Actual Days are computed, never typed. Once a milestone origin exists,
     # the legacy columns mirror it for old readers; an origin after the report
     # end leaves the computed day count null.
@@ -1685,7 +1782,7 @@ def save_report(
     report.spud_date = _origin_now.date() if _origin_now is not None else None
     report.dfs_days = milestone.actual_days(_origin_now, report.period_end_at)
     report.updated_by = _actor(user)
-    report.updated_at = datetime.now(UTC)
+    report.updated_at = _advance_updated_at(report.updated_at)
     if report.period_minutes <= 0 or report.period_minutes > MAX_PERIOD_MINUTES:
         raise HTTPException(
             422, f"Report period must be between 1 and {MAX_PERIOD_MINUTES} minutes ({MAX_DAILY_HOURS} h)."
@@ -1772,11 +1869,34 @@ def save_report(
                 block_dicts.append(bd)
                 client_durations.append(supplied)
         _validate_blocks(block_dicts, report.period_start_at, report.period_end_at)
+        # Destination parts are reconciled by the spill-lineage transfer path below;
+        # checking those proposed parts as independent entries would reject an
+        # intentional idempotent retry against an already-linked target segment.
+        _validate_cross_report_intervals(
+            db,
+            report,
+            [
+                (utc(bd["started_at"]), utc(bd["ended_at"]), row_no)
+                for row_no, bd in enumerate(block_dicts, 1)
+            ],
+        )
         existing_for_sp = {b.id: b for b in report._blocks}
         sp_states = None
         baseline = _baseline_for(db, report)
         for i, bd in enumerate(block_dicts, 1):
             previous = existing_for_sp.get(bd.get("block_id"))
+            # Older/editor payloads may omit sequence-link fields on an unrelated
+            # row save. Keep the persisted association unless the caller supplied
+            # an explicit code or item link; otherwise suggestion recomputation can
+            # turn a closed coded activity into uncoded lag.
+            if (
+                previous is not None
+                and not bd.get("timeline_plan_item_id")
+                and not str(bd.get("timeline_code") or "").strip()
+                and previous.timeline_plan_item_id
+            ):
+                bd["timeline_plan_item_id"] = previous.timeline_plan_item_id
+                bd["timeline_code"] = previous.timeline_code
             bd["sequence_no"] = i
             if bd.get("timeline_code") is not None:
                 bd["timeline_code"] = str(bd["timeline_code"]).strip()[:20] or None
@@ -2075,7 +2195,7 @@ def save_report(
                         OpsDailyReport.well_id == report.well_id,
                         OpsDailyReport.scope == report.scope,
                         OpsDailyReport.report_date == target_day,
-                    )
+                    ).with_for_update()
                 )
             if cand is not None:
                 if cand.is_deleted:
@@ -2190,6 +2310,8 @@ def save_report(
             )
             db.flush()
         for target_rep in spill_reports.values():
+            target_rep.updated_by = _actor(user)
+            target_rep.updated_at = _advance_updated_at(target_rep.updated_at)
             t_blocks = list(
                 db.scalars(
                     select(OpsActivityBlock).where(
@@ -2542,6 +2664,20 @@ def submit_refusals(db: Session, report: OpsDailyReport, blocks: list[OpsActivit
 
     refusals: list[SubmitRefusal] = []
     settings = db.scalar(select(OpsSettings).where(OpsSettings.organization_id == report.organization_id))
+    try:
+        _validate_operating_window(
+            db, report.organization_id, report.report_date, report.period_start_at, report.period_end_at
+        )
+    except HTTPException as exc:
+        refusals.append(SubmitRefusal(str(exc.detail), exc.status_code))
+    try:
+        _validate_cross_report_intervals(
+            db,
+            report,
+            [(b.started_at, b.ended_at, b.sequence_no) for b in blocks],
+        )
+    except HTTPException as exc:
+        refusals.append(SubmitRefusal(str(exc.detail), exc.status_code))
     measurement_only = _is_measurement_only(report, blocks)
     if not blocks and not measurement_only:
         refusals.append(

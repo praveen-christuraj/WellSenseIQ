@@ -106,7 +106,12 @@ def test_real_programme_to_reviewed_daily_kpis():
             ).status_code
             == 422
         )
-        plan = post("/plans", json=dict(**folder, label="Programme A"))
+        # An explicit baseline start anchors the schedule position; a first
+        # reported period alone is relative and must not fabricate authoritative lag.
+        plan = post(
+            "/plans",
+            json=dict(**folder, label="Programme A", planned_start_at="2026-11-15T23:00:00Z"),
+        )
         base = "/plans/" + plan["id"]
         xlsx = next(MODELS.glob("ACHARA EAST*.xlsx"))
         preview = post(base + "/import-preview", files={"file": (xlsx.name, xlsx.read_bytes())})
@@ -649,3 +654,37 @@ def test_rop_uses_matched_measurements():
     assert penetration(report, blocks) == (100, 10)
     report.rotating_hours = None
     assert penetration(report, blocks[1:]) == (100, None)
+
+
+def test_report_header_period_is_bound_to_its_operating_date():
+    """A copied header cannot claim the prior operating day's physical interval."""
+    with TestClient(app) as client:
+        headers = login(client)
+        folder = configured_well(client, headers, "OPERATING-DATE-BOUNDARY")
+        # March 3's header repeats the March 2 WAT interval from the reported defect.
+        rejected = client.post(
+            OPS + "/reports",
+            headers=headers,
+            json={
+                **folder,
+                "report_date": "2026-03-03",
+                "period_start_at": "2026-03-01T23:00:00Z",
+                "period_end_at": "2026-03-02T23:00:00Z",
+            },
+        )
+        assert rejected.status_code == 422
+        assert "Report date 2026-03-03" in rejected.json()["detail"]
+        # A legitimate shorter part-day window inside March 3 remains valid.
+        partial = good(
+            client.post(
+                OPS + "/reports",
+                headers=headers,
+                json={
+                    **folder,
+                    "report_date": "2026-03-03",
+                    "period_start_at": "2026-03-02T23:00:00Z",
+                    "period_end_at": "2026-03-03T11:00:00Z",
+                },
+            )
+        )
+        assert partial["period_minutes"] == 720

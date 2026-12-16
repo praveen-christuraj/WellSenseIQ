@@ -91,6 +91,16 @@ def _report(client, headers, rig, well, blocks, day=16, submit=True):
     )
     payload = []
     cursor = datetime(2026, 11, day, tzinfo=UTC)
+    operation_id = None
+    if any(allocation == "UPA" for _, _, allocation, _ in blocks):
+        operation = good(
+            client.post(
+                OPS + "/masters/operations",
+                headers=headers,
+                json={"operation_code": f"UPA{day:02d}{_SERIAL:03d}", "operation_name": "Unplanned activity"},
+            )
+        )
+        operation_id = operation["id"]
     for index, (narrative, hours, allocation, code) in enumerate(blocks, 1):
         payload.append(
             {
@@ -103,6 +113,7 @@ def _report(client, headers, rig, well, blocks, day=16, submit=True):
                 "reason": "No coded programme activity for this work." if allocation == "UPA" else "",
                 "review_state": "accepted",
                 "timeline_code": code,
+                "operation_id": operation_id,
                 **criteria,
             }
         )

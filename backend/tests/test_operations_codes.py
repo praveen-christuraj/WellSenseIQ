@@ -1104,10 +1104,14 @@ def test_completion_scope_is_recognised_from_the_summary_and_never_carries_a_rat
                 OPS + f"/reports/{report['id']}",
                 headers=headers,
                 json={
-                    "report": {},
+                    "report": {
+                        "period_start_at": f"{DAY}T00:00:00+01:00",
+                        "period_end_at": f"{DAY}T12:00:00+01:00",
+                    },
                     "blocks": [
                         {
                             "sequence_no": 1,
+                            "review_state": "accepted",
                             "started_at": f"{DAY}T00:00:00+01:00",
                             "ended_at": f"{DAY}T12:00:00+01:00",
                             "duration_minutes": 720,
@@ -1127,7 +1131,26 @@ def test_completion_scope_is_recognised_from_the_summary_and_never_carries_a_rat
                 },
             )
         )
+        # Official summaries exclude draft measurements. An explicit provisional
+        # preview may infer completion-only scope, but must be visibly opted in.
+        official_before_submit = good(
+            client.get(OPS + "/summary", headers=headers, params={"well_id": well["id"]})
+        )
+        assert official_before_submit["kpis"]["total_reports"] == 0
+        assert ops_ai._is_completion_only(official_before_submit) is False
+        draft_preview = good(
+            client.get(
+                OPS + "/summary",
+                headers=headers,
+                params={"well_id": well["id"], "include_drafts": "true"},
+            )
+        )
+        assert draft_preview["include_drafts"] is True
+        assert ops_ai._is_completion_only(draft_preview) is True
+        submitted = good(client.post(OPS + f"/reports/{report['id']}/submit", headers=headers))
+        assert submitted["status"] == "submitted"
         summary = good(client.get(OPS + "/summary", headers=headers, params={"well_id": well["id"]}))
+        assert summary["kpis"]["total_reports"] == 1
         assert ops_ai._is_completion_only(summary) is True
         # The grounding block the offline AI reads is built from the same summary
         # and states N/A, so the model is never handed a fabricated rate.
