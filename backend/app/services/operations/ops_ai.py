@@ -992,12 +992,14 @@ def enrich_operations_answer(
 # ---------------------------------------------------------------------------
 def _deterministic_narratives(report: OpsDailyReport, blocks: list[OpsActivityBlock], surveys: list[OpsSurvey]) -> dict[str, Any]:
     """Build crisp, accurate engineer narratives directly from extracted report data."""
+    from app.domain.operations.accounting import hours_float, summarise_blocks
     footage, rot_hrs = penetration(report, blocks)
     rop = compute_rop(footage, rot_hrs)
-    total_h = round(sum(b.duration_minutes for b in blocks) / 60.0, 2)
-    planned_h = round(sum(b.duration_minutes for b in blocks if b.classification == "Planned") / 60.0, 2)
-    upa_h = round(sum(b.duration_minutes for b in blocks if b.classification == "UPA") / 60.0, 2)
-    npt_h = round(sum(b.duration_minutes for b in blocks if b.classification == "NPT") / 60.0, 2)
+    tb = summarise_blocks(blocks)
+    total_h = hours_float(tb.logged_minutes)
+    planned_h = hours_float(tb.planned_minutes)
+    upa_h = hours_float(tb.upa_minutes)
+    npt_h = hours_float(tb.npt_minutes)
 
     # 1. 24-hr Operations Summary.
     op_parts: list[str] = []

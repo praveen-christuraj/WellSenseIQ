@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import String, cast, delete, func, or_, select
@@ -13,6 +14,20 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.precision import rounded
+from app.domain.operations.accounting import (
+    MAX_DAILY_HOURS,
+    MAX_PERIOD_MINUTES,
+    block_sp_minutes,
+    days_float,
+    exact_interval_minutes,
+    hours_decimal,
+    hours_float,
+    is_npt_either,
+    pairing_problem,
+    resolve_slow_progress_minutes,
+    split_interval_across_boundaries,
+    summarise_blocks,
+)
 from app.domain.operations.durations import CLOCK_NORMALISED_23_59
 from app.domain.operations.durations import duration_minutes as calc_duration
 from app.domain.operations.durations import closes_printed_day, normalise_end_clock, resolve_period, utc
@@ -27,6 +42,8 @@ from app.models.operations import (
     OpsAgency,
     OpsDailyMetric,
     OpsDailyReport,
+    OpsDailyReportRevision,
+    OpsDailyReportRevisionBlock,
     OpsDocument,
     OpsExtractionJob,
     OpsOperation,
@@ -37,7 +54,7 @@ from app.models.operations import (
     OpsSurvey,
     OpsUnaccountedTime,
 )
-from app.core.time import WAT
+from app.core.time import WAT, format_wat
 from app.domain.operations import milestone, sequence
 from app.models.rig_well import HoleSection, Phase, Well
 from app.models.vendor_master import Vendor
@@ -51,6 +68,62 @@ from app.services.operations.plans import active_plan
 #: The workspace operating zone the daily reports are printed in. The saved
 #: ``*_at`` instants are UTC; a printed clock is read in this zone.
 WORKSPACE_ZONE = "Africa/Lagos"
+
+
+def time_breakdown_dict(blocks: list[OpsActivityBlock], *, unaccounted_minutes: int = 0) -> dict[str, Any]:
+    """Serialize exact integer-minute, hour, and reconciled-day totals for one block list."""
+    tb = summarise_blocks(blocks, unaccounted_minutes=unaccounted_minutes)
+    tot_h_act, act_h = tb.activity_hours_reconciled()
+    tot_d_act, act_d = tb.activity_days_reconciled()
+    tot_h_alloc, alloc_h = tb.allocation_hours_reconciled()
+    tot_d_alloc, alloc_d = tb.allocation_days_reconciled()
+    return {
+        "logged_minutes": tb.logged_minutes,
+        "unaccounted_minutes": tb.unaccounted_minutes,
+        "planned_minutes": tb.planned_minutes,
+        "upa_minutes": tb.upa_minutes,
+        "npt_minutes": tb.npt_minutes,
+        "pt_minutes": tb.pt_minutes,
+        "alloc_upa_minutes": tb.alloc_upa_minutes,
+        "alloc_npt_minutes": tb.alloc_npt_minutes,
+        "legacy_sp_minutes": tb.legacy_sp_minutes,
+        "sp_minutes": tb.sp_minutes,
+        "productive_minutes": tb.productive_minutes,
+        "nonproductive_minutes": tb.nonproductive_minutes,
+        "logged_hours": float(tot_h_act),
+        "logged_days": float(tot_d_act),
+        "unaccounted_hours": hours_float(tb.unaccounted_minutes),
+        "planned_hours": float(act_h["Planned"]),
+        "upa_hours": float(act_h["UPA"]),
+        "npt_hours": float(act_h["NPT"]),
+        "planned_days": float(act_d["Planned"]),
+        "upa_days": float(act_d["UPA"]),
+        "npt_days": float(act_d["NPT"]),
+        "pt_hours": float(alloc_h["PT"]),
+        "alloc_upa_hours": float(alloc_h["UPA"]),
+        "alloc_npt_hours": float(alloc_h["NPT"]),
+        "pt_days": float(alloc_d["PT"]),
+        "alloc_upa_days": float(alloc_d["UPA"]),
+        "alloc_npt_days": float(alloc_d["NPT"]),
+        "sp_hours": hours_float(tb.sp_minutes),
+        "sp_days": days_float(tb.sp_minutes),
+        "legacy_sp_hours": hours_float(tb.legacy_sp_minutes),
+        "productive_hours": hours_float(tb.productive_minutes),
+        "nonproductive_hours": hours_float(tb.nonproductive_minutes),
+    }
+
+
+def preload_ledger_context(db: Session, baseline: OpsPlanVersion) -> dict[str, Any]:
+    """Load blocks, plan rows, splits, report statuses, and policy once for a baseline."""
+    blocks = _scope_blocks(db, baseline)
+    _attach_report_context(db, blocks)
+    return {
+        "preloaded_blocks": blocks,
+        "preloaded_rows": _plan_rows(db, baseline),
+        "preloaded_splits": _split_rows(db, [b.id for b in blocks]),
+        "preloaded_statuses": _report_statuses(db, blocks),
+        "preloaded_policy": sequence_policy.policy_for(db, baseline.organization_id),
+    }
 
 
 def _actor(user: User) -> str:
@@ -271,36 +344,34 @@ def _normalise_printed_closes(
     period_end: datetime | None,
     *,
     zone: ZoneInfo | None = None,
-) -> list[str]:
+    period_minutes: int | None = None,
+) -> tuple[list[str], set[int]]:
     """Read a draft's printed 23:59 close as the day boundary, in place.
 
-    The same rule the extraction adapters apply, so a hand-entered or legacy draft
-    cannot store 1,439 minutes either: the day must be the printed one minute short
-    (``durations.closes_printed_day``), and only then does the block that ends the
-    day move to the next-day 00:00. Nothing else is touched — a genuine
-    ``19:30 → 23:59`` block, a ``23:59 → 06:00`` spill and a short day are left
-    exactly as typed.
-
-    Returns one sentence per block that changed, so the save response can name the
-    correction. The block keeps an evidence stamp so a reader can tell a
-    normalised clock from a typed one.
+    Uses the report's actual ``period_minutes`` (rather than a hardcoded 24 h
+    window) so partial or non-midnight operating periods are handled accurately.
+    Returns ``(notes, normalised_indices)`` where ``normalised_indices`` are the
+    0-based positions in ``blocks`` whose ``ended_at`` was advanced by +1 min.
     """
     if not blocks or period_start is None:
-        return []
+        return [], set()
     start_instant = utc(period_start)
-    one_day = timedelta(days=1)
+    if period_minutes is not None:
+        target_minutes = int(period_minutes)
+    elif period_end is not None:
+        target_minutes = exact_interval_minutes(start_instant, period_end)
+    else:
+        target_minutes = MAX_PERIOD_MINUTES
+    window = timedelta(minutes=max(1, target_minutes))
     logged = sum(
-        int((utc(block["ended_at"]) - utc(block["started_at"])).total_seconds()) // 60
+        exact_interval_minutes(block["started_at"], block["ended_at"])
         for block in blocks
-        # Only the report's own operating day counts: a stored spill block belongs
-        # to the next day (it started on the boundary) and must not make a day look
-        # whole.
         if block.get("started_at") is not None
         and block.get("ended_at") is not None
-        and utc(block["started_at"]) < start_instant + one_day
+        and utc(block["started_at"]) < start_instant + window
     )
-    if not closes_printed_day(logged):
-        return []
+    if not closes_printed_day(logged, target_minutes):
+        return [], set()
     zone = zone or ZoneInfo(WORKSPACE_ZONE)
     local_end = utc(period_end).astimezone(zone) if period_end is not None else None
 
@@ -308,42 +379,69 @@ def _normalise_printed_closes(
         clock = utc(value).astimezone(zone)
         return (clock.hour, clock.minute, clock.second) == (23, 59, 0)
 
-    closing = [block for block in blocks if ends_at_printed_close(block["ended_at"])]
+    closing = [idx for idx, block in enumerate(blocks) if ends_at_printed_close(block["ended_at"])]
     if not closing:
-        return []
-    block = max(closing, key=lambda item: utc(item["started_at"]))
+        return [], set()
+    best_idx = max(closing, key=lambda idx: utc(blocks[idx]["started_at"]))
+    block = blocks[best_idx]
     before = utc(block["ended_at"]).astimezone(zone)
     after, fired = normalise_end_clock(
         utc(block["started_at"]).astimezone(zone), before, period_end=local_end
     )
     if not fired:
-        return []
-    # Move the stored instant by the same one printed minute.
+        return [], set()
     block["ended_at"] = utc(block["ended_at"]) + (after - before)
     evidence = str(block.get("classification_evidence") or "").strip()
     note = f"End clock {CLOCK_NORMALISED_23_59}"
-    # The column is bounded; keep the machine's own sentence at its head.
     block["classification_evidence"] = (f"{note} · {evidence}" if evidence else note)[:500]
-    # Sequence numbers are assigned later in the save, so name the row by its order.
-    position = sorted(blocks, key=lambda item: utc(item["started_at"])).index(block) + 1
-    return [
-        f"Block {position}: 23:59 close read as 24:00 (next-day 00:00), "
-        "so the day closes at exactly 24 h."
-    ]
+    position = best_idx + 1
+    target_h = hours_decimal(target_minutes)
+    return (
+        [
+            f"Block {position}: 23:59 close read as 24:00 (next-day 00:00), "
+            f"so the day closes at exactly {target_h} h."
+        ],
+        {best_idx},
+    )
 
 
 def _validate_blocks(blocks: list[dict], period_start: datetime | None, period_end: datetime | None):
+    """Validate every block against positivity, period bounds, and overlaps.
+
+    Reports **all** failures together, numbered by visible row order (1-based
+    input position) so the engineer can fix every invalid row in one pass.
+    """
     if not blocks:
         return
-    ordered = sorted(blocks, key=lambda b: utc(b["started_at"]))
-    for i, block in enumerate(ordered):
+    p_start = utc(period_start) if period_start is not None else None
+    p_end = utc(period_end) if period_end is not None else None
+    indexed = [(idx, block) for idx, block in enumerate(blocks, 1)]
+    bounds_errors: list[tuple[int, str]] = []
+    valid_for_overlap: list[tuple[int, dict, datetime, datetime]] = []
+    for row_no, block in indexed:
         a, z = utc(block["started_at"]), utc(block["ended_at"])
-        if z <= a or (period_start and a < utc(period_start)) or (period_end and z > utc(period_end)):
-            raise HTTPException(
-                422, f"Block {block['sequence_no']} must have positive duration inside the report period."
+        label = block.get("sequence_no") or row_no
+        if z <= a or (p_start and a < p_start) or (p_end and z > p_end):
+            bounds_errors.append(
+                (row_no, f"Block {row_no} (seq {label}): must have positive duration inside the report period."
+                 if label != row_no
+                 else f"Block {row_no} must have positive duration inside the report period.")
             )
-        if i and a < utc(ordered[i - 1]["ended_at"]):
-            raise HTTPException(409, f"Block {block['sequence_no']} overlaps another block.")
+        else:
+            valid_for_overlap.append((row_no, block, a, z))
+    overlap_errors: list[tuple[int, str]] = []
+    ordered = sorted(valid_for_overlap, key=lambda item: (item[2], item[3], item[0]))
+    for i in range(1, len(ordered)):
+        prev_no, prev_blk, _, prev_end = ordered[i - 1]
+        cur_no, cur_blk, cur_start, _ = ordered[i]
+        if cur_start < prev_end:
+            overlap_errors.append(
+                (cur_no, f"Block {cur_no} overlaps Block {prev_no}.")
+            )
+    if bounds_errors or overlap_errors:
+        all_msgs = [msg for _, msg in sorted(bounds_errors + overlap_errors, key=lambda item: item[0])]
+        status_code = 422 if bounds_errors else 409
+        raise HTTPException(status_code, "\n".join(all_msgs))
 
 
 def _norm_text(value: str | None) -> str:
@@ -486,6 +584,7 @@ def _plan_rows(db: Session, baseline: OpsPlanVersion) -> list[sequence.PlanRow]:
             closed_by=getattr(item, "closed_by", "") or "",
             close_source=getattr(item, "close_source", "") or "",
             close_note=getattr(item, "close_note", "") or "",
+            closed_by_report_id=getattr(item, "closed_by_report_id", None),
             closed_actual_hours=_as_decimal(getattr(item, "closed_actual_hours", None)),
             skip_disposition=getattr(item, "skip_disposition", "") or "",
             skip_relief_item_id=getattr(item, "skip_relief_item_id", None),
@@ -531,6 +630,8 @@ def _contributions(
     *,
     item_ids_by_block: dict[str, str] | None = None,
     on_report_id: str | None = None,
+    splits: dict[str, list] | None = None,
+    statuses: dict[str, str] | None = None,
 ) -> list[sequence.Contribution]:
     """Hours per code, reading splits where a line has them.
 
@@ -542,8 +643,8 @@ def _contributions(
     the ledger can return the hours that report already holds per code
     (``CodeRow.held_hours``). Without it the flag is simply absent.
     """
-    splits = _split_rows(db, [b.id for b in blocks])
-    statuses = _report_statuses(db, blocks)
+    splits = splits if splits is not None else _split_rows(db, [b.id for b in blocks])
+    statuses = statuses if statuses is not None else _report_statuses(db, blocks)
     out: list[sequence.Contribution] = []
     for block in blocks:
         # An unknown status is *not* confirmed: a line whose report cannot be read
@@ -707,24 +808,24 @@ def _ledger(
     as_of: datetime | None = None,
     as_of_report_id: str | None = None,
     provisional_report_id: str | None = None,
+    preloaded_blocks: list[OpsActivityBlock] | None = None,
+    preloaded_rows: list[sequence.PlanRow] | None = None,
+    preloaded_splits: dict[str, list] | None = None,
+    preloaded_statuses: dict[str, str] | None = None,
+    preloaded_policy: sequence.Policy | None = None,
 ) -> sequence.Ledger:
     """The whole comparison for one baseline: rows, hours, policy, states.
 
-    ``on_report_id`` names the report whose budget is being previewed, so each code
-    also returns the hours *that report* already holds (``held_hours``). It changes no
-    arithmetic: the sum is the same; only the split of it is reported.
-
-    ``as_of`` (a report end instant) makes the ledger as-of that report for the
-    per-report lead/lag headline: lines whose report ends after ``as_of`` are
-    excluded, and a code closed after ``as_of`` reads as still open (explicit
-    close only). A system-overrun close recorded on the as-of report itself
-    still counts on that report. ``None`` keeps the whole-scope ledger.
+    ``preloaded_*`` arguments let callers that evaluate multiple ``as_of``
+    cut-offs (e.g. ``analytics.time_depth``) load scope blocks, plan rows,
+    splits, statuses, and policy once and slice in memory without N+1 queries.
     """
-    blocks = _scope_blocks(db, baseline)
-    _attach_report_context(db, blocks)
+    if preloaded_blocks is not None:
+        blocks = list(preloaded_blocks)
+    else:
+        blocks = _scope_blocks(db, baseline)
+        _attach_report_context(db, blocks)
     if provisional_report_id is not None:
-        # A draft can appear in its own provisional reading, but other drafts
-        # cannot vote just because their blocks happen to end before this cut-off.
         blocks = [
             b for b in blocks
             if getattr(b, "report_status", "") in CONFIRMED_STATUSES
@@ -732,11 +833,8 @@ def _ledger(
         ]
     if as_of is not None:
         as_of_utc = utc(as_of)
-        # The headline is based on actual blocks that had ended by this report's
-        # period end, not merely reports whose header is dated before it. The
-        # report-status check in the ledger still decides confirmed vs provisional.
         blocks = [b for b in blocks if b.ended_at is not None and utc(b.ended_at) <= as_of_utc]
-    rows = _plan_rows(db, baseline)
+    rows = list(preloaded_rows) if preloaded_rows is not None else _plan_rows(db, baseline)
     if as_of is not None:
         as_of_utc = utc(as_of)
         adjusted: list[sequence.PlanRow] = []
@@ -745,7 +843,10 @@ def _ledger(
                 keep = (
                     as_of_report_id is not None
                     and row.close_source == sequence.CLOSE_SYSTEM_OVERRUN
-                    and f"(report {as_of_report_id})" in (row.close_note or "")
+                    and (
+                        row.closed_by_report_id == as_of_report_id
+                        or f"(report {as_of_report_id})" in (row.close_note or "")
+                    )
                 )
                 if not keep:
                     row = sequence.PlanRow(
@@ -766,6 +867,7 @@ def _ledger(
                         closed_by="",
                         close_source="",
                         close_note="",
+                        closed_by_report_id=None,
                         closed_actual_hours=row.closed_actual_hours,
                         skip_disposition=row.skip_disposition,
                         skip_relief_item_id=row.skip_relief_item_id,
@@ -779,8 +881,10 @@ def _ledger(
         blocks,
         item_ids_by_block=_suggested_items(blocks, rows),
         on_report_id=on_report_id,
+        splits=preloaded_splits,
+        statuses=preloaded_statuses,
     )
-    policy = sequence_policy.policy_for(db, baseline.organization_id)
+    policy = preloaded_policy if preloaded_policy is not None else sequence_policy.policy_for(db, baseline.organization_id)
     return sequence.build_ledger(rows, contributions, policy, confirmed_only=confirmed_only)
 
 
@@ -932,9 +1036,15 @@ def _recompute_baseline(db: Session, baseline: OpsPlanVersion, basis: str) -> se
         _set_if_changed(block, "timeline_variance_hours", None)
         _set_if_changed(block, "timeline_variance_days", None)
         _set_if_changed(block, "timeline_comparison", "on")
-        # The line's own hours against the code's plan — the "this line" figure the
-        # inspector prints beside the code's budget. Never a verdict.
-        _set_if_changed(block, "timeline_contribution_hours", system_actual)
+        # The line's own effective hours against the code's plan (using the
+        # engineer-corrected actual when edited, otherwise the logged duration).
+        # Never a verdict — the code's verdict lives on the programme register.
+        effective_actual = (
+            block.timeline_actual_hours
+            if (block.timeline_actual_edited and block.timeline_actual_hours is not None)
+            else system_actual
+        )
+        _set_if_changed(block, "timeline_contribution_hours", effective_actual)
 
         if state_row.state == sequence.COMPLETE:
             _set_if_changed(
@@ -1050,17 +1160,8 @@ def _active_baseline_id(db: Session, report: OpsDailyReport) -> OpsPlanVersion |
 
 
 def _compute_metrics(db: Session, report: OpsDailyReport, blocks: list[OpsActivityBlock]):
-    total = sum(b.duration_minutes for b in blocks)
-    planned = sum(b.duration_minutes for b in blocks if b.classification == "Planned")
-    upa = sum(b.duration_minutes for b in blocks if b.classification == "UPA")
-    npt = sum(b.duration_minutes for b in blocks if b.classification == "NPT")
-    # Productive (PT) and slow-progress (SP) are the *allocation* axis, which is
-    # independent of the activity type above. They were never written, so every daily
-    # metric was missing the split — and nothing downstream could show slow progress
-    # per day. Written from the same rows, in minutes, like every other metric.
-    pt = sum(b.duration_minutes for b in blocks if b.allocation == "PT")
-    sp = sum((b.duration_minutes if b.allocation == "SP" else (b.slow_progress_hours or Decimal(0)) * 60) for b in blocks)
-    productive = sum(b.duration_minutes for b in blocks if b.is_productive)
+    tb = summarise_blocks(blocks)
+    total = tb.logged_minutes
     avg_conf = float(sum(b.confidence for b in blocks) / len(blocks)) if blocks else 0
     unaccounted = period_balance(report.report_type, report.period_minutes, total)
     db.execute(
@@ -1106,13 +1207,16 @@ def _compute_metrics(db: Session, report: OpsDailyReport, blocks: list[OpsActivi
         )
         db.add(metric)
     metric.day_number = report.day_number
-    metric.logged_minutes = total
-    metric.planned_minutes = planned
-    metric.upa_minutes = upa
-    metric.npt_minutes = npt
-    metric.productive_minutes = productive
-    metric.pt_minutes = pt
-    metric.sp_minutes = int(round(sp))
+    metric.logged_minutes = tb.logged_minutes
+    metric.planned_minutes = tb.planned_minutes
+    metric.upa_minutes = tb.upa_minutes
+    metric.npt_minutes = tb.npt_minutes
+    metric.productive_minutes = tb.productive_minutes
+    metric.pt_minutes = tb.pt_minutes
+    metric.alloc_upa_minutes = tb.alloc_upa_minutes
+    metric.alloc_npt_minutes = tb.alloc_npt_minutes
+    metric.legacy_sp_minutes = tb.legacy_sp_minutes
+    metric.sp_minutes = tb.sp_minutes
     metric.unaccounted_minutes = max(0, unaccounted)
     metric.depth_end_m = report.depth_end_m
     metric.footage_m = footage
@@ -1154,9 +1258,11 @@ def create_report(db: Session, organization_id: str, data, user: User, request=N
     if data.period_end_at:
         period_end = data.period_end_at
     period_start, period_end = utc(period_start), utc(period_end)
-    period_minutes = int((period_end - period_start).total_seconds() / 60)
-    if not 0 < period_minutes <= 2880:
-        raise HTTPException(422, "Invalid report period.")
+    period_minutes = exact_interval_minutes(period_start, period_end)
+    if not 0 < period_minutes <= MAX_PERIOD_MINUTES:
+        raise HTTPException(
+            422, f"Report period must be between 1 and {MAX_PERIOD_MINUTES} minutes ({MAX_DAILY_HOURS} h)."
+        )
     if data.source_document_id:
         doc = _ref(db, organization_id, OpsDocument, data.source_document_id)
         if doc.well_id != well.id or doc.scope != data.scope:
@@ -1267,6 +1373,7 @@ def get_report(
     *,
     lock=False,
     clock_notes: list[str] | None = None,
+    split_notes: list[str] | None = None,
     block_limit: int | None = None,
     survey_limit: int | None = None,
     include_auxiliary: bool = True,
@@ -1330,6 +1437,17 @@ def get_report(
     report._survey_count = int(survey_count)
     report._surveys_truncated = report._survey_count > len(report._surveys)
     report._clock_notes = list(clock_notes or [])
+    report._split_notes = list(split_notes or [])
+    report._revision_count = int(
+        db.scalar(
+            select(func.count(OpsDailyReportRevision.id)).where(
+                OpsDailyReportRevision.organization_id == organization_id,
+                OpsDailyReportRevision.report_id == report.id,
+            )
+        )
+        or 0
+    )
+    report._time_breakdown = time_breakdown_dict(blocks, unaccounted_minutes=report._unaccounted_minutes)
     if include_auxiliary:
         jobs = db.execute(
             select(OpsExtractionJob.findings, OpsDocument.id, OpsDocument.file_name)
@@ -1559,7 +1677,7 @@ def save_report(
     if upd.period_end_at:
         report.period_end_at = utc(upd.period_end_at)
     if report.period_start_at and report.period_end_at:
-        report.period_minutes = int((utc(report.period_end_at) - utc(report.period_start_at)).total_seconds() / 60)
+        report.period_minutes = exact_interval_minutes(report.period_start_at, report.period_end_at)
     # Actual Days are computed, never typed. Once a milestone origin exists,
     # the legacy columns mirror it for old readers; an origin after the report
     # end leaves the computed day count null.
@@ -1568,37 +1686,103 @@ def save_report(
     report.dfs_days = milestone.actual_days(_origin_now, report.period_end_at)
     report.updated_by = _actor(user)
     report.updated_at = datetime.now(UTC)
-    if report.period_minutes <= 0 or report.period_minutes > 2880:
-        raise HTTPException(422, "Invalid report period")
+    if report.period_minutes <= 0 or report.period_minutes > MAX_PERIOD_MINUTES:
+        raise HTTPException(
+            422, f"Report period must be between 1 and {MAX_PERIOD_MINUTES} minutes ({MAX_DAILY_HOURS} h)."
+        )
 
     # Replace blocks
     clock_notes: list[str] = []
+    split_notes: list[str] = []
+    quarantined_spills: list[str] = []
+    pending_spills: list[tuple[int, date, dict[str, Any]]] = []  # (parent_local_idx, target_day, spill_dict)
     sp_changes: list[str] = []
+    cfg_row = db.scalar(select(OpsSettings).where(OpsSettings.organization_id == organization_id))
+    boundary_hour = int(cfg_row.day_boundary_hour) if cfg_row is not None else 0
+    tz_name = (cfg_row.operating_timezone if cfg_row is not None else None) or "Africa/Lagos"
+    allow_spill = bool(cfg_row.allow_block_spill) if cfg_row is not None else True
     if data.blocks is not None:
-        # Validate
-        block_dicts = [b.model_dump() if hasattr(b, "model_dump") else b for b in data.blocks]
-        # A hand-entered or legacy draft cannot store a printed 23:59 close either:
-        # the day closes at 24:00, so the draft's own next save normalises it before
-        # the positivity, inside-period and overlap checks ever see it. The change is
-        # named back to the engineer (``_clock_notes``), never silent.
-        clock_notes = _normalise_printed_closes(
-            block_dicts, report.period_start_at, report.period_end_at, zone=_workspace_zone(db, organization_id)
+        # Validate and split forward cross-boundary blocks before bounds checks
+        raw_dicts = [b.model_dump() if hasattr(b, "model_dump") else dict(b) for b in data.blocks]
+        raw_client_durations = [bd.get("duration_minutes") for bd in raw_dicts]
+        clock_notes, raw_norm_indices = _normalise_printed_closes(
+            raw_dicts,
+            report.period_start_at,
+            report.period_end_at,
+            zone=_workspace_zone(db, organization_id),
+            period_minutes=report.period_minutes,
         )
+        block_dicts: list[dict[str, Any]] = []
+        client_durations: list[int | None] = []
+        normalised_indices: set[int] = set()
+        p_start = utc(report.period_start_at) if report.period_start_at is not None else None
+        p_end = utc(report.period_end_at) if report.period_end_at is not None else None
+        for orig_idx, bd in enumerate(raw_dicts):
+            a_u, z_u = utc(bd["started_at"]), utc(bd["ended_at"])
+            supplied = raw_client_durations[orig_idx]
+            if allow_spill and p_start is not None and p_end is not None and z_u > a_u and p_start <= a_u < p_end and z_u > p_end:
+                full_min = exact_interval_minutes(a_u, z_u)
+                if supplied is not None:
+                    accepted = {full_min}
+                    if orig_idx in raw_norm_indices:
+                        accepted.add(full_min - 1)
+                    if int(supplied) not in accepted:
+                        raise HTTPException(
+                            422,
+                            f"Block {orig_idx + 1}: duration_minutes ({supplied}) does not match "
+                            f"the start/end interval ({full_min} min).",
+                        )
+                slices = split_interval_across_boundaries(a_u, z_u, boundary_hour, tz_name)
+                gid = str(uuid4())
+                scount = len(slices)
+                split_notes.append(
+                    f"Block {orig_idx + 1} ({format_wat(a_u, '%H:%M')}–{format_wat(z_u, '%H:%M')} WAT) crossed the "
+                    f"{boundary_hour:02d}:00 boundary and was split into {scount} parts (split {gid[:8]}); "
+                    "depth, footage, rotating hours and slow progress stay on part 1."
+                )
+                local_parent_idx = len(block_dicts)
+                for part_idx, (slice_day, seg_a, seg_z) in enumerate(slices, 1):
+                    seg_min = exact_interval_minutes(seg_a, seg_z)
+                    if seg_min <= 0:
+                        continue
+                    part_bd = dict(bd)
+                    part_bd["started_at"] = seg_a
+                    part_bd["ended_at"] = seg_z
+                    part_bd["duration_minutes"] = seg_min
+                    part_bd["split_group_id"] = gid
+                    part_bd["split_part"] = part_idx
+                    part_bd["split_count"] = scount
+                    part_bd["origin_started_at"] = a_u
+                    part_bd["origin_ended_at"] = z_u
+                    if slice_day == report.report_date and part_idx == 1:
+                        block_dicts.append(part_bd)
+                        client_durations.append(seg_min)
+                    else:
+                        part_bd["block_id"] = None
+                        for clr in ("depth_from_m", "depth_to_m", "tvd_from_m", "tvd_to_m", "bit_depth_m", "footage_m", "rotating_hours"):
+                            part_bd[clr] = None
+                        part_bd["slow_progress_hours"] = Decimal("0.000")
+                        part_bd["slow_progress_minutes"] = 0
+                        ev = f"Split {part_idx}/{scount} across {boundary_hour:02d}:00 boundary; cumulative metrics retained on part 1 — verify"
+                        part_bd["classification_evidence"] = " · ".join(filter(None, [ev, str(part_bd.get("classification_evidence") or "")]))[:500]
+                        pending_spills.append((local_parent_idx, slice_day, part_bd))
+            else:
+                if orig_idx in raw_norm_indices:
+                    normalised_indices.add(len(block_dicts))
+                block_dicts.append(bd)
+                client_durations.append(supplied)
         _validate_blocks(block_dicts, report.period_start_at, report.period_end_at)
         existing_for_sp = {b.id: b for b in report._blocks}
         sp_states = None
+        baseline = _baseline_for(db, report)
         for i, bd in enumerate(block_dicts, 1):
             previous = existing_for_sp.get(bd.get("block_id"))
-            # Older clients omit this field: preserve existing data.
-            if bd.get("slow_progress_hours") is None:
-                bd["slow_progress_hours"] = previous.slow_progress_hours if previous else Decimal(0)
             bd["sequence_no"] = i
             if bd.get("timeline_code") is not None:
                 bd["timeline_code"] = str(bd["timeline_code"]).strip()[:20] or None
             # A typed code and an item id are the same link said two ways: the id
             # wins, and the printed code is resolved from the programme row when the
             # client only sent a code (so the link never depends on a bare number).
-            baseline = _baseline_for(db, report)
             item = None
             if bd.get("timeline_plan_item_id"):
                 item = db.get(OpsPlanItem, bd["timeline_plan_item_id"])
@@ -1614,13 +1798,23 @@ def save_report(
             elif "timeline_plan_item_id" in bd:
                 bd["timeline_plan_item_id"] = bd.get("timeline_plan_item_id") or None
                 if bd["timeline_plan_item_id"] is None and bd.get("timeline_code"):
-                    # A code that names no row of the baseline is a code that cannot
-                    # be compared; refuse it rather than store a dead link.
                     raise HTTPException(422, f"Block {i}: sequence code {bd['timeline_code']} is not in the baseline programme.")
             bd["started_at"], bd["ended_at"] = utc(bd["started_at"]), utc(bd["ended_at"])
-            bd["duration_minutes"] = calc_duration(bd["started_at"], bd["ended_at"])
-            if bd["duration_minutes"] <= 0:
+            computed_duration = calc_duration(bd["started_at"], bd["ended_at"])
+            if computed_duration <= 0:
                 raise HTTPException(422, f"Block {i}: duration must be at least one minute.")
+            supplied_duration = client_durations[i - 1]
+            if supplied_duration is not None:
+                accepted_durations = {computed_duration}
+                if (i - 1) in normalised_indices:
+                    accepted_durations.add(computed_duration - 1)
+                if int(supplied_duration) not in accepted_durations:
+                    raise HTTPException(
+                        422,
+                        f"Block {i}: duration_minutes ({supplied_duration}) does not match "
+                        f"the start/end interval ({computed_duration} min).",
+                    )
+            bd["duration_minutes"] = computed_duration
             for field, model in [
                 ("hole_section_id", HoleSection),
                 ("phase_id", Phase),
@@ -1652,28 +1846,65 @@ def save_report(
                 bd["responsible_party"] = typed_party
             if bd["allocation"] == "SP" and (not previous or previous.allocation != "SP"):
                 raise HTTPException(422, f"Block {i}: select PT and record slow-progress hours under Programme.")
-            sp = bd["slow_progress_hours"] or Decimal(0)
-            old_sp = (previous.slow_progress_hours or Decimal(0)) if previous else Decimal(0)
-            changed_sp = sp != old_sp
+            old_sp_min = block_sp_minutes(previous) if (previous and previous.allocation != "SP") else 0
+            old_sp = hours_decimal(old_sp_min) if (previous and previous.allocation != "SP") else Decimal(0)
+            req_sp_min = bd.get("slow_progress_minutes")
+            req_sp_hrs = bd.get("slow_progress_hours")
+            if req_sp_min is None and req_sp_hrs is None:
+                # Older clients omit both fields: preserve existing SP values.
+                sp_min = old_sp_min
+                sp = previous.slow_progress_hours if (previous and previous.slow_progress_hours is not None) else Decimal(0)
+            elif previous and req_sp_min is None and req_sp_hrs == (previous.slow_progress_hours or Decimal(0)):
+                # Unchanged legacy SP echo on an unrelated edit stays saveable.
+                sp_min = old_sp_min
+                sp = previous.slow_progress_hours or Decimal(0)
+            else:
+                try:
+                    sp_min, sp = resolve_slow_progress_minutes(
+                        minutes=req_sp_min, hours=req_sp_hrs, strict=True
+                    )
+                except ValueError as exc:
+                    raise HTTPException(422, f"Block {i}: {exc}") from exc
+            bd["slow_progress_minutes"] = sp_min
+            bd["slow_progress_hours"] = sp
+            changed_sp = sp_min != old_sp_min
             if changed_sp:
-                sp_changes.append(f"line {i}: {old_sp} → {sp} h")
-            if sp:
+                sp_changes.append(f"line {i}: {old_sp} → {sp} h ({sp_min} min)")
+            if sp_min:
                 if not item or bd["allocation"] != "PT" or not bd["is_productive"]:
                     raise HTTPException(422, f"Block {i}: slow progress requires a productive PT line assigned to a sequence.")
                 if previous and db.scalar(select(OpsActivityBlockCode.id).where(OpsActivityBlockCode.block_id == previous.id).limit(1)):
                     raise HTTPException(422, f"Block {i}: slow progress is not supported on split lines.")
-                line_hours = (previous.timeline_actual_hours if previous and previous.timeline_actual_edited and previous.timeline_actual_hours is not None else _hours_from_minutes(bd["duration_minutes"]))
-                if sp > line_hours:
-                    raise HTTPException(422, f"Block {i}: slow progress cannot exceed the line's {line_hours} productive hours.")
+                line_minutes = (
+                    int((previous.timeline_actual_hours * 60).to_integral_value())
+                    if previous and previous.timeline_actual_edited and previous.timeline_actual_hours is not None
+                    else bd["duration_minutes"]
+                )
+                line_hours = hours_decimal(line_minutes)
+                if sp_min > line_minutes:
+                    raise HTTPException(422, f"Block {i}: slow progress ({sp} h / {sp_min} min) cannot exceed the line's {line_hours} productive hours.")
             if changed_sp and item:
                 if sp_states is None:
                     sp_states = {row.item_id: row.state for row in _ledger(db, baseline, confirmed_only=False).codes} if baseline else {}
                 if item.closed_at or item.state == "skipped" or sp_states.get(item.id) in ("complete", "skipped"):
                     raise HTTPException(422, f"Block {i}: reopen the finished sequence before changing slow progress.")
-            if previous and old_sp and (previous.timeline_plan_item_id != (item.id if item else None)):
+            if previous and old_sp_min and (previous.timeline_plan_item_id != (item.id if item else None)):
                 raise HTTPException(422, f"Block {i}: clear slow progress before changing the sequence.")
             if (bd["classification"] == "NPT" or bd["allocation"] == "NPT") and bd["is_productive"]:
                 raise HTTPException(422, f"Block {i}: NPT cannot be productive.")
+            # Block contradictory activity-type / allocation pairs on newly saved or
+            # modified accepted/edited lines (keep untouched legacy rows and unreviewed
+            # suggestions saveable; submit_refusals always catches them before sign-off).
+            if bd["review_state"] in ("accepted", "edited") or data.confirm_review:
+                unchanged_legacy_pair = (
+                    previous is not None
+                    and previous.classification == bd["classification"]
+                    and previous.allocation == bd["allocation"]
+                    and not data.confirm_review
+                )
+                if not unchanged_legacy_pair:
+                    if pair_msg := pairing_problem(bd["classification"], bd["allocation"]):
+                        raise HTTPException(422, f"Block {i}: {pair_msg}")
             # The comparison generated by the system stays visible and editable. A
             # manual mark must say why it differs from the computed one.
             if bd.get("timeline_review_state") in ("edited", "rejected") and not (
@@ -1742,6 +1973,7 @@ def save_report(
                 "classification",
                 "allocation",
                 "slow_progress_hours",
+                "slow_progress_minutes",
                 "is_productive",
                 "cause_code",
                 "operation_id",
@@ -1760,12 +1992,21 @@ def save_report(
                 "review_state",
                 "timeline_code",
                 "timeline_plan_item_id",
+                "split_group_id",
+                "split_part",
+                "split_count",
+                "origin_started_at",
+                "origin_ended_at",
                 # The stamp that says a 23:59 close was read as the day boundary
                 # travels with the block, so a reader can tell it from a typed clock.
                 "classification_evidence",
             ):
                 if field == "classification_evidence" and not str(bd.get(field) or "").strip():
                     # An empty payload never erases the machine's own evidence.
+                    continue
+                if field in ("split_group_id", "split_part", "split_count", "origin_started_at", "origin_ended_at"):
+                    if field in bd and bd[field] is not None:
+                        setattr(block, field, bd[field])
                     continue
                 setattr(block, field, bd[field])
             # The lead/lag arithmetic is not computed here; the baseline recompute
@@ -1816,6 +2057,167 @@ def save_report(
                 for i, station in enumerate(data.surveys, 1)
             ]
         )
+    # Route cross-boundary spill segments to editable target drafts or quarantine safely.
+    spill_reports: dict[date, OpsDailyReport] = {}
+    if pending_spills and data.blocks is not None:
+        db.flush()
+        for parent_idx, target_day, spill_bd in pending_spills:
+            parent = block_dicts[parent_idx]
+            seg_a, seg_z = utc(spill_bd["started_at"]), utc(spill_bd["ended_at"])
+            seg_min = exact_interval_minutes(seg_a, seg_z)
+            gid = str(spill_bd.get("split_group_id") or "")
+            span_lbl = f"{format_wat(seg_a, '%Y-%m-%d %H:%M')}–{format_wat(seg_z, '%H:%M')} WAT ({seg_min} min)"
+            cand = spill_reports.get(target_day)
+            if cand is None:
+                cand = db.scalar(
+                    select(OpsDailyReport).where(
+                        OpsDailyReport.organization_id == organization_id,
+                        OpsDailyReport.well_id == report.well_id,
+                        OpsDailyReport.scope == report.scope,
+                        OpsDailyReport.report_date == target_day,
+                    )
+                )
+            if cand is not None:
+                if cand.is_deleted:
+                    msg = (
+                        f"Quarantined cross-boundary spill onto {target_day} [{span_lbl}, split {gid[:8]}]: "
+                        "target report is in Deleted entries. Restore it before transferring."
+                    )
+                    split_notes.append(msg)
+                    quarantined_spills.append(msg)
+                    continue
+                if cand.status not in ("draft", "in_review", "rejected"):
+                    msg = (
+                        f"Quarantined cross-boundary spill onto {target_day} [{span_lbl}, split {gid[:8]}]: "
+                        f"target report is {cand.status} and cannot be mutated automatically. Reopen it before transferring."
+                    )
+                    split_notes.append(msg)
+                    quarantined_spills.append(msg)
+                    continue
+                existing_spans = db.execute(
+                    select(OpsActivityBlock.started_at, OpsActivityBlock.ended_at).where(
+                        OpsActivityBlock.organization_id == organization_id,
+                        OpsActivityBlock.report_id == cand.id,
+                        OpsActivityBlock.is_deleted.is_(False),
+                    )
+                ).all()
+                if any(seg_a < utc(ez) and seg_z > utc(ea) for ea, ez in existing_spans):
+                    msg = (
+                        f"Quarantined cross-boundary spill onto {target_day} [{span_lbl}, split {gid[:8]}]: "
+                        "interval overlaps an existing block on the target draft."
+                    )
+                    split_notes.append(msg)
+                    quarantined_spills.append(msg)
+                    continue
+                spill_reports[target_day] = cand
+            else:
+                sp_start, sp_end = resolve_period(target_day, boundary_hour, tz_name)
+                cand = OpsDailyReport(
+                    organization_id=organization_id,
+                    well_id=report.well_id,
+                    rig_id=report.rig_id,
+                    well_code_snapshot=report.well_code_snapshot,
+                    well_name_snapshot=report.well_name_snapshot,
+                    rig_code_snapshot=report.rig_code_snapshot,
+                    rig_name_snapshot=report.rig_name_snapshot,
+                    scope=report.scope,
+                    report_type=report.report_type,
+                    report_date=target_day,
+                    period_start_at=sp_start,
+                    period_end_at=sp_end,
+                    period_minutes=exact_interval_minutes(sp_start, sp_end),
+                    baseline_plan_id=report.baseline_plan_id,
+                    status="draft",
+                    extraction_status="none",
+                    created_by=_actor(user),
+                    updated_by=_actor(user),
+                )
+                db.add(cand)
+                db.flush()
+                spill_reports[target_day] = cand
+                split_notes.append(
+                    f"Created draft for {target_day} to hold cross-boundary spill [{span_lbl}, split {gid[:8]}]."
+                )
+            next_seq = int(
+                db.scalar(
+                    select(func.max(OpsActivityBlock.sequence_no)).where(
+                        OpsActivityBlock.organization_id == organization_id,
+                        OpsActivityBlock.report_id == cand.id,
+                        OpsActivityBlock.is_deleted.is_(False),
+                    )
+                )
+                or 0
+            ) + 1
+            op_obj = db.get(OpsOperation, parent.get("operation_id")) if parent.get("operation_id") else None
+            db.add(
+                OpsActivityBlock(
+                    organization_id=organization_id,
+                    report_id=cand.id,
+                    sequence_no=next_seq,
+                    started_at=seg_a,
+                    ended_at=seg_z,
+                    duration_minutes=seg_min,
+                    hole_section_id=parent.get("hole_section_id"),
+                    phase_id=parent.get("phase_id"),
+                    sub_phase_id=parent.get("sub_phase_id"),
+                    activity_id=parent.get("activity_id"),
+                    classification=parent["classification"],
+                    allocation=parent["allocation"],
+                    is_productive=parent["is_productive"],
+                    slow_progress_hours=Decimal("0.000"),
+                    slow_progress_minutes=0,
+                    cause_code=parent.get("cause_code") or "",
+                    operation_id=parent.get("operation_id"),
+                    operation_snapshot=op_obj.operation_code if op_obj else "",
+                    responsible_agency_id=parent.get("responsible_agency_id"),
+                    vendor_id=parent.get("vendor_id"),
+                    responsible_party=parent.get("responsible_party") or "",
+                    reason=parent.get("reason") or "",
+                    narrative=parent.get("narrative") or "",
+                    review_state=parent.get("review_state") or "edited",
+                    timeline_code=parent.get("timeline_code"),
+                    timeline_plan_item_id=parent.get("timeline_plan_item_id"),
+                    depth_unit="m",
+                    rop_basis="rotating",
+                    mud_weight_ppg=parent.get("mud_weight_ppg"),
+                    split_group_id=spill_bd["split_group_id"],
+                    split_part=spill_bd["split_part"],
+                    split_count=spill_bd["split_count"],
+                    origin_started_at=spill_bd["origin_started_at"],
+                    origin_ended_at=spill_bd["origin_ended_at"],
+                    classification_evidence=spill_bd.get("classification_evidence") or "",
+                )
+            )
+            db.flush()
+        for target_rep in spill_reports.values():
+            t_blocks = list(
+                db.scalars(
+                    select(OpsActivityBlock).where(
+                        OpsActivityBlock.organization_id == organization_id,
+                        OpsActivityBlock.report_id == target_rep.id,
+                        OpsActivityBlock.is_deleted.is_(False),
+                    )
+                ).all()
+            )
+            _compute_metrics(db, target_rep, t_blocks)
+            _suggest_comparison(db, target_rep)
+        if quarantined_spills:
+            if report.current_extraction_id:
+                job = db.get(OpsExtractionJob, report.current_extraction_id)
+                if job is not None:
+                    job.findings = "\n".join(filter(None, [job.findings or "", *quarantined_spills]))
+            audit_record(
+                db,
+                organization_id=organization_id,
+                actor=user,
+                action="quarantine",
+                entity_type="ops_report",
+                entity_id=report.id,
+                entity_label=f"{report.well_code_snapshot} {report.report_date}",
+                summary=f"Quarantined {len(quarantined_spills)} cross-boundary spill(s) on save",
+                request=request,
+            )
+
     # Recompute metrics
     # Need to fetch blocks after flush
     db.flush()
@@ -1832,6 +2234,8 @@ def save_report(
         summary += "; slow progress " + ", ".join(sp_changes)
     if clock_notes:
         summary += f"; {CLOCK_NORMALISED_23_59} on {len(clock_notes)} block(s)"
+    if split_notes:
+        summary += f"; split {len(pending_spills)} cross-boundary part(s)"
     audit_record(
         db,
         organization_id=organization_id,
@@ -1847,7 +2251,7 @@ def save_report(
     db.refresh(report)
     # The save response says which clocks it read as the day boundary, so the
     # engineer sees the correction on the report they just saved.
-    return get_report(db, organization_id, report.id, clock_notes=clock_notes)
+    return get_report(db, organization_id, report.id, clock_notes=clock_notes, split_notes=split_notes)
 
 
 def review_timeline(db: Session, organization_id: str, report_id: str, data, user: User, request=None):
@@ -1872,8 +2276,8 @@ def review_timeline(db: Session, organization_id: str, report_id: str, data, use
       an audit can see what the system proposed and what was applied.
     """
     report = get_report(db, organization_id, report_id, lock=True)
-    if report.status not in ("draft", "in_review"):
-        raise HTTPException(409, "The timeline comparison can be reviewed while the report is a draft.")
+    if report.status not in ("draft", "in_review", "rejected"):
+        raise HTTPException(409, "The timeline comparison can only be reviewed while the report is editable.")
     blocks = getattr(report, "_blocks", [])
     if not blocks:
         raise HTTPException(422, "Add time blocks before reviewing the timeline comparison.")
@@ -1920,6 +2324,12 @@ def review_timeline(db: Session, organization_id: str, report_id: str, data, use
             else:
                 if correction.actual_hours < 0:
                     raise HTTPException(422, "Actual hours cannot be negative.")
+                max_block_hours = hours_decimal(min(report.period_minutes or MAX_PERIOD_MINUTES, MAX_PERIOD_MINUTES))
+                if correction.actual_hours > max_block_hours:
+                    raise HTTPException(
+                        422,
+                        f"Actual hours ({correction.actual_hours} h) cannot exceed the report period ({max_block_hours} h).",
+                    )
                 block.timeline_actual_hours = rounded(correction.actual_hours)
                 block.timeline_actual_edited = rounded(correction.actual_hours) != (
                     block.timeline_system_actual_hours
@@ -2038,9 +2448,11 @@ def review_timeline(db: Session, organization_id: str, report_id: str, data, use
             f"{data.review_state} on {len(targets)} block(s)"
             + ("" if covered else " · no reviewed activity is closed, so no lead or lag is claimed")
         ),
-        # The first reviewed line's own contribution is its share of the code's plan;
-        # the code's verdict is in ``total_variance_hours`` (one figure per closed code).
-        "variance_hours": first.timeline_contribution_hours,
+        # Variance is strictly code-level across closed codes (never a single
+        # line's contribution). ``total_variance_hours`` holds the sum over the
+        # distinct closed codes reviewed; ``variance_hours`` is None on open/line
+        # scope so it can never be mistaken for a per-line verdict.
+        "variance_hours": None,
         "total_variance_hours": rounded(total) if covered else None,
         "corrected_blocks": len([c for c in corrections.values() if c.actual_hours is not None]),
     }
@@ -2148,22 +2560,33 @@ def submit_refusals(db: Session, report: OpsDailyReport, blocks: list[OpsActivit
             SubmitRefusal("Review the suggested blocks and save the draft before submitting." + detail)
         )
     total = sum(b.duration_minutes for b in blocks)
-    if not measurement_only and total > (settings.max_daily_hours if settings else 24) * 60:
-        refusals.append(SubmitRefusal("Logged hours exceed the workspace maximum daily hours."))
-    tolerance = settings.completeness_tolerance_minutes if settings else 2
-    # With no log at all the missing blocks are the answer; a period-balance
-    # figure on top of that only repeats it in different words.
-    if blocks and not measurement_only and abs(total - report.period_minutes) > tolerance:
-        # Saying which way the gap runs is the difference between "your log is
-        # wrong" and "you have three hours left to account for".
-        direction = "under" if total < report.period_minutes else "over"
+    max_minutes = min(settings.max_daily_hours if settings else MAX_DAILY_HOURS, MAX_DAILY_HOURS) * 60
+    if not measurement_only and total > max_minutes:
         refusals.append(
             SubmitRefusal(
-                f"Logged {total} minutes; expected {report.period_minutes} "
-                f"({direction} by {abs(total - report.period_minutes)} minutes). "
-                "Correct the log or the report period."
+                f"Logged {total} minutes; workspace maximum daily limit is {max_minutes} minutes "
+                f"({max_minutes // 60} h)."
             )
         )
+    tolerance = settings.completeness_tolerance_minutes if settings else 2
+    # Over-logging past report.period_minutes is never allowed (even within the
+    # under-log tolerance). Under-logging is allowed only within ``tolerance``.
+    if blocks and not measurement_only:
+        if total > report.period_minutes:
+            refusals.append(
+                SubmitRefusal(
+                    f"Logged {total} minutes; maximum for this report period is {report.period_minutes} minutes "
+                    f"(over by {total - report.period_minutes} minutes). Over-logging is not allowed."
+                )
+            )
+        elif report.period_minutes - total > tolerance:
+            refusals.append(
+                SubmitRefusal(
+                    f"Logged {total} minutes; expected {report.period_minutes} "
+                    f"(under by {report.period_minutes - total} minutes). "
+                    "Correct the log or the report period."
+                )
+            )
     if blocks:
         try:
             _validate_blocks(
@@ -2174,15 +2597,15 @@ def submit_refusals(db: Session, report: OpsDailyReport, blocks: list[OpsActivit
         except HTTPException as exc:
             refusals.append(SubmitRefusal(str(exc.detail), exc.status_code))
     for b in blocks:
+        if (b.classification == "NPT" or b.allocation == "NPT") and b.is_productive:
+            refusals.append(SubmitRefusal(f"Block {b.sequence_no}: NPT cannot be marked productive."))
+        if pair_msg := pairing_problem(b.classification, b.allocation):
+            refusals.append(SubmitRefusal(f"Block {b.sequence_no}: {pair_msg}"))
         if message := describe_missing(b):
             refusals.append(SubmitRefusal(message))
-        if (
-            b.classification in ("NPT", "UPA")
-            and not b.operation_id
-            and (settings.require_operations if settings else True)
-        ):
-            refusals.append(SubmitRefusal(f"Block {b.sequence_no}: select the Operations code."))
         if b.classification in ("NPT", "UPA") or b.allocation in ("NPT", "UPA"):
+            if not b.operation_id and (settings.require_operations if settings else True):
+                refusals.append(SubmitRefusal(f"Block {b.sequence_no}: select the Operations code."))
             if settings and settings.require_npt_agency and not b.responsible_agency_id and not (
                 b.vendor_id or b.responsible_party or ""
             ).strip():
@@ -2298,16 +2721,26 @@ def _overruns_this_report_would_close(db: Session, report: OpsDailyReport) -> li
     return out
 
 
-def submit_report(db: Session, organization_id: str, report_id: str, user: User, request=None):
+def submit_report(
+    db: Session,
+    organization_id: str,
+    report_id: str,
+    user: User,
+    request=None,
+    *,
+    expected_updated_at: datetime | None = None,
+):
     report = get_report(db, organization_id, report_id, lock=True)
     if report.status not in ("draft", "in_review", "rejected"):
         raise HTTPException(409, "Only draft or in-review reports can be submitted")
+    if expected_updated_at is not None and utc(report.updated_at) != utc(expected_updated_at):
+        raise HTTPException(409, "This draft changed since it was opened. Reload and review before submitting.")
     blocks = db.scalars(
         select(OpsActivityBlock).where(
             OpsActivityBlock.report_id == report.id, OpsActivityBlock.is_deleted.is_(False)
         )
     ).all()
-    scope.resolve(db, organization_id, report.well_id, report.scope)
+    scope.resolve(db, organization_id, report.well_id, report.scope, report.rig_id)
     # The gates live in one place: the readiness panel shows this same list, so a
     # refusal here is never the first time the engineer hears about it.
     refusals = submit_refusals(db, report, list(blocks))
@@ -2393,6 +2826,7 @@ def auto_confirm_overruns(
         item.closed_at = now
         item.closed_by = _actor(user)[:255]
         item.close_source = sequence.CLOSE_SYSTEM_OVERRUN
+        item.closed_by_report_id = report.id
         item.close_note = (
             f"Closed on submission of the {report.report_type} for {report.report_date} "
             f"(report {report.id}): {row.actual_hours} h logged against {planned} h planned"
@@ -2447,6 +2881,181 @@ def approve_report(db: Session, organization_id: str, report_id: str, user: User
     return report
 
 
+def _snapshot_report_revision(
+    db: Session,
+    report: OpsDailyReport,
+    blocks: list[OpsActivityBlock],
+    *,
+    reason: str,
+    actor: str,
+    captured_at: datetime,
+) -> OpsDailyReportRevision:
+    """Write an immutable normalized snapshot of ``report`` and its blocks."""
+    current_rev = int(report.revision_no or 1)
+    existing_max = db.scalar(
+        select(func.max(OpsDailyReportRevision.revision_no)).where(
+            OpsDailyReportRevision.report_id == report.id
+        )
+    )
+    snap_rev_no = max(current_rev, int(existing_max or 0) + 1)
+    tb = summarise_blocks(
+        blocks,
+        unaccounted_minutes=period_balance(
+            report.report_type, report.period_minutes, sum(b.duration_minutes for b in blocks)
+        ),
+    )
+    rev = OpsDailyReportRevision(
+        organization_id=report.organization_id,
+        report_id=report.id,
+        revision_no=snap_rev_no,
+        status_snapshot=report.status,
+        report_type=report.report_type or "DDR",
+        report_date=report.report_date,
+        scope=report.scope,
+        period_start_at=report.period_start_at,
+        period_end_at=report.period_end_at,
+        period_minutes=int(report.period_minutes or 1440),
+        baseline_plan_id=report.baseline_plan_id,
+        completed_plan_item_id=report.completed_plan_item_id,
+        depth_start_m=report.depth_start_m,
+        depth_end_m=report.depth_end_m,
+        tvd_m=report.tvd_m,
+        progress_m=report.progress_m,
+        rotating_hours=report.rotating_hours,
+        operation_summary=report.operation_summary or "",
+        forward_plan=report.forward_plan or "",
+        hse_summary=report.hse_summary or "",
+        remarks=report.remarks or "",
+        submitted_at=report.submitted_at,
+        submitted_by=report.submitted_by or "",
+        approved_at=report.approved_at,
+        approved_by=report.approved_by or "",
+        logged_minutes=tb.logged_minutes,
+        planned_minutes=tb.planned_minutes,
+        upa_minutes=tb.upa_minutes,
+        npt_minutes=tb.npt_minutes,
+        pt_minutes=tb.pt_minutes,
+        alloc_upa_minutes=tb.alloc_upa_minutes,
+        alloc_npt_minutes=tb.alloc_npt_minutes,
+        legacy_sp_minutes=tb.legacy_sp_minutes,
+        sp_minutes=tb.sp_minutes,
+        unaccounted_minutes=tb.unaccounted_minutes,
+        block_count=len(blocks),
+        reopen_reason=reason[:500],
+        captured_at=captured_at,
+        captured_by=actor[:255],
+    )
+    db.add(rev)
+    db.flush()
+    db.add_all(
+        [
+            OpsDailyReportRevisionBlock(
+                organization_id=report.organization_id,
+                revision_id=rev.id,
+                source_block_id=b.id,
+                sequence_no=b.sequence_no,
+                started_at=b.started_at,
+                ended_at=b.ended_at,
+                duration_minutes=b.duration_minutes,
+                hole_section_id=b.hole_section_id,
+                phase_id=b.phase_id,
+                sub_phase_id=b.sub_phase_id,
+                activity_id=b.activity_id,
+                classification=b.classification,
+                allocation=b.allocation,
+                is_productive=bool(b.is_productive),
+                slow_progress_minutes=block_sp_minutes(b) if b.allocation != "SP" else 0,
+                slow_progress_hours=b.slow_progress_hours or Decimal(0),
+                cause_code=b.cause_code or "",
+                operation_id=b.operation_id,
+                operation_snapshot=b.operation_snapshot or "",
+                responsible_agency_id=b.responsible_agency_id,
+                vendor_id=b.vendor_id,
+                responsible_party=b.responsible_party or "",
+                timeline_plan_item_id=b.timeline_plan_item_id,
+                timeline_code=b.timeline_code,
+                timeline_actual_hours=b.timeline_actual_hours,
+                depth_from_m=b.depth_from_m,
+                depth_to_m=b.depth_to_m,
+                tvd_from_m=b.tvd_from_m,
+                tvd_to_m=b.tvd_to_m,
+                footage_m=b.footage_m,
+                rotating_hours=b.rotating_hours,
+                reason=b.reason or "",
+                narrative=b.narrative or "",
+                review_state=b.review_state or "accepted",
+                split_group_id=getattr(b, "split_group_id", None),
+                split_part=getattr(b, "split_part", None),
+                split_count=getattr(b, "split_count", None),
+            )
+            for b in sorted(blocks, key=lambda blk: blk.sequence_no)
+        ]
+    )
+    return rev
+
+
+def _reverse_system_overruns_and_recompute(
+    db: Session, report: OpsDailyReport, *, trigger: str, user: User, request=None
+) -> int:
+    """Reopen ``system-overrun`` plan items whose confirmed hours fell back at/below plan.
+
+    Must run **after** ``report.status`` has left confirmed statuses and flushed.
+    Always recomputes the baseline so downstream comparisons reflect the change.
+    """
+    baseline = _baseline_for(db, report)
+    if baseline is None:
+        return 0
+    ledger = _ledger(db, baseline, confirmed_only=True)
+    actual_by_item = {row.item_id: (row.actual_hours or Decimal(0)) for row in ledger.codes}
+    candidates = db.scalars(
+        select(OpsPlanItem).where(
+            OpsPlanItem.organization_id == report.organization_id,
+            OpsPlanItem.plan_version_id == baseline.id,
+            OpsPlanItem.close_source == sequence.CLOSE_SYSTEM_OVERRUN,
+            OpsPlanItem.closed_at.is_not(None),
+        )
+    ).all()
+    reopened = 0
+    now = datetime.now(UTC)
+    for item in candidates:
+        matched = (
+            item.closed_by_report_id == report.id
+            or (item.closed_by_report_id is None and f"(report {report.id})" in (item.close_note or ""))
+        )
+        if not matched:
+            continue
+        planned = _as_decimal(item.planned_hours)
+        confirmed_actual = actual_by_item.get(item.id, Decimal(0))
+        if planned is None or confirmed_actual > planned:
+            continue
+        item.closed_at = None
+        item.closed_by = ""
+        item.close_source = ""
+        item.close_note = ""
+        item.closed_by_report_id = None
+        item.closed_actual_hours = None
+        item.updated_at = now
+        reopened += 1
+        audit_record(
+            db,
+            organization_id=report.organization_id,
+            actor=user,
+            action="reopen",
+            entity_type="ops_plan_item",
+            entity_id=item.id,
+            entity_label=f"sequence {item.sequence_no}",
+            summary=(
+                f"Auto-reopened sequence {item.sequence_no} (was system-overrun) because "
+                f"{trigger} of {report.report_type} {report.report_date} lowered confirmed "
+                f"hours to {rounded(confirmed_actual)} h vs {planned} h planned"
+            ),
+            request=request,
+        )
+    db.flush()
+    _recompute_baseline(db, baseline, f"programme {baseline.label or f'v{baseline.version_no}'}")
+    return reopened
+
+
 def reopen_report(
     db: Session,
     organization_id: str,
@@ -2465,7 +3074,7 @@ def reopen_report(
     report = get_report(db, organization_id, report_id, lock=True)
     if report.status not in ("submitted", "approved"):
         raise HTTPException(409, "Only submitted or approved reports can be reopened to draft.")
-    scope.resolve(db, organization_id, report.well_id, report.scope)
+    scope.resolve(db, organization_id, report.well_id, report.scope, report.rig_id)
     age_days = (wat_today() - report.report_date).days
     if age_days > 30 and not can_amend:
         raise HTTPException(
@@ -2475,16 +3084,24 @@ def reopen_report(
     prior_status = report.status
     now = datetime.now(UTC)
     actor = _actor(user)
+    blocks_before = list(getattr(report, "_blocks", []) or [])
+    snapshot = _snapshot_report_revision(
+        db, report, blocks_before, reason=reason, actor=actor, captured_at=now
+    )
     report.status = "draft"
     report.approved_at = None
     report.approved_by = ""
     report.reopened_at = now
     report.reopened_by = actor
     report.reopen_reason = reason[:500]
-    report.revision_no = int(report.revision_no or 1) + 1
+    report.revision_no = snapshot.revision_no + 1
     report.updated_by = actor
     report.updated_at = now
     _metric_state(db, report)
+    db.flush()
+    reopened_codes = _reverse_system_overruns_and_recompute(
+        db, report, trigger="reopening", user=user, request=request
+    )
     audit_record(
         db,
         organization_id=organization_id,
@@ -2493,7 +3110,17 @@ def reopen_report(
         entity_type="ops_report",
         entity_id=report.id,
         entity_label=f"{report.well_code_snapshot} {report.report_date}",
-        summary=f"Reopened {prior_status} report as draft (rev {report.revision_no}): {reason[:200]}",
+        summary=(
+            f"Reopened {prior_status} report as draft (rev {report.revision_no}; "
+            f"archived rev {snapshot.revision_no})"
+            + (
+                f"; auto-reopened {reopened_codes} system-overrun sequence "
+                f"{'activity' if reopened_codes == 1 else 'activities'}"
+                if reopened_codes
+                else ""
+            )
+            + f": {reason[:200]}"
+        ),
         request=request,
     )
     db.commit()
@@ -2508,6 +3135,10 @@ def reject_report(db: Session, organization_id: str, report_id: str, reason: str
     report.status = "rejected"
     _metric_state(db, report)
     report.rejection_reason = reason[:500]
+    db.flush()
+    reopened_codes = _reverse_system_overruns_and_recompute(
+        db, report, trigger="rejection", user=user, request=request
+    )
     audit_record(
         db,
         organization_id=organization_id,
@@ -2516,11 +3147,95 @@ def reject_report(db: Session, organization_id: str, report_id: str, reason: str
         entity_type="ops_report",
         entity_id=report.id,
         entity_label=str(report.report_date),
-        summary=f"Rejected: {reason[:100]}",
+        summary=(
+            f"Rejected: {reason[:100]}"
+            + (
+                f"; auto-reopened {reopened_codes} system-overrun sequence "
+                f"{'activity' if reopened_codes == 1 else 'activities'}"
+                if reopened_codes
+                else ""
+            )
+        ),
         request=request,
     )
     db.commit()
     return report
+
+
+def list_revisions(db: Session, organization_id: str, report_id: str) -> list[dict[str, Any]]:
+    """Return immutable prior-revision snapshots for one report, newest first."""
+    # Ensure report exists in this tenant.
+    get_report(db, organization_id, report_id, include_deleted=True, include_auxiliary=False)
+    revs = list(
+        db.scalars(
+            select(OpsDailyReportRevision)
+            .where(
+                OpsDailyReportRevision.organization_id == organization_id,
+                OpsDailyReportRevision.report_id == report_id,
+            )
+            .order_by(OpsDailyReportRevision.revision_no.desc())
+        ).all()
+    )
+    if not revs:
+        return []
+    rev_ids = [r.id for r in revs]
+    blocks_by_rev: dict[str, list[OpsDailyReportRevisionBlock]] = {rid: [] for rid in rev_ids}
+    for blk in db.scalars(
+        select(OpsDailyReportRevisionBlock)
+        .where(
+            OpsDailyReportRevisionBlock.organization_id == organization_id,
+            OpsDailyReportRevisionBlock.revision_id.in_(rev_ids),
+        )
+        .order_by(OpsDailyReportRevisionBlock.revision_id, OpsDailyReportRevisionBlock.sequence_no)
+    ).all():
+        blocks_by_rev[blk.revision_id].append(blk)
+    out: list[dict[str, Any]] = []
+    for r in revs:
+        out.append(
+            {
+                "id": r.id,
+                "report_id": r.report_id,
+                "revision_no": r.revision_no,
+                "status_snapshot": r.status_snapshot,
+                "report_type": r.report_type,
+                "report_date": r.report_date,
+                "scope": r.scope,
+                "period_start_at": r.period_start_at,
+                "period_end_at": r.period_end_at,
+                "period_minutes": r.period_minutes,
+                "baseline_plan_id": r.baseline_plan_id,
+                "completed_plan_item_id": r.completed_plan_item_id,
+                "depth_start_m": r.depth_start_m,
+                "depth_end_m": r.depth_end_m,
+                "tvd_m": r.tvd_m,
+                "progress_m": r.progress_m,
+                "rotating_hours": r.rotating_hours,
+                "operation_summary": r.operation_summary,
+                "forward_plan": r.forward_plan,
+                "hse_summary": r.hse_summary,
+                "remarks": r.remarks,
+                "submitted_at": r.submitted_at,
+                "submitted_by": r.submitted_by,
+                "approved_at": r.approved_at,
+                "approved_by": r.approved_by,
+                "logged_minutes": r.logged_minutes,
+                "planned_minutes": r.planned_minutes,
+                "upa_minutes": r.upa_minutes,
+                "npt_minutes": r.npt_minutes,
+                "pt_minutes": r.pt_minutes,
+                "alloc_upa_minutes": r.alloc_upa_minutes,
+                "alloc_npt_minutes": r.alloc_npt_minutes,
+                "legacy_sp_minutes": r.legacy_sp_minutes,
+                "sp_minutes": r.sp_minutes,
+                "unaccounted_minutes": r.unaccounted_minutes,
+                "block_count": r.block_count,
+                "reopen_reason": r.reopen_reason,
+                "captured_at": r.captured_at,
+                "captured_by": r.captured_by,
+                "blocks": blocks_by_rev.get(r.id, []),
+            }
+        )
+    return out
 
 
 def delete_reports(db: Session, organization_id: str, ids: list[str], user: User, request=None):
@@ -2625,10 +3340,7 @@ def purge_reports(db: Session, organization_id: str, ids: list[str], user: User,
 def brief_for_report(db: Session, organization_id: str, report_id: str, *, include_deleted=False):
     report = get_report(db, organization_id, report_id, include_deleted=include_deleted)
     blocks = getattr(report, "_blocks", [])
-    total = sum(b.duration_minutes for b in blocks)
-    planned = sum(b.duration_minutes for b in blocks if b.classification == "Planned")
-    upa = sum(b.duration_minutes for b in blocks if b.classification == "UPA")
-    npt = sum(b.duration_minutes for b in blocks if b.classification == "NPT")
+    tb = summarise_blocks(blocks, unaccounted_minutes=getattr(report, "_unaccounted_minutes", 0))
     labels = report_labels(db, organization_id)
     npt_items = [
         {
@@ -2639,14 +3351,19 @@ def brief_for_report(db: Session, organization_id: str, report_id: str, *, inclu
             "responsible_party": b.responsible_party,
         }
         for b in blocks
-        if b.classification == "NPT" or b.allocation == "NPT"
+        if is_npt_either(b)
     ]
     time_split = {
-        "planned_minutes": planned,
-        "upa_minutes": upa,
-        "npt_minutes": npt,
-        "unaccounted_minutes": getattr(report, "_unaccounted_minutes", 0),
-        "total_minutes": total,
+        "planned_minutes": tb.planned_minutes,
+        "upa_minutes": tb.upa_minutes,
+        "npt_minutes": tb.npt_minutes,
+        "pt_minutes": tb.pt_minutes,
+        "alloc_upa_minutes": tb.alloc_upa_minutes,
+        "alloc_npt_minutes": tb.alloc_npt_minutes,
+        "sp_minutes": tb.sp_minutes,
+        "legacy_sp_minutes": tb.legacy_sp_minutes,
+        "unaccounted_minutes": tb.unaccounted_minutes,
+        "total_minutes": tb.logged_minutes,
         "avg_confidence": str(rounded(sum((b.confidence for b in blocks), Decimal(0)) / len(blocks))) if blocks else "0.000",
     }
     footage, rotating_hours = penetration(report, blocks)

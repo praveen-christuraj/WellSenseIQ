@@ -608,6 +608,7 @@ class OpsActivityBlock(Base):
         Index("ix_ops_blocks_org_report", "organization_id", "report_id"),
         Index("ix_ops_blocks_org_classification", "organization_id", "classification"),
         Index("ix_ops_blocks_org_timeline_code", "organization_id", "timeline_code"),
+        Index("ix_ops_blocks_split_group", "split_group_id"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
@@ -670,6 +671,8 @@ class OpsActivityBlock(Base):
     timeline_actual_hours: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
     # A subset of productive line hours, never additional logged time.
     slow_progress_hours: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), default=Decimal(0), server_default="0", nullable=False)
+    #: Exact integer-minute counterpart of ``slow_progress_hours`` (source of truth).
+    slow_progress_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     #: What the system read from the log before any correction (kept as evidence).
     timeline_system_actual_hours: Mapped[Decimal | None] = mapped_column(
         Numeric(28, DECIMAL_PLACES), nullable=True
@@ -748,6 +751,12 @@ class OpsActivityBlock(Base):
     narrative: Mapped[str] = mapped_column(Text, default="", nullable=False)
     source_page: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     source_bbox: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    #: Lineage for intervals split across an operating-day boundary.
+    split_group_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    split_part: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    split_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    origin_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    origin_ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     confidence: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), default=Decimal("0.50"), nullable=False)
     review_state: Mapped[str] = mapped_column(String(20), default="suggested", nullable=False)
     reviewer_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
@@ -794,6 +803,9 @@ class OpsDailyMetric(Base):
     upa_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     npt_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     pt_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    alloc_upa_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    alloc_npt_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    legacy_sp_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     sp_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     productive_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     unaccounted_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -901,6 +913,17 @@ class OpsPlanItem(Base):
     closed_by: Mapped[str] = mapped_column(String(255), default="", server_default="", nullable=False)
     close_source: Mapped[str] = mapped_column(String(24), default="", server_default="", nullable=False)
     close_note: Mapped[str] = mapped_column(String(500), default="", server_default="", nullable=False)
+    #: Report whose submission auto-closed this item (``system-overrun``), if any.
+    closed_by_report_id: Mapped[str | None] = mapped_column(
+        ForeignKey(
+            "ops_daily_reports.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_ops_plan_items_closed_by_report",
+        ),
+        nullable=True,
+        index=True,
+    )
     #: The actual the engineer confirmed at close, when it differs from the log sum.
     closed_actual_hours: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
     #: **Why** the activity was skipped, because "skipped" has three meanings and each
@@ -1037,3 +1060,121 @@ class OpsSurvey(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now, nullable=False)
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# ---------------------------------------------------------------------------
+# Immutable daily-report revision snapshots (captured on reopen)
+# ---------------------------------------------------------------------------
+class OpsDailyReportRevision(Base):
+    """Normalized snapshot of a submitted/approved report taken prior to reopen.
+
+    Preserves the signed record and its integer-minute totals without cloning
+    ``ops_daily_reports`` or re-keying document/audit foreign keys, and stores
+    zero JSON columns.
+    """
+
+    __tablename__ = "ops_report_revisions"
+    __table_args__ = (
+        UniqueConstraint("report_id", "revision_no", name="uq_ops_report_revisions_report_rev"),
+        Index("ix_ops_report_revisions_org_report", "organization_id", "report_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    report_id: Mapped[str] = mapped_column(
+        ForeignKey("ops_daily_reports.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    revision_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    status_snapshot: Mapped[str] = mapped_column(String(20), nullable=False)
+    report_type: Mapped[str] = mapped_column(String(10), default="DDR", nullable=False)
+    report_date: Mapped[date] = mapped_column(Date, nullable=False)
+    scope: Mapped[str] = mapped_column(String(20), default="drilling", nullable=False)
+    period_start_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    period_end_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    period_minutes: Mapped[int] = mapped_column(Integer, default=1440, nullable=False)
+    baseline_plan_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    completed_plan_item_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    depth_start_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    depth_end_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    tvd_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    progress_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    rotating_hours: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    operation_summary: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    forward_plan: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    hse_summary: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    remarks: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    submitted_by: Mapped[str] = mapped_column(String(255), default="", server_default="", nullable=False)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_by: Mapped[str] = mapped_column(String(255), default="", server_default="", nullable=False)
+    logged_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    planned_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    upa_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    npt_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    pt_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    alloc_upa_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    alloc_npt_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    legacy_sp_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    sp_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    unaccounted_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    block_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    reopen_reason: Mapped[str] = mapped_column(String(500), default="", server_default="", nullable=False)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+    captured_by: Mapped[str] = mapped_column(String(255), default="", server_default="", nullable=False)
+
+
+class OpsDailyReportRevisionBlock(Base):
+    """Immutable snapshot of one activity block belonging to a report revision."""
+
+    __tablename__ = "ops_report_revision_blocks"
+    __table_args__ = (
+        Index("ix_ops_report_rev_blocks_rev_seq", "revision_id", "sequence_no"),
+        Index("ix_ops_report_rev_blocks_org_rev", "organization_id", "revision_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    revision_id: Mapped[str] = mapped_column(
+        ForeignKey("ops_report_revisions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    source_block_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    sequence_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
+    hole_section_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    phase_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    sub_phase_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    activity_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    classification: Mapped[str] = mapped_column(String(10), nullable=False)
+    allocation: Mapped[str] = mapped_column(String(10), nullable=False)
+    is_productive: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    slow_progress_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    slow_progress_hours: Mapped[Decimal] = mapped_column(
+        Numeric(28, DECIMAL_PLACES), default=Decimal(0), server_default="0", nullable=False
+    )
+    cause_code: Mapped[str] = mapped_column(String(50), default="", server_default="", nullable=False)
+    operation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    operation_snapshot: Mapped[str] = mapped_column(String(50), default="", server_default="", nullable=False)
+    responsible_agency_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    vendor_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    responsible_party: Mapped[str] = mapped_column(String(200), default="", server_default="", nullable=False)
+    timeline_plan_item_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    timeline_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    timeline_actual_hours: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    depth_from_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    depth_to_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    tvd_from_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    tvd_to_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    footage_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    rotating_hours: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    reason: Mapped[str] = mapped_column(String(500), default="", server_default="", nullable=False)
+    narrative: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    review_state: Mapped[str] = mapped_column(String(20), default="accepted", server_default="accepted", nullable=False)
+    split_group_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    split_part: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    split_count: Mapped[int | None] = mapped_column(Integer, nullable=True)

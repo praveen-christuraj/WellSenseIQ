@@ -440,8 +440,36 @@ export function ScopeDirectory({
                   </Box>
                 ))}
               </Box>
+            ) : folders.length === 0 ? (
+              <Alert severity="info">
+                No {countLabel} exist in this workspace yet (or none are accessible to your role). Create a rig and well in Master Data, then add or upload your first {resource === 'plans' ? 'programme' : resource === 'reports' ? 'daily report' : 'document'}.
+              </Alert>
+            ) : wells.length === 0 ? (
+              <Alert
+                severity="info"
+                action={
+                  location.rig ? (
+                    <Button color="inherit" size="small" onClick={() => change({ rig: '' })}>
+                      All rigs
+                    </Button>
+                  ) : undefined
+                }
+              >
+                No wells with {countLabel} are listed under {rig?.name ?? 'the selected rig'} yet.
+              </Alert>
             ) : (
-              <Alert severity="info">No wells match the current filter.</Alert>
+              <Alert
+                severity="info"
+                action={
+                  filterText.trim() ? (
+                    <Button color="inherit" size="small" onClick={() => setFilterText('')}>
+                      Clear filter
+                    </Button>
+                  ) : undefined
+                }
+              >
+                No wells match “{filterText.trim()}”.
+              </Alert>
             )}
           </Stack>
         ))}

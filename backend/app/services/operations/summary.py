@@ -5,11 +5,24 @@ from datetime import date
 from decimal import Decimal
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.precision import rounded
 from app.core.time import WAT_LABEL, WAT_TZ_NAME, format_wat, wat_now
+from app.domain.operations.accounting import (
+    TimeBreakdown,
+    day_unit_label,
+    days_float,
+    hour_unit_label,
+    hours_float,
+    pct_float,
+    reconcile_days,
+    reconcile_hours,
+    reconcile_pcts,
+    report_included_statuses,
+    summarise_blocks,
+)
 from app.domain.operations.durations import utc
 from app.services.operations.report_labels import report_labels
 from app.domain.operations.metrics import compute_rop, penetration, period_balance
@@ -28,7 +41,7 @@ def _num(value: Decimal | float | int | None) -> float | None:
 
 
 def _hrs(minutes: int | float) -> float:
-    return round(float(minutes) / 60.0, 3)
+    return hours_float(int(round(minutes)))
 
 
 def well_operation_summary(
@@ -39,8 +52,8 @@ def well_operation_summary(
     scope: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
-    include_drafts: bool = True,
-    current_only: bool = False,
+    include_drafts: bool = False,
+    current_only: bool = True,
 ) -> dict:
     """Compile a complete chronological Well Operation Summary for one well."""
     well = db.scalar(
@@ -56,21 +69,32 @@ def well_operation_summary(
     rig = db.get(Rig, well.rig_id) if getattr(well, "rig_id", None) else None
     block_row = db.get(Block, well.block_id) if getattr(well, "block_id", None) else None
 
-    q = select(OpsDailyReport).where(
+    base_filters = [
         OpsDailyReport.organization_id == organization_id,
         OpsDailyReport.well_id == well_id,
         OpsDailyReport.is_deleted.is_(False),
-    )
+    ]
     if scope:
-        q = q.where(OpsDailyReport.scope == scope)
+        base_filters.append(OpsDailyReport.scope == scope)
     if current_only:
-        q = q.where(OpsDailyReport.is_current.is_(True))
-    if not include_drafts:
-        q = q.where(OpsDailyReport.status.in_(("submitted", "approved")))
+        base_filters.append(OpsDailyReport.is_current.is_(True))
     if date_from:
-        q = q.where(OpsDailyReport.report_date >= date_from)
+        base_filters.append(OpsDailyReport.report_date >= date_from)
     if date_to:
-        q = q.where(OpsDailyReport.report_date <= date_to)
+        base_filters.append(OpsDailyReport.report_date <= date_to)
+
+    # Count rejected reports separately so they never fold into draft totals.
+    rejected_by_scope: dict[str, int] = defaultdict(int)
+    for r_scope, cnt in db.execute(
+        select(OpsDailyReport.scope, func.count(OpsDailyReport.id))
+        .where(*base_filters, OpsDailyReport.status == "rejected")
+        .group_by(OpsDailyReport.scope)
+    ).all():
+        rejected_by_scope[r_scope] = int(cnt)
+    total_rejected = sum(rejected_by_scope.values())
+
+    included_statuses = report_included_statuses(include_drafts)
+    q = select(OpsDailyReport).where(*base_filters, OpsDailyReport.status.in_(included_statuses))
 
     reports = list(
         db.scalars(
@@ -88,20 +112,46 @@ def well_operation_summary(
         v.id: v.vendor_name
         for v in db.scalars(select(Vendor).where(Vendor.organization_id == organization_id)).all()
     }
-    # Keep schedule position and the new per-report Actual Days lead/lag separate;
-    # the latter is the headline, while the former remains explicitly secondary.
+    # Keep schedule position and the per-report Actual Days lead/lag separate;
+    # preload baseline ledger contexts once per scope to avoid N+1 DB queries.
     lag_by_report = {}
     lead_lag_by_report = {}
-    for report_scope in {r.scope for r in reports}:
-        readings = analytics.time_depth(db, organization_id, well_id, report_scope)
+    ledger_contexts: dict[str, dict] = {}
+    for report_scope in sorted({r.scope for r in reports}):
+        readings, ctxs = analytics.time_depth(
+            db, organization_id, well_id, report_scope, _return_contexts=True
+        )
+        ledger_contexts.update(ctxs)
         lag_by_report.update({row["report_id"]: row for row in readings["lag_series"]})
         lead_lag_by_report.update({row["report_id"]: row for row in readings.get("lead_lag_series", [])})
-    # A draft may show its own as-of value, but only as a clearly provisional
-    # reading. Other drafts never vote in it; the report service filters them.
+    # A draft may show its own as-of value as a clearly provisional reading,
+    # reusing the preloaded baseline ledger context when available.
+    baseline_cache: dict[str, OpsPlanVersion | None] = {}
     for report in reports:
         if report.status not in ("submitted", "approved"):
-            reading = reports_svc._lead_lag_for_report(db, report)
-            baseline = reports_svc._baseline_for(db, report)
+            bkey = report.baseline_plan_id or f"active:{report.scope}"
+            if bkey not in baseline_cache:
+                baseline_cache[bkey] = reports_svc._baseline_for(db, report)
+            baseline = baseline_cache[bkey]
+            if baseline is not None:
+                if baseline.id not in ledger_contexts:
+                    ledger_contexts[baseline.id] = reports_svc.preload_ledger_context(db, baseline)
+                origin, _, _ = reports_svc._well_origin(db, organization_id, well_id, report.scope)
+                draft_ledger = reports_svc._ledger(
+                    db,
+                    baseline,
+                    confirmed_only=False,
+                    on_report_id=report.id,
+                    as_of=report.period_end_at,
+                    as_of_report_id=report.id,
+                    provisional_report_id=report.id,
+                    **ledger_contexts[baseline.id],
+                )
+                reading = reports_svc.milestone.compute_lead_lag(
+                    draft_ledger, origin=origin, period_end=report.period_end_at
+                )
+            else:
+                reading = reports_svc._lead_lag_for_report(db, report)
             lead_lag_by_report[report.id] = reading.as_dict() | {
                 "provisional": True,
                 "baseline": f"{baseline.label} v{baseline.version_no}" if baseline else "",
@@ -230,19 +280,16 @@ def well_operation_summary(
             mp.append(f"PV/YP {rounded(latest_mud_r.mud_pv_cp)}/{rounded(latest_mud_r.mud_yp_lbf)}")
         latest_mud = " · ".join(mp)
 
-    # Accumulators.
+    # Accumulators (single source of truth via accounting.TimeBreakdown).
     activities: list[dict] = []
     daily_rollup: list[dict] = []
     pt_npt_groups: dict[tuple, dict] = {}
     phase_groups: dict[tuple[str, str | None, str | None], dict] = {}
 
-    cum_minutes = 0
-    total_planned_min = 0
-    total_upa_min = 0
-    total_npt_min = 0
-    total_prod_min = 0
-    total_unaccounted_min = 0
-    alloc_min = {"PT": 0, "UPA": 0, "NPT": 0, "SP": 0}
+    total_tb = TimeBreakdown()
+    scope_tb: dict[str, TimeBreakdown] = defaultdict(TimeBreakdown)
+    scope_cum_minutes: dict[str, int] = defaultdict(int)
+    scope_report_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     total_footage = Decimal(0)
     has_footage = False
     rop_footage = Decimal(0)
@@ -252,26 +299,16 @@ def well_operation_summary(
 
     for r in reports:
         r_blocks = blocks_by_report.get(r.id, [])
-        r_logged = sum(b.duration_minutes for b in r_blocks)
-        r_planned = sum(b.duration_minutes for b in r_blocks if b.classification == "Planned")
-        r_upa = sum(b.duration_minutes for b in r_blocks if b.classification == "UPA")
-        r_npt = sum(b.duration_minutes for b in r_blocks if b.classification == "NPT")
-        r_pt = sum(b.duration_minutes for b in r_blocks if b.allocation == "PT")
-        r_sp = sum(b.duration_minutes if b.allocation == "SP" else float(b.slow_progress_hours or 0) * 60 for b in r_blocks)
-        r_alloc_upa = sum(b.duration_minutes for b in r_blocks if b.allocation == "UPA")
-        r_alloc_npt = sum(b.duration_minutes for b in r_blocks if b.allocation == "NPT")
-        r_prod = sum(b.duration_minutes for b in r_blocks if b.is_productive)
-        r_unacc = period_balance(r.report_type, r.period_minutes, r_logged)
-
-        total_planned_min += r_planned
-        total_upa_min += r_upa
-        total_npt_min += r_npt
-        total_prod_min += r_prod
-        total_unaccounted_min += r_unacc
-        alloc_min["PT"] += r_pt
-        alloc_min["UPA"] += r_alloc_upa
-        alloc_min["NPT"] += r_alloc_npt
-        alloc_min["SP"] += r_sp
+        r_raw_logged = sum(int(b.duration_minutes or 0) for b in r_blocks)
+        r_unacc = period_balance(r.report_type, r.period_minutes, r_raw_logged)
+        r_tb = summarise_blocks(r_blocks, unaccounted_minutes=r_unacc)
+        total_tb.merge(r_tb)
+        scope_tb[r.scope].merge(r_tb)
+        scope_report_counts[r.scope]["total"] += 1
+        if r.status in ("submitted", "approved"):
+            scope_report_counts[r.scope]["confirmed"] += 1
+        elif r.status in ("draft", "in_review"):
+            scope_report_counts[r.scope]["draft"] += 1
 
         r_foot, r_rot = penetration(r, r_blocks)
         r_rop = compute_rop(r_foot, r_rot, scope=r.scope)
@@ -318,18 +355,14 @@ def well_operation_summary(
             pg = phase_groups.setdefault((r.scope, section_id, phase_id), {
                 "scope": r.scope, "phase": labels["phase"].get(phase_id, ""),
                 "hole_section": labels["hole_section"].get(section_id, ""),
-                "reports": 0, "events": 0, "logged_min": 0, "planned_min": 0,
-                "upa_min": 0, "npt_min": 0, "start_md_m": None, "end_md_m": None,
+                "reports": 0, "events": 0, "tb": TimeBreakdown(), "start_md_m": None, "end_md_m": None,
                 "end_tvd_m": None, "footage_m": Decimal(0), "rot_hours": Decimal(0),
                 "rop_foot": Decimal(0), "rop_rot": Decimal(0),
             })
             pg["reports"] += 1
             pg["events"] += len(members)
             for block in members:
-                pg["logged_min"] += block.duration_minutes
-                bucket = {"Planned": "planned_min", "UPA": "upa_min", "NPT": "npt_min"}.get(block.classification)
-                if bucket:
-                    pg[bucket] += block.duration_minutes
+                pg["tb"].add_block(block)
             if len(grouped_blocks) == 1:
                 start, end, tvd = r.depth_start_m, r.depth_end_m, r.tvd_m
                 footage, rot, paired_foot = day_progress, r_rot, r_foot
@@ -354,9 +387,10 @@ def well_operation_summary(
                     pg["rop_rot"] += rot
 
         for b in r_blocks:
-            cum_minutes += b.duration_minutes
-            dur_h = _hrs(b.duration_minutes)
-            cum_d = round(cum_minutes / 1440.0, 3)
+            scope_cum_minutes[r.scope] += b.duration_minutes
+            b_tb = summarise_blocks([b])
+            dur_h = hours_float(b_tb.logged_minutes)
+            cum_d = days_float(scope_cum_minutes[r.scope])
 
             operation_name = op_label = labels["operation"].get(b.operation_id, "")
             operation_code = labels["operation_code"].get(b.operation_id, "")
@@ -389,8 +423,10 @@ def well_operation_summary(
                 if r.scope == "completion"
                 else (b.rop_m_per_hr if b.rop_m_per_hr is not None else compute_rop(b_foot, b.rotating_hours))
             )
-            npt_h = dur_h if (b.classification == "NPT" or b.allocation == "NPT") else 0.0
-            pt_h = 0.0 if npt_h > 0 else dur_h
+            pt_h = hours_float(b_tb.pt_minutes)
+            alloc_upa_h = hours_float(b_tb.alloc_upa_minutes)
+            npt_h = hours_float(b_tb.alloc_npt_minutes)
+            sp_h = hours_float(b_tb.sp_minutes)
 
             activities.append(
                 {
@@ -417,7 +453,7 @@ def well_operation_summary(
                     "start_wat": format_wat(b.started_at, "%Y-%m-%d %H:%M"),
                     "end_wat": format_wat(b.ended_at, "%Y-%m-%d %H:%M"),
                     "duration_minutes": b.duration_minutes,
-                    "cum_hours": _hrs(cum_minutes),
+                    "cum_hours": hours_float(scope_cum_minutes[r.scope]),
                     "phase": phase_label,
                     "phase_code": labels["phase_code"].get(b.phase_id, ""),
                     "phase_label": phase_label,
@@ -442,7 +478,12 @@ def well_operation_summary(
                     "duration_hours": dur_h,
                     "cum_days": cum_d,
                     "pt_hours": pt_h,
+                    "upa_hours": alloc_upa_h,
                     "npt_hours": npt_h,
+                    "sp_hours": sp_h,
+                    "planned_hours": hours_float(b_tb.planned_minutes),
+                    "act_upa_hours": hours_float(b_tb.upa_minutes),
+                    "act_npt_hours": hours_float(b_tb.npt_minutes),
                     "rotating_hours": _num(b.rotating_hours),
                     "rop_m_per_hr": _num(b_rop),
                     "agency": "" if agency == "Unassigned" else agency,
@@ -457,10 +498,11 @@ def well_operation_summary(
                 }
             )
 
-            gkey = (agency, b.phase_id, b.operation_id, cause_label, b.classification, b.allocation)
+            gkey = (r.scope, agency, b.phase_id, b.operation_id, cause_label, b.classification, b.allocation)
             grp = pt_npt_groups.setdefault(
                 gkey,
                 {
+                    "scope": r.scope,
                     "agency": agency,
                     "phase": phase_label,
                     "operation": op_label or "General",
@@ -472,37 +514,25 @@ def well_operation_summary(
                     "classification": b.classification,
                     "allocation": b.allocation,
                     "sample_reason": "",
-                    "pt_min": 0,
-                    "upa_min": 0,
-                    "npt_min": 0,
-                    "sp_min": 0,
-                    "total_min": 0,
+                    "tb": TimeBreakdown(),
                     "events": 0,
                 },
             )
             if not grp["sample_reason"] and (b.reason or b.narrative):
                 grp["sample_reason"] = (b.reason or b.narrative)[:200]
             grp["events"] += 1
-            grp["total_min"] += b.duration_minutes
-            if b.classification == "NPT" or b.allocation == "NPT":
-                grp["npt_min"] += b.duration_minutes
-            elif b.classification == "UPA" or b.allocation == "UPA":
-                grp["upa_min"] += b.duration_minutes
-            elif b.allocation == "SP":
-                grp["sp_min"] += b.duration_minutes
-            else:
-                grp["pt_min"] += b.duration_minutes
-            if b.allocation != "SP":
-                grp["sp_min"] += float(b.slow_progress_hours or 0) * 60
+            grp["tb"].add_block(b)
 
         r_casing = (
             f'{r.last_casing_size_in}" @ {r.last_casing_depth_m} m'
             if r.last_casing_size_in is not None and r.last_casing_depth_m is not None
             else (f'{r.last_casing_size_in}"' if r.last_casing_size_in is not None else "")
         )
-        r_prod_min = sum(b.duration_minutes for b in r_blocks if b.is_productive)
         lead_row = lead_lag_by_report.get(r.id, {})
         schedule_row = lag_by_report.get(r.id, {})
+        r_tot_h, r_act_h = r_tb.activity_hours_reconciled()
+        _, r_alloc_h = r_tb.allocation_hours_reconciled()
+        r_tot_d, r_alloc_d = r_tb.allocation_days_reconciled()
         daily_rollup.append(
             {
                 "id": r.id,
@@ -550,15 +580,23 @@ def well_operation_summary(
                 "blocks_count": len(r_blocks),
                 "block_count": len(r_blocks),
                 "survey_count": sum(1 for s in surveys_raw if s.report_id == r.id),
-                "logged_hours": _hrs(r_logged),
-                "cum_days": round(cum_minutes / 1440.0, 3),
-                "planned_hours": _hrs(r_planned),
-                "upa_hours": _hrs(r_upa),
-                "npt_hours": _hrs(r_npt),
-                "pt_hours": _hrs(r_pt),
-                "sp_hours": _hrs(r_sp),
-                "productive_pct": round((r_prod_min / r_logged) * 100.0, 2) if r_logged else 0.0,
-                "unaccounted_hours": _hrs(r_unacc),
+                "logged_hours": float(r_tot_h),
+                "logged_days": float(r_tot_d),
+                "cum_days": days_float(scope_cum_minutes[r.scope]),
+                "planned_hours": float(r_act_h["Planned"]),
+                "upa_hours": float(r_act_h["UPA"]),
+                "npt_hours": float(r_act_h["NPT"]),
+                "pt_hours": float(r_alloc_h["PT"]),
+                "alloc_upa_hours": float(r_alloc_h["UPA"]),
+                "alloc_npt_hours": float(r_alloc_h["NPT"]),
+                "pt_days": float(r_alloc_d["PT"]),
+                "alloc_upa_days": float(r_alloc_d["UPA"]),
+                "alloc_npt_days": float(r_alloc_d["NPT"]),
+                "sp_hours": hours_float(r_tb.sp_minutes),
+                "sp_days": days_float(r_tb.sp_minutes),
+                "legacy_sp_hours": hours_float(r_tb.legacy_sp_minutes),
+                "productive_pct": pct_float(r_tb.productive_minutes, r_tb.logged_minutes, places=2),
+                "unaccounted_hours": hours_float(r_tb.unaccounted_minutes),
                 "lag_days": day_lag,
                 "pob_count": r.pob_count,
                 "current_status": r.current_status,
@@ -568,21 +606,37 @@ def well_operation_summary(
             }
         )
 
-    total_logged_h = _hrs(cum_minutes)
+    cum_minutes = total_tb.logged_minutes
+    total_logged_h_dec, tot_act_h = total_tb.activity_hours_reconciled()
+    total_logged_h = float(total_logged_h_dec)
+    ordered_ptnpt = sorted(
+        pt_npt_groups.values(),
+        key=lambda g: (-g["tb"].alloc_npt_minutes, -g["tb"].alloc_upa_minutes, -g["tb"].logged_minutes),
+    )
+    ptnpt_keys = [str(i) for i in range(len(ordered_ptnpt))]
+    ptnpt_min_map = {str(i): g["tb"].logged_minutes for i, g in enumerate(ordered_ptnpt)}
+    _, ptnpt_days_map = reconcile_days(ptnpt_min_map, ptnpt_keys, total_minutes=cum_minutes)
+    _, ptnpt_hours_map = reconcile_hours(ptnpt_min_map, ptnpt_keys, total_minutes=cum_minutes)
+    ptnpt_shares_map = reconcile_pcts(ptnpt_min_map, ptnpt_keys, places=2)
     pt_npt_rows = []
-    for idx, grp in enumerate(
-        sorted(pt_npt_groups.values(), key=lambda g: (-g["npt_min"], -g["upa_min"], -g["total_min"])), 1
-    ):
-        tot_h = _hrs(grp["total_min"])
-        share = round((grp["total_min"] / cum_minutes) * 100.0, 2) if cum_minutes else 0.0
+    for idx, grp in enumerate(ordered_ptnpt, 1):
+        gk = str(idx - 1)
+        gtb: TimeBreakdown = grp["tb"]
+        tot_h = float(ptnpt_hours_map[gk])
+        tot_d = float(ptnpt_days_map[gk])
+        _, g_alloc_h = reconcile_hours(gtb.allocation_map, ("PT", "UPA", "NPT"), target_total_hours=ptnpt_hours_map[gk])
+        _, g_alloc_d = reconcile_days(gtb.allocation_map, ("PT", "UPA", "NPT"), target_total_days=ptnpt_days_map[gk])
+        share = float(ptnpt_shares_map[gk])
+        # Consistent allocation-axis denominator (alloc_npt_minutes), matching row numerator.
         npt_share = (
-            round((grp["npt_min"] / total_npt_min) * 100.0, 2)
-            if total_npt_min and grp["npt_min"]
+            pct_float(gtb.alloc_npt_minutes, total_tb.alloc_npt_minutes, places=2)
+            if total_tb.alloc_npt_minutes and gtb.alloc_npt_minutes
             else 0.0
         )
         pt_npt_rows.append(
             {
                 "id": f"ptnpt-{idx}",
+                "scope": grp["scope"],
                 "classification": grp["classification"],
                 "allocation": grp["allocation"],
                 "agency": grp["agency"],
@@ -592,12 +646,17 @@ def well_operation_summary(
                 "code": grp["npt_code"],
                 "cause": grp["cause"],
                 "cause_code": grp["cause_code"],
-                "pt_hours": _hrs(grp["pt_min"]),
-                "upa_hours": _hrs(grp["upa_min"]),
-                "npt_hours": _hrs(grp["npt_min"]),
-                "sp_hours": _hrs(grp["sp_min"]),
+                "pt_hours": float(g_alloc_h["PT"]),
+                "upa_hours": float(g_alloc_h["UPA"]),
+                "npt_hours": float(g_alloc_h["NPT"]),
+                "pt_days": float(g_alloc_d["PT"]),
+                "upa_days": float(g_alloc_d["UPA"]),
+                "npt_days": float(g_alloc_d["NPT"]),
+                "sp_hours": hours_float(gtb.sp_minutes),
+                "sp_days": days_float(gtb.sp_minutes),
+                "legacy_sp_hours": hours_float(gtb.legacy_sp_minutes),
                 "hours": tot_h,
-                "days": round(grp["total_min"] / 1440.0, 3),
+                "days": tot_d,
                 "total_hours": tot_h,
                 "share_pct": share,
                 "pct_of_total": share,
@@ -607,12 +666,21 @@ def well_operation_summary(
             }
         )
 
+    ordered_phases = list(phase_groups.values())
+    phase_keys = [str(i) for i in range(len(ordered_phases))]
+    phase_min_map = {str(i): pg["tb"].logged_minutes for i, pg in enumerate(ordered_phases)}
+    _, phase_days_map = reconcile_days(phase_min_map, phase_keys, total_minutes=cum_minutes)
+    _, phase_hours_map = reconcile_hours(phase_min_map, phase_keys, total_minutes=cum_minutes)
     phase_rows = []
-    for idx, pg in enumerate(phase_groups.values(), 1):
+    for idx, pg in enumerate(ordered_phases, 1):
+        pk = str(idx - 1)
+        ptb: TimeBreakdown = pg["tb"]
         p_rop = compute_rop(pg["rop_foot"], pg["rop_rot"]) if pg["rop_rot"] > 0 else None
-        p_prod_min = pg["logged_min"] - pg["npt_min"]
-        p_days = round(pg["logged_min"] / 1440.0, 3)
-        p_hours = _hrs(pg["logged_min"])
+        p_days = float(phase_days_map[pk])
+        p_hours = float(phase_hours_map[pk])
+        _, p_act_h = reconcile_hours(ptb.activity_map, ("Planned", "UPA", "NPT"), target_total_hours=phase_hours_map[pk])
+        _, p_alloc_h = reconcile_hours(ptb.allocation_map, ("PT", "UPA", "NPT"), target_total_hours=phase_hours_map[pk])
+        _, p_alloc_d = reconcile_days(ptb.allocation_map, ("PT", "UPA", "NPT"), target_total_days=phase_days_map[pk])
         phase_rows.append(
             {
                 "id": f"phase-{idx}",
@@ -631,13 +699,22 @@ def well_operation_summary(
                 "total_hours": p_hours,
                 "days": p_days,
                 "total_days": p_days,
-                "planned_hours": _hrs(pg["planned_min"]),
-                "pt_hours": _hrs(pg["planned_min"]),
-                "upa_hours": _hrs(pg["upa_min"]),
-                "npt_hours": _hrs(pg["npt_min"]),
-                "sp_hours": 0.0,
-                "productive_pct": round((p_prod_min / pg["logged_min"]) * 100.0, 2) if pg["logged_min"] else 0.0,
-                "npt_pct": round((pg["npt_min"] / pg["logged_min"]) * 100.0, 2) if pg["logged_min"] else 0.0,
+                # Activity type axis
+                "planned_hours": float(p_act_h["Planned"]),
+                "upa_hours": float(p_act_h["UPA"]),
+                "npt_hours": float(p_act_h["NPT"]),
+                # Allocation axis (PT + alloc_upa + alloc_npt == logged; SP subset of PT)
+                "pt_hours": float(p_alloc_h["PT"]),
+                "alloc_upa_hours": float(p_alloc_h["UPA"]),
+                "alloc_npt_hours": float(p_alloc_h["NPT"]),
+                "pt_days": float(p_alloc_d["PT"]),
+                "alloc_upa_days": float(p_alloc_d["UPA"]),
+                "alloc_npt_days": float(p_alloc_d["NPT"]),
+                "sp_hours": hours_float(ptb.sp_minutes),
+                "sp_days": days_float(ptb.sp_minutes),
+                "productive_hours": hours_float(ptb.productive_minutes),
+                "productive_pct": pct_float(ptb.productive_minutes, ptb.logged_minutes, places=2),
+                "npt_pct": pct_float(ptb.npt_minutes, ptb.logged_minutes, places=2),
                 "rotating_hours": _num(pg["rot_hours"]) if pg["rot_hours"] > 0 else None,
                 "rop_m_per_hr": _num(p_rop),
             }
@@ -677,12 +754,14 @@ def well_operation_summary(
     dlss = [s.dls_deg_per_30m for s in surveys_raw if s.dls_deg_per_30m is not None]
     pobs = [r.pob_count for r in reports if r.pob_count is not None]
     overall_rop = compute_rop(rop_footage, rop_rot_hours) if rop_rot_hours > 0 else None
-    cum_days_val = round(cum_minutes / 1440.0, 3)
+    tot_d_dec, tot_act_d = total_tb.activity_days_reconciled()
+    _, tot_alloc_h = total_tb.allocation_hours_reconciled()
+    _, tot_alloc_d = total_tb.allocation_days_reconciled()
+    cum_days_val = float(tot_d_dec)
     opening_md_val = _num(start_mds[0]) if start_mds else None
     closing_md_val = _num(end_mds[-1]) if end_mds else None
     closing_tvd_val = _num(tvds[-1]) if tvds else (_num(survey_tvds[-1]) if survey_tvds else None)
     auth_md_val = _num(auth_mds[-1]) if auth_mds else None
-    nonprod_min = max(0, cum_minutes - total_prod_min)
 
     latest_lag = latest_position["lag_days"] if latest_position else None
     latest_report = max(
@@ -700,44 +779,118 @@ def well_operation_summary(
     scope_total_as_of = None
     if latest_verified is not None:
         scope_total_lead, scope_total_as_of = reports_svc._scope_total_lead_lag(db, latest_verified)
-    # Sequence outcome is the realised variance of finished codes, not elapsed
-    # schedule position. Read the same confirmed ledger as the sequence view.
+    # Sequence outcome is the realised variance of finished codes (SP label only),
+    # kept strictly separate from elapsed schedule position (``lag_days``).
     verified_scopes = {r.scope for r in reports if r.status in analytics.VERIFIED}
-    outcomes = [
-        ledger.totals.realised_variance_days
-        for baseline in active_plans if baseline.scope in verified_scopes
-        for ledger in [reports_svc._ledger(db, baseline)]
-        if ledger.totals.realised_variance_days is not None
-    ]
+    outcomes = []
+    for baseline in active_plans:
+        if baseline.scope not in verified_scopes:
+            continue
+        ctx = ledger_contexts.get(baseline.id)
+        if ctx is None:
+            ctx = reports_svc.preload_ledger_context(db, baseline)
+            ledger_contexts[baseline.id] = ctx
+        ledger = reports_svc._ledger(db, baseline, **ctx)
+        if ledger.totals.realised_variance_days is not None:
+            outcomes.append(ledger.totals.realised_variance_days)
     outcome = _num(sum(outcomes)) if outcomes else None
+
+    scopes_present = sorted({r.scope for r in reports} | set(rejected_by_scope.keys()))
+    if scope:
+        scopes_present = [scope] if (scope in scopes_present or reports) else []
+    scope_count = max(1, len(scopes_present)) if not scope else 1
+    unit_day = day_unit_label(1, scope_count)
+    unit_hour = hour_unit_label(1, scope_count)
+
+    # Separate per-scope sections so Drilling and Completion are never silently
+    # merged when ``scope`` is omitted.
+    scope_sections = []
+    for sc in scopes_present:
+        stb = scope_tb.get(sc, TimeBreakdown())
+        s_h_dec, s_act_h = stb.activity_hours_reconciled()
+        s_d_dec, s_act_d = stb.activity_days_reconciled()
+        _, s_alloc_h = stb.allocation_hours_reconciled()
+        _, s_alloc_d = stb.allocation_days_reconciled()
+        sc_counts = scope_report_counts.get(sc, {})
+        scope_sections.append(
+            {
+                "scope": sc,
+                "time_unit_label": "days",
+                "hour_unit_label": "hours",
+                "rejected_reports": rejected_by_scope.get(sc, 0),
+                "kpis": {
+                    "total_reports": sc_counts.get("total", 0),
+                    "confirmed_reports": sc_counts.get("confirmed", 0),
+                    "draft_reports": sc_counts.get("draft", 0),
+                    "rejected_reports": rejected_by_scope.get(sc, 0),
+                    "total_logged_minutes": stb.logged_minutes,
+                    "total_logged_hours": float(s_h_dec),
+                    "total_logged_days": float(s_d_dec),
+                    "planned_hours": float(s_act_h["Planned"]),
+                    "upa_hours": float(s_act_h["UPA"]),
+                    "npt_hours": float(s_act_h["NPT"]),
+                    "planned_days": float(s_act_d["Planned"]),
+                    "upa_days": float(s_act_d["UPA"]),
+                    "npt_days": float(s_act_d["NPT"]),
+                    "pt_hours": float(s_alloc_h["PT"]),
+                    "alloc_upa_hours": float(s_alloc_h["UPA"]),
+                    "alloc_npt_hours": float(s_alloc_h["NPT"]),
+                    "pt_days": float(s_alloc_d["PT"]),
+                    "alloc_upa_days": float(s_alloc_d["UPA"]),
+                    "alloc_npt_days": float(s_alloc_d["NPT"]),
+                    "sp_hours": hours_float(stb.sp_minutes),
+                    "sp_days": days_float(stb.sp_minutes),
+                    "legacy_sp_hours": hours_float(stb.legacy_sp_minutes),
+                    "unaccounted_hours": hours_float(stb.unaccounted_minutes),
+                    "productive_pct": pct_float(stb.productive_minutes, stb.logged_minutes, places=2),
+                    "npt_pct": pct_float(stb.npt_minutes, stb.logged_minutes, places=2),
+                },
+                "daily_rollup": [row for row in daily_rollup if row["scope"] == sc],
+                "phase_breakdown": [row for row in phase_rows if row["scope"] == sc],
+                "pt_npt_breakdown": [row for row in pt_npt_rows if row["scope"] == sc],
+            }
+        )
 
     kpis = {
         "total_reports": len(reports),
         "drilling_reports": sum(1 for r in reports if r.scope == "drilling"),
         "completion_reports": sum(1 for r in reports if r.scope == "completion"),
-        "draft_reports": sum(1 for r in reports if r.status in ("draft", "in_review", "rejected")),
+        "draft_reports": sum(1 for r in reports if r.status in ("draft", "in_review")),
+        "rejected_reports": total_rejected,
         "submitted_reports": sum(1 for r in reports if r.status == "submitted"),
         "approved_reports": sum(1 for r in reports if r.status == "approved"),
         "reopened_reports": sum(1 for r in reports if r.reopened_at is not None),
         "awaiting_review": sum(1 for r in reports if r.extraction_status == "needs_review"),
         "total_blocks": len(activities),
+        "total_logged_minutes": cum_minutes,
         "total_logged_hours": total_logged_h,
         "total_logged_days": cum_days_val,
         "cum_logged_days": cum_days_val,
-        "planned_hours": _hrs(total_planned_min),
-        "upa_hours": _hrs(total_upa_min),
-        "npt_hours": _hrs(total_npt_min),
-        "productive_hours": _hrs(total_prod_min),
-        "nonproductive_hours": _hrs(nonprod_min),
-        "productive_pct": round((total_prod_min / cum_minutes) * 100.0, 2) if cum_minutes else 0.0,
-        "npt_pct": round((total_npt_min / cum_minutes) * 100.0, 2) if cum_minutes else 0.0,
-        "upa_pct": round((total_upa_min / cum_minutes) * 100.0, 2) if cum_minutes else 0.0,
-        "sp_pct": round((alloc_min["SP"] / cum_minutes) * 100.0, 2) if cum_minutes else 0.0,
-        "pt_hours": _hrs(alloc_min["PT"]),
-        "alloc_upa_hours": _hrs(alloc_min["UPA"]),
-        "alloc_npt_hours": _hrs(alloc_min["NPT"]),
-        "sp_hours": _hrs(alloc_min["SP"]),
-        "unaccounted_hours": _hrs(total_unaccounted_min),
+        "planned_hours": float(tot_act_h["Planned"]),
+        "upa_hours": float(tot_act_h["UPA"]),
+        "npt_hours": float(tot_act_h["NPT"]),
+        "planned_days_logged": float(tot_act_d["Planned"]),
+        "upa_days_logged": float(tot_act_d["UPA"]),
+        "npt_days_logged": float(tot_act_d["NPT"]),
+        "productive_hours": hours_float(total_tb.productive_minutes),
+        "nonproductive_hours": hours_float(total_tb.nonproductive_minutes),
+        "productive_pct": pct_float(total_tb.productive_minutes, cum_minutes, places=2),
+        "npt_pct": pct_float(total_tb.npt_minutes, cum_minutes, places=2),
+        "upa_pct": pct_float(total_tb.upa_minutes, cum_minutes, places=2),
+        "sp_pct": pct_float(total_tb.sp_minutes, cum_minutes, places=2),
+        "sp_share_of_pt_pct": pct_float(total_tb.sp_minutes, total_tb.pt_minutes, places=2),
+        "pt_hours": float(tot_alloc_h["PT"]),
+        "alloc_upa_hours": float(tot_alloc_h["UPA"]),
+        "alloc_npt_hours": float(tot_alloc_h["NPT"]),
+        "pt_days": float(tot_alloc_d["PT"]),
+        "alloc_upa_days": float(tot_alloc_d["UPA"]),
+        "alloc_npt_days": float(tot_alloc_d["NPT"]),
+        "sp_hours": hours_float(total_tb.sp_minutes),
+        "sp_days": days_float(total_tb.sp_minutes),
+        "legacy_sp_hours": hours_float(total_tb.legacy_sp_minutes),
+        "unaccounted_hours": hours_float(total_tb.unaccounted_minutes),
+        "time_unit_label": unit_day,
+        "hour_unit_label": unit_hour,
         "opening_md_m": opening_md_val,
         "start_md_m": opening_md_val,
         "closing_md_m": closing_md_val,
@@ -754,10 +907,10 @@ def well_operation_summary(
         "total_rotating_hours": _num(total_rot_hours) if total_rot_hours > 0 else 0.0,
         "avg_rop_m_per_hr": _num(overall_rop),
         "planned_days": planned_days_total,
-        # Unified lead/lag: finished sequence variance minus SP hours, divided by 24.
-        "lag_days": outcome if outcome is not None else latest_lag,
-        "schedule_position_days": outcome if outcome is not None else latest_lag,
-        "schedule_position_basis": "Finished codes · planned − confirmed hours − SP ÷ 24" if outcome is not None else (latest_position.get("elapsed_basis", "") if latest_position else ""),
+        # Schedule position stays distinct from realised sequence variance (never overwritten).
+        "lag_days": latest_lag,
+        "schedule_position_days": latest_lag,
+        "schedule_position_basis": latest_position.get("elapsed_basis", "") if latest_position else "",
         "schedule_position_source":
             (f"{latest_position['scope']} · " if not scope else "") + latest_position.get("source", "")
             if latest_position else "",
@@ -788,6 +941,7 @@ def well_operation_summary(
         "scope_lead_scope": latest_verified.scope if latest_verified else "",
         "scope_lead_as_of": scope_total_as_of.isoformat() if scope_total_as_of else None,
         "sequence_variance_days": outcome,
+        "sequence_variance_basis": "Finished codes · planned − confirmed hours ÷ 24 (SP label only)",
         "lag_basis": "schedule position · effective planned cumulative days at checkpoint − elapsed days",
         "survey_count": len(survey_rows),
         "max_inc_deg": _num(max(incs)) if incs else None,
@@ -795,7 +949,7 @@ def well_operation_summary(
         "latest_pob": pobs[-1] if pobs else None,
     }
 
-    scope_label = scope.title() if scope else "Drilling & Completion"
+    scope_label = scope.title() if scope else ("Drilling & Completion (separate scopes)" if len(scopes_present) > 1 else (scopes_present[0].title() if scopes_present else "Drilling & Completion"))
     return {
         "generated_at": wat_now(),
         "timezone": WAT_TZ_NAME,
@@ -810,8 +964,14 @@ def well_operation_summary(
         "customer": customer,
         "uwi": uwi,
         "datum": datum,
+        "scope": scope or "",
         "scope_label": scope_label,
+        "scopes_present": scopes_present,
+        "scope_sections": scope_sections,
         "include_drafts": include_drafts,
+        "rejected_reports": total_rejected,
+        "time_unit_label": unit_day,
+        "hour_unit_label": unit_hour,
         "milestone_origins": milestone_origins,
         "first_report_date": reports[0].report_date if reports else None,
         "last_report_date": reports[-1].report_date if reports else None,

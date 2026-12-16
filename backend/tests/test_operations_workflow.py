@@ -239,9 +239,10 @@ def test_real_programme_to_reviewed_daily_kpis():
         assert k["total_logged_hours"] == 24.0 and k["npt_hours"] == round(block["duration_minutes"] / 60, 3)
         assert k["avg_rop"] == round(135 / 13.42, 3) and dash["npt_by_agency"][0]["agency"] == "Rig contractor"
         curve = get("/analytics/time-depth", params=folder)
-        assert curve["actual"][0]["cum_days"] == 54 and curve["actual"][0]["depth_m"] == 4127
+        # Milestone-first schedule origin: 1 operating day elapsed from spud/programme start (not printed DFS 54).
+        assert curve["actual"][0]["cum_days"] == 1.0 and curve["actual"][0]["depth_m"] == 4127
         # Lead is positive, lag negative: the curve reports planned minus actual.
-        assert curve["lag_series"][0]["lag_days"] == round(float(checkpoint["cum_planned_days"]) - 54, 3)
+        assert curve["lag_series"][0]["lag_days"] == round(float(checkpoint["cum_planned_days"]) - 1.0, 3)
         replacement = post("/plans", json=dict(**folder, label="Programme B"))
         path = "/plans/" + replacement["id"]
         put(

@@ -8,8 +8,18 @@ The organisation's rule, in the order the daily report lists the fields:
   Planned work needs no cause: nothing went wrong, so there is nothing to
   explain. NPT and UPA both need one, because unplanned time has to say why.
 * **Operations** (the Code Library downtime work list), **Agency / service
-  vendor** and the **Responsible agency label** stay optional. They are filled
-  by a correlation when one exists, and the engineer may always add them.
+  vendor**, **Responsible agency label**, and **Reason** are optional in
+  ``describe_missing`` during draft save, and **conditionally enforced at
+  submission** by ``reports.submit_refusals`` according to workspace
+  ``OpsSettings``:
+  * ``require_operations`` (default ``True``): requires ``operation_id`` on NPT
+    and UPA blocks.
+  * ``require_npt_agency`` (default ``False``): requires a responsible agency,
+    vendor, or responsible-party label on NPT and UPA blocks.
+  * ``require_npt_reason`` (default ``True``): requires a non-empty ``reason``
+    on NPT and UPA blocks.
+  They may be pre-filled by a correlation when one exists, and the engineer may
+  always add them.
 
 The Activity type is a property of the Master Data Activity record the engineer
 selects, so ``classification`` on the block is a stored copy of that type. The

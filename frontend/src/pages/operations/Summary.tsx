@@ -140,7 +140,7 @@ export default function OperationsSummary() {
   const [scope, setScope] = useState(params.get('scope') || '')
   const [from, setFrom] = useState(params.get('from') || '')
   const [to, setTo] = useState(params.get('to') || '')
-  const [includeDrafts, setIncludeDrafts] = useState(params.get('drafts') !== 'false')
+  const [includeDrafts, setIncludeDrafts] = useState(params.get('drafts') === 'true')
   const [view, setView] = useState<LedgerView>(params.get('view') === 'day' || params.get('view') === 'sequence' ? params.get('view') as LedgerView : 'summary')
   const [tab, setTab] = useState<SummaryTab>('activities')
   const [selectedLineId, setSelectedLineId] = useState(params.get('line') || '')
@@ -199,7 +199,7 @@ export default function OperationsSummary() {
     if (view !== 'sequence') {
       if (from) next.set('from', from)
       if (to) next.set('to', to)
-      if (!includeDrafts) next.set('drafts', 'false')
+      if (includeDrafts) next.set('drafts', 'true')
     }
     if (view === 'sequence' && selectedItemId) next.set('code', selectedItemId)
     if (view === 'summary' && selectedLineId) next.set('line', selectedLineId)
@@ -851,6 +851,40 @@ export default function OperationsSummary() {
 
       <ErrorMessage message={error} />
 
+      {view !== 'sequence' && includeDrafts && (
+        <Alert severity="warning" sx={{ mb: 1.5 }}>
+          Provisional view: unsubmitted <strong>draft</strong> and <strong>in-review</strong> reports are included in the summary and register below. Rejected reports remain excluded.
+        </Alert>
+      )}
+      {view !== 'sequence' && summary && (summary.rejected_reports ?? summary.kpis?.rejected_reports ?? 0) > 0 && (
+        <Alert severity="info" sx={{ mb: 1.5 }}>
+          {summary.rejected_reports ?? summary.kpis.rejected_reports} rejected report{(summary.rejected_reports ?? summary.kpis.rejected_reports) === 1 ? ' is' : 's are'} excluded from these totals and tracked separately.
+        </Alert>
+      )}
+      {view !== 'sequence' && !scope && summary && (summary.scope_sections?.length ?? 0) > 1 && (
+        <Paper variant="outlined" sx={{ p: 1.5, mb: 1.5, borderColor: 'var(--ops-border)', bgcolor: 'var(--ops-surface-1)' }}>
+          <Typography fontSize={12} fontWeight={700} mb={0.75}>
+            Separate scope breakdown · combined totals are reported in {summary.time_unit_label || 'well-scope-days'} ({summary.hour_unit_label || 'well-scope-hours'})
+          </Typography>
+          <Box display="grid" gap={1.25} gridTemplateColumns={{ xs: '1fr', md: `repeat(${summary.scope_sections!.length}, minmax(0, 1fr))` }}>
+            {summary.scope_sections!.map((sec) => (
+              <Paper key={sec.scope} variant="outlined" sx={{ p: 1.25, borderRadius: 1.25 }}>
+                <Typography fontSize={11} fontWeight={800} textTransform="uppercase" color="text.secondary">
+                  {sec.scope} · {sec.kpis.total_reports ?? 0} report(s){(sec.rejected_reports ?? 0) > 0 ? ` (${sec.rejected_reports} rejected excl.)` : ''}
+                </Typography>
+                <Typography fontSize={15} fontWeight={800} className="tnum" mt={0.25}>
+                  {Number(sec.kpis.total_logged_hours ?? 0).toFixed(3)} h · {Number(sec.kpis.total_logged_days ?? 0).toFixed(3)} d
+                </Typography>
+                <Typography fontSize={11.5} color="text.secondary" className="tnum">
+                  PT {Number(sec.kpis.pt_hours ?? 0).toFixed(3)} h · UPA {Number(sec.kpis.alloc_upa_hours ?? 0).toFixed(3)} h · NPT {Number(sec.kpis.alloc_npt_hours ?? 0).toFixed(3)} h
+                  {Number(sec.kpis.sp_hours ?? 0) > 0 ? ` · SP (of PT) ${Number(sec.kpis.sp_hours).toFixed(3)} h` : ''}
+                </Typography>
+              </Paper>
+            ))}
+          </Box>
+        </Paper>
+      )}
+
       {!well && !dayLoading && !ledgerLoading && (
         <Caution cautionKey="no-well-selected" page={CAUTION_PAGE} severity="info" signature={[wells.length]}>
           No wells are registered yet, or no well is selected. Choose a well above to read its sequence ledger.
@@ -1260,7 +1294,12 @@ export default function OperationsSummary() {
                   <Tab value="surveys" label={`Directional Surveys (${summary.surveys.length})`} />
                 </Tabs>
 
-                {tab === 'activities' && <OperationsLogKpis rows={summary.activities} />}
+                {tab === 'activities' && (
+                  <OperationsLogKpis
+                    rows={summary.activities}
+                    unitLabel={summary.time_unit_label && summary.time_unit_label !== 'days' ? summary.time_unit_label : 'd'}
+                  />
+                )}
                 {tab === 'activities' && (
                   <DataTable
                     rows={summary.activities}

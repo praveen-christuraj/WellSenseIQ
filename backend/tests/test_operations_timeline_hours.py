@@ -171,7 +171,8 @@ def test_an_open_activity_reports_progress_not_a_lead():
         assert closed["variance_hours"] == "0.000"
         refreshed = good(client.get(OPS + f"/reports/{report['id']}", headers=headers))["blocks"][0]
         assert refreshed["timeline_sequence_state"] == "complete"
-        assert refreshed["timeline_variance_hours"] == "0.000"
+        # Verdict lives on the closed code, never copied onto individual lines.
+        assert refreshed["timeline_variance_hours"] is None
         assert refreshed["timeline_comparison"] == "on"
 
 
@@ -204,10 +205,11 @@ def test_the_system_compares_the_matched_activity_in_hours_not_calendar_days():
         # The wiper trip planned 6 h and took 4 h → 2 h early = a lead.
         assert _close(client, headers, plan["id"], trip["id"])["variance_hours"] == "2.000"
         rows = good(client.get(OPS + f"/reports/{report['id']}", headers=headers))["blocks"]
-        assert rows[0]["timeline_variance_hours"] == "-3.000"
-        assert rows[0]["timeline_variance_days"] == "-0.125"
+        # Verdict lives on the closed code, not repeated on each block line.
+        assert rows[0]["timeline_variance_hours"] is None
+        assert rows[0]["timeline_variance_days"] is None
         assert rows[0]["timeline_comparison"] == "behind"
-        assert rows[1]["timeline_variance_hours"] == "2.000"
+        assert rows[1]["timeline_variance_hours"] is None
         assert rows[1]["timeline_comparison"] == "ahead"
 
 
@@ -245,7 +247,7 @@ def test_an_engineer_correction_recomputes_the_variance_and_survives_a_resuggest
         item = _items(client, headers, plan)[0]
         assert _close(client, headers, plan["id"], item["id"])["variance_hours"] == "-1.000"
         closed = good(client.get(OPS + f"/reports/{report['id']}", headers=headers))["blocks"][0]
-        assert closed["timeline_variance_hours"] == "-1.000"
+        assert closed["timeline_variance_hours"] is None
         assert closed["timeline_comparison"] == "behind"
         assert refreshed["timeline_actual_edited"] is True
         assert refreshed["timeline_edited_by"]
@@ -274,7 +276,7 @@ def test_an_engineer_correction_recomputes_the_variance_and_survives_a_resuggest
             )
         )
         assert after["blocks"][0]["timeline_actual_hours"] == "13.000"
-        assert after["blocks"][0]["timeline_variance_hours"] == "-1.000"
+        assert after["blocks"][0]["timeline_variance_hours"] is None
         assert after["blocks"][0]["timeline_review_state"] == "edited"
 
 
@@ -287,16 +289,18 @@ def test_accepting_and_clearing_a_correction_restores_the_logged_duration():
         block = report["blocks"][0]
         item = _items(client, headers, plan)[1]
         assert _close(client, headers, plan["id"], item["id"])["variance_hours"] == "2.000"
-        good(
+        edited_rev = good(
             client.post(
                 OPS + f"/reports/{report['id']}/timeline-review",
                 headers=headers,
                 json={"review_state": "edited", "note": "x", "hours": [{"block_id": block["id"], "actual_hours": "5"}]},
             )
         )
+        assert edited_rev["variance_hours"] is None
+        assert edited_rev["total_variance_hours"] == "1.000"
         assert good(client.get(OPS + f"/reports/{report['id']}", headers=headers))["blocks"][0][
             "timeline_variance_hours"
-        ] == "1.000"
+        ] is None
         cleared = good(
             client.post(
                 OPS + f"/reports/{report['id']}/timeline-review",
@@ -308,10 +312,11 @@ def test_accepting_and_clearing_a_correction_restores_the_logged_duration():
             )
         )
         assert cleared["review_state"] == "accepted"
+        assert cleared["total_variance_hours"] == "2.000"
         restored = good(client.get(OPS + f"/reports/{report['id']}", headers=headers))["blocks"][0]
         assert restored["timeline_actual_hours"] == "4.000"
         assert restored["timeline_actual_edited"] is False
-        assert restored["timeline_variance_hours"] == "2.000"
+        assert restored["timeline_variance_hours"] is None
 
 
 def test_a_correction_for_a_block_outside_the_report_is_refused_not_dropped():
@@ -548,8 +553,9 @@ def test_an_engineer_can_state_the_comparison_when_the_hours_say_otherwise():
         )
         assert edited.status_code == 200, edited.text
         assert edited.json()["comparison"] == "behind"
+        assert edited.json()["total_variance_hours"] == "2.000"
         saved = good(client.get(OPS + f"/reports/{report['id']}", headers=headers))["blocks"][0]
         assert saved["timeline_comparison"] == "behind"
         assert "Rig moved late" in saved["timeline_note"]
-        # The figure is still reported honestly beside the stated mark.
-        assert saved["timeline_variance_hours"] == "2.000"
+        # Variance stays on the closed code (total_variance_hours), not duplicated onto the line.
+        assert saved["timeline_variance_hours"] is None

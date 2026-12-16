@@ -38,7 +38,7 @@ class OpsSettingsIn(_Strict):
     require_operations: bool = True
     require_npt_agency: bool = False
     require_npt_reason: bool = True
-    max_daily_hours: int = Field(ge=1, le=48)
+    max_daily_hours: int = Field(ge=1, le=24)
     completeness_tolerance_minutes: int = Field(ge=0, le=120)
     default_depth_unit: str = Field(min_length=1, max_length=5)
     default_rop_basis: str = Field(min_length=1, max_length=20)
@@ -326,6 +326,7 @@ class OpsActivityBlockIn(_Strict):
     classification: Classification = "Planned"
     allocation: Allocation = "PT"
     slow_progress_hours: Decimal3 | None = Field(default=None, ge=0)
+    slow_progress_minutes: int | None = Field(default=None, ge=0, le=1440)
     is_productive: bool = True
     classification_evidence: str = Field(default="", max_length=500)
     source_page: int = Field(default=0, ge=0)
@@ -381,6 +382,12 @@ class OpsActivityBlockOut(OpsActivityBlockIn):
     operation_snapshot: str = ""
     source_page: int
     source_bbox: str
+    slow_progress_minutes: int = 0
+    split_group_id: str | None = None
+    split_part: int | None = None
+    split_count: int | None = None
+    origin_started_at: datetime | None = None
+    origin_ended_at: datetime | None = None
     reviewer_user_id: str | None
     reviewed_at: datetime | None
     is_deleted: bool
@@ -627,6 +634,12 @@ class OpsReportOut(_Strict):
     #: boundary (empty on a read). Never stored: the block's own ended_at carries
     #: the normalised instant and ``classification_evidence`` carries the stamp.
     clock_notes: list[str] = []
+    #: One line per cross-boundary interval split or spill quarantine note.
+    split_notes: list[str] = Field(default_factory=list)
+    #: Number of immutable prior-revision snapshots captured on reopen.
+    revision_count: int = 0
+    #: Unified single-source-of-truth breakdown from ``accounting.TimeBreakdown``.
+    time_breakdown: dict[str, Any] = Field(default_factory=dict)
     # Milestone origin (once per well+scope, on the 1st report) and the
     # computed Actual Days / per-report lead-lag. ``origin_at`` is naive WAT
     # wall time as stored; ``dfs_days``/``spud_date`` above mirror the
@@ -759,6 +772,86 @@ class OpsReportSaveIn(_Strict):
     surveys: list[OpsSurveyIn] | None = Field(default=None, max_length=200)
 
 
+class OpsReportSubmitIn(_Strict):
+    """Optional optimistic-lock token passed when submitting a report."""
+
+    expected_updated_at: datetime | None = None
+
+
+class OpsReportRevisionBlockOut(_Strict):
+    id: str
+    source_block_id: str | None = None
+    sequence_no: int
+    started_at: datetime
+    ended_at: datetime
+    duration_minutes: int
+    classification: str
+    allocation: str
+    is_productive: bool
+    slow_progress_minutes: int = 0
+    slow_progress_hours: Decimal = Decimal(0)
+    cause_code: str = ""
+    operation_snapshot: str = ""
+    responsible_party: str = ""
+    timeline_code: str | None = None
+    timeline_actual_hours: Decimal | None = None
+    depth_from_m: Decimal | None = None
+    depth_to_m: Decimal | None = None
+    footage_m: Decimal | None = None
+    rotating_hours: Decimal | None = None
+    reason: str = ""
+    narrative: str = ""
+    review_state: str = "accepted"
+    split_group_id: str | None = None
+    split_part: int | None = None
+    split_count: int | None = None
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+
+class OpsReportRevisionOut(_Strict):
+    id: str
+    report_id: str
+    revision_no: int
+    status_snapshot: str
+    report_type: str
+    report_date: date
+    scope: str
+    period_start_at: datetime | None = None
+    period_end_at: datetime | None = None
+    period_minutes: int
+    baseline_plan_id: str | None = None
+    completed_plan_item_id: str | None = None
+    depth_start_m: Decimal | None = None
+    depth_end_m: Decimal | None = None
+    tvd_m: Decimal | None = None
+    progress_m: Decimal | None = None
+    rotating_hours: Decimal | None = None
+    operation_summary: str = ""
+    forward_plan: str = ""
+    hse_summary: str = ""
+    remarks: str = ""
+    submitted_at: datetime | None = None
+    submitted_by: str = ""
+    approved_at: datetime | None = None
+    approved_by: str = ""
+    logged_minutes: int = 0
+    planned_minutes: int = 0
+    upa_minutes: int = 0
+    npt_minutes: int = 0
+    pt_minutes: int = 0
+    alloc_upa_minutes: int = 0
+    alloc_npt_minutes: int = 0
+    legacy_sp_minutes: int = 0
+    sp_minutes: int = 0
+    unaccounted_minutes: int = 0
+    block_count: int = 0
+    reopen_reason: str = ""
+    captured_at: datetime
+    captured_by: str = ""
+    blocks: list[OpsReportRevisionBlockOut] = Field(default_factory=list)
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+
 class OpsMilestoneIn(_Strict):
     """Enter/edit the milestone origin for one well+scope (1st report banner).
 
@@ -800,6 +893,8 @@ class OpsBulkAssign(_Strict):
     responsible_agency_id: str | None = None
     vendor_id: str | None = None
     allocation: Allocation | None = None
+    #: Optional optimistic-lock timestamps keyed by ``report_id``.
+    expected_updated_at: dict[str, datetime] | None = None
 
 
 class OpsBulkAssignOut(_Strict):
@@ -1511,16 +1606,25 @@ class OpsBriefOut(_Strict):
 class OpsKpiOut(_Strict):
     total_reports: int
     draft_reports: int
+    in_review_reports: int = 0
+    rejected_reports: int = 0
     submitted_reports: int
     approved_reports: int
     reports_awaiting_review: int
     total_logged_hours: float
+    total_logged_days: float = 0.0
     planned_hours: float
+    planned_days_logged: float = 0.0
     npt_hours: float
+    npt_days_logged: float = 0.0
     upa_hours: float
+    upa_days_logged: float = 0.0
     productive_hours: float
     nonproductive_hours: float
     allocation_hours: dict[str, float]
+    allocation_days: dict[str, float] = Field(default_factory=dict)
+    legacy_sp_hours: float = 0.0
+    sp_hours_of_pt: float = 0.0
     productive_pct: float
     npt_pct: float
     unaccounted_hours: float
@@ -1530,6 +1634,12 @@ class OpsKpiOut(_Strict):
     lag_days: float | None
     schedule_position_basis: str = ""
     schedule_position_source: str = ""
+    #: Realised sequence outcome (finished codes, planned − confirmed hours ÷ 24).
+    #: Kept distinct from ``lag_days`` (schedule position) so neither overwrites the other.
+    sequence_variance_days: float | None = None
+    sequence_variance_basis: str = ""
+    time_unit_label: str = "well-days"
+    hour_unit_label: str = "well-hours"
     lead_lag_hours: float | None = None
     lead_lag_days: float | None = None
     lead_lag_comparison: Literal["ahead", "behind", "on"] = "on"
@@ -2047,8 +2157,14 @@ class OpsWellSummaryOut(_Strict):
     customer: str = ""
     uwi: str = ""
     datum: str = ""
+    scope: str = ""
     scope_label: str = ""
-    include_drafts: bool = True
+    scopes_present: list[str] = Field(default_factory=list)
+    scope_sections: list[dict[str, Any]] = Field(default_factory=list)
+    include_drafts: bool = False
+    rejected_reports: int = 0
+    time_unit_label: str = "days"
+    hour_unit_label: str = "hours"
     milestone_origins: list[dict[str, Any]] = Field(default_factory=list)
     first_report_date: date | None = None
     last_report_date: date | None = None
@@ -2126,9 +2242,10 @@ class OpsExportAudit(_Strict):
 
 
 # ---------------------------------------------------------------------------
-# Elapsed days by phase and activity (Operations). Days only (D6); no cost.
+# Elapsed time by phase and activity (Operations). Exact hours + reconciled days; no cost.
 # ---------------------------------------------------------------------------
 class OpsElapsedRowOut(_Strict):
+    scope: str = ""
     hole_section_label: str = ""
     phase_label: str = ""
     sub_phase_label: str = ""
@@ -2136,25 +2253,64 @@ class OpsElapsedRowOut(_Strict):
     activity_type: str = ""
     entries: int
     reports: int
+    elapsed_minutes: int = 0
+    elapsed_hours: float = 0.0
     elapsed_days: float
     share_pct: float
+    # Allocation axis (PT + UPA + NPT == elapsed; SP is a non-additive subset of PT)
+    pt_hours: float = 0.0
     pt_days: float
+    upa_hours: float = 0.0
     upa_days: float
+    npt_hours: float = 0.0
     npt_days: float
+    sp_hours: float = 0.0
+    sp_days: float = 0.0
+    legacy_sp_hours: float = 0.0
+    # Activity type axis (Planned + UPA + NPT == elapsed)
+    planned_hours: float = 0.0
+    planned_days: float = 0.0
+    act_upa_hours: float = 0.0
+    act_upa_days: float = 0.0
+    act_npt_hours: float = 0.0
+    act_npt_days: float = 0.0
 
 
 class OpsElapsedKpiOut(_Strict):
+    total_minutes: int = 0
+    total_hours: float = 0.0
     total_days: float
     entries: int
     reports: int
+    confirmed_reports: int = 0
+    draft_reports: int = 0
+    rejected_reports: int = 0
     days_with_logs: int
     phases: int
     activities: int
+    pt_hours: float = 0.0
+    pt_days: float = 0.0
+    upa_hours: float = 0.0
+    upa_days: float = 0.0
+    npt_hours: float = 0.0
+    npt_days: float = 0.0
+    sp_hours: float = 0.0
+    sp_days: float = 0.0
+    sp_share_of_pt_pct: float = 0.0
+    legacy_sp_hours: float = 0.0
     pt_share_pct: float
     upa_share_pct: float
     npt_share_pct: float
+    time_unit_label: str = "days"
+    hour_unit_label: str = "hours"
     first_date: date | None = None
     last_date: date | None = None
+
+
+class OpsElapsedScopeSectionOut(_Strict):
+    scope: str
+    kpis: OpsElapsedKpiOut
+    rows: list[OpsElapsedRowOut]
 
 
 class OpsElapsedDaysOut(_Strict):
@@ -2166,8 +2322,10 @@ class OpsElapsedDaysOut(_Strict):
     well_name: str
     rig_code: str = ""
     scope: str = ""
+    scopes_present: list[str] = Field(default_factory=list)
+    scope_sections: list[OpsElapsedScopeSectionOut] = Field(default_factory=list)
     date_from: date | None = None
     date_to: date | None = None
-    include_drafts: bool = True
+    include_drafts: bool = False
     kpis: OpsElapsedKpiOut
     rows: list[OpsElapsedRowOut]

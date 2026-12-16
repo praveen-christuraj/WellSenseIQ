@@ -348,7 +348,7 @@ def sequence_summary(db: Session, organization_id: str, *, well_id: str, scope: 
     position, position_basis = _schedule_position(db, baseline, ledger)
     if ledger.totals.realised_variance_days is not None:
         position = ledger.totals.realised_variance_days
-        position_basis = "Finished codes · planned − confirmed hours − SP ÷ 24"
+        position_basis = "Finished codes · planned − confirmed hours ÷ 24 (SP label only)"
     return {
         "plan_version_id": baseline.id,
         "plan_label": baseline.label or f"v{baseline.version_no}",
@@ -1177,6 +1177,7 @@ def close_item(
     item.closed_by = _actor(user)[:255]
     item.close_source = "confirmed"
     item.close_note = note[:500]
+    item.closed_by_report_id = None
     # Hours typed at the close are kept only for an activity with no daily-report
     # line of its own. Where lines exist they are the record, so a correction or a
     # late submission keeps moving the verdict instead of being frozen here — which
@@ -1284,6 +1285,7 @@ def reopen_item(
     # the hours are untouched, so the code simply has no verdict again.
     item.close_source = ""
     item.close_note = ""
+    item.closed_by_report_id = None
     item.closed_actual_hours = None
     item.updated_at = datetime.now(UTC)
     ledger = reports_svc._recompute_baseline(

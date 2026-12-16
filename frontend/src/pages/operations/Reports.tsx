@@ -302,7 +302,7 @@ export default function OperationsReports() {
                     const title = [
                       r.lead_basis,
                       r.lead_provisional ? 'Provisional reading; draft values are not confirmed.' : 'As of this report end.',
-                      slowProgress !== null && slowProgress > 0 ? `${slowProgress.toFixed(3)} h slow progress deducted.` : '',
+                      slowProgress !== null && slowProgress > 0 ? `${slowProgress.toFixed(3)} h slow progress (of PT, label only).` : '',
                     ].filter(Boolean).join(' ')
                     return (
                       <Box display="flex" flexDirection="column" justifyContent="center" title={title || r.milestone_finding || 'No lead/lag reading'}>
@@ -314,7 +314,7 @@ export default function OperationsReports() {
                           {leadHours === null || leadDays === null ? '—' : `${direction} ${reportSignedText(r.lead_days)} d`}
                         </Typography>
                         <Typography className="ops2-mono" sx={{ fontSize: 10.5, color: 'var(--ops-text-muted)' }} noWrap>
-                          {leadHours === null ? (r.lead_basis || r.milestone_finding || 'No comparable reading') : `${reportSignedText(r.lead_hours)} h${slowProgress !== null && slowProgress > 0 ? ` · ${slowProgress.toFixed(3)} h SP deducted` : ''}${r.lead_provisional ? ' · provisional' : ''}`}
+                          {leadHours === null ? (r.lead_basis || r.milestone_finding || 'No comparable reading') : `${reportSignedText(r.lead_hours)} h${slowProgress !== null && slowProgress > 0 ? ` · ${slowProgress.toFixed(3)} h SP (of PT)` : ''}${r.lead_provisional ? ' · provisional' : ''}`}
                         </Typography>
                       </Box>
                     )

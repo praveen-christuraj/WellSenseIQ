@@ -15,5 +15,6 @@
 | 10 | Performance and regression assessment | Partial | 10–12, results.csv | See partial scenarios, D4 |
 | 11 | Findings verification and consolidation | Reviewed | 13, findings.csv | Ten findings grouped |
 | 12 | Final report and change manifest | Reviewed | 14–17, manifest.csv | Stop for owner review |
+| 13 | Approved remediation & verification (`arena/999319d7-wellsenseiq`, 2026-12-16) | Implemented | `API 0.42.0`, `f3a9c1e24b78`, `backend/checks/operations_accounting_unittest.py`, `docs/SECURITY_ROUTE_INVENTORY.json`, `daily-workflow.md`, `implementation-plan/` | 9/10 findings resolved (`WO-PERF-01` deferred under D4); 20/20 `unittest` & frontend checks pass; `pytest` / PostgreSQL concurrency & benchmark pending outside sandbox constraints |
 
-No product changes. Evidence paths are relative to evidence/ unless named in the report index.
+Baseline rows 0–12 document the read-only `1e88706` snapshot (unchanged CSVs under `evidence/`). Row 13 records the approved remediation; see [12](12_TEST_COVERAGE_AND_REGRESSION_REPORT.md) and [13](13_MASTER_FINDINGS_REGISTER.md).

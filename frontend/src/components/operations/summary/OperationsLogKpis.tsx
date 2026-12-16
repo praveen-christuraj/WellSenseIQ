@@ -3,18 +3,35 @@ import { operationsLogTotals, type OpsSummaryActivity } from '../../../lib/opera
 
 /**
  * KPI strip above the Operations Log table (Operation summary → By day → Operations Log).
- * Totals are for the rows loaded for this well and filter. Days only (D6): minutes ÷ 1440.
+ * Shows exact hours alongside Hamilton-reconciled 3-decimal days on the allocation axis
+ * (PT + UPA + NPT == elapsed; legacy SP is folded into PT).
  */
-export function OperationsLogKpis({ rows }: { rows: OpsSummaryActivity[] }) {
+export function OperationsLogKpis({ rows, unitLabel = 'd' }: { rows: OpsSummaryActivity[]; unitLabel?: string }) {
   const t = operationsLogTotals(rows)
-  const days = (minutes: number) => (minutes / 1440).toFixed(3)
-  const share = (minutes: number) => (t.totalMinutes ? `${((minutes / t.totalMinutes) * 100).toFixed(1)}%` : '0%')
+  const f3 = (n: number) => n.toFixed(3)
+  const share = (minutes: number) => (t.totalMinutes ? `${((minutes / t.totalMinutes) * 100).toFixed(1)}%` : '0.0%')
   const cards: { label: string; value: string; note: string }[] = [
     { label: 'Log rows', value: String(t.rows), note: `${t.holeSections} hole section(s) · ${t.phases} phase(s)` },
-    { label: 'Elapsed days', value: days(t.totalMinutes), note: 'PT + UPA + NPT' },
-    { label: 'PT days', value: days(t.ptMinutes), note: share(t.ptMinutes) },
-    { label: 'UPA days', value: days(t.upaMinutes), note: share(t.upaMinutes) },
-    { label: 'NPT days', value: days(t.nptMinutes), note: share(t.nptMinutes) },
+    {
+      label: 'Elapsed time',
+      value: `${f3(t.totalHours)} h`,
+      note: `${f3(t.totalDays)} ${unitLabel} · PT + UPA + NPT`,
+    },
+    {
+      label: 'PT (allocation)',
+      value: `${f3(t.ptHours)} h`,
+      note: `${f3(t.ptDays)} ${unitLabel} · ${share(t.ptMinutes)}${t.legacySpMinutes > 0 ? ` · incl. ${f3(t.legacySpMinutes / 60)} h legacy SP` : ''}`,
+    },
+    {
+      label: 'UPA (allocation)',
+      value: `${f3(t.upaHours)} h`,
+      note: `${f3(t.upaDays)} ${unitLabel} · ${share(t.upaMinutes)}`,
+    },
+    {
+      label: 'NPT (allocation)',
+      value: `${f3(t.nptHours)} h`,
+      note: `${f3(t.nptDays)} ${unitLabel} · ${share(t.nptMinutes)}`,
+    },
   ]
   return (
     <Box
