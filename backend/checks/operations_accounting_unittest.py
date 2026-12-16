@@ -579,6 +579,8 @@ class ApiWorkflowTests(unittest.TestCase):
 
         # Day boundary 00:00 WAT. Report 1 on 2026-03-02, spill into 2026-03-03
         r1 = self._create_report(report_date="2026-03-02")
+        # A second editor has an empty March 3 destination open before transfer.
+        r2_stale_view = self._create_report(report_date="2026-03-03")
         saved = self._save(
             r1,
             [
@@ -612,18 +614,28 @@ class ApiWorkflowTests(unittest.TestCase):
                 )
             )
             self.assertIsNotNone(r2)
+            self.assertGreater(
+                durations.utc(r2.updated_at),
+                durations.utc(datetime.fromisoformat(r2_stale_view["updated_at"].replace("Z", "+00:00"))),
+            )
             r2_blocks = list(db.scalars(select(OpsActivityBlock).where(OpsActivityBlock.report_id == r2.id, OpsActivityBlock.is_deleted.is_(False))).all())
             self.assertEqual(len(r2_blocks), 1)
             self.assertEqual(r2_blocks[0].duration_minutes, 240)
             self.assertEqual(r2_blocks[0].split_group_id, gid)
             self.assertEqual(r2_blocks[0].split_part, 2)
+            self.assertGreater(r2.updated_at, r2.created_at)
             self.assertIsNone(r2_blocks[0].footage_m)
             self.assertIsNone(r2_blocks[0].rotating_hours)
             self.assertEqual(r2_blocks[0].slow_progress_minutes, 0)
             # Lock r2 as submitted, then save another spill -> must quarantine and NOT mutate r2!
-            r2.status = "submitted"
-            db.commit()
             r2_id = r2.id
+
+        # The old empty-editor stamp cannot overwrite the transferred hours.
+        stale_destination_write = self._save(r2_stale_view, [])
+        self.assertEqual(stale_destination_write.status_code, 409, stale_destination_write.text)
+        with SessionLocal() as db:
+            db.get(OpsDailyReport, r2_id).status = "submitted"
+            db.commit()
 
         r1_fresh = self.client.get(f"{OPS}/reports/{r1['id']}", headers=self.h).json()
         saved2 = self._save(

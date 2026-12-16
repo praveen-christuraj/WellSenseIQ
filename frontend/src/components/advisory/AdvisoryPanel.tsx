@@ -134,7 +134,7 @@ export default function AdvisoryPanel({
           </Button>
         </Box>
       </Box>
-      {notice && <Alert severity="success" sx={{ '& .MuiAlert-message': { fontSize: 11.8 } }}>{notice}</Alert>}
+      {notice && <Alert severity="success" sx={{ '& .MuiAlert-message': { fontSize: 11.5 } }}>{notice}</Alert>}
       {error && <Alert severity="error">{error}</Alert>}
       {advice.length === 0 && !refreshing && (
         <Paper variant="outlined" sx={{ borderRadius: 1.5, p: 2 }}>
