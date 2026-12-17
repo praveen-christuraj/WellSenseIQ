@@ -33,7 +33,7 @@ import {
   type IntelligenceWell, type IntelligenceWellDetail, type ReportSectionKey,
 } from '../lib/costIntelligence'
 import { formatKpiMoney, formatKpiMoneyFull, isKpiCompacted } from '../lib/currency'
-import { exportCsv } from '../lib/export'
+import { exportCostFindingsCsv } from '../lib/export'
 import { detailSheet, writeWorkbook } from '../lib/matrixWorkbook'
 import type { ReportDocument, ReportFigure, ReportSection } from '../lib/reportPdf'
 import { trackingLabel, WELL_STATUSES } from '../lib/rigWell'
@@ -349,10 +349,7 @@ export default function CostIntelligence() {
         }
         await writeWorkbook('cost-intelligence.xlsx', sheets)
       } else {
-        exportCsv('cost-intelligence-findings.csv', rows, findingColumns.map(column => ({
-          header: column.label,
-          value: row => String((row as Record<string, unknown>)[column.key] ?? ''),
-        })))
+        exportCostFindingsCsv(rows, findingColumns)
       }
       await recordExport(format, rows.length)
       setNotice(`Exported ${rows.length} finding(s) as ${format.toUpperCase()}.`)

@@ -1,5 +1,12 @@
 # Durable project memory
 
+## Security follow-up (API 0.43.0)
+
+- Keep published Report Builder edits and audience live. Include Drafts filters status. Source rights belong to the caller. Sharing never delegates creator permissions.
+- Issue report receipts with the authorized rows. Keep legacy client counts labeled separately. Coordinate browser and API upgrades.
+- Keep backup lease renewal independent of restore transactions. Never replay interrupted restores automatically. Retain existing quota limits and audit history through restore.
+- See docs/reviews/security-follow-up/IMPLEMENTATION-REPORT.md for release gates, baseline failures and the quota dry run.
+
 ## Enterprise Invoice Management — Inbox, IDVS Handover, Payments & Epicor Reconciliation (2026-12-15, API 0.41.0, schema `c9e4b2a17f83`)
 
 - **Full-module scope (Phases 0–9).** Implemented the complete Enterprise Invoice Management module on `arena/6e1a9bbd-wellsenseiq` (`docs/enterprise-invoice-management-architecture.md` consolidated spec + `docs/invoice-processing.md` update). **No pytest and no GitHub CLI (`gh`) checks.** Preserves all existing IDVS workflows, calculations, tax switches (`is_report_visible` / `is_net_payable`), payment splits, digital approvals/signatures, PDF/XLSX exports, URLs, and attachments without duplicating file bytes.

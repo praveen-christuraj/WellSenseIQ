@@ -769,8 +769,15 @@ def test_receipt_bound_to_filtered_rows_actor_format_and_expiry():
         with SessionLocal() as db:
             row = db.get(ExportEvent, body["receipt_id"])
             assert row.stage == "requested" and row.row_count == 0
+            legacy = ExportEvent(organization_id=row.organization_id, actor_user_id=row.actor_user_id,
+                                 entity_type=row.entity_type, entity_id=row.entity_id,
+                                 format=row.format, row_count=0, stage="requested")
+            db.add(legacy)
+            db.flush()
+            legacy_id = legacy.id
             row.created_at = utcnow() - timedelta(hours=2)
             db.commit()
+        assert client.post(url, headers=viewer, json={**body, "receipt_id": legacy_id}).status_code == 409
         assert client.post(url, headers=viewer, json=body).status_code == 409
 
 

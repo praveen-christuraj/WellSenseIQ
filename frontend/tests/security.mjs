@@ -31,6 +31,15 @@ try {
   globalThis.document = { createElement: () => ({ click() {} }) }
   toolkit.exportCsv('test.csv', [{ text: ' =HYPERLINK("evil")' }], [{ header: '+header', value: r => r.text }])
   assert.equal(await output.text(), "'+header\r\n\"' =HYPERLINK(\"\"evil\"\")\"")
+  toolkit.exportCostFindingsCsv([
+    { finding: '  =cmd', amount: -12.5, detail: 'Δ,"note"\nline', date: '2026-12-05' },
+    { finding: '\t+cmd', amount: '-cmd', date: null },
+  ], ['finding', 'amount', 'detail', 'date'].map(key => ({ key, label: key })))
+  assert.equal(await output.text(), [
+    'finding,amount,detail,date',
+    "'  =cmd,-12.5,\"Δ,\"\"note\"\"\nline\",2026-12-05",
+    "'\t+cmd,'-cmd,,",
+  ].join('\r\n'))
   URL.createObjectURL = original
   const csv = { name: 'test.csv', size: 100, text: async () => 'Name,Notes\r\n"A,B","Line 1\nLine 2"' }
   const parsed = await toolkit.parseImportFile(csv)

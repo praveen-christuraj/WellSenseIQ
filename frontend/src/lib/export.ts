@@ -54,13 +54,25 @@ function download(filename: string, mime: string, content: BlobPart) {
   URL.revokeObjectURL(url)
 }
 
-function csvCell(cell: string) {
+function csvCell(cell: string | number) {
+  if (typeof cell === 'number') return String(cell)
   const safe = spreadsheetText(cell)
   return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
 }
 
 export function exportCsv<T>(filename: string, rows: T[], columns: ExportColumn<T>[]) {
-  const csv = matrix(rows, columns).map(line => line.map(csvCell).join(',')).join('\r\n')
+  downloadCsv(filename, matrix(rows, columns))
+}
+
+export function exportCostFindingsCsv(rows: Record<string, string | number | null | undefined>[], columns: { key: string; label: string }[]) {
+  downloadCsv('cost-intelligence-findings.csv', [
+    columns.map(column => column.label),
+    ...rows.map(row => columns.map(column => row[column.key] ?? '')),
+  ])
+}
+
+function downloadCsv(filename: string, cells: (string | number)[][]) {
+  const csv = cells.map(line => line.map(csvCell).join(',')).join('\r\n')
   download(filename, 'text/csv;charset=utf-8', '\uFEFF' + csv)
 }
 

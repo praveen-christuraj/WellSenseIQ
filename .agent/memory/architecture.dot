@@ -1447,10 +1447,12 @@ digraph WellSenseIQ {
   "backend/app/services/sow_adjustment.py" -> "backend/app/schemas/sow_adjustment.py";
   "backend/app/services/sow_adjustment.py" -> "backend/app/services/__init__.py";
   "backend/app/services/storage_quota.py" -> "backend/app/core/config.py";
+  "backend/app/services/storage_quota.py" -> "backend/app/core/database.py";
   "backend/app/services/storage_quota.py" -> "backend/app/models/__init__.py";
   "backend/app/services/storage_quota.py" -> "backend/app/models/invoice_processing.py";
   "backend/app/services/storage_quota.py" -> "backend/app/models/operations.py";
   "backend/app/services/storage_quota.py" -> "backend/app/models/vendor_master.py";
+  "backend/app/services/storage_quota.py" -> "backend/app/services/__init__.py";
   "backend/app/services/storage_quota.py" -> "backend/app/services/operations/documents.py";
   "backend/app/services/usage_reports.py" -> "backend/app/core/precision.py";
   "backend/app/services/usage_reports.py" -> "backend/app/models/__init__.py";

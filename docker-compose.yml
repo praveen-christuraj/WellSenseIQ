@@ -87,6 +87,7 @@ services:
       BACKUP_DIRECTORY: /app/backups
       BACKUP_MAX_UPLOAD_MB: ${BACKUP_MAX_UPLOAD_MB:-2048}
       BACKUP_LEASE_SECONDS: ${BACKUP_LEASE_SECONDS:-1800}
+      WORKSPACE_LEGACY_HEADROOM_MB:
       WORKSPACE_STORAGE_LIMIT_MB: ${WORKSPACE_STORAGE_LIMIT_MB:-5120}
       # Entry checks on the daily cost sheet (statistics over the workspace's own
       # sheets; no model, no outside service). Set the first to false to hide them.

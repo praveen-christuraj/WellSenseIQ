@@ -16,6 +16,7 @@ seen answers 404, so the builder never leaks another user's report names.
 
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import select, update
@@ -524,6 +525,8 @@ def start_export_receipt(payload: ReportExportStartIn, db: Db, user: Current) ->
         raise HTTPException(422, "Incomplete export. Narrow the filters.")
     output = ReportRunOut(**result)
     receipt = ExportEvent(
+        # Distinguish server-counted results from legacy pending UUID receipts.
+        id="r2-" + uuid4().hex,
         organization_id=user.organization_id, actor_user_id=user.id,
         entity_type="report_builder", entity_id=record.id, entity_label=record.name,
         format=payload.format, row_count=len(output.rows), stage="requested",
@@ -541,6 +544,8 @@ def start_export_receipt(payload: ReportExportStartIn, db: Db, user: Current) ->
 @router.post("/export-audit", status_code=204, dependencies=[Depends(require("custom-reports:read")), Depends(require("custom-reports:export"))])
 def export_audit(payload: ReportExportAuditIn, request: Request, db: Db, user: Current) -> None:
     """Only the outcome comes from the client. A conditional write elects one audit writer."""
+    if not payload.receipt_id.startswith("r2-"):
+        raise HTTPException(409, "Start a new export with the current application.")
     scope = (
         ExportEvent.id == payload.receipt_id, ExportEvent.organization_id == user.organization_id,
         ExportEvent.actor_user_id == user.id, ExportEvent.entity_type == "report_builder",

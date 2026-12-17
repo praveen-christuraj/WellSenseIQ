@@ -116,6 +116,8 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
   const [exportAnchor, setExportAnchor] = useState<null | HTMLElement>(null)
   const [columnsAnchor, setColumnsAnchor] = useState<null | HTMLElement>(null)
   const [hiddenFields, setHiddenFields] = useState<ReadonlySet<string>>(() => new Set())
+  const [exportBusy, setExportBusy] = useState(false)
+  const [pendingAudit, setPendingAudit] = useState<{ send: () => Promise<void> | void } | null>(null)
   const [exportError, setExportError] = useState('')
   const [pageSize, setPageSize] = useState(20)
   // Row density is a per-browser preference, shared by every register: 42px
@@ -310,8 +312,22 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
     setHiddenFields(new Set())
   }
 
+  const sendAudit = async (send: () => Promise<void> | void) => {
+    setExportBusy(true)
+    try {
+      await send()
+      setPendingAudit(null)
+    } catch {
+      setPendingAudit({ send })
+    } finally {
+      setExportBusy(false)
+    }
+  }
+
   const doExport = async (kind: 'csv' | 'xlsx' | 'pdf') => {
     setExportAnchor(null)
+    if (pendingAudit || exportBusy) return
+    setExportBusy(true)
     setExportError('')
     const stamp = watTodayIso()
     const name = `${exportName}-${stamp}`
@@ -323,11 +339,13 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
       if (kind === 'pdf') await exportPdf(`${name}.pdf`, exportName, output, exportCols)
       // A receipt is written only after the client file generator succeeds.
       if (onExport) {
-        try { await onExport(kind, output.length) }
-        catch { setExportError('File generated. The audit receipt could not be confirmed.') }
+        const count = output.length
+        await sendAudit(() => onExport(kind, count))
       }
     } catch (error) {
       setExportError(error instanceof Error ? error.message : 'Export could not be completed')
+    } finally {
+      setExportBusy(false)
     }
   }
 
@@ -409,7 +427,7 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', px: 2, py: 1 }}>Exports always carry every column.</Typography>
           </Menu>}
           {onImport && <Button size="small" color="inherit" startIcon={<UploadRounded sx={{ fontSize: 18 }}/>} onClick={onImport}>Import</Button>}
-          {canExport && <Button size="small" color="inherit" startIcon={<DownloadRounded sx={{ fontSize: 18 }}/>} onClick={e => setExportAnchor(e.currentTarget)}>Export</Button>}
+          {canExport && <Button disabled={exportBusy || !!pendingAudit} size="small" color="inherit" startIcon={<DownloadRounded sx={{ fontSize: 18 }}/>} onClick={e => setExportAnchor(e.currentTarget)}>Export</Button>}
           {canExport && <Menu anchorEl={exportAnchor} open={!!exportAnchor} onClose={() => setExportAnchor(null)}>
             <MenuItem onClick={() => doExport('csv')}>Export as CSV (.csv)</MenuItem>
             <MenuItem onClick={() => doExport('xlsx')}>Export as Excel (.xlsx)</MenuItem>
@@ -427,6 +445,12 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
         <Button size="small" color="inherit" onClick={() => { setSearch(''); clearFilters() }} sx={{ minWidth: 0, py: 0, fontSize: 11.5 }}>Clear all</Button>
       </Box>}
     </Box>
+    {pendingAudit && canExport && <Alert severity="warning" sx={{ mx: 1.75, mt: 1.25 }} action={<>
+      <Button disabled={exportBusy} onClick={() => void sendAudit(pendingAudit.send)}>Retry receipt</Button>
+      <Button disabled={exportBusy} onClick={() => setPendingAudit(null)}>Dismiss</Button>
+    </>}>
+      File generated. Audit confirmation failed. Retrying only sends the receipt and may duplicate an entry if the response was lost.
+    </Alert>}
     {exportError && <Alert severity="error" onClose={() => setExportError('')} sx={{ mx: 1.75, mt: 1.25 }}>{exportError}</Alert>}
     <Collapse in={filtersOpen} unmountOnExit timeout={Number.parseInt(motion.enterDuration, 10)}>
       <Box sx={{ px: 1.5, py: 1.5, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.default' }}>
