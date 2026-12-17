@@ -9,24 +9,79 @@ const ROOT = '/api/v1'
 // API contract. A lower server version means the frontend was deployed before
 // its API and must not disguise missing routes or old KPI semantics as a missing
 // business record.
-export const REQUIRED_API_VERSION = '0.42.0'
+export const REQUIRED_API_VERSION = '0.43.0'
 let accessToken: string | null = null
 let refreshing: Promise<boolean> | null = null
 let lastSharedRenewal = 0
+const logoutKey = 'wcp-logout-pending'
+const epochKey = 'wcp-session-epoch'
+let blocked = false
+function changeEpoch() {
+  localStorage.setItem(epochKey, Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'))
+}
+function stored(key: string) {
+  try { return localStorage.getItem(key) ?? '' } catch { return null }
+}
+function pending() {
+  return blocked || Boolean(stored(logoutKey))
+}
+function forgetSession() {
+  accessToken = null
+  window.dispatchEvent(new Event('session-expired'))
+}
 const authChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('wcp-auth') : null
-authChannel?.addEventListener('message', (event: MessageEvent<{ type?: string; token?: string }>) => {
-  if (event.data?.type === 'access-token' && typeof event.data.token === 'string') {
+authChannel?.addEventListener('message', (event: MessageEvent<{ type?: string; token?: string; epoch?: string }>) => {
+  if (event.data?.epoch !== stored(epochKey)) return
+  if (event.data.type === 'signed-out') forgetSession()
+  else if (!pending() && event.data.type === 'access-token' && typeof event.data.token === 'string') {
     accessToken = event.data.token
     lastSharedRenewal = Date.now()
-  } else if (event.data?.type === 'signed-out') {
-    accessToken = null
-    window.dispatchEvent(new Event('session-expired'))
   }
 })
-export const setAccessToken = (value: string | null) => {
-  accessToken = value
-  if (value) authChannel?.postMessage({ type: 'access-token', token: value })
-  else authChannel?.postMessage({ type: 'signed-out' })
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', event => {
+    if (event.key === logoutKey && event.newValue) forgetSession()
+  })
+  window.addEventListener('online', () => { if (pending()) void finishLogout().catch(() => undefined) })
+}
+async function withAuthLock<T>(work: () => Promise<T>): Promise<T> {
+  return navigator.locks ? navigator.locks.request('wcp-auth-refresh', work) : work()
+}
+async function finishLogout() {
+  await withAuthLock(async () => {
+    if (!pending()) return
+    const epoch = stored(epochKey)
+    await api('/auth/logout', { method: 'POST', silent: true, signal: AbortSignal.timeout(15000) }, false)
+    if (epoch === stored(epochKey)) {
+      try { localStorage.removeItem(logoutKey) } catch { /* automatic restoration stays disabled */ }
+      blocked = false
+    }
+  })
+}
+export async function signOut() {
+  blocked = true
+  try {
+    localStorage.setItem(logoutKey, '1')
+    changeEpoch()
+    blocked = false
+  } catch { /* unavailable storage disables automatic renewal */ }
+  forgetSession()
+  authChannel?.postMessage({ type: 'signed-out', epoch: stored(epochKey) })
+  try { await finishLogout() } catch {
+    reportApiError('Signed out locally. Reconnect or sign in again to retry server sign-out.')
+  }
+}
+export async function signIn(credentials: string) {
+  if (pending()) await finishLogout()
+  await withAuthLock(async () => {
+    const epoch = stored(epochKey)
+    if (pending()) throw new Error('Wait for sign-out to finish.')
+    const result = await api<{ access_token: string }>('/auth/login', { method: 'POST', body: credentials })
+    if (pending() || epoch !== stored(epochKey)) throw new Error('Session changed during sign-in.')
+    accessToken = result.access_token
+    try { changeEpoch() } catch { return }
+    authChannel?.postMessage({ type: 'access-token', token: accessToken, epoch: stored(epochKey) })
+  })
 }
 export const getAccessToken = () => accessToken
 
@@ -37,6 +92,8 @@ export const getAccessToken = () => accessToken
 export type ApiOptions = RequestInit & { action?: string; silent?: boolean }
 
 async function renew(): Promise<boolean> {
+  const epoch = stored(epochKey)
+  if (pending() || epoch === null) return false
   if (!refreshing) {
     const renewOnce = async () => {
       const observedRenewal = lastSharedRenewal
@@ -44,14 +101,15 @@ async function renew(): Promise<boolean> {
         // A sibling tab may already have rotated the shared HttpOnly cookie while
         // this request waited for the origin-wide lock. Reuse its in-memory token.
         await new Promise(resolve => setTimeout(resolve, 0))
+        if (pending() || stored(epochKey) !== epoch) return false
         if (lastSharedRenewal > observedRenewal && accessToken) return true
         const response = await fetch(`${ROOT}/auth/refresh`, { method: 'POST', credentials: 'include' })
         if (!response.ok) return false
         const token = String((await response.json()).access_token ?? '')
-        if (!token) return false
+        if (!token || pending() || stored(epochKey) !== epoch) return false
         accessToken = token
         lastSharedRenewal = Date.now()
-        authChannel?.postMessage({ type: 'access-token', token })
+        authChannel?.postMessage({ type: 'access-token', token, epoch })
         return true
       }
       try {
@@ -335,7 +393,11 @@ export function reportApiError(message: string, status = 503): void {
 }
 
 export const body = (value: unknown) => JSON.stringify(value)
-export const restoreSession = renew
+export async function restoreSession() {
+  if (!pending()) return renew()
+  await finishLogout().catch(() => undefined)
+  return false
+}
 
 // File payloads (PO/SO attachments) travel as multipart bodies and blobs, so they
 // cannot use the JSON helper above; they still share the token and refresh flow.

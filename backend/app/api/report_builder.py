@@ -14,14 +14,15 @@ Per-report grants narrow those capabilities further. A design that cannot be
 seen answers 404, so the builder never leaks another user's report names.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import select, update
 
+
 from app.api.deps import Current, Db, granted, owner as is_owner, require, require_any
-from app.models import ExportEvent, ReportDefinition, ReportDefinitionVersion, User
+from app.models import ExportEvent, ReportDefinition, ReportDefinitionVersion
 from app.schemas.report_builder import (
     ReportDefinitionIn,
     ReportDefinitionList,
@@ -53,34 +54,11 @@ DESIGNER_ANY = ("report-builder:read", "report-builder:create", "report-builder:
 
 
 def _table_caps(user: Current) -> set[str]:
-    """Capabilities that decide which tables a report may read.
-
-    Report design and execution are their own capability domain: a report reads
-    the tables the designer can already see in the catalogue, and the per-module
-    read capabilities gate the catalogue listing itself. Requiring one of those
-    read grants here as well would hide every table from a designer who was
-    given report-builder rights only.
-    """
+    """Report grants never confer source-module access."""
     caps = set(granted(user))
     if is_owner(user):
         caps.update(TABLE_ACCESS_POLICY.values())
     caps.update({"report-builder:read", "custom-reports:read"})
-    return caps
-
-
-def _run_caps(db: Db, user: Current, record: ReportDefinition) -> set[str]:
-    """Capabilities used to run a saved report.
-
-    A published or shared report runs for people who may not hold the module
-    read grant the designer holds. The report itself was authored and validated
-    against the designer's tables, so execution uses the union of both sets:
-    the definition is still checked against a real, org-scoped table, and the
-    runner never gains catalogue access for designing new reports.
-    """
-    caps = _table_caps(user)
-    creator = db.get(User, record.created_by_user_id) if record.created_by_user_id else None
-    if creator is not None and creator.organization_id == user.organization_id:
-        caps |= _table_caps(creator)
     return caps
 
 
@@ -407,10 +385,10 @@ def run_definition(definition_id: str, payload: ReportRunIn, request: Request, d
     record = _get_visible(db, user, definition_id)
     if not _can_run_design(record, user):
         raise HTTPException(403, "You can see this report but not run it.")
-    if payload.all_rows and not is_owner(user) and "custom-reports:export" not in granted(user):
+    if payload.all_rows and not is_owner(user) and not {"custom-reports:read", "custom-reports:export"} <= granted(user):
         raise HTTPException(403, "Export permission is required to retrieve all report rows.")
     try:
-        caps = _run_caps(db, user, record)
+        caps = _table_caps(user)
         design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id, caps, user.id)
         result = engine.run_report(db, design, _run_payload(payload), user.organization_id, caps, user.id)
     except engine.ReportError as error:
@@ -452,10 +430,10 @@ def get_my_report(definition_id: str, db: Db, user: Current) -> ReportDefinition
 @router.post("/my-reports/{definition_id}/run", response_model=ReportRunOut, dependencies=[Depends(require("custom-reports:read"))])
 def run_my_report(definition_id: str, payload: ReportRunIn, request: Request, db: Db, user: Current) -> ReportRunOut:
     record = _get_runnable(db, user, definition_id)
-    if payload.all_rows and not is_owner(user) and "custom-reports:export" not in granted(user):
+    if payload.all_rows and not is_owner(user) and not {"custom-reports:read", "custom-reports:export"} <= granted(user):
         raise HTTPException(403, "Export permission is required to retrieve all report rows.")
     try:
-        caps = _run_caps(db, user, record)
+        caps = _table_caps(user)
         design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id, caps, user.id)
         result = engine.run_report(db, design, _run_payload(payload), user.organization_id, caps, user.id)
     except engine.ReportError as error:
@@ -490,7 +468,7 @@ def export_csv(
     except ValueError:
         raise HTTPException(422, "The filter answers could not be read. Reload the report and try again.")
     try:
-        caps = _run_caps(db, user, record)
+        caps = _table_caps(user)
         design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id, caps, user.id)
         result = engine.run_report(
             db, design,
@@ -531,66 +509,57 @@ def export_csv(
     )
 
 
-@router.post("/export-receipts", dependencies=[Depends(require("custom-reports:export"))])
+@router.post("/export-receipts", dependencies=[Depends(require("custom-reports:read")), Depends(require("custom-reports:export"))])
 def start_export_receipt(payload: ReportExportStartIn, db: Db, user: Current) -> dict:
-    """Create a server-labelled pending receipt before a browser creates a file."""
+    """Issue the receipt and its authorized result together, from a single query."""
     record = _get_runnable(db, user, payload.report_id)
+    caps = _table_caps(user)
     try:
-        engine.validate_definition(
-            db, engine.definition_from_record(record), user.organization_id, _run_caps(db, user, record), user.id
-        )
+        design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id, caps, user.id)
+        params = {**_run_payload(payload.query), "all_rows": True, "page": 1}
+        result = engine.run_report(db, design, params, user.organization_id, caps, user.id)
     except engine.ReportError as error:
         raise _perform(error) from error
+    if result.get("stats", {}).get("truncated") or result["total_rows"] > engine.EXPORT_CAP:
+        raise HTTPException(422, "Incomplete export. Narrow the filters.")
+    output = ReportRunOut(**result)
     receipt = ExportEvent(
         organization_id=user.organization_id, actor_user_id=user.id,
         entity_type="report_builder", entity_id=record.id, entity_label=record.name,
-        format=payload.format, row_count=0, stage="requested",
+        format=payload.format, row_count=len(output.rows), stage="requested",
     )
     db.add(receipt)
+    store.record_run(db, record)
     db.flush()
+    audit.record(db, organization_id=user.organization_id, actor=user, action="report_run",
+                 entity_type="report_builder", entity_id=record.id, entity_label=record.name,
+                 summary=f"Prepared {receipt.row_count:,} rows for {receipt.format.upper()} [{receipt.id}]")
     db.commit()
-    return {"receipt_id": receipt.id, "report_id": record.id, "report_name": record.name}
+    return {"receipt_id": receipt.id, "report_id": record.id, "report_name": receipt.entity_label, "result": output}
 
 
-@router.post("/export-audit", status_code=204, dependencies=[Depends(require("custom-reports:export"))])
+@router.post("/export-audit", status_code=204, dependencies=[Depends(require("custom-reports:read")), Depends(require("custom-reports:export"))])
 def export_audit(payload: ReportExportAuditIn, request: Request, db: Db, user: Current) -> None:
-    """Finalize a pending browser export receipt; never trust the posted report label."""
-    receipt = db.scalar(
-        select(ExportEvent).where(
-            ExportEvent.id == payload.receipt_id,
-            ExportEvent.organization_id == user.organization_id,
-            ExportEvent.actor_user_id == user.id,
-            ExportEvent.entity_type == "report_builder",
-            ExportEvent.entity_id == payload.report_id,
-            ExportEvent.stage == "requested",
+    """Only the outcome comes from the client. A conditional write elects one audit writer."""
+    scope = (
+        ExportEvent.id == payload.receipt_id, ExportEvent.organization_id == user.organization_id,
+        ExportEvent.actor_user_id == user.id, ExportEvent.entity_type == "report_builder",
+        ExportEvent.entity_id == payload.report_id, ExportEvent.format == payload.format,
+    )
+    now = datetime.now(timezone.utc)
+    updated = db.execute(
+        update(ExportEvent).where(*scope, ExportEvent.stage == "requested",
+                                  ExportEvent.created_at >= now - timedelta(hours=1))
+        .values(stage=payload.stage, completed_at=now)
+    )
+    receipt = db.scalar(select(ExportEvent).where(*scope))
+    if receipt is None or receipt.stage != payload.stage:
+        raise HTTPException(409, "The receipt is unavailable, expired or has a different outcome.")
+    if updated.rowcount == 1:
+        audit.record(
+            db, organization_id=user.organization_id, actor=user, action="report_export",
+            entity_type="report_builder", entity_id=receipt.entity_id, entity_label=receipt.entity_label,
+            summary=f"[{receipt.stage}] {receipt.format.upper()} ({receipt.row_count:,} source result rows) [{receipt.id}]",
+            request=request,
         )
-    )
-    if receipt is None or receipt.format != payload.format:
-        raise HTTPException(409, "The export receipt is missing, expired, or already finalized. Start a new export.")
-    record = db.get(ReportDefinition, receipt.entity_id)
-    if record is None or record.organization_id != user.organization_id:
-        raise HTTPException(404, "That report is no longer available.")
-    finalized_at = datetime.now(timezone.utc)
-    finalized = db.execute(
-        update(ExportEvent)
-        .where(
-            ExportEvent.id == receipt.id,
-            ExportEvent.organization_id == user.organization_id,
-            ExportEvent.actor_user_id == user.id,
-            ExportEvent.stage == "requested",
-        )
-        .values(stage=payload.stage, row_count=payload.row_count, completed_at=finalized_at)
-    )
-    if finalized.rowcount != 1:
-        raise HTTPException(409, "This export receipt was already finalized. Start a new export.")
-    audit.record(
-        db, organization_id=user.organization_id, actor=user, action="report_export",
-        entity_type="report_builder", entity_id=record.id, entity_label=record.name,
-        summary=(
-            f"{'Exported' if payload.stage == 'client_generated' else 'Failed to generate'} “{record.name}” "
-            f"as {receipt.format.upper()} ({payload.row_count:,} rows) [{payload.stage}]"
-        ),
-        request=request,
-    )
     db.commit()
-    return None

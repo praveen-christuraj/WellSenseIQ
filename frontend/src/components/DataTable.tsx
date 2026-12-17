@@ -322,7 +322,10 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
       if (kind === 'xlsx') await exportXlsx(`${name}.xlsx`, output, exportCols)
       if (kind === 'pdf') await exportPdf(`${name}.pdf`, exportName, output, exportCols)
       // A receipt is written only after the client file generator succeeds.
-      if (onExport) await onExport(kind, output.length)
+      if (onExport) {
+        try { await onExport(kind, output.length) }
+        catch { setExportError('File generated. The audit receipt could not be confirmed.') }
+      }
     } catch (error) {
       setExportError(error instanceof Error ? error.message : 'Export could not be completed')
     }

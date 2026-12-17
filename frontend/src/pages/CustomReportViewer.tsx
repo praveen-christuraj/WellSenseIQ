@@ -61,7 +61,7 @@ export default function CustomReportViewer() {
 
   useEffect(() => { void loadReport() }, [loadReport])
 
-  const execute = useCallback(async (options: { page?: number; pageSize?: number; allRows?: boolean } = {}) => {
+  const execute = useCallback(async (options: { page?: number; pageSize?: number } = {}) => {
     if (!reportId) return null
     setRunning(true)
     setError('')
@@ -70,12 +70,12 @@ export default function CustomReportViewer() {
         method: 'POST', action: `Running “${report?.name ?? 'the report'}”`,
         body: body({
           date_from: dateFrom, date_to: dateTo, filters: answers, search,
-          page: options.allRows ? 1 : options.page ?? page,
-          page_size: options.allRows ? 500 : options.pageSize ?? pageSize,
-          all_rows: Boolean(options.allRows),
+          page: options.page ?? page,
+          page_size: options.pageSize ?? pageSize,
+          all_rows: false,
         }),
       })
-      if (!options.allRows) setRun(result)
+      setRun(result)
       return result
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The report could not be run')
@@ -101,14 +101,20 @@ export default function CustomReportViewer() {
     void execute({ page: 1 })
   }
 
-  const fetchAll = async (): Promise<ReportRun | null> => {
-    const result = await execute({ allRows: true })
-    if (!result) return null
-    return result
+  const [pendingReceipt, setPendingReceipt] = useState<string | null>(null)
+  const acknowledge = async (payload: string) => {
+    try {
+      await api('/report-builder/export-audit', { method: 'POST', body: payload, silent: true })
+      setPendingReceipt(null)
+      setNotice('File generated and receipt recorded.')
+    } catch {
+      setPendingReceipt(payload)
+    }
   }
 
   const exportAs = async (format: 'csv' | 'xlsx' | 'pdf') => {
     if (!report) return
+    setNotice('')
     setExporting(format)
     setError('')
     try {
@@ -119,33 +125,29 @@ export default function CustomReportViewer() {
         await downloadFile(`/report-builder/my-reports/${report.id}/export.csv?${query.toString()}`, `${report.name}.csv`)
         setNotice(`Downloaded every matching row of “${report.name}” as CSV.`)
       } else {
-        const all = await fetchAll()
-        if (!all) return
+        const receipt = await api<{ receipt_id: string; report_name: string; result: ReportRun }>('/report-builder/export-receipts', {
+          method: 'POST',
+          body: body({ report_id: report.id, format, query: { date_from: dateFrom, date_to: dateTo, filters: answers, search } }),
+        })
+        const all = receipt.result
         if (all.stats?.truncated) {
           throw new Error(`This result was truncated after ${all.stats.scanned?.toLocaleString() ?? '50,000'} scanned rows. Narrow the filters before exporting.`)
         }
-        const file = report.name.replace(/[^A-Za-z0-9 _-]/g, '-')
+        const file = receipt.report_name.replace(/[^A-Za-z0-9 _-]/g, '-')
         const exportColumns: ExportColumn<Record<string, string>>[] = all.columns.map(column => ({ header: column.label, value: row => row[column.key] ?? '' }))
         const scanNote = `Exported ${all.rows.length.toLocaleString()} result rows; ${all.stats?.scanned?.toLocaleString() ?? all.rows.length.toLocaleString()} source rows scanned (${formatWatDateTime(new Date())} WAT).`
         const exportedRows = [...all.rows, Object.fromEntries(all.columns.map((column, index) => [column.key, index === 0 ? scanNote : '']))]
-        const receipt = await api<{ receipt_id: string }>('/report-builder/export-receipts', {
-          method: 'POST', body: body({ report_id: report.id, format }),
-        })
+        const outcome = { receipt_id: receipt.receipt_id, report_id: report.id, format }
         try {
           if (format === 'xlsx') await exportXlsx(`${file}.xlsx`, exportedRows, exportColumns)
-          else await exportPdf(`${file}.pdf`, report.name, exportedRows, exportColumns)
-          await api('/report-builder/export-audit', {
-            method: 'POST',
-            body: body({ receipt_id: receipt.receipt_id, report_id: report.id, format, row_count: all.total_rows, stage: 'client_generated' }),
-          })
-          setNotice(`Exported ${all.total_rows.toLocaleString()} rows as ${format.toUpperCase()}.`)
+          else await exportPdf(`${file}.pdf`, receipt.report_name, exportedRows, exportColumns)
         } catch (exportError) {
           await api('/report-builder/export-audit', {
-            method: 'POST',
-            body: body({ receipt_id: receipt.receipt_id, report_id: report.id, format, row_count: 0, stage: 'client_failed' }),
+            method: 'POST', body: body({ ...outcome, stage: 'client_failed' }),
           }).catch(() => undefined)
           throw exportError
         }
+        await acknowledge(body({ ...outcome, stage: 'client_generated' }))
       }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The export could not be produced')
@@ -181,6 +183,9 @@ export default function CustomReportViewer() {
       </>}
     />
     <ErrorMessage message={error}/>
+    {pendingReceipt && <Alert severity="warning" action={<Button onClick={() => void acknowledge(pendingReceipt)}>Retry receipt</Button>}>
+      File generated. The audit receipt is unconfirmed. Retry here before leaving this page.
+    </Alert>}
     {notice && <Alert severity="success" onClose={() => setNotice('')} sx={{ mb: 2 }}>{notice}</Alert>}
 
     <Paper variant="outlined" sx={{ p: 2, mb: 2, borderRadius: 1.5 }}>
@@ -244,9 +249,9 @@ export default function CustomReportViewer() {
         <Box display="flex" gap={.8} flexWrap="wrap">
           <Button size="small" variant="outlined" startIcon={<RefreshRounded/>} disabled={running} onClick={() => void execute({ page })}>Refresh</Button>
           {canExport && <>
-            <Button size="small" variant="outlined" startIcon={<TableChartRounded/>} disabled={Boolean(exporting)} onClick={() => void exportAs('csv')}>{exporting === 'csv' ? 'Preparing...' : 'CSV'}</Button>
-            <Button size="small" variant="outlined" startIcon={<GridOnRounded/>} disabled={Boolean(exporting)} onClick={() => void exportAs('xlsx')}>{exporting === 'xlsx' ? 'Preparing...' : 'Excel'}</Button>
-            <Button size="small" variant="outlined" startIcon={<PictureAsPdfRounded/>} disabled={Boolean(exporting)} onClick={() => void exportAs('pdf')}>{exporting === 'pdf' ? 'Preparing...' : 'PDF'}</Button>
+            <Button size="small" variant="outlined" startIcon={<TableChartRounded/>} disabled={Boolean(exporting || pendingReceipt)} onClick={() => void exportAs('csv')}>{exporting === 'csv' ? 'Preparing...' : 'CSV'}</Button>
+            <Button size="small" variant="outlined" startIcon={<GridOnRounded/>} disabled={Boolean(exporting || pendingReceipt)} onClick={() => void exportAs('xlsx')}>{exporting === 'xlsx' ? 'Preparing...' : 'Excel'}</Button>
+            <Button size="small" variant="outlined" startIcon={<PictureAsPdfRounded/>} disabled={Boolean(exporting || pendingReceipt)} onClick={() => void exportAs('pdf')}>{exporting === 'pdf' ? 'Preparing...' : 'PDF'}</Button>
           </>}
         </Box>
       </Box>

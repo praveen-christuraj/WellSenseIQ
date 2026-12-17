@@ -446,6 +446,9 @@ def _read_tabular_file(file_name: str, content: bytes) -> tuple[str, list[str], 
     ext = Path(file_name).suffix.lower()
     if ext not in (".csv", ".xlsx"):
         raise HTTPException(422, "Only .csv and .xlsx Epicor export files are supported")
+    from app.core.file_safety import checked_rows
+    if len(content) > MAX_RECON_BYTES:
+        raise HTTPException(413, "File exceeds reconciliation upload limit.")
     # Validate magic bytes (rejects .xlsm / VBA macros / spoofed HTML)
     detected_mime(file_name, content)
 
@@ -454,7 +457,7 @@ def _read_tabular_file(file_name: str, content: bytes) -> tuple[str, list[str], 
             text = content.decode("utf-8-sig")
         except UnicodeDecodeError:
             text = content.decode("latin-1")
-        reader = csv.reader(io.StringIO(text))
+        reader = checked_rows(csv.reader(io.StringIO(text)), MAX_RECON_ROWS + 1, MAX_RECON_COLS)
         try:
             headers = [h.strip() for h in next(reader)]
         except StopIteration as exc:
@@ -481,10 +484,10 @@ def _read_tabular_file(file_name: str, content: bytes) -> tuple[str, list[str], 
     except zipfile.BadZipFile as exc:
         raise HTTPException(422, "Uploaded .xlsx file is not a valid workbook") from exc
 
-    wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+    wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True, keep_links=False)
     try:
         ws = wb.active
-        it = ws.iter_rows(values_only=True)
+        it = checked_rows(ws.iter_rows(values_only=True), MAX_RECON_ROWS + 1, MAX_RECON_COLS)
         try:
             raw_hdr = next(it)
         except StopIteration as exc:

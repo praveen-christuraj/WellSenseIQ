@@ -69,3 +69,13 @@ def _valid_text(content: bytes) -> bool:
         return True
     except UnicodeDecodeError:
         return False
+
+
+def checked_rows(rows, max_rows: int, max_columns: int):
+    """Bound physical input, including blank rows and fields beyond the header."""
+    for index, row in enumerate(rows):
+        if index >= max_rows or len(row) > max_columns:
+            raise HTTPException(422, f"Table exceeds {max_rows:,} rows or {max_columns} columns.")
+        if any(isinstance(value, str) and len(value) > 32767 for value in row):
+            raise HTTPException(422, "A spreadsheet cell exceeds the 32,767 character limit.")
+        yield row

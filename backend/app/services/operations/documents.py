@@ -3,7 +3,6 @@
 import hashlib
 import tempfile
 from datetime import UTC, date, datetime
-from io import BytesIO
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -222,7 +221,7 @@ def restore_documents(db: Session, organization_id: str, ids: list[str], user: U
 
 def purge_documents(db: Session, organization_id: str, ids: list[str], user: User, request=None):
     rows = db.scalars(
-        select(OpsDocument).where(OpsDocument.organization_id == organization_id, OpsDocument.id.in_(ids))
+        select(OpsDocument).where(OpsDocument.organization_id == organization_id, OpsDocument.id.in_(ids)).order_by(OpsDocument.id).with_for_update()
     ).all()
     if len(rows) != len(set(ids)):
         raise HTTPException(404, "One or more documents not found")
@@ -248,6 +247,8 @@ def purge_documents(db: Session, organization_id: str, ids: list[str], user: Use
             )
         db.delete(r)
         affected += 1
+    from app.services.storage_quota import release_storage
+    release_storage(db, organization_id, sum(row.size_bytes for row in rows))
     audit_record(
         db,
         organization_id=organization_id,
@@ -330,15 +331,10 @@ def page_image(
             headers={"X-Document-Page-Count": str(page_count)},
         )
 
-    try:
-        import fitz  # PyMuPDF — the optional rasterizer; never a hard dependency.
-    except Exception as exc:  # pragma: no cover - depends on the host image
-        raise HTTPException(
-            501,
-            "Page images are not available on this server (no imaging library). "
-            "The lines below were read from the page; the pane shows the stored evidence instead.",
-            headers={"X-Document-Page-Count": str(page_count)} if page_count else None,
-        ) from exc
+    from importlib.util import find_spec
+    if find_spec("fitz") is None:
+        raise HTTPException(501, "Page images are not available on this server.",
+                            headers={"X-Document-Page-Count": str(page_count)})
 
     # Content-addressed file cache: the complete document bytes and page number
     # determine the cache key; prefix-only hashing can alias different PDFs.
@@ -348,31 +344,21 @@ def page_image(
         content_hash = doc.checksum_sha256 or hashlib.sha256(content).hexdigest()
         key = hashlib.sha256(f"{content_hash}:{page_no}".encode()).hexdigest()
         cached = cache_dir / f"{key}.png"
-        if cached.exists():
-            png = cached.read_bytes()
+        if cached.exists() and cached.stat().st_size <= PAGE_IMAGE_LIMIT_BYTES:
+            with cached.open("rb") as image:
+                png = image.read(PAGE_IMAGE_LIMIT_BYTES + 1)
             if len(png) <= PAGE_IMAGE_LIMIT_BYTES:
                 return png, "image/png", page_count
     except OSError:
         cached = None
 
+    from app.core.pdf_safety import render_pdf_page
     try:
-        with fitz.open(stream=bytes(content), filetype="pdf") as pdf:
-            if page_count is None:
-                page_count = pdf.page_count
-            if page_no > pdf.page_count:
-                raise HTTPException(
-                    404,
-                    f"This document has {pdf.page_count} page(s).",
-                    headers={"X-Document-Page-Count": str(pdf.page_count)},
-                )
-            page = pdf.load_page(page_no - 1)
-            # 150 dpi: legible for time logs, comfortably under the 25 MB cap.
-            pixmap = page.get_pixmap(matrix=fitz.Matrix(150 / 72, 150 / 72), alpha=False)
-            png = pixmap.tobytes("png")
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(422, f"The page could not be rendered: {exc}") from exc
+        png = render_pdf_page(bytes(content), page_no, PAGE_IMAGE_LIMIT_BYTES)
+    except ImportError as error:
+        raise HTTPException(501, "Page images are not available on this server.") from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
 
     if len(png) > PAGE_IMAGE_LIMIT_BYTES:
         raise HTTPException(413, "The rendered page exceeds the 25 MB limit for page images.")

@@ -226,14 +226,25 @@ def refresh(request: Request, response: Response, db: Db):
 @router.post("/logout", status_code=204)
 def logout(request: Request, response: Response, db: Db):
     token = request.cookies.get(COOKIE_NAME)
-    session = db.scalar(select(RefreshSession).where(RefreshSession.token_hash == refresh_hash(token))) if token else None
+    session = db.scalar(select(RefreshSession).where(
+        RefreshSession.token_hash == refresh_hash(token)
+    ).with_for_update()) if token else None
     if session:
         actor = db.get(User, session.user_id)
         if actor:
             audit.record(db, organization_id=actor.organization_id, actor=actor, action="logout", entity_type="auth",
                          entity_label=actor.email, summary="Signed out", request=request)
-        session.revoked_at = utcnow()
-        session.replaced_by_hash = None
+        # A simultaneous renewal may already have rotated this device's cookie.
+        # End its successor chain without touching other signed-in devices.
+        while session is not None:
+            successor = session.replaced_by_hash
+            session.revoked_at = utcnow()
+            session.replaced_by_hash = None
+            if not successor:
+                break
+            session = db.scalar(select(RefreshSession).where(
+                RefreshSession.token_hash == successor, RefreshSession.user_id == session.user_id
+            ).with_for_update())
         db.commit()
     clear_cookie(response)
 

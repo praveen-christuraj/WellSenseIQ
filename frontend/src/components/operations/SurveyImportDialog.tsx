@@ -154,7 +154,7 @@ export function SurveyImportDialog({
               ref={inputRef}
               hidden
               type="file"
-              accept={planId ? ".csv,.xlsx,.xlsm,.xls,.pdf" : ".csv,.xlsx,.xlsm,.pdf"}
+              accept=".csv,.xlsx,.pdf"
               data-testid="survey-file-input"
               onChange={(event) => {
                 const file = event.target.files?.[0]

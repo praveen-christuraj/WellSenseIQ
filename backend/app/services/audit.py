@@ -47,6 +47,10 @@ def record(
 ) -> AuditLog:
     """Append an audit entry. The caller commits; failures roll back with the change."""
     ip, agent = _request_meta(request)
+    # Legacy grid receipts describe a client assertion, never server delivery.
+    if (request is not None and entity_type != "report_builder"
+            and request.url.path.rstrip("/").endswith(("/export-audit", "/cost-intelligence/exports"))):
+        summary = f"[client_generated, client-reported count] {summary}"
     entry = AuditLog(
         organization_id=organization_id,
         actor_user_id=actor.id if actor else None,

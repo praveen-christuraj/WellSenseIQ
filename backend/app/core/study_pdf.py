@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+from app.core.pdf_safety import check_objects, worker_slot
 import multiprocessing
 
 MAX_STUDY_PDF_BYTES = 40 * 1024 * 1024
@@ -24,6 +25,7 @@ def _worker(content: bytes, sender) -> None:
             pass
         from pypdf import PdfReader
         reader = PdfReader(BytesIO(content), strict=False)
+        check_objects(reader)
         if reader.is_encrypted and not reader.decrypt(""):
             sender.send((False, "Password required. Provide a usable unencrypted PDF copy."))
             return
@@ -58,6 +60,7 @@ def _worker(content: bytes, sender) -> None:
         sender.close()
 
 
+@worker_slot
 def parse_study_pdf(content: bytes) -> list[str]:
     """Extract one long document in a disposable, time and memory limited worker."""
     if len(content) > MAX_STUDY_PDF_BYTES:

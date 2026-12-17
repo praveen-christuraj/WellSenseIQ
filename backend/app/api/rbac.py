@@ -121,6 +121,8 @@ def create_user(data: UserCreate, request: Request, db: Db, user: Current):
 @router.patch("/users/{item_id}", response_model=UserOut, dependencies=[Depends(require("users:update"))])
 def update_user(item_id: str, data: UserUpdate, request: Request, db: Db, user: Current):
     item = scoped(db, User, item_id, user.organization_id)
+    if data.is_active is not None:
+        db.refresh(item, with_for_update=True)
     assert_assignable(user, item.roles)
     if any(r.is_owner for r in item.roles) and not owner(user):
         raise HTTPException(403, "Only an owner can edit an owner")
@@ -130,7 +132,7 @@ def update_user(item_id: str, data: UserUpdate, request: Request, db: Db, user: 
     was_active = item.is_active
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(item, key, value)
-    if was_active and item.is_active is False:
+    if was_active != item.is_active:
         item.token_version += 1
         for session in list(item.sessions):
             db.delete(session)

@@ -133,7 +133,7 @@ export function TimelineEditor({
                   <input
                     hidden
                     type="file"
-                    accept=".csv,.xlsx,.xlsm"
+                    accept=".csv,.xlsx"
                     onChange={(e) => {
                       if (e.target.files?.[0]) requestPreview(e.target.files[0])
                       e.target.value = ''

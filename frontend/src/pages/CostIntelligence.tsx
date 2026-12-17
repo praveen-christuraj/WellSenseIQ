@@ -33,6 +33,7 @@ import {
   type IntelligenceWell, type IntelligenceWellDetail, type ReportSectionKey,
 } from '../lib/costIntelligence'
 import { formatKpiMoney, formatKpiMoneyFull, isKpiCompacted } from '../lib/currency'
+import { exportCsv } from '../lib/export'
 import { detailSheet, writeWorkbook } from '../lib/matrixWorkbook'
 import type { ReportDocument, ReportFigure, ReportSection } from '../lib/reportPdf'
 import { trackingLabel, WELL_STATUSES } from '../lib/rigWell'
@@ -348,19 +349,10 @@ export default function CostIntelligence() {
         }
         await writeWorkbook('cost-intelligence.xlsx', sheets)
       } else {
-        const cell = (value: unknown) => {
-          const text = String(value ?? '')
-          // A leading =, +, - or @ would be run as a formula by a spreadsheet.
-          const safe = /^[=+\-@]/.test(text) && Number.isNaN(Number(text)) ? `'${text}` : text
-          return `"${safe.replace(/"/g, '""')}"`
-        }
-        const lines = [findingColumns.map(column => cell(column.label)).join(','),
-          ...rows.map(row => findingColumns.map(column => cell((row as Record<string, unknown>)[column.key])).join(','))]
-        const link = document.createElement('a')
-        link.href = URL.createObjectURL(new Blob([`\ufeff${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8' }))
-        link.download = 'cost-intelligence-findings.csv'
-        link.click()
-        URL.revokeObjectURL(link.href)
+        exportCsv('cost-intelligence-findings.csv', rows, findingColumns.map(column => ({
+          header: column.label,
+          value: row => String((row as Record<string, unknown>)[column.key] ?? ''),
+        })))
       }
       await recordExport(format, rows.length)
       setNotice(`Exported ${rows.length} finding(s) as ${format.toUpperCase()}.`)

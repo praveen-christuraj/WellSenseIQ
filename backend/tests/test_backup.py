@@ -566,3 +566,94 @@ def test_import_rejects_a_file_that_is_not_an_archive():
         )
         assert response.status_code == 422
         assert "archive" in response.json()["detail"].lower()
+
+
+def test_lease_renewal_is_visible_and_superseded_worker_is_fenced():
+    with SessionLocal() as db, SessionLocal() as observer:
+        org = db.scalar(select(Organization).where(Organization.slug == "north"))
+        job = service.create_job(db, organization_id=org.id, scope="workspace", trigger_source="manual",
+                                 description="", user=None)
+        job.status = "running"
+        db.commit()
+        lease = service.WorkerLease(db, job)
+        old = job.heartbeat_at
+        with SessionLocal() as worker:
+            lease.renew(worker)
+            worker.commit()
+        visible = observer.get(BackupJob, job.id)
+        assert service.as_utc(visible.heartbeat_at) > service.as_utc(old)
+        visible.status = "failed"
+        observer.commit()
+        with pytest.raises(service.BackupError):
+            lease.renew(db)
+
+
+def test_quota_backfill_respects_explicit_limits_and_rollback(monkeypatch):
+    from app.services import storage_quota as quota
+    from app.models import WorkspaceStorageUsage
+    from fastapi import HTTPException
+    measured = 6 * 1024**3
+    monkeypatch.setattr(quota, "_existing_usage", lambda *_: measured)
+    with SessionLocal() as db:
+        org = db.scalar(select(Organization).where(Organization.slug == "north"))
+        assert quota.reconcile(db, org.id)["remaining"] >= 25 * 1024**2
+        assert db.get(WorkspaceStorageUsage, org.id) is None
+        quota.reserve_storage(db, org.id, 1)
+        db.rollback()
+        assert db.get(WorkspaceStorageUsage, org.id) is None
+        db.add(WorkspaceStorageUsage(organization_id=org.id, limit_bytes=measured, used_bytes=0))
+        db.commit()
+        quota.reconcile(db, org.id, apply=True)
+        db.commit()
+        assert quota.reconcile(db, org.id)["review_cap"]
+        with pytest.raises(HTTPException):
+            quota.reserve_storage(db, org.id, 1)
+
+
+def test_expiry_sweep_is_idempotent_and_does_not_retry():
+    from datetime import timedelta
+    from app.core.time import utcnow
+    with SessionLocal() as db:
+        org = db.scalar(select(Organization).where(Organization.slug == "north"))
+        job = service.create_job(db, organization_id=org.id, scope="workspace", trigger_source="manual",
+                                 description="", user=None)
+        job.lease_expires_at = utcnow() - timedelta(minutes=1)
+        db.commit()
+        service.recover_stalled_workers()
+        service.recover_stalled_workers()
+        db.refresh(job)
+        assert job.status == "failed"
+        assert db.scalar(select(func.count()).select_from(AuditLog).where(
+            AuditLog.entity_id == job.id, AuditLog.action == "backup_worker_expired")) == 1
+
+
+def test_uncompressed_backup_and_preserved_ledgers():
+    from app.models import ExportEvent, WorkspaceStorageUsage
+    with TestClient(app) as client:
+        requester = login(client)
+        reviewer = login(client, "reviewer@example.com")
+        settings = client.put("/api/v1/backup/settings", headers=requester, json={**SETTINGS, "compression_enabled": False})
+        assert settings.is_success, settings.text
+        job = take_backup(client, requester)
+        assert job["file_name"].endswith(".jsonl")
+        download = client.get(f"/api/v1/backup/jobs/{job['id']}/download", headers=requester)
+        assert download.headers["content-type"].startswith("application/x-ndjson")
+        assert download.content.startswith(b"{")
+        with SessionLocal() as db:
+            org = db.scalar(select(Organization).where(Organization.slug == "north"))
+            receipt = ExportEvent(organization_id=org.id, entity_type="report_builder", entity_id="test",
+                                  format="csv", stage="server_generated", row_count=1)
+            db.add_all([receipt, WorkspaceStorageUsage(organization_id=org.id, limit_bytes=500, used_bytes=10)])
+            db.commit()
+        request = _approved_request(client, requester, reviewer, job["id"])
+        path = f"/api/v1/backup/restore-requests/{request['id']}"
+        validation = client.post(path + "/validate", headers=reviewer)
+        assert validation.is_success, validation.text
+        result = client.post(path + "/execute", headers=reviewer, json={
+            "confirmation_text": request["confirmation_phrase"], "remarks": "Ledger preservation check",
+        })
+        assert result.is_success, result.text
+        with SessionLocal() as db:
+            assert db.get(ExportEvent, receipt.id).row_count == 1
+            ledger = db.get(WorkspaceStorageUsage, org.id)
+            assert ledger.limit_bytes == 500 and ledger.used_bytes == 0

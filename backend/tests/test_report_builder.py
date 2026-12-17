@@ -50,7 +50,7 @@ DESIGNER_PERMISSIONS = [
     # Read grants for the modules whose tables the designer reports on.
     "rig-well:read", "afe:read", "daily-cost:read", "users:read",
 ]
-VIEWER_PERMISSIONS = ["custom-reports:read", "custom-reports:export"]
+VIEWER_PERMISSIONS = ["custom-reports:read", "custom-reports:export", "rig-well:read"]
 
 
 # ---------------------------------------------------------------------------
@@ -686,7 +686,7 @@ def test_pagination_and_csv_export_are_audited():
 
         receipt = client.post(
             "/api/v1/report-builder/export-receipts", headers=viewer,
-            json={"report_id": record["id"], "format": "pdf"},
+            json={"report_id": record["id"], "format": "pdf", "query": {}},
         )
         assert receipt.status_code == 200, receipt.text
         audit = client.post("/api/v1/report-builder/export-audit", headers=viewer, json={
@@ -694,6 +694,16 @@ def test_pagination_and_csv_export_are_audited():
             "format": "pdf", "row_count": 15, "stage": "client_generated",
         })
         assert audit.status_code == 204
+        assert len(receipt.json()["result"]["rows"]) == 15
+        retry = {"receipt_id": receipt.json()["receipt_id"], "report_id": record["id"],
+                 "format": "pdf", "row_count": 0}
+        url = "/api/v1/report-builder/export-audit"
+        assert client.post(url, headers=viewer, json=retry).status_code == 204
+        assert client.post(url, headers=viewer, json={**retry, "stage": "client_failed"}).status_code == 409
+        with SessionLocal() as db:
+            from app.models import ExportEvent
+            assert db.get(ExportEvent, retry["receipt_id"]).row_count == 15
+            assert len(db.scalars(select(AuditLog).where(AuditLog.summary.contains("[client_generated]"))).all()) == 1
         with SessionLocal() as db:
             actions = [row.action for row in db.scalars(select(AuditLog).where(
                 AuditLog.entity_type == "report_builder")).all()]
@@ -720,3 +730,71 @@ def test_run_reports_when_the_source_table_disappears():
         finally:
             with engine.begin() as connection:
                 connection.exec_driver_sql("ALTER TABLE wells_renamed RENAME TO wells")
+
+
+def test_live_edits_preserve_status_but_never_lend_creator_rights():
+    root = "/api/v1/report-builder"
+    with TestClient(app) as client:
+        designer = login(client)
+        draft = client.post(root + "/definitions", headers=designer, json=design()).json()
+        path = root + "/definitions/" + draft["id"]
+        assert client.get(root + "/definitions", headers=designer).json()["items"]
+        assert not client.get(root + "/definitions?include_drafts=false", headers=designer).json()["items"]
+        assert client.post(path + "/publish", headers=designer, json={"published": True}).is_success
+        edited = client.put(path, headers=designer, json=design(name="Live", visibility="internal")).json()
+        assert edited["status"] == "published"
+        restricted = login(client, "outsider@example.com")
+        assert client.get(root + "/my-reports", headers=restricted).json()["items"][0]["name"] == "Live"
+        response = client.post(root + "/my-reports/" + draft["id"] + "/run", headers=restricted, json={})
+        assert response.status_code in (403, 404, 422) and "rows" not in response.json()
+
+
+def test_receipt_bound_to_filtered_rows_actor_format_and_expiry():
+    from app.models import ExportEvent
+    from app.core.time import utcnow
+    root = "/api/v1/report-builder"
+    with TestClient(app) as client:
+        author = login(client)
+        record = client.post(root + "/definitions", headers=author, json=design(visibility="internal")).json()
+        report_id = record["id"]
+        client.post(f"{root}/definitions/{report_id}/publish", headers=author, json={"published": True}).raise_for_status()
+        viewer = login(client, "viewer@example.com")
+        payload = {"report_id": report_id, "format": "xlsx", "query": {"search": "NoSuchWellHere"}}
+        receipt = client.post(root + "/export-receipts", headers=viewer, json=payload).json()
+        assert receipt["result"]["rows"] == []
+        body = {"report_id": report_id, "format": "xlsx", "receipt_id": receipt["receipt_id"]}
+        url = root + "/export-audit"
+        assert client.post(url, headers=author, json=body).status_code == 409
+        assert client.post(url, headers=viewer, json={**body, "format": "pdf"}).status_code == 409
+        with SessionLocal() as db:
+            row = db.get(ExportEvent, body["receipt_id"])
+            assert row.stage == "requested" and row.row_count == 0
+            row.created_at = utcnow() - timedelta(hours=2)
+            db.commit()
+        assert client.post(url, headers=viewer, json=body).status_code == 409
+
+
+def test_report_grants_do_not_authorize_related_module_or_full_download():
+    root = "/api/v1/report-builder"
+    with TestClient(app) as client:
+        author = login(client)
+        with SessionLocal() as db:
+            org = db.scalar(select(Organization).where(Organization.slug == "north"))
+            _user(db, org.id, "restricted@example.com", ["afe:read", "custom-reports:read", "custom-reports:export"])
+            db.commit()
+        limited = login(client, "restricted@example.com")
+        payload = design(
+            visibility="internal", source_table="afes", date_basis="NONE",
+            columns=[column("well", "well_name", kind="RELATED", related_key="well_id", related_table="wells")],
+        )
+        saved = client.post(root + "/definitions", headers=author, json=payload)
+        assert saved.status_code == 201, saved.text
+        key = saved.json()["id"]
+        client.post(f"{root}/definitions/{key}/publish", headers=author, json={"published": True}).raise_for_status()
+        path = f"{root}/my-reports/{key}"
+        assert client.post(path + "/run", headers=author, json={}).status_code == 200
+        assert client.post(path + "/run", headers=limited, json={}).status_code in (403, 422)
+        assert client.get(path + "/export.csv", headers=limited).status_code in (403, 422)
+        response = client.post(root + "/export-receipts", headers=limited,
+                               json={"report_id": key, "format": "pdf", "query": {}})
+        assert response.status_code in (403, 422)

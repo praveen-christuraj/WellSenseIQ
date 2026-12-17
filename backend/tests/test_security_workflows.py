@@ -473,3 +473,39 @@ def test_a_delegated_reviewer_cannot_approve_a_reset_for_an_owner():
             refused = client.post(f"/api/v1/security/password-reset-requests/{row['id']}/{action}", headers=reviewer, json={"notes": ""})
             assert refused.status_code == 403, refused.text
         assert client.post(f"/api/v1/security/password-reset-requests/{row['id']}/approve", headers=owner, json={"notes": ""}).status_code == 200
+
+
+def test_reviewer_cannot_issue_approve_or_reissue_own_reset():
+    with TestClient(app) as client:
+        admin = login(client)
+        member = make_member(client, admin)
+        grant_permissions(client, admin, member, ("security:password-reset",), "Reset reviewers")
+        reviewer = login_as(client, "member@example.com", "Member-pass-123!")
+        root = "/api/v1/security"
+        notes = {"notes": "Validate separation of duties"}
+        assert client.post(f"{root}/users/{member['id']}/reset-code", headers=reviewer, json=notes).status_code == 403
+        assert client.get(root + "/password-reset-requests", headers=admin).json() == []
+        assert client.post("/api/v1/auth/forgot-password", json={
+            "organization": "north", "email": "member@example.com", "reason": "Lost my password"
+        }).status_code == 202
+        row = client.get(root + "/password-reset-requests", headers=admin).json()[0]
+        path = f"{root}/password-reset-requests/{row['id']}"
+        assert client.post(path + "/approve", headers=reviewer, json=notes).status_code == 403
+        assert client.post(path + "/approve", headers=admin, json=notes).status_code == 200
+        assert client.post(path + "/reissue", headers=reviewer, json=notes).status_code == 403
+
+
+def test_both_activation_transitions_revoke_once():
+    with TestClient(app) as client:
+        admin = login(client)
+        member = make_member(client, admin)
+        previous = login_as(client, "member@example.com", "Member-pass-123!")
+        with SessionLocal() as db:
+            initial = db.get(User, member["id"]).token_version
+        for active, bumps in ((False, 1), (False, 1), (True, 2)):
+            response = client.patch("/api/v1/users/" + member["id"], headers=admin, json={"is_active": active})
+            assert response.status_code == 200, response.text
+            with SessionLocal() as db:
+                target = db.get(User, member["id"])
+                assert target.token_version == initial + bumps and not target.sessions
+        assert client.get("/api/v1/auth/me", headers=previous).status_code == 401

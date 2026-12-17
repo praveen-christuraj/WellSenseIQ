@@ -160,7 +160,7 @@ export function SourceDialog({
                 hidden
                 type="file"
                 multiple={!extract}
-                accept={extract ? '.pdf,.xlsx,.xlsm' : '.pdf,.xlsx,.xlsm,.xls,.csv,.docx'}
+                accept={extract ? '.pdf,.xlsx' : '.pdf,.xlsx,.xls,.csv,.docx'}
                 onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
               />
             </Button>

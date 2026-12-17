@@ -63,3 +63,48 @@ try {
 } finally {
   await Promise.all([unlink(generated), unlink(generatedPrint)])
 }
+
+// Exercise real auth module state with no Web Locks or BroadcastChannel.
+// Each distinct ESM URL represents a fresh tab/reload sharing only storage.
+const authUrl = new URL('../node_modules/.cache/security-api.mjs', import.meta.url)
+await writeFile(authUrl, transpile(await readFile(new URL('../src/lib/api.ts', import.meta.url), 'utf8')))
+try {
+  const storage = new Map()
+  Object.defineProperty(globalThis, 'localStorage', { value: {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: key => storage.delete(key),
+  } })
+  Object.defineProperty(globalThis, 'BroadcastChannel', { value: undefined })
+  Object.defineProperty(globalThis, 'navigator', { value: {} })
+  globalThis.window = new EventTarget()
+  let offline = false
+  const calls = []
+  let complete
+  globalThis.fetch = async path => {
+    calls.push(path)
+    if (offline) throw new Error('offline')
+    if (path.endsWith('/refresh')) return new Promise(resolve => { complete = resolve })
+    if (path.endsWith('/logout')) return new Response(null, { status: 204 })
+    return Response.json({ access_token: 'fresh' })
+  }
+  const auth = await import(authUrl.href)
+  const inflight = auth.restoreSession()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  offline = true
+  await auth.signOut()
+  complete(Response.json({ access_token: 'late' }))
+  assert.equal(await inflight, false)
+  assert.equal(auth.getAccessToken(), null)
+  const reload = await import(authUrl.href + '?reload')
+  assert.equal(await reload.restoreSession(), false)
+  assert.equal(calls.filter(path => path.endsWith('/refresh')).length, 1)
+  offline = false
+  await reload.signIn('{}')
+  assert.equal(reload.getAccessToken(), 'fresh')
+  assert.deepEqual(calls.slice(-2), ['/api/v1/auth/logout', '/api/v1/auth/login'])
+  assert(![...storage.values()].includes('fresh'))
+  console.log('Session checks passed (late refresh, offline sign-out, reload and retry).')
+} finally {
+  await unlink(authUrl)
+}

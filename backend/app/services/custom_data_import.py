@@ -70,7 +70,10 @@ def _normalise_header(value: str) -> str:
 
 def _read_file(filename: str, content: bytes) -> tuple[list[str], list[dict]]:
     """(headers, rows) for an .xlsx or .csv upload; rows are header-keyed dicts."""
+    from app.core.file_safety import checked_rows, detected_mime
     name = (filename or "").lower()
+    if name.endswith((".xlsx", ".csv")):
+        detected_mime(filename, content)
     if name.endswith(".csv"):
         text = None
         for encoding in ("utf-8-sig", "utf-8", "latin-1"):
@@ -81,7 +84,7 @@ def _read_file(filename: str, content: bytes) -> tuple[list[str], list[dict]]:
                 continue
         if text is None:
             raise HTTPException(status_code=409, detail="This CSV file's encoding could not be read.")
-        reader = csv.reader(io.StringIO(text))
+        reader = checked_rows(csv.reader(io.StringIO(text)), MAX_ROWS_PER_IMPORT + 1, 200)
         try:
             raw_headers = next(reader)
         except StopIteration:
@@ -101,28 +104,30 @@ def _read_file(filename: str, content: bytes) -> tuple[list[str], list[dict]]:
         from openpyxl import load_workbook
 
         try:
-            workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+            workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True, keep_links=False)
         except Exception as error:  # noqa: BLE001 - openpyxl raises many shapes
             raise HTTPException(status_code=409, detail="This workbook could not be read. Use a plain .xlsx file.") from error
-        sheet = workbook.worksheets[0]
-        iterator = sheet.iter_rows(values_only=True)
         try:
-            raw_headers = next(iterator)
-        except StopIteration:
-            raise HTTPException(status_code=409, detail="The file contains no header row.") from None
-        headers = _dedupe([str(header).strip() if header is not None else "" for header in raw_headers])
-        rows = []
-        for raw in iterator:
-            values = list(raw) + [""] * (len(headers) - len(raw))
-            if not any(cell not in (None, "") for cell in values[:len(headers)]):
-                continue
-            rows.append({
-                headers[index]: _cell_text(values[index])
-                for index in range(len(headers))
-            })
-            if len(rows) > MAX_ROWS_PER_IMPORT:
-                break
-        workbook.close()
+            sheet = workbook.worksheets[0]
+            iterator = checked_rows(sheet.iter_rows(values_only=True), MAX_ROWS_PER_IMPORT + 1, 200)
+            try:
+                raw_headers = next(iterator)
+            except StopIteration:
+                raise HTTPException(status_code=409, detail="The file contains no header row.") from None
+            headers = _dedupe([str(header).strip() if header is not None else "" for header in raw_headers])
+            rows = []
+            for raw in iterator:
+                values = list(raw) + [""] * (len(headers) - len(raw))
+                if not any(cell not in (None, "") for cell in values[:len(headers)]):
+                    continue
+                rows.append({
+                    headers[index]: _cell_text(values[index])
+                    for index in range(len(headers))
+                })
+                if len(rows) > MAX_ROWS_PER_IMPORT:
+                    break
+        finally:
+            workbook.close()
     else:
         raise HTTPException(status_code=409, detail="Use an .xlsx or .csv file. Legacy .xls workbooks are not accepted.")
     if len(rows) > MAX_ROWS_PER_IMPORT:

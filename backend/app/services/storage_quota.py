@@ -28,12 +28,44 @@ def _existing_usage(db: Session, organization_id: str) -> int:
     return total
 
 
+def initial_limit(db, organization_id, configured, used):
+    """Only a missing ledger qualifies. Never infer intent from an existing limit."""
+    if used < configured:
+        return configured
+    from app.services.operations.documents import upload_limit
+    settings = get_settings()
+    headroom = settings.workspace_legacy_headroom_mb
+    if headroom is None:
+        extra = max(upload_limit(db, organization_id), max(25, settings.document_max_size_mb) * 1024**2)
+    else:
+        extra = max(0, headroom) * 1024**2
+    return used + min(extra, settings.max_multipart_body_mb * 1024**2)
+
+
+def reconcile(db: Session, organization_id: str, *, apply=False):
+    """Measure in maintenance mode. Caller owns commit. Existing caps are never raised."""
+    query = select(WorkspaceStorageUsage).where(WorkspaceStorageUsage.organization_id == organization_id)
+    ledger = db.scalar(query.with_for_update() if apply else query)
+    measured = _existing_usage(db, organization_id)
+    configured = max(1, get_settings().workspace_storage_limit_mb) * 1024**2
+    limit = ledger.limit_bytes if ledger else initial_limit(db, organization_id, configured, measured)
+    report = {"measured": measured, "recorded": ledger.used_bytes if ledger else None,
+              "limit": limit, "remaining": limit - measured,
+              "review_cap": ledger is not None and limit <= measured}
+    if apply:
+        if ledger is None:
+            _ensure_usage_row(db, organization_id)
+        elif ledger.used_bytes != measured:
+            ledger.used_bytes = measured
+    return report
+
+
 def _ensure_usage_row(db: Session, organization_id: str) -> None:
     if db.get(WorkspaceStorageUsage, organization_id) is not None:
         return
     used = _existing_usage(db, organization_id)
     configured = max(1, int(get_settings().workspace_storage_limit_mb)) * 1024 * 1024
-    limit = max(configured, used)
+    limit = initial_limit(db, organization_id, configured, used)
     values = {
         "organization_id": organization_id,
         "used_bytes": used,
@@ -99,3 +131,31 @@ def release_storage(db: Session, organization_id: str, size_bytes: int) -> None:
             updated_at=datetime.now(timezone.utc),
         )
     )
+
+
+def main() -> None:
+    """Offline operator command. Stop attachment writes before applying reconciliation."""
+    import argparse
+
+    from app.core.database import SessionLocal
+    from app.models import Organization
+    from app.services import audit
+
+    parser = argparse.ArgumentParser(description="Check a single workspace attachment ledger.")
+    parser.add_argument("workspace_id")
+    parser.add_argument("--apply", action="store_true", help="Apply after pausing uploads and deletes.")
+    args = parser.parse_args()
+    with SessionLocal() as db:
+        if db.get(Organization, args.workspace_id) is None:
+            parser.error("Unknown workspace.")
+        report = reconcile(db, args.workspace_id, apply=args.apply)
+        if args.apply and report["measured"] != report["recorded"]:
+            audit.record(db, organization_id=args.workspace_id, actor_name="Maintenance",
+                         action="update", entity_type="workspace_storage_usage",
+                         summary="Reconciled workspace attachment byte usage.")
+            db.commit()
+        print("Applied" if args.apply else "Dry run", report)
+
+
+if __name__ == "__main__":
+    main()

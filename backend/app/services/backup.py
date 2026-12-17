@@ -342,17 +342,85 @@ def get_or_create_settings(db: Session, organization_id: str) -> BackupSettings:
     return settings
 
 
+def lease_duration():
+    return timedelta(seconds=get_settings().backup_lease_seconds)
+
+
+class WorkerLease:
+    """updated_at identifies the claim. Heartbeats explicitly preserve that version."""
+
+    def __init__(self, db, row):
+        self.engine = db.get_bind()
+        self.model = type(row)
+        self.key = row.id
+        self.org = row.organization_id
+        self.state = row.status
+        self.version = row.updated_at
+
+    def renew(self, db):
+        # In the caller's final transaction this also fences the terminal write.
+        model = self.model
+        now = datetime.now(timezone.utc)
+        changed = db.execute(
+            update(model).where(
+                model.id == self.key, model.organization_id == self.org,
+                model.status == self.state, model.updated_at == self.version,
+                model.lease_expires_at > now,
+            ).values(heartbeat_at=now, lease_expires_at=now + lease_duration(), updated_at=self.version)
+            .execution_options(synchronize_session=False)
+        )
+        if changed.rowcount != 1:
+            raise BackupError(409, "This worker no longer owns the operation.")
+
+    @contextlib.contextmanager
+    def pumping(self):
+        stop = threading.Event()
+        interval = min(60, lease_duration().total_seconds() / 4)
+
+        def pulse():
+            while not stop.wait(interval):
+                try:
+                    with Session(self.engine) as separate:
+                        self.renew(separate)
+                        separate.commit()
+                except BackupError:
+                    return
+                except SQLAlchemyError:
+                    # SQLite permits one writer. Never commit restore data for a heartbeat.
+                    log.warning("Worker lease renewal unavailable. Will retry before expiry.")
+
+        thread = threading.Thread(target=pulse, daemon=True, name="backup-heartbeat")
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            thread.join(timeout=2)
+
+
+def _claim_expiry(db, row):
+    # Check the last observed deadline too. A concurrent pulse or another reaper wins safely.
+    model = type(row)
+    changed = db.execute(update(model).where(
+        model.id == row.id, model.status == row.status, model.updated_at == row.updated_at,
+        model.lease_expires_at == row.lease_expires_at,
+    ).values(lease_expires_at=None).execution_options(synchronize_session=False))
+    if changed.rowcount != 1:
+        raise BackupError(409, "The operation changed while checking expiry.")
+
+
 def ensure_no_job_running(db: Session, organization_id: str) -> None:
     now = datetime.now(timezone.utc)
     running = db.scalar(
         select(BackupJob)
         .where(BackupJob.organization_id == organization_id, BackupJob.status.in_(RUNNING_JOB_STATUSES))
-        .order_by(BackupJob.created_at.desc())
+        .order_by(BackupJob.created_at.desc()).with_for_update().execution_options(populate_existing=True)
     )
     lease_deadline = (as_utc(running.lease_expires_at) if running else None)
     if running and lease_deadline is None:
         lease_deadline = (as_utc(running.started_at or running.created_at) or now) + timedelta(hours=24)
     if running and lease_deadline <= now:
+        _claim_expiry(db, running)
         running.status = "failed"
         running.completed_at = now
         running.lease_expires_at = None
@@ -954,7 +1022,8 @@ def _replace_workspace_rows(
     manifest_names = [entry.get("name") for entry in scanned["manifest"].get("tables") or []]
     archive_names = set(manifest_names)
     order = table_order(plan)
-    replaceable = {name: plan[name] for name in order if name not in PRESERVED_TABLES and name in archive_names}
+    replaceable = {name: plan[name] for name in order if name not in PRESERVED_TABLES
+                   and name not in {"workspace_storage_usage", "export_events"} and name in archive_names}
     _defer_foreign_keys(db)
     # Children first on the way out.
     for name in reversed(order):
@@ -1022,6 +1091,9 @@ def _replace_workspace_rows(
             f"version of WellSenseIQ (database detail: {type(error).__name__}).",
         ) from error
     db.flush()
+    # Keep current administrator caps. Recount restored and preserved attachments together.
+    from app.services.storage_quota import reconcile
+    reconcile(db, organization_id, apply=True)
     return {"tables": len(insertion_order), "rows": inserted_rows}
 
 
@@ -1104,7 +1176,7 @@ def create_job(
         scope=scope,
         trigger_source=trigger_source,
         status="pending",
-        lease_expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+        lease_expires_at=datetime.now(timezone.utc) + lease_duration(),
         heartbeat_at=datetime.now(timezone.utc),
         description=description.strip()[:500],
         requested_by_user_id=user.id if user else None,
@@ -1123,6 +1195,12 @@ def execute_job(db: Session, job: BackupJob, *, user: User | None = None, settin
     organization_id = job.organization_id
     settings = settings or db.scalar(select(BackupSettings).where(BackupSettings.organization_id == organization_id))
     slug = workspace_slug(db, organization_id)
+    lease = None
+    claimed = db.execute(update(BackupJob).where(
+        BackupJob.id == job.id, BackupJob.organization_id == organization_id, BackupJob.status == "pending"
+    ).values(status="running").execution_options(synchronize_session=False))
+    if claimed.rowcount != 1:
+        raise BackupError(409, "This backup has already been claimed.")
     try:
         directory = archive_directory(settings, slug, organization_id)
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
@@ -1132,7 +1210,8 @@ def execute_job(db: Session, job: BackupJob, *, user: User | None = None, settin
         job.status = "running"
         job.started_at = datetime.now(timezone.utc)
         job.heartbeat_at = job.started_at
-        job.lease_expires_at = job.started_at + timedelta(hours=24)
+        job.updated_at = job.started_at
+        job.lease_expires_at = job.started_at + lease_duration()
         job.file_name = file_name
         job.file_path = str(directory / file_name)
         job.file_size_bytes = 0
@@ -1145,8 +1224,11 @@ def execute_job(db: Session, job: BackupJob, *, user: User | None = None, settin
         )
         db.commit()
 
-        plan = backup_plan(db, job.scope, organization_id)
-        result = write_archive(db, job, plan, organization_id, compress=compress)
+        lease = WorkerLease(db, job)
+        with lease.pumping():
+            plan = backup_plan(db, job.scope, organization_id)
+            result = write_archive(db, job, plan, organization_id, compress=compress)
+        lease.renew(db)
         job.compression = "gzip" if compress else "none"
         job.status = "completed"
         job.completed_at = datetime.now(timezone.utc)
@@ -1190,6 +1272,8 @@ def execute_job(db: Session, job: BackupJob, *, user: User | None = None, settin
                 except (BackupError, OSError):
                     log.warning("Could not safely clean backup artifact %s", candidate)
         db.rollback()
+        if lease:
+            lease.renew(db)
         job = db.get(BackupJob, job.id)
         if job is None:
             raise
@@ -1421,9 +1505,17 @@ def review_restore_request(
 
 
 def cancel_restore_request(db: Session, request: BackupRestoreRequest, user: User, remarks: str) -> BackupRestoreRequest:
+    db.refresh(request, with_for_update=True)
     if request.status in {"restored", "restore_running", "cancelled", "rejected"}:
         raise BackupError(409, f"Request {request.request_number} is {request.status.replace('_', ' ')} and cannot be cancelled.")
+    claimed = db.execute(update(BackupRestoreRequest).where(
+        BackupRestoreRequest.id == request.id, BackupRestoreRequest.status == request.status,
+        BackupRestoreRequest.updated_at == request.updated_at,
+    ).values(status="cancelled").execution_options(synchronize_session=False))
+    if claimed.rowcount != 1:
+        raise BackupError(409, "The restore request changed before cancellation.")
     request.status = "cancelled"
+    request.lease_expires_at = None
     request.execution_remarks = remarks.strip()[:1000]
     request.updated_at = datetime.now(timezone.utc)
     audit.record(
@@ -1436,6 +1528,7 @@ def cancel_restore_request(db: Session, request: BackupRestoreRequest, user: Use
 
 
 def _recover_expired_restore_request(db: Session, request: BackupRestoreRequest) -> None:
+    db.refresh(request, with_for_update=True)
     if request.status not in {"validation_running", "restore_running"}:
         return
     now = datetime.now(timezone.utc)
@@ -1444,13 +1537,22 @@ def _recover_expired_restore_request(db: Session, request: BackupRestoreRequest)
         deadline = (as_utc(request.updated_at) or now) + timedelta(hours=24)
     if deadline > now:
         return
+    _claim_expiry(db, request)
     was_restore = request.status == "restore_running"
+    if not was_restore:
+        db.execute(update(BackupValidation).where(
+            BackupValidation.restore_request_id == request.id, BackupValidation.status == "running",
+        ).values(status="failed", completed_at=now, error_message="Validation worker lease expired."))
     request.status = "restore_failed" if was_restore else "validation_failed"
     request.lease_expires_at = None
     request.heartbeat_at = now
     request.updated_at = now
-    request.error_message = "The restore worker lease expired before the operation completed."
+    request.error_message = "The worker lease expired. Review the operation and safety backup before retrying."
+    audit.record(db, organization_id=request.organization_id, actor=None, action="backup_worker_expired",
+                 entity_type="backup", entity_id=request.id, entity_label=request.request_number,
+                 summary=request.error_message)
     db.commit()
+    raise BackupError(409, request.error_message)
 
 
 def validate_restore_request(db: Session, request: BackupRestoreRequest, user: User) -> BackupValidation:
@@ -1473,71 +1575,80 @@ def validate_restore_request(db: Session, request: BackupRestoreRequest, user: U
         started_by_display=display_name(user),
         started_at=datetime.now(timezone.utc),
     )
+    claimed = db.execute(update(BackupRestoreRequest).where(
+        BackupRestoreRequest.id == request.id, BackupRestoreRequest.status == request.status,
+        BackupRestoreRequest.updated_at == request.updated_at,
+    ).values(status="validation_running").execution_options(synchronize_session=False))
+    if claimed.rowcount != 1:
+        raise BackupError(409, "The restore request changed before validation.")
     request.status = "validation_running"
-    request.lease_expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
+    request.lease_expires_at = datetime.now(timezone.utc) + lease_duration()
     request.heartbeat_at = datetime.now(timezone.utc)
     request.updated_at = datetime.now(timezone.utc)
     db.add(validation)
     db.commit()
+    lease = WorkerLease(db, request)
 
     try:
-        path = ensure_within_root(Path(job.file_path))
-        checksum = sha256_file(path)
-        validation.verified_sha256 = checksum
-        validation.checksum_matched = (
-            bool(request.archive_sha256)
-            and hmac.compare_digest(checksum, request.archive_sha256)
-            and hmac.compare_digest(checksum, job.checksum_sha256)
-        )
-        if not validation.checksum_matched:
-            raise BackupError(422, "The archive no longer matches the checksum recorded when restore was requested.")
-        scanned = scan_archive(path, expected_counts=None)
-        with open_archive_read(path) as compression_probe:
-            is_gzip = compression_probe.read(2) == b"\x1f\x8b"
-        if job.compression in {"gzip", "none"} and (job.compression == "gzip") != is_gzip:
-            raise BackupError(422, "The archive compression does not match its registered format.")
-        manifest = scanned["manifest"]
-        if manifest.get("scope") != job.scope:
-            raise BackupError(422, "The archive's scope does not match the backup register.")
-        if job.scope == "workspace" and (manifest.get("organization") or {}).get("id") != request.organization_id:
-            raise BackupError(403, "The archive belongs to a different workspace.")
-        plan = backup_plan(db, job.scope, request.organization_id)
-        _assert_archive_ownership(path, scanned, plan, request.organization_id, job.scope, db)
-        missing_tables = [name for name in scanned["counts"] if name not in plan]
-        live_counts = _row_counts(db, plan, request.organization_id)
-        live_only_tables = sorted(set(plan) - set(scanned["counts"]))
-        changed: list[str] = []
-        for name, archive_rows in sorted(scanned["counts"].items()):
-            if name in missing_tables:
-                continue
-            database_rows = live_counts.get(name, 0)
-            status = "match" if archive_rows == database_rows else "differs"
-            if status == "differs":
-                changed.append(name)
-            db.add(BackupValidationTable(
-                organization_id=request.organization_id,
-                validation_id=validation.id,
-                table_name=name,
-                archive_rows=archive_rows,
-                database_rows=database_rows,
-                status=status,
-            ))
-        for name in live_only_tables:
-            db.add(BackupValidationTable(
-                organization_id=request.organization_id,
-                validation_id=validation.id,
-                table_name=name,
-                archive_rows=0,
-                database_rows=live_counts.get(name, 0),
-                status="live_only",
-            ))
-        # A dry run deletes and re-inserts inside a savepoint, then rolls it back:
-        # the strongest proof we can give without touching a single stored row.
-        result = restore_archive(db, job, request.organization_id, dry_run=True)
+        with lease.pumping():
+            path = ensure_within_root(Path(job.file_path))
+            checksum = sha256_file(path)
+            validation.verified_sha256 = checksum
+            validation.checksum_matched = (
+                bool(request.archive_sha256)
+                and hmac.compare_digest(checksum, request.archive_sha256)
+                and hmac.compare_digest(checksum, job.checksum_sha256)
+            )
+            if not validation.checksum_matched:
+                raise BackupError(422, "The archive no longer matches the checksum recorded when restore was requested.")
+            scanned = scan_archive(path, expected_counts=None)
+            with open_archive_read(path) as compression_probe:
+                is_gzip = compression_probe.read(2) == b"\x1f\x8b"
+            if job.compression in {"gzip", "none"} and (job.compression == "gzip") != is_gzip:
+                raise BackupError(422, "The archive compression does not match its registered format.")
+            manifest = scanned["manifest"]
+            if manifest.get("scope") != job.scope:
+                raise BackupError(422, "The archive's scope does not match the backup register.")
+            if job.scope == "workspace" and (manifest.get("organization") or {}).get("id") != request.organization_id:
+                raise BackupError(403, "The archive belongs to a different workspace.")
+            plan = backup_plan(db, job.scope, request.organization_id)
+            _assert_archive_ownership(path, scanned, plan, request.organization_id, job.scope, db)
+            missing_tables = [name for name in scanned["counts"] if name not in plan]
+            live_counts = _row_counts(db, plan, request.organization_id)
+            live_only_tables = sorted(set(plan) - set(scanned["counts"]))
+            changed: list[str] = []
+            for name, archive_rows in sorted(scanned["counts"].items()):
+                if name in missing_tables:
+                    continue
+                database_rows = live_counts.get(name, 0)
+                status = "match" if archive_rows == database_rows else "differs"
+                if status == "differs":
+                    changed.append(name)
+                db.add(BackupValidationTable(
+                    organization_id=request.organization_id,
+                    validation_id=validation.id,
+                    table_name=name,
+                    archive_rows=archive_rows,
+                    database_rows=database_rows,
+                    status=status,
+                ))
+            for name in live_only_tables:
+                db.add(BackupValidationTable(
+                    organization_id=request.organization_id,
+                    validation_id=validation.id,
+                    table_name=name,
+                    archive_rows=0,
+                    database_rows=live_counts.get(name, 0),
+                    status="live_only",
+                ))
+            # A dry run deletes and re-inserts inside a savepoint, then rolls it back:
+            # the strongest proof we can give without touching a single stored row.
+            result = restore_archive(db, job, request.organization_id, dry_run=True)
+        lease.renew(db)
         locked_request = db.scalar(
             select(BackupRestoreRequest)
-            .where(BackupRestoreRequest.id == request.id)
-            .with_for_update()
+            .where(BackupRestoreRequest.id == request.id, BackupRestoreRequest.updated_at == lease.version)
+            .with_for_update().execution_options(populate_existing=True)
         )
         if locked_request is None or locked_request.status != "validation_running":
             raise BackupError(409, "The restore request was cancelled or changed while validation was running.")
@@ -1574,8 +1685,8 @@ def validate_restore_request(db: Session, request: BackupRestoreRequest, user: U
         validation.error_message = str(getattr(error, "detail", error))[:2000]
         request = db.scalar(
             select(BackupRestoreRequest)
-            .where(BackupRestoreRequest.id == request.id)
-            .with_for_update()
+            .where(BackupRestoreRequest.id == request.id, BackupRestoreRequest.updated_at == lease.version)
+            .with_for_update().execution_options(populate_existing=True)
         )
         if request is None or request.status != "validation_running":
             db.commit()
@@ -1641,7 +1752,7 @@ def execute_restore_request(
         )
         .values(
             status="restore_running",
-            lease_expires_at=now + timedelta(hours=24),
+            lease_expires_at=now + lease_duration(),
             heartbeat_at=now,
             execution_remarks=remarks.strip()[:1000],
             updated_at=now,
@@ -1652,8 +1763,8 @@ def execute_restore_request(
         db.rollback()
         raise BackupError(409, "Another restore operation is already running or the request changed.")
     db.commit()
-    request = db.get(BackupRestoreRequest, request.id)
-    if request is None:
+    db.refresh(request)
+    if request.status != "restore_running" or as_utc(request.updated_at) != now:
         raise BackupError(404, "The restore request no longer exists.")
 
     # A safety archive of the current state is produced (and committed) before
@@ -1668,7 +1779,10 @@ def execute_restore_request(
         user=user,
     )
     db.commit()
-    safety = execute_job(db, safety, user=user, settings=settings)
+    lease = WorkerLease(db, request)
+    with lease.pumping():
+        safety = execute_job(db, safety, user=user, settings=settings)
+    lease.renew(db)
     # Re-read through a locking query (not the identity map) so a concurrent
     # status change is always observed; expire the cached instance first.
     db.expire_all()
@@ -1690,7 +1804,7 @@ def execute_restore_request(
         db.commit()
         raise BackupError(409, request.error_message)
     request.status = "restore_running"
-    request.lease_expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
+    request.lease_expires_at = datetime.now(timezone.utc) + lease_duration()
     request.heartbeat_at = datetime.now(timezone.utc)
     request.execution_remarks = remarks.strip()[:1000]
     request.updated_at = datetime.now(timezone.utc)
@@ -1698,14 +1812,16 @@ def execute_restore_request(
     # The restore may replace (or remove) the acting account itself, so the audit
     # facts are captured now rather than read from an ORM object that may vanish.
     actor_id, actor_email, actor_name = user.id, user.email, user.full_name
+    lease = WorkerLease(db, request)
     try:
-        with verified_archive_snapshot(
+        with lease.pumping(), verified_archive_snapshot(
             Path(job.file_path),
             (request.archive_sha256, latest.verified_sha256, job.checksum_sha256),
         ) as snapshot_path:
             result = restore_archive(
                 db, job, request.organization_id, dry_run=False, archive_path=snapshot_path,
             )
+        lease.renew(db)
         request.status = "restored"
         request.lease_expires_at = None
         request.heartbeat_at = datetime.now(timezone.utc)
@@ -1731,6 +1847,7 @@ def execute_restore_request(
         return request
     except Exception as error:
         db.rollback()
+        lease.renew(db)
         request = db.get(BackupRestoreRequest, request.id) or request
         request.status = "restore_failed"
         request.lease_expires_at = None
@@ -1881,9 +1998,37 @@ def run_due_backups(now: datetime | None = None) -> int:
     return started
 
 
+def recover_stalled_workers() -> None:
+    """Recover without replaying work, even for tenants without an enabled schedule."""
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        for model, states in ((BackupJob, RUNNING_JOB_STATUSES),
+                              (BackupRestoreRequest, ("validation_running", "restore_running"))):
+            candidates = db.execute(select(model.id, model.organization_id).where(
+                model.status.in_(states),
+                (model.lease_expires_at <= now) | (
+                    model.lease_expires_at.is_(None) & (model.updated_at <= now - timedelta(hours=24))
+                ),
+            )).all()
+            for key, organization_id in candidates:
+                try:
+                    if model is BackupJob:
+                        ensure_no_job_running(db, organization_id)
+                    else:
+                        request = db.get(BackupRestoreRequest, key)
+                        if request:
+                            _recover_expired_restore_request(db, request)
+                except BackupError:
+                    # Recovery commits its audit before signalling the operator.
+                    pass
+                finally:
+                    db.rollback()
+
+
 def _scheduler_loop() -> None:
     while True:
         try:
+            recover_stalled_workers()
             run_due_backups()
         except Exception:  # the scheduler must never kill the API process
             log.exception("Scheduled backup check failed")

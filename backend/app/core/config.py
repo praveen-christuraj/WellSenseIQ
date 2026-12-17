@@ -245,6 +245,8 @@ class Settings(BaseSettings):
 
     # Per-workspace aggregate attachment storage quota, configurable at deployment.
     workspace_storage_limit_mb: int = 5120
+    workspace_legacy_headroom_mb: int | None = None
+    backup_lease_seconds: int = 1800
     # Vendors/PO-SO attachments are stored in the workspace database; this caps one file.
     document_max_size_mb: int = 15
     cors_origins: str = "http://localhost:5173"
@@ -428,6 +430,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_deployment(self):
+        if not 60 <= self.backup_lease_seconds <= 86400:
+            raise ValueError("BACKUP_LEASE_SECONDS must be between 60 and 86400")
+        if self.workspace_legacy_headroom_mb is not None and self.workspace_legacy_headroom_mb < 1:
+            raise ValueError("WORKSPACE_LEGACY_HEADROOM_MB must be positive when set")
         for name, maximum in (("max_json_body_mb", 128), ("max_multipart_body_mb", 4096), ("backup_max_upload_mb", 4096)):
             if not 1 <= getattr(self, name) <= maximum:
                 raise ValueError(f"{name.upper()} must be between 1 and {maximum}")

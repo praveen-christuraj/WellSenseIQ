@@ -271,8 +271,8 @@ class DomainAccountingTests(unittest.TestCase):
 
     def test_contracts_version_inventory_and_zero_json_cols(self):
         api_ts = (REPO_ROOT / "frontend/src/lib/api.ts").read_text(encoding="utf-8")
-        self.assertEqual(API_VERSION, "0.42.0")
-        self.assertIn("REQUIRED_API_VERSION = '0.42.0'", api_ts)
+        self.assertEqual(API_VERSION, "0.43.0")
+        self.assertIn("REQUIRED_API_VERSION = '0.43.0'", api_ts)
 
         inv = json.loads((REPO_ROOT / "docs/SECURITY_ROUTE_INVENTORY.json").read_text(encoding="utf-8"))
         self.assertEqual(inv.get("violations", []), [])

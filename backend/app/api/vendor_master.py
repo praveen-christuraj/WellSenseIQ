@@ -303,12 +303,11 @@ def _order_or_404(db: Session, order_id: str, organization_id: str, *, include_d
     return order
 
 
-def _document_or_404(db: Session, document_id: str, organization_id: str) -> OrderDocument:
-    document = db.scalar(
-        select(OrderDocument).where(
-            OrderDocument.id == document_id, OrderDocument.organization_id == organization_id
-        )
+def _document_or_404(db: Session, document_id: str, organization_id: str, *, lock=False) -> OrderDocument:
+    query = select(OrderDocument).where(
+        OrderDocument.id == document_id, OrderDocument.organization_id == organization_id
     )
+    document = db.scalar(query.with_for_update() if lock else query)
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found in this workspace")
     return document
@@ -2176,6 +2175,14 @@ def restore_order(order_id: str, request: Request, db: Db, user: Current) -> Ord
     )
 
 
+def _release_order_files(db: Session, order: PurchaseOrder) -> None:
+    from app.services.storage_quota import release_storage
+    sizes = db.scalars(select(OrderDocument.size_bytes).where(
+        OrderDocument.organization_id == order.organization_id, OrderDocument.order_id == order.id
+    ).order_by(OrderDocument.id).with_for_update())
+    release_storage(db, order.organization_id, sum(sizes))
+
+
 def _assert_order_purgeable(db: Session, order: PurchaseOrder, organization_id: str) -> None:
     assert_no_dependencies(db, order, organization_id, entity_label=_order_label(order))
     for item in db.scalars(
@@ -2226,6 +2233,7 @@ def permanently_delete_order(order_id: str, request: Request, db: Db, user: Curr
         ),
         request=request,
     )
+    _release_order_files(db, order)
     db.delete(order)
     _commit(db)
     return None
@@ -2328,6 +2336,7 @@ def bulk_permanent_delete_orders(
             summary=f"Permanently deleted {order.order_type} {order.order_number} (Rev {order.revision_number}) (bulk action)",
             request=request,
         )
+        _release_order_files(db, order)
         db.delete(order)
     _commit(db)
     return MasterDataBulkActionResponse(affected_count=len(orders))
@@ -3907,7 +3916,7 @@ def restore_document(document_id: str, request: Request, db: Db, user: Current) 
     dependencies=[Depends(require("master-data:permanent-delete"))],
 )
 def permanently_delete_document(document_id: str, request: Request, db: Db, user: Current) -> None:
-    document = _document_or_404(db, document_id, user.organization_id)
+    document = _document_or_404(db, document_id, user.organization_id, lock=True)
     if not document.is_deleted:
         raise HTTPException(status_code=409, detail="Only a removed document can be permanently deleted")
     order = document.order

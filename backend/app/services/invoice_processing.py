@@ -2197,11 +2197,15 @@ def bulk_invoices(
             # Preserve shared canonical invoice evidence; remove IDVS-only attachments so
             # ck_invoice_attachments_parent is never violated on ON DELETE SET NULL or SQLite CASCADE.
             for att in list(
-                db.scalars(select(InvoiceAttachment).where(InvoiceAttachment.invoice_id == row.id)).all()
+                db.scalars(select(InvoiceAttachment).where(
+                    InvoiceAttachment.invoice_id == row.id, InvoiceAttachment.organization_id == organization_id,
+                ).order_by(InvoiceAttachment.id).with_for_update()).all()
             ):
                 if att.canonical_invoice_id is not None:
                     att.invoice_id = None
                 else:
+                    from app.services.storage_quota import release_storage
+                    release_storage(db, organization_id, att.size_bytes)
                     db.delete(att)
             db.flush()
             db.delete(row)

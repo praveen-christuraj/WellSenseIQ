@@ -65,7 +65,7 @@ def extract(db, org, document_id, requested_day, user, request, target_id=None, 
     try:
         if doc.file_name.lower().endswith(".pdf"):
             parsed = parse_pdf(doc.content, day, cfg.day_boundary_hour)
-        elif doc.file_name.lower().endswith((".xlsx", ".xlsm", ".xls")):
+        elif doc.file_name.lower().endswith(".xlsx"):
             parsed = daily_workbook(doc.content, day, cfg.day_boundary_hour)
         else:
             raise ValueError(

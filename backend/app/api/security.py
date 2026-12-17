@@ -67,7 +67,12 @@ def scoped_reset(db: Db, row_id: str, organization_id: str, lock: bool = False) 
         PasswordResetRequest.id == row_id, PasswordResetRequest.organization_id == organization_id
     )
     if lock:
-        statement = statement.with_for_update()
+        # Redemption already locks the account before the request. Match that order.
+        account_id = db.scalar(statement.with_only_columns(PasswordResetRequest.user_id))
+        if account_id is not None:
+            scoped_user(db, account_id, organization_id, lock=True)
+            statement = statement.where(PasswordResetRequest.user_id == account_id)
+        statement = statement.with_for_update().execution_options(populate_existing=True)
     row = db.scalar(statement)
     if not row:
         raise HTTPException(
@@ -83,7 +88,7 @@ def scoped_reset(db: Db, row_id: str, organization_id: str, lock: bool = False) 
 def scoped_user(db: Db, user_id: str, organization_id: str, lock: bool = False) -> User:
     statement = select(User).where(User.id == user_id, User.organization_id == organization_id)
     if lock:
-        statement = statement.with_for_update()
+        statement = statement.with_for_update().execution_options(populate_existing=True)
     target = db.scalar(statement)
     if not target:
         raise HTTPException(
@@ -127,9 +132,16 @@ def recovery_account(db: Db, organization: str, email: str) -> tuple[Organizatio
 
 
 def issue_code(db: Db, row: PasswordResetRequest, reviewer: User, notes: str) -> tuple[str, datetime]:
-    account = db.scalar(select(User).where(User.id == row.user_id).with_for_update())
+    account = db.scalar(select(User).where(
+        User.id == row.user_id, User.organization_id == reviewer.organization_id
+    ).with_for_update().execution_options(populate_existing=True))
     if not account or not account.is_active or account.admin_locked_at is not None:
         raise HTTPException(409, "This account is inactive or administratively locked; no reset code can be issued.")
+    if account.id == reviewer.id:
+        if not owner(reviewer):
+            raise HTTPException(403, "A different reviewer must issue your reset code.")
+        audit.record(db, organization_id=account.organization_id, actor=reviewer, action="update",
+                     entity_type="password_reset", entity_id=row.id, summary="Owner self-issue exception")
     # One live code per account: issuing a new one retires any earlier code that
     # was never used, so a code lost in transit cannot be redeemed later.
     for earlier in db.scalars(select(PasswordResetRequest).where(
@@ -247,7 +259,7 @@ def reset_password(data: ResetPasswordIn, request: Request, response: Response, 
     throttle(db, request, "reset-password", get_settings().password_reset_attempt_limit)
     org, user = recovery_account(db, data.organization, str(data.email))
     if user:
-        user = db.scalar(select(User).where(User.id == user.id).with_for_update())
+        user = scoped_user(db, user.id, org.id, lock=True)
     if user and (not user.is_active or user.admin_locked_at is not None):
         raise HTTPException(409, "This account cannot redeem a reset code. Contact a workspace administrator.")
     row = db.scalar(select(PasswordResetRequest).where(

@@ -9,7 +9,7 @@ report-save path, so there is exactly one write path and one audit trail.
 
 Two source families are supported:
 
-* **CSV / Excel (.xlsx / .xlsm)** — a typed table anywhere in the sheet. The
+* **CSV / Excel (.xlsx)** — a typed table anywhere in the sheet. The
   header row is located by signature (an ``md``-like column and an
   inclination-like column), not by position, so title rows, logos and header
   blocks above the table do not matter. Units are read from the header cells
@@ -276,6 +276,8 @@ def _read_csv(content: bytes) -> list[list[Any]]:
     except UnicodeDecodeError as exc:
         raise ValueError("The CSV is not UTF-8 text. Save it as CSV UTF-8 and upload again.") from exc
     rows = list(islice(csv.reader(StringIO(text)), MAX_SCAN_ROWS + MAX_TABULAR_ROWS + 1))
+    if any(len(cell) > 32767 for row in rows for cell in row):
+        raise ValueError("A survey cell exceeds 32,767 characters.")
     if any(len(r) > 200 for r in rows):
         raise ValueError("The CSV has more than 200 columns; export only the survey table.")
     return rows
@@ -352,7 +354,7 @@ def survey_preview(filename: str, content: bytes, *, limit: int = MAX_STATIONS, 
             "warnings": decoded["warnings"],
         }
 
-    if lower.endswith((".xlsx", ".xlsm")):
+    if lower.endswith(".xlsx"):
         with workbook(content) as wb:
             matches: dict[str, tuple[int, dict[str, int]]] = {}
             for ws in wb.worksheets:
@@ -401,4 +403,4 @@ def survey_preview(filename: str, content: bytes, *, limit: int = MAX_STATIONS, 
 
     if lower.endswith(".xls"):
         raise ValueError("Legacy .xls is not supported. Open the workbook, save an unencrypted .xlsx copy, and upload it again.")
-    raise ValueError("Choose a .csv, .xlsx, .xlsm or .pdf survey file.")
+    raise ValueError("Choose a .csv, .xlsx or .pdf survey file.")

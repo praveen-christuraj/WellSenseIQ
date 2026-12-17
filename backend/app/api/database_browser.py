@@ -38,15 +38,7 @@ def _fail(error: DatabaseBrowserError) -> HTTPException:
 
 
 def _table_caps(user: Current) -> set[str]:
-    """Capabilities that decide which tables this browser may list.
-
-    The Database Browser is itself a capability-gated module: anyone holding
-    ``database-browser:read`` may inspect the tables of the workspace, and every
-    row is still restricted by the reflected workspace scope (and by the
-    personal-ownership rules for user-specific tables). Requiring a per-module
-    read grant on top of that entry grant would show an empty catalogue to the
-    very role that was given browser access.
-    """
+    """Non-owners require browser entry and the source module read permission."""
     caps = set(granted(user))
     if owner(user):
         caps.update(TABLE_ACCESS_POLICY.values())

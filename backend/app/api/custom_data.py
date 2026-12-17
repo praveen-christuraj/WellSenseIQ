@@ -20,6 +20,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import ValidationError
 
+from app.core.config import get_settings
 from app.api.deps import Current, Db, require
 from app.schemas.custom_data import (
     CommitIn,
@@ -186,12 +187,20 @@ def run_match(dataset_id: str, data: MatchRunIn, request: Request, db: Db, user:
 # --------------------------------------------------------------------------#
 # Imports (§5.3)
 # --------------------------------------------------------------------------#
+def _read_upload(file: UploadFile) -> bytes:
+    limit = get_settings().max_multipart_body_mb * 1024**2
+    content = file.file.read(limit + 1)
+    if len(content) > limit:
+        raise HTTPException(413, "Dataset exceeds the configured upload limit.")
+    return content
+
+
 @router.post(
     "/datasets/{dataset_id}/imports/preview",
     response_model=PreviewOut,
     dependencies=[Import],
 )
-async def preview_import(
+def preview_import(
     dataset_id: str,
     db: Db,
     user: Current,
@@ -199,7 +208,7 @@ async def preview_import(
     date_order: str = Form(default=""),
     mapping: str = Form(default=""),
 ) -> PreviewOut:
-    content = await file.read()
+    content = _read_upload(file)
     try:
         parsed = json.loads(mapping) if mapping.strip() else None
     except json.JSONDecodeError:
@@ -214,7 +223,7 @@ async def preview_import(
     response_model=CommitOut,
     dependencies=[Import],
 )
-async def commit_import(
+def commit_import(
     dataset_id: str,
     db: Db,
     user: Current,
@@ -225,7 +234,7 @@ async def commit_import(
     error_policy: str = Form(default="skip"),
     date_order: str = Form(default="dmy"),
 ) -> CommitOut:
-    content = await file.read()
+    content = _read_upload(file)
     try:
         payload = CommitIn(
             mapping=json.loads(mapping or "{}"),

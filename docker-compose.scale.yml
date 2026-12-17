@@ -123,6 +123,7 @@ services:
         limits:
           cpus: "1.0"
           memory: 1g
+          pids: 256
     pids_limit: 256
     logging:
       driver: json-file

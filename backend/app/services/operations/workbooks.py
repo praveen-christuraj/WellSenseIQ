@@ -51,6 +51,8 @@ def workbook(content):
         entries = archive.infolist()
         if len(entries) > 2000 or sum(i.file_size for i in entries) > 64 * 1024**2:
             raise ValueError("Workbook exceeds the safe expanded-size limit.")
+        if any("vbaproject.bin" in item.filename.casefold() for item in entries):
+            raise ValueError("Macro-enabled workbooks are not supported. Save a plain .xlsx copy.")
         if any(i.flag_bits & 1 for i in entries):
             raise ValueError("Password required. Provide an unencrypted copy.")
     wb = load_workbook(BytesIO(content), read_only=True, data_only=True, keep_links=False)
@@ -159,13 +161,13 @@ def timeline_preview(filename, content, sheet=""):
 
     if filename.lower().endswith(".csv"):
         rows = list(islice(csv.reader(StringIO(content.decode("utf-8-sig"))), 10001))
-        if len(rows) > 10000 or any(len(r) > 200 for r in rows):
+        if len(rows) > 10000 or any(len(r) > 200 or any(len(cell) > 32767 for cell in r) for r in rows):
             raise ValueError("Export the timeline with at most 10,000 rows and 200 columns.")
         found = locate(rows[:30])
         if not found:
             raise ValueError("Expected description, planned_hours and optional target_depth_m columns.")
         return dict(sheets=["CSV"], sheet="CSV", **decode(rows, *found))
-    if not filename.lower().endswith((".xlsx", ".xlsm")):
+    if not filename.lower().endswith(".xlsx"):
         raise ValueError("Choose an .xlsx workbook or a .csv timeline.")
     with workbook(content) as wb:
         matches = {}

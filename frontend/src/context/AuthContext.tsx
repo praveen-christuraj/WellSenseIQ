@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
-import { api, restoreSession, setAccessToken, body } from '../lib/api'
+import { api, restoreSession, signIn, signOut, getAccessToken, body } from '../lib/api'
 import type { Me } from '../lib/types'
 
 type AuthState = {
@@ -18,10 +18,13 @@ const Context = createContext<AuthState | null>(null)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<Me | null>(null)
   const [loading, setLoading] = useState(true)
-  const reload = useCallback(async () => { setUser(await api<Me>('/auth/me', { silent: true })) }, [])
+  const reload = useCallback(async () => {
+    const me = await api<Me>('/auth/me', { silent: true })
+    if (getAccessToken()) setUser(me)
+  }, [])
   useEffect(() => {
     let mounted = true
-    restoreSession().then(async ok => { if (ok) { try { const me = await api<Me>('/auth/me', { silent: true }); if (mounted) setUser(me) } catch { /* invalid session */ } } }).finally(() => { if (mounted) setLoading(false) })
+    restoreSession().then(async ok => { if (ok) { try { const me = await api<Me>('/auth/me', { silent: true }); if (mounted && getAccessToken()) setUser(me) } catch { /* invalid session */ } } }).finally(() => { if (mounted) setLoading(false) })
     const expired = () => setUser(null)
     // A security action can force a password change mid-session; re-read the account
     // so the gate appears instead of a wall of permission errors.
@@ -31,11 +34,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => { mounted = false; window.removeEventListener('session-expired', expired); window.removeEventListener('account-updated', refresh) }
   }, [reload])
   const login = async (organization: string, email: string, password: string) => {
-    const result = await api<{ access_token: string }>('/auth/login', { method: 'POST', body: body({ organization, email, password }) })
-    setAccessToken(result.access_token)
+    await signIn(body({ organization, email, password }))
     await reload()
   }
-  const logout = async () => { try { await api('/auth/logout', { method: 'POST', silent: true }) } finally { setAccessToken(null); setUser(null) } }
+  const logout = signOut
   const can = (permission: string) => !!user && (user.is_owner || user.permission_keys.includes(permission))
   const passwordExpired = !!user?.password_expired
   const mustChangePassword = !!user?.must_change_password || passwordExpired
