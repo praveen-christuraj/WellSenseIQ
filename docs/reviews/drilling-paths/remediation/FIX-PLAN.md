@@ -1,10 +1,14 @@
 # WellSenseIQ | Drilling and cost remediation
 
-**Implementation and acceptance plan · Revision 3**
+**Implementation and acceptance plan · Revision 3.1**
 
 **Reviewed source**  [main at 0f6bed979b31ec15a37c2f8ac7aeab985d74e9ad](https://github.com/praveen-christuraj/WellSenseIQ/tree/0f6bed979b31ec15a37c2f8ac7aeab985d74e9ad) · **Release recommendation**  Hold until verified
 
 ## 1. How to use this plan
+
+**Revision 3.1 · Application code only.** Keep the VM on PostgreSQL **18.6** (`postgres:18.6-alpine3.24`). This instruction overrides any conflicting database guidance in older material. Limit changes to the required application code, Alembic schema and data migration code, tests, documentation and evidence. Every migration or rollback rehearsal in this plan concerns the application schema and records on the same database engine version.
+
+**Leave infrastructure untouched.** Do not change PostgreSQL versions, image tags, digests, Compose files, Dockerfiles, Dependabot, deployment settings or volumes. Do not connect to the VM, run the deployment stack, recreate containers or mount `postgres18_data`. Use separate disposable test databases only. The repository image tag does not select the test target.
 
 The goal is to follow one physical well through its entire life. An engineer can start directly with Main Hole (MH), start Pilot Hole (PH) alone, or plan both. A field decision may add one or more sidetracks (ST). A controller can price and reconcile separate work under shared or independent AFEs. Management can trace each reported well, drilled section, metre, day and amount to the evidence that qualified it.
 
@@ -24,7 +28,7 @@ Use [the implementation prompt](AGENT-PROMPT.md) and [the verification register]
 | Wave | Work in this order | Exit condition |
 |---|---|---|
 | 0 · Baseline | Start F26–F30 immediately. Capture previous results, versions, fixtures and known failures. | G01. Every item has a planned test and owner. |
-| 1 · Safe upgrade | F01, F02, F10. Expand schema with compatibility reads. Define corrections for already upgraded databases. | Both database engines migrate. Existing behavior survives with flags off. |
+| 1 · Schema compatibility | F01, F02, F10. Expand schema with compatibility reads. Cover previously migrated schemas. | PostgreSQL 18.6 and SQLite reach the expected schema. Existing behavior survives with flags off. |
 | 2 · Identities | F03, F09, F11, F12, F14, F23. Establish permanent identity, controlled changes and dates before downstream joins. | G02 and G03. Can follow one PH through an approved MH and an actual ST without reopening the well. |
 | 3 · Measurements | F06–F08 and F13. Use those identities for authorization, evidence and period reporting. | G04. All numerical controls and corrections reproduce. |
 | 4 · Commercial | F04, F15, F16, F05, F17–F19 and F22. Trace a source charge to every total. | G05. Coverage, worksheets, rate changes and physical transactions reconcile. |
@@ -39,7 +43,7 @@ These are historical observations at the reviewed SHA, not test results for a fu
 
 | Observation | Reproduction and risk | Required check |
 |---|---|---|
-| PostgreSQL 16 stopped at `f3a9c1e24b78` | Upgrading to `d1e2f3a4b5c6` compared Boolean flags to 0. Fresh SQLite succeeded. | F01, F27 |
+| Prior isolated test stopped at `f3a9c1e24b78` | Revision `d1e2f3a4b5c6` compared Boolean flags to 0. This earlier test used a different major version. Recheck on 18.6. | F01, F27 |
 | Migrated SQLite could not read two SOW scope tables | ORM expected `plan_side` and `pair_key`. Determine inherited schema intent before repair. | F02 |
 | A repeated hole size lost its PH baseline | PH 0–1,000 and MH 0–3,000 gave two configurations and only one frozen section. | F03, F04 |
 | Edited item kept another price | Changing A to B yielded $100. A fresh B yielded $240. A future price also appeared on an earlier sheet. | F05, F17 |
@@ -81,16 +85,16 @@ An audit event must identify the authorized actor, action, subject, previous/new
 
 ## 3. Release blockers
 
-### F01 · Repair the PostgreSQL upgrade path
+### F01 · Repair the Alembic migration on PostgreSQL 18.6
 
 **Start in** `backend/alembic/versions/d1e2f3a4b5c6_drilling_paths_meterage_and_supplemental_rates.py`, especially the backfill around line 534, and the migration history on the current branch.
 
-1. Reproduce on a database migrated to `f3a9c1e24b78`. Record the failing statement and real schema state after rollback. Compare offline generated SQL and actual online execution where supported.
+1. Run the original migration on a disposable PostgreSQL 18.6 fixture at `f3a9c1e24b78`. Capture the actual result and, on failure, the statement and schema after rollback. Compare offline generated SQL and actual online execution where supported.
 2. Replace integer comparisons on `drilling_is_deleted` and `drilling_purged` with typed Boolean predicates compatible with PostgreSQL and SQLite. Inspect every default, raw comparison, timestamp binding, FK creation, duplicate key and batch alteration in the affected migration. Test the rest of the path after the first error is removed.
 3. A later migration alone cannot unblock a database stopped before this revision. Apply the smallest compatible correction to the blocked upgrade path under repository migration policy. Ensure this path does not make irreversible assumptions about ambiguous legacy wells. Add a forward, idempotent corrective migration for databases already at or beyond this revision. Document the historical file change and the two upgrade routes. Never stamp over a failed step or rebuild a user's database.
 4. Separate schema expansion from reviewed data mapping. Track mapping source, version, outcome and exception as F10 requires. Assert one Alembic head and supported startup/API compatibility.
 
-**Prove** Fresh and populated upgrades on PostgreSQL 16, the exact configured deployment PostgreSQL version and SQLite reach one head. Repeat upgrade and actual mapping twice. Capture revision, stable IDs, exclusion of deleted/purged records, counts, constraints and unchanged historical totals. If a required engine cannot run, record the gap.
+**Prove** Fresh and populated schemas on isolated PostgreSQL 18.6 and SQLite reach one Alembic head. Repeat schema migration and actual mapping twice. Capture server version, schema revision, stable IDs, exclusion of deleted/purged records, counts, constraints and unchanged totals.
 
 ### F02 · Reconcile SOW scope models and database migrations
 
@@ -100,7 +104,7 @@ An audit event must identify the authorized actor, action, subject, previous/new
 2. Determine whether the parent service line owns the before/after side and pair. If children inherit that identity logically, map them through the correct base and parent relationship. If a child needs independent pairing, add typed nullable columns, backfill from proven parent/source data, validate ownership and constrain after reconciliation. Never invent blanket after values or random pairings.
 3. Check adjacent SOW line variants, cloning, save, reopen, before/after comparison, approval, void, print and restore. Model-generated test tables alone conceal migration drift.
 
-**Prove** Select, insert and round-trip both child collections on fresh and upgraded PostgreSQL and SQLite with before/after rates and quantities. Show correct side, pair, unit and aggregate after approval and void, plus zero unresolved schema differences in affected tables.
+**Prove** Select, insert and round-trip both child collections on fresh and migrated schemas on PostgreSQL 18.6 and SQLite with before/after rates and quantities. Show correct side, pair, unit and aggregate after approval and void, plus zero unresolved schema differences in affected tables.
 
 ### F03 · Make permanent wellbore identity enforceable
 
@@ -152,7 +156,7 @@ An audit event must identify the authorized actor, action, subject, previous/new
 2. On approval lock the effective predecessor, check authority, expected version and concurrent proposals. In one transaction activate the replacement, supersede the predecessor and recompute affected interval unions, period and occurrence aggregates. Preserve historical as-of queries. Reject stale competitors and repeated incompatible decisions.
 3. Rejection or withdrawal closes only the proposal. A later correction targets the current approved version. Preserve audit identity of the original verifier. Inventory old chains where rejected proposals already suppressed prior evidence. Route ambiguous chains to review.
 
-**Prove** In separate runs retain 274.320 m while pending, after rejection and after withdrawal. An approved replacement switches once to 304.800 m. Old reports still show 274.320 m. Test a second correction, duplicate retry and two competing approvals on separate PostgreSQL sessions.
+**Prove** In separate runs retain 274.320 m while pending, after rejection and after withdrawal. An approved replacement switches once to 304.800 m. Old reports still show 274.320 m. Test a second correction, duplicate retry and two competing approvals on separate PostgreSQL 18.6 sessions.
 
 ### F08 · Fix empty ranges, trips and overlap handling
 
@@ -386,11 +390,11 @@ Respect design tokens, light/dark themes, responsive layout, keyboard access, ta
 
 **Prove** Produce a machine-readable list of all 46 unique scenario IDs and every named variant linked to executable tests, results, artifacts and the tested SHA. Verify that no affected case is skipped, expected to fail, silently deselected or only smoke-tested.
 
-### F27 · Rehearse upgrades on representative populated databases
+### F27 · Rehearse schema migrations on representative fixtures
 
-Prepare fresh databases, populated pre-change databases at the previous schema, databases already at the reviewed revision, and restored archives. Cover both supported engines and deployment versions. Include ordinary drilling, PH-only, ambiguous suffixes, same-size sections, separate AFEs, old rates, completion, deleted and restored scopes, drafts, documents, surveys, stock, permissions and two organizations. Use real Alembic creation and normal application reads and writes.
+Prepare fresh databases, populated pre-change databases at the previous schema, databases already at the reviewed revision, and restored archives. Use PostgreSQL 18.6 throughout, plus the existing SQLite regression suite. Include ordinary drilling, PH-only, ambiguous suffixes, same-size sections, separate AFEs, old rates, completion, deleted and restored scopes, drafts, documents, surveys, stock, permissions and two organizations. Use real Alembic creation and normal application reads and writes.
 
-**Prove** Run upgrade, mapping dry run, authorized fixture apply, restart and rerun. Demonstrate identical second-run source mappings, IDs and facts. Test interrupted migration and safe retry, schema metadata parity, SOW reads and writes, one head, FK integrity and no startup requirement for a blank database.
+**Prove** Verify PostgreSQL 18.6, run Alembic, preview and apply mapping on fixtures, restart the test app and rerun. Demonstrate identical second-run source mappings, IDs and facts. Test interrupted migration and safe retry, schema metadata parity, SOW reads and writes, one head, FK integrity and no startup requirement for a blank database.
 
 ### F28 · Rehearse backup, restore and rollback
 
@@ -398,15 +402,15 @@ Inventory all new/changed tables, file references, historical versions, locks, s
 
 Before enhanced writes, revert flags and verify legacy reads. After enhanced data exists, disable affected writes and retain a compatible reader. Use a verified forward repair. Never run an old writer over multi-path history, drop evidence, or auto-restore a live backup. Document operator decision points, last safe revision, recovery instructions, verification and restart sequence.
 
-**Prove** Recover both archive generations, run normal reads, historical exports and a new permitted transaction on each restored copy. Verify issued 3,281 ft result of 1,000.000 m where previously issued and exact 1,000.049 m where supported. Show unchanged saved prices, identities and evidence.
+**Prove** Recover both archive generations on isolated PostgreSQL 18.6, run normal reads, historical exports and a new permitted transaction on each restored copy. Verify issued 3,281 ft result of 1,000.000 m where previously issued and exact 1,000.049 m where supported. Show unchanged saved prices, identities and evidence.
 
 ### F29 · Verify concurrent commands, permissions and usability
 
-1. Use distinct PostgreSQL connections and transactions with synchronization barriers. Race path numbering, nested ST initiation, competing MH approvals, plan updates, WB edits, meterage corrections, first use of a supplemental price, worksheet saves, submissions, allocations and reversals. Include same key/same request and same key/different request. Inject failure after snapshot insertion and before commit.
+1. Use distinct PostgreSQL 18.6 test connections and transactions with synchronization barriers. Race path numbering, nested ST initiation, competing MH approvals, plan updates, WB edits, meterage corrections, first use of a supplemental price, worksheet saves, submissions, allocations and reversals. Include same key/same request and same key/different request. Inject failure after snapshot insertion and before commit.
 2. Exercise permitted engineering, verifier, Operations, estimator, finance, approver and read-only roles plus a different workspace. Check direct API behavior and UI visibility for reads, writes, lookups, search, files, reports, restore, exports and assistant facts. Preserve separation of duties and existing access controls.
 3. Run browser walkthroughs in both themes on desktop and a narrow layout with keyboard, draft protection, offline/error recovery where supported, unsaved navigation and stale clients. Measure query count and latency relative to the captured multi-year fixture baseline. Fix new unbounded queries and material regressions.
 
-**Prove** Include actual overlapping transaction traces, responses and final persisted counts. Expect one permitted effect per intended operation or a clear retryable conflict, no orphan, deadlock leak or duplicated amount. Include role-by-action outcomes and browser artifacts tied to the candidate.
+**Prove** Include PostgreSQL 18.6 overlapping transaction traces, responses and final persisted counts. Expect one permitted effect per intended operation or a clear retryable conflict, no orphan, deadlock leak or duplicated amount. Include role-by-action outcomes and browser artifacts tied to the candidate.
 
 ### F30 · Reconcile historical and new results before handover
 
@@ -472,7 +476,7 @@ Copy `VERIFICATION.csv` to a tracked `evidence/results.csv` in this folder on th
 
 ### Minimum execution commands
 
-Verify the actual branch's CI and pinned tool versions first. The commands below assume the project's dependencies, isolated database targets and safe file paths have been configured. Run the database sequence separately for each fixture. Run test suites against dedicated test databases, separate from the preserved migration baselines.
+Verify isolated targets before running commands. On each disposable PostgreSQL test connection record `SHOW server_version;` and `SHOW server_version_num;` (expect `180006`). Check that migrations and tests use the intended fixtures. If 18.6 is unavailable, mark only dependent checks Blocked, continue independent work and withhold certification. SQLite cannot certify PostgreSQL behavior. Never substitute another PostgreSQL version or use live data.
 
 ```sh
 git status --short
@@ -503,7 +507,7 @@ Each gate needs independent evidence. The gates express verification order. A hi
 
 ### G02 · Safe migration and conventional compatibility
 
-**Prove** Show fresh, previous and already-upgraded routes, real schema/ORM parity, two mapping applications, conventional MH and completion parity, feature-switch matrix, old client conflicts and reviewed exceptions. No blind reclassification or silent historical rewrite.
+**Prove** Show isolated PostgreSQL 18.6 version evidence, fresh and prior schema paths, ORM parity, repeat mappings, MH and completion parity, rollout states, old clients and exceptions. Confirm no historical rewrite or infrastructure diff.
 
 ### G03 · Engineering authority and stable ownership
 
@@ -523,7 +527,7 @@ Each gate needs independent evidence. The gates express verification order. A hi
 
 ### G07 · Recovery, compatibility and regression
 
-**Prove** Provide current CI results, focused and full suites, browser and role checks, actual PostgreSQL race outcomes, legacy and enhanced archive restores, interrupted recovery, compatible rollback and measured performance comparisons. List every unresolved inherited issue.
+**Prove** Provide current CI results, focused and full suites, browser and role checks, actual PostgreSQL 18.6 race outcomes, legacy and enhanced archive restores, interrupted recovery, compatible rollback and measured performance comparisons. List every unresolved inherited issue.
 
 ### G08 · Final release decision
 
@@ -531,8 +535,8 @@ Each gate needs independent evidence. The gates express verification order. A hi
 
 ### Final response required from the implementing agent
 
-- State the exact branch, base, tested candidate and delivered SHA, schema upgrade routes and whether flags remain off.
+- State the exact branch, base, tested candidate and delivered SHA, tested PostgreSQL 18.6 server version, Alembic paths and flag states. Verify no infrastructure files changed in the implementation diff.
 - Report counts and all non-passing IDs separately for fixes, scenarios and gates. Link the results, subcase manifest, commands, code changes, screenshots, reports and artifacts.
 - Include before/after results for every reproduced defect and the §8 money, metres and hours controls. Explain any residual risk to existing wells or approved charges.
-- Provide the operator runbook, mapping exceptions, restore verification, rollback limits and low-risk enablement sequence. Begin with review-only preview, verify parity on an isolated copy, obtain separate operator authorization for any live action, pilot within one authorized workspace, reconcile again, then expand only by decision.
+- Provide the operator runbook, mapping exceptions, restore verification and rollback limits. Document any later rollout separately. Stop at code and test evidence. Leave the VM, live data and production flags untouched.
 - If blocked, identify exactly what remains, its consequences, the last safe state and the next executable action. Keep the release on hold. Never describe partial delivery as completed.

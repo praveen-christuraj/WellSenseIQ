@@ -2,6 +2,10 @@
 
 Implement the full drilling-path, wellbore, meterage and commercial remediation in WellSenseIQ. Deliver an integrated, tested implementation. Work in one dedicated branch with reviewable commits. Do not stop at scaffolding, a report or a subset of backend endpoints. Do not deploy, change live data, push to main or modify Docker Compose/infrastructure under this prompt.
 
+**Revision 3.1 · Keep PostgreSQL 18.6 unchanged.** The VM uses `postgres:18.6-alpine3.24`. Limit edits to required application and Alembic code, tests, documentation and evidence. This scope overrides older instructions. Do not change the database engine, images, Dockerfiles, Compose, Dependabot, deployment settings or volumes. Do not access the VM, run the deployment stack, recreate containers or mount `postgres18_data`.
+
+Use disposable PostgreSQL 18.6 fixtures for schema, restore, concurrency and integration tests. Record `SHOW server_version_num;` (expect `180006`). If unavailable, mark dependent checks Blocked and continue independent fixes. Do not substitute another PostgreSQL version.
+
 ## Read before editing
 
 1. Read `AGENTS.md`, `.agent/README.md`, project memory and standing conventions, relevant skills, design system and graph. Read `docs/operations-costing-decoupling.md`.
@@ -18,7 +22,7 @@ Implement the full drilling-path, wellbore, meterage and commercial remediation 
 
 ## Non-negotiable outcomes
 
-1. Repair the blocked PostgreSQL migration at the failing revision and handle databases already upgraded by forward correction. Fix SOW mapped-column drift. Test deployed PostgreSQL, PostgreSQL 16 and SQLite, old and enhanced restores, two mapping runs and both feature switches. Preserve conventional wells, issued reports, historical prices, draft visibility, original identities, completion scope and all permissions. No blind legacy MH assignment.
+1. Fix the application schema migration at the failing Alembic revision and provide a forward repair for previously migrated schemas. Fix SOW mapped-column drift. Test PostgreSQL 18.6, SQLite regressions, both archive generations, repeat mapping and rollout controls. Preserve conventional wells, issued reports, historical prices, draft visibility, original identities, completion scope and all permissions. No blind legacy MH assignment.
 2. Allow direct MH, PH alone or planned PH+MH. Offer Add Main Hole during active PH through a real approved revision. Keep PH active. Require a documented field decision after actual drilling for every ST, including nested ST. Validate parent occurrence, evidence at the decision instant and actual kick-off coverage. Keep incident and tie-in separate. Preserve unplanned ST origin permanently.
 3. Preserve one physical Well ID, distinct permanent section occurrences and independent drilling/completion history. Reject duplicate or moved identities. Use occurrence and phase identity throughout configuration, adjustments, policies, AFE, estimates, SOW, costing, engineering and reporting. Count only verified physical drilling starts for annual WBs. Completion contributes zero.
 4. Preserve raw values and units. Convert feet once by exact multiplication by 0.3048. Show final engineering values in metres, preserve nominal sizes and commercial denominators. Freeze original quantities on authorization, track first authorized path targets, pending and effective revisions and verified physical intervals separately. Preserve verified evidence during pending or rejected corrections. Use the numerical controls in §§3 and 8.
@@ -29,6 +33,6 @@ Implement the full drilling-path, wellbore, meterage and commercial remediation 
 
 ## Finish only with evidence
 
-Execute §9 and all G01–G08 gates. Keep tests deterministic. Repair defective fixtures separately from product logic. Never weaken validation, disable checks, replace real approvals with dummy IDs, skip variants or call a partial stage done. Keep enhanced production activation off. Update the route inventory, documentation, durable memory and graph as applicable.
+Execute §9 and all G01–G08 gates. Keep tests deterministic. Repair defective fixtures separately from product logic. Never weaken validation, disable checks, replace real approvals with dummy IDs, skip variants or call a partial stage done. Verify that the implementation diff leaves infrastructure unchanged. Leave production untouched. Update the route inventory, documentation, durable memory and graph as applicable.
 
 Deliver the implemented changes, evidence register, subtest manifest, command logs, before/after comparisons, source-level reconciliation, mapping exceptions, browser/export evidence and recovery runbook. State the exact tested SHA, what changed, all non-passing IDs and their consequences. If work remains, continue within scope until complete or genuinely blocked. Under a genuine blocker, report the release hold and precise next action. Report full completion only when every required result has been demonstrated.
