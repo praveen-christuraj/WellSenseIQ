@@ -65,9 +65,18 @@ class PlanPhaseIn(BaseModel):
 
 
 class PlanSectionIn(BaseModel):
-    """One revised (or added) section row of the plan grid."""
+    """One revised (or added) section row of the plan grid.
+
+    ``path_id`` and ``section_instance_id`` make a revision occurrence-aware
+    (F14): a PH row ending at 1,000 m and an MH row starting at 0 m are two
+    independent paths, so ordering is validated per path. ``work_kind``
+    separates new hole from enlargement and non-drilling work.
+    """
 
     pair_key: str | None = Field(default=None, max_length=64)
+    path_id: str | None = Field(default=None, max_length=36)
+    section_instance_id: str | None = Field(default=None, max_length=36)
+    work_kind: Literal["new_hole", "enlargement", "other"] | None = None
     hole_section_id: str = Field(min_length=1, max_length=36)
     from_depth: Decimal3 = Field(ge=Decimal("0"))
     to_depth: Decimal3 = Field(ge=Decimal("0"))
@@ -96,6 +105,9 @@ class WellPlanAdjustmentCreate(BaseModel):
     sections: list[PlanSectionIn] = Field(min_length=1, max_length=50)
     reason: str = Field(min_length=3, max_length=500)
     sow_summary: str = Field(default="", max_length=2000)
+    # A revision that adds a drilling path declares it here. The approved
+    # revision — not a free-text id — is what authorizes a late Main Hole.
+    adds_path_type: Literal["PH", "MH"] | None = None
 
     model_config = ConfigDict(extra="forbid")
 
@@ -111,6 +123,7 @@ class WellPlanAdjustmentUpdate(BaseModel):
     sections: list[PlanSectionIn] | None = Field(default=None, min_length=1, max_length=50)
     reason: str | None = Field(default=None, min_length=3, max_length=500)
     sow_summary: str | None = Field(default=None, max_length=2000)
+    adds_path_type: Literal["PH", "MH"] | None = None
 
     model_config = ConfigDict(extra="forbid")
 
@@ -139,6 +152,12 @@ class PlanSectionOut(BaseModel):
     pair_key: str
     plan_side: str
     hole_section_id: str
+    # Occurrence awareness (F14): the path that owns the row, the permanent
+    # occurrence it revises and the work kind that decides whether its range is
+    # new hole, enlargement or non-drilling work.
+    path_id: str | None = None
+    section_instance_id: str | None = None
+    work_kind: str | None = None
     section_code: str = ""
     section_name: str = ""
     from_depth: Decimal

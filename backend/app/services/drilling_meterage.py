@@ -67,6 +67,19 @@ def _quant(value: Decimal) -> Decimal:
     return value.quantize(DEPTH_STORE_QUANT)
 
 
+def _raw_decimal(value: Any) -> Decimal | None:
+    """The entered value exactly as the caller supplied it (never converted)."""
+    if value is None or str(value).strip() == "":
+        return None
+    return Decimal(str(value))
+
+
+def _endpoint_unit(interval: WellDrilledInterval, endpoint: str) -> str:
+    """The unit one endpoint of a stored interval was entered in (F06)."""
+    stored = getattr(interval, f"{endpoint}_input_unit", None)
+    return normalize_depth_unit(stored or interval.input_unit or "m")
+
+
 # --------------------------------------------------------------------------- #
 # Interval recording / verification
 # --------------------------------------------------------------------------- #
@@ -92,13 +105,17 @@ def record_interval(
         raise HTTPException(status_code=422, detail=f"Unknown work_kind '{work_kind}'")
 
     unit = normalize_depth_unit(payload.get("input_unit") or "m")
+    # Mixed-unit entries carry one unit per endpoint; an omitted endpoint unit
+    # inherits the row's declared unit (F06).
+    from_unit = normalize_depth_unit(payload.get("from_unit") or unit)
+    to_unit = normalize_depth_unit(payload.get("to_unit") or unit)
     from_input = payload.get("from_md")
     to_input = payload.get("to_md")
     if from_input is None or to_input is None:
         raise HTTPException(status_code=422, detail="from_md and to_md are required")
     try:
-        from_md = depth_to_meters(from_input, unit, quant=DEPTH_STORE_QUANT)
-        to_md = depth_to_meters(to_input, unit, quant=DEPTH_STORE_QUANT)
+        from_md = depth_to_meters(from_input, from_unit, quant=DEPTH_STORE_QUANT)
+        to_md = depth_to_meters(to_input, to_unit, quant=DEPTH_STORE_QUANT)
     except Exception as error:  # noqa: BLE001
         raise HTTPException(status_code=422, detail=f"Invalid depth: {error}") from error
     assert from_md is not None and to_md is not None
@@ -152,9 +169,14 @@ def record_interval(
         section_instance_id=section_instance_id,
         from_md_m=from_md,
         to_md_m=to_md,
-        from_md_input=depth_to_meters(from_input, unit, quant=DEPTH_STORE_QUANT),
-        to_md_input=depth_to_meters(to_input, unit, quant=DEPTH_STORE_QUANT),
+        # Raw input is preserved exactly as entered, in its own unit. The
+        # canonical metres above are derived once and never re-derived from a
+        # field tagged with the wrong unit (F06).
+        from_md_input=_raw_decimal(from_input),
+        to_md_input=_raw_decimal(to_input),
         input_unit=unit,
+        from_input_unit=from_unit,
+        to_input_unit=to_unit,
         datum=str(payload.get("datum") or "DR")[:50],
         work_kind=work_kind,
         effective_from=effective_from,
@@ -198,6 +220,14 @@ def set_interval_verification(
     actor: User,
     request: Any = None,
 ) -> WellDrilledInterval:
+    """Approve or reject evidence; an approval supersedes its predecessor once.
+
+    * Approving a replacement locks the predecessor, checks it is still the
+      effective version and marks it superseded in the same transaction, so
+      two competing approvals cannot both take effect (F07).
+    * Rejecting a replacement closes only the proposal — the approved original
+      keeps counting.
+    """
     if state not in ("verified", "rejected"):
         raise HTTPException(status_code=422, detail="state must be verified or rejected")
     if len((reason or "").strip()) < 3:
@@ -211,11 +241,43 @@ def set_interval_verification(
     )
     if interval is None:
         raise HTTPException(status_code=404, detail="Drilled interval not found")
+    if interval.verification_state != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"This evidence is already {interval.verification_state}; "
+                "decisions are made once and are never replayed."
+            ),
+        )
+
+    predecessor: WellDrilledInterval | None = None
+    if interval.supersedes_id:
+        # Lock the predecessor first so concurrent competing approvals
+        # serialize on the same row, then re-read its state inside the lock.
+        _lock_interval(db, interval.supersedes_id)
+        predecessor = db.get(WellDrilledInterval, interval.supersedes_id)
+        if predecessor is not None and state == "verified":
+            if predecessor.verification_state != "verified" or predecessor.superseded_at is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "This correction can no longer take effect: the evidence it replaces "
+                        "is not the current effective version. Reload and re-propose against "
+                        "the version in force."
+                    ),
+                )
+
     interval.verification_state = state
     interval.verified_at = _now()
     interval.verified_by = _actor_name(actor)
-    if state == "verified" and not interval.evidence:
-        interval.evidence = reason[:1000]
+    if state == "verified":
+        if not interval.evidence:
+            interval.evidence = reason[:1000]
+        if predecessor is not None:
+            # The predecessor keeps its own state and evidence; it simply stops
+            # being the effective version from this instant (as-of reads still
+            # return it for any earlier instant).
+            predecessor.superseded_at = interval.verified_at
     db.flush()
     record_audit(
         db,
@@ -225,10 +287,28 @@ def set_interval_verification(
         entity_type="well_drilled_interval",
         entity_id=interval.id,
         entity_label=f"{interval.from_md_m}–{interval.to_md_m} m",
-        summary=f"Interval {state}: {reason[:200]}",
+        summary=(
+            f"Interval {state}: {reason[:200]}"
+            + (f" (supersedes {predecessor.id})" if predecessor is not None and state == "verified" else "")
+        ),
         request=request,
     )
     return interval
+
+
+def _lock_interval(db: Session, interval_id: str) -> None:
+    """Take a row lock where the dialect supports it (PostgreSQL)."""
+    with_row_lock = getattr(db, "execute", None)
+    if with_row_lock is None:
+        return
+    try:
+        db.execute(
+            select(WellDrilledInterval.id)
+            .where(WellDrilledInterval.id == interval_id)
+            .with_for_update()
+        ).scalar()
+    except Exception:  # noqa: BLE001 - SQLite ignores FOR UPDATE silently; never fail the save
+        pass
 
 
 def correct_interval(
@@ -241,11 +321,16 @@ def correct_interval(
     actor: User,
     request: Any = None,
 ) -> WellDrilledInterval:
-    """A documented correction supersedes the earlier evidence (§4.7).
+    """Propose a documented correction to the current effective evidence (F07).
 
-    The original row is never rewritten: a new interval row carries the
-    corrected bounds, links ``supersedes_id`` and triggers an audited
-    recomputation on the next rollup read.
+    The approved predecessor is **never** touched on submission.  A correction
+    is a proposal: it carries the corrected bounds, links ``supersedes_id`` and
+    stays ``pending`` until a verifier approves it.  While it is pending,
+    rejected or withdrawn the approved original keeps counting, so certified
+    metres never disappear because somebody suggested a change.
+
+    Only an approved replacement supersedes the predecessor, exactly once, in
+    ``set_interval_verification``.
     """
     original = db.scalar(
         select(WellDrilledInterval).where(
@@ -258,6 +343,60 @@ def correct_interval(
         raise HTTPException(status_code=404, detail="Drilled interval not found")
     if len(str(payload.get("reason") or "").strip()) < 3:
         raise HTTPException(status_code=422, detail="A correction reason is required")
+    if original.verification_state != "verified" or original.superseded_at is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "A correction must target the current effective (approved) evidence. "
+                "This interval is not the effective version — correct the version that is "
+                "in force, or wait for the open proposal to be decided."
+            ),
+        )
+    open_proposal = db.scalar(
+        select(WellDrilledInterval.id).where(
+            WellDrilledInterval.organization_id == organization_id,
+            WellDrilledInterval.well_id == well.id,
+            WellDrilledInterval.supersedes_id == original.id,
+            WellDrilledInterval.verification_state == "pending",
+        ).limit(1)
+    )
+    if open_proposal is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "A correction to this interval is already awaiting a decision. "
+                "Withdraw it or have it approved before proposing another one."
+            ),
+        )
+
+    # Resolve each bound from raw input. An untouched endpoint keeps its own
+    # raw value *and its own unit* — converting it again through a different
+    # unit is the double-conversion defect (F06).
+    from_input = payload.get("from_md")
+    to_input = payload.get("to_md")
+    from_unit = normalize_depth_unit(
+        payload.get("from_unit")
+        or payload.get("input_unit")
+        or _endpoint_unit(original, "from")
+    )
+    to_unit = normalize_depth_unit(
+        payload.get("to_unit")
+        or payload.get("input_unit")
+        or _endpoint_unit(original, "to")
+    )
+    if from_input is None:
+        from_input = original.from_md_input
+        if from_input is None:  # pre-provenance row: the canonical value *is* the input
+            from_input, from_unit = original.from_md_m, "m"
+        else:
+            from_unit = _endpoint_unit(original, "from")
+    if to_input is None:
+        to_input = original.to_md_input
+        if to_input is None:
+            to_input, to_unit = original.to_md_m, "m"
+        else:
+            to_unit = _endpoint_unit(original, "to")
+
     corrected = record_interval(
         db,
         organization_id,
@@ -265,21 +404,11 @@ def correct_interval(
         {
             "path_id": original.path_id,
             "section_instance_id": original.section_instance_id,
-            # The route serialises the schema with model_dump(mode="json"),
-            # so an omitted bound arrives as an explicit None — treat it as
-            # "keep the original bound" rather than failing the "required"
-            # check inside record_interval.
-            "from_md": (
-                payload.get("from_md")
-                if payload.get("from_md") is not None
-                else str(original.from_md_input or original.from_md_m)
-            ),
-            "to_md": (
-                payload.get("to_md")
-                if payload.get("to_md") is not None
-                else str(original.to_md_input or original.to_md_m)
-            ),
-            "input_unit": payload.get("input_unit", original.input_unit),
+            "from_md": from_input,
+            "to_md": to_input,
+            "input_unit": from_unit,
+            "from_unit": from_unit,
+            "to_unit": to_unit,
             "work_kind": original.work_kind,
             "effective_from": original.effective_from.isoformat(),
             "wat_report_date": original.wat_report_date.isoformat() if original.wat_report_date else None,
@@ -290,10 +419,6 @@ def correct_interval(
         request=request,
     )
     corrected.supersedes_id = original.id
-    # The superseded row stops counting; its evidence remains readable.
-    original.verification_state = "rejected"
-    original.verified_at = _now()
-    original.verified_by = _actor_name(actor)
     db.flush()
     record_audit(
         db,
@@ -303,10 +428,61 @@ def correct_interval(
         entity_type="well_drilled_interval",
         entity_id=corrected.id,
         entity_label=f"{corrected.from_md_m}–{corrected.to_md_m} m",
-        summary=f"Corrected interval {original.id}: {str(payload.get('reason'))[:200]}",
+        summary=(
+            f"Proposed correction to interval {original.id} "
+            f"({original.from_md_m}–{original.to_md_m} m -> "
+            f"{corrected.from_md_m}–{corrected.to_md_m} m): "
+            f"{str(payload.get('reason'))[:160]} — the approved original stays effective until approval"
+        ),
         request=request,
     )
     return corrected
+
+
+def withdraw_interval(
+    db: Session,
+    organization_id: str,
+    well: Well,
+    interval_id: str,
+    *,
+    reason: str,
+    actor: User,
+    request: Any = None,
+) -> WellDrilledInterval:
+    """Withdraw an open proposal. The predecessor keeps counting (F07)."""
+    interval = db.scalar(
+        select(WellDrilledInterval).where(
+            WellDrilledInterval.id == interval_id,
+            WellDrilledInterval.organization_id == organization_id,
+            WellDrilledInterval.well_id == well.id,
+        )
+    )
+    if interval is None:
+        raise HTTPException(status_code=404, detail="Drilled interval not found")
+    if interval.verification_state != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail="Only a pending proposal can be withdrawn; decided evidence keeps its record",
+        )
+    if len((reason or "").strip()) < 3:
+        raise HTTPException(status_code=422, detail="A withdrawal reason is required")
+    interval.verification_state = "withdrawn"
+    interval.withdrawn_at = _now()
+    interval.verified_at = _now()
+    interval.verified_by = _actor_name(actor)
+    db.flush()
+    record_audit(
+        db,
+        organization_id=organization_id,
+        actor=actor,
+        action="update",
+        entity_type="well_drilled_interval",
+        entity_id=interval.id,
+        entity_label=f"{interval.from_md_m}–{interval.to_md_m} m",
+        summary=f"Proposal withdrawn: {reason[:200]}",
+        request=request,
+    )
+    return interval
 
 
 # --------------------------------------------------------------------------- #
@@ -314,11 +490,30 @@ def correct_interval(
 # --------------------------------------------------------------------------- #
 
 
+def _positive_ranges(ranges: list[tuple[Decimal, Decimal]]) -> list[tuple[Decimal, Decimal]]:
+    """Keep only genuine positive-length ranges, ordered.
+
+    A trip, a survey or a repeated station is a zero-length event: it must
+    never crash the rollup and must never earn metreage (F08).
+    """
+    cleaned: list[tuple[Decimal, Decimal]] = []
+    for raw_from, raw_to in ranges:
+        from_md = Decimal(raw_from)
+        to_md = Decimal(raw_to)
+        if to_md > from_md:
+            cleaned.append((from_md, to_md))
+    return sorted(cleaned)
+
+
 def union_length(ranges: list[tuple[Decimal, Decimal]]) -> Decimal:
-    """Total length of the union of [from, to) ranges — overlaps count once."""
-    if not ranges:
+    """Total length of the union of [from, to) ranges — overlaps count once.
+
+    Empty input, an all-degenerate input (a day of trips only) and nested or
+    adjoining ranges all resolve without indexing an empty list.
+    """
+    ordered = _positive_ranges(ranges)
+    if not ordered:
         return Decimal("0")
-    ordered = sorted((Decimal(a), Decimal(b)) for a, b in ranges if Decimal(b) > Decimal(a))
     total = Decimal("0")
     current_from, current_to = ordered[0]
     for from_md, to_md in ordered[1:]:
@@ -336,22 +531,21 @@ def subtract_ranges(
     base: list[tuple[Decimal, Decimal]], covered: list[tuple[Decimal, Decimal]]
 ) -> list[tuple[Decimal, Decimal]]:
     """``base`` ranges with ``covered`` ranges removed (per physical path)."""
-    result: list[tuple[Decimal, Decimal]] = []
-    for from_md, to_md in sorted((Decimal(a), Decimal(b)) for a, b in base):
-        pieces = [(from_md, to_md)]
-        for cut_from, cut_from_md in [(Decimal(a), Decimal(b)) for a, b in covered]:
-            next_pieces: list[tuple[Decimal, Decimal]] = []
-            for piece_from, piece_to in pieces:
-                if cut_from_md <= piece_from or cut_from >= piece_to:
-                    next_pieces.append((piece_from, piece_to))
-                    continue
-                if cut_from > piece_from:
-                    next_pieces.append((piece_from, cut_from))
-                if cut_from_md < piece_to:
-                    next_pieces.append((cut_from_md, piece_to))
-            pieces = next_pieces
-        result.extend(pieces)
-    return result
+    pieces: list[tuple[Decimal, Decimal]] = _positive_ranges(base)
+    for cut_from, cut_to in _positive_ranges(covered):
+        remaining: list[tuple[Decimal, Decimal]] = []
+        for piece_from, piece_to in pieces:
+            if cut_to <= piece_from or cut_from >= piece_to:
+                remaining.append((piece_from, piece_to))
+                continue
+            if cut_from > piece_from:
+                remaining.append((piece_from, cut_from))
+            if cut_to < piece_to:
+                remaining.append((cut_to, piece_to))
+        pieces = remaining
+        if not pieces:
+            break
+    return pieces
 
 
 def outside_ranges(
@@ -439,22 +633,123 @@ def _kickoff_by_path(db: Session, organization_id: str, well: Well) -> dict[str,
     return {path_id: Decimal(value) for path_id, value in rows if path_id in path_ids and value is not None}
 
 
+def _as_utc(value: datetime | None) -> datetime | None:
+    """Normalize a stored or supplied instant to an aware UTC datetime.
+
+    SQLite returns naive datetimes for a timezone-aware column, so comparing a
+    stored instant with an aware one raised TypeError. Instants are stored as
+    UTC throughout, so a naive value is UTC by definition.
+    """
+    if value is None:
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
 def _verified_intervals(
-    db: Session, organization_id: str, well: Well
+    db: Session, organization_id: str, well: Well, *, as_of: datetime | None = None
 ) -> list[WellDrilledInterval]:
-    return list(
+    """Effective approved evidence as of an instant (F07).
+
+    A row counts when a verifier approved it and nothing has replaced it —
+    or, for an as-of read, when it had not yet been replaced at that instant.
+    Rejected, withdrawn and pending proposals never count.
+    """
+    rows = list(
         db.scalars(
             select(WellDrilledInterval).where(
                 WellDrilledInterval.organization_id == organization_id,
                 WellDrilledInterval.well_id == well.id,
-                # The superseded row is forced to "rejected" when the
-                # correction is recorded, so state alone keeps chains from
-                # double counting — and a verified replacement
-                # (supersedes_id set) must still count.
                 WellDrilledInterval.verification_state == "verified",
             ).order_by(WellDrilledInterval.from_md_m, WellDrilledInterval.to_md_m)
         ).all()
     )
+    if as_of is None:
+        return [row for row in rows if row.superseded_at is None]
+    instant = _as_utc(as_of)
+    # Reconstruction keys off the supersession instant: that is the only event
+    # that changes what was certified. An interval that was approved before
+    # the instant and not yet replaced by it was part of the certified figure,
+    # no matter when the approval was recorded (F07 "old reports still show
+    # 274.320 m").
+    return [
+        row
+        for row in rows
+        if row.superseded_at is None or _as_utc(row.superseded_at) > instant
+    ]
+
+
+def _pending_proposed_by_path(
+    db: Session, organization_id: str, well: Well
+) -> dict[str, Any]:
+    """Approved-but-pending plan proposal (F13).
+
+    A draft plan adjustment is a *proposal*: it is reported next to the
+    approved figure as a separate signed delta and never replaces it.  Its
+    ``after`` rows are the proposed grid, so the proposal's new-hole length is
+    the union of those ranges, attributed to the configured path of the same
+    hole-section master (per physical occurrence).
+    """
+    from app.models.rig_well import WellSection
+    from app.models.sow_adjustment import WellPlanAdjustment, WellPlanAdjustmentSection
+
+    unit = well.scope_value("drilling", "depth_unit")
+    drafts = list(
+        db.scalars(
+            select(WellPlanAdjustment).where(
+                WellPlanAdjustment.organization_id == organization_id,
+                WellPlanAdjustment.well_id == well.id,
+                WellPlanAdjustment.configuration_scope == "drilling",
+                WellPlanAdjustment.status == "draft",
+            )
+        ).all()
+    )
+    if not drafts:
+        return {
+            "pending_new_m": Decimal("0"),
+            "pending_by_path": {},
+            "pending_delta_m": Decimal("0"),
+            "proposal_count": 0,
+        }
+    paths_by_section: dict[str, set[str]] = {}
+    for row in db.execute(
+        select(WellSection.hole_section_id, WellSection.path_id).where(
+            WellSection.organization_id == organization_id,
+            WellSection.well_id == well.id,
+            WellSection.scope == "drilling",
+        )
+    ).all():
+        if row.path_id:
+            paths_by_section.setdefault(row.hole_section_id, set()).add(row.path_id)
+    proposed_by_path: dict[str, Decimal] = {}
+    proposal_count = 0
+    for draft in drafts:
+        rows = list(
+            db.scalars(
+                select(WellPlanAdjustmentSection).where(
+                    WellPlanAdjustmentSection.adjustment_id == draft.id,
+                    WellPlanAdjustmentSection.organization_id == organization_id,
+                    WellPlanAdjustmentSection.plan_side == "after",
+                )
+            ).all()
+        )
+        if not rows:
+            continue
+        proposal_count += 1
+        for row in rows:
+            length = (depth_to_meters(row.to_depth, unit, quant=None) or Decimal("0")) - (
+                depth_to_meters(row.from_depth, unit, quant=None) or Decimal("0")
+            )
+            if length <= 0:
+                continue
+            targets = paths_by_section.get(row.hole_section_id) or {""}
+            for path_id in targets:
+                proposed_by_path[path_id] = proposed_by_path.get(path_id, Decimal("0")) + length
+    pending_total = sum(proposed_by_path.values(), Decimal("0"))
+    return {
+        "pending_new_m": pending_total,
+        "pending_by_path": proposed_by_path,
+        "proposal_count": proposal_count,
+    }
 
 
 def meterage_rollup(
@@ -464,6 +759,7 @@ def meterage_rollup(
     *,
     period_from: date | None = None,
     period_to: date | None = None,
+    as_of: datetime | None = None,
 ) -> dict[str, Any]:
     """Original / revised / actual new metres, variances, remaining and MDs."""
     paths = list(
@@ -476,7 +772,8 @@ def meterage_rollup(
     planned = _planned_ranges_by_path(db, organization_id, well)
     original = _original_planned_by_path(db, organization_id, well)
     kickoffs = _kickoff_by_path(db, organization_id, well)
-    intervals = _verified_intervals(db, organization_id, well)
+    intervals = _verified_intervals(db, organization_id, well, as_of=as_of)
+    pending = _pending_proposed_by_path(db, organization_id, well)
 
     per_path: dict[str, dict[str, Any]] = {}
     totals = {
@@ -567,6 +864,9 @@ def meterage_rollup(
             "planned_td_m": str(path.planned_td_m) if path.planned_td_m is not None else None,
             "actual_td_m": str(path.actual_td_m) if path.actual_td_m is not None else None,
             "work_in_period_new_m": str(_quant(union_length(period_new))) if (period_from or period_to) else None,
+            "pending_proposed_new_m": str(
+                _quant(pending["pending_by_path"].get(path.id, Decimal("0")))
+            ),
             "missing_boundary_split": missing_boundary_split,
         }
         totals["original_planned_m"] += original_length
@@ -596,7 +896,10 @@ def meterage_rollup(
         "original_planned_new_m": str(_quant(original_total)),
         "first_authorized_target_m": str(_quant(original_total)),
         "revised_planned_new_m": str(_quant(revised_total)),
-        "pending_planned_new_m": "0",
+        "pending_planned_new_m": str(_quant(pending["pending_new_m"])),
+        "pending_delta_m": str(_quant(pending["pending_new_m"] - revised_total)),
+        "pending_proposal_count": int(pending["proposal_count"]),
+        "as_of": as_of.isoformat() if as_of else None,
         "actual_new_m": str(_quant(actual)),
         "enlargement_m": str(_quant(totals["enlargement_m"])),
         "other_work_m": str(_quant(totals["other_work_m"])),

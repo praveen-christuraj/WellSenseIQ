@@ -27,7 +27,7 @@ from decimal import Decimal
 from typing import Any, Sequence
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.units import depth_to_meters, normalize_depth_unit
@@ -276,6 +276,60 @@ def ensure_default_paths(
     return paths_for_well(db, organization_id, well.id), True
 
 
+def validate_supplied_identities(
+    db: Session,
+    organization_id: str,
+    well: Well,
+    rows: Sequence[Any],
+) -> None:
+    """Pre-flight validation of every client-supplied wellbore identity (F03).
+
+    Runs before the save deletes or inserts anything, so a duplicate, an unknown
+    reference or a silent path move fails atomically with a row error instead of
+    surfacing as a foreign-key conflict after partial work.
+    """
+    by_id: dict[str, list[Any]] = {}
+    for row in rows:
+        instance_id = getattr(row, "instance_id", None)
+        if instance_id:
+            by_id.setdefault(instance_id, []).append(row)
+    duplicates = sorted(instance_id for instance_id, group in by_id.items() if len(group) > 1)
+    if duplicates:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Section row error: the same wellbore identity "
+                f"({', '.join(duplicates)}) is supplied for more than one row. "
+                "Each occurrence appears once per configuration."
+            ),
+        )
+    if not by_id:
+        return
+    known = {inst.id: inst for inst in instances_for_well(db, organization_id, well.id)}
+    foreign = sorted(instance_id for instance_id in by_id if instance_id not in known)
+    if foreign:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Section row error: unknown section identity "
+                f"({', '.join(foreign)}) for this well. A supplied instance_id must be an "
+                "existing occurrence of this well; reload before saving."
+            ),
+        )
+    for instance_id, group in by_id.items():
+        instance = known[instance_id]
+        requested_path = getattr(group[0], "path_id", None)
+        if requested_path and instance.path_id and instance.path_id != requested_path:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Section row error: {instance.wb_code} already belongs to another drilling "
+                    "path. A wellbore occurrence cannot change path during a configuration save — "
+                    "remove the row from this path or record the change as a reviewed revision."
+                ),
+            )
+
+
 def reconcile_section_instances(
     db: Session,
     organization_id: str,
@@ -306,7 +360,31 @@ def reconcile_section_instances(
     # identity-less row — an instance minted earlier in this same loop belongs
     # to its own row and must never be stolen (and re-pathed) by a later one.
     pre_existing = set(known)
-    referenced = {row.instance_id for row in sections if row.instance_id}
+    supplied = [row.instance_id for row in sections if row.instance_id]
+    referenced = set(supplied)
+    # A supplied identity may appear once per save. Reusing it twice — the
+    # reported "same occurrence id accepted on PH and MH" defect — is refused
+    # before anything is written, so the save is atomic (F03).
+    duplicates = sorted({instance_id for instance_id in referenced if supplied.count(instance_id) > 1})
+    if duplicates:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Section row error: the same wellbore identity "
+                f"({', '.join(duplicates)}) is supplied for more than one row. "
+                "Each occurrence appears once per configuration."
+            ),
+        )
+    foreign = sorted(instance_id for instance_id in referenced if instance_id not in known)
+    if foreign:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Section row error: unknown section identity "
+                f"({', '.join(foreign)}) for this well. A supplied instance_id must be an "
+                "existing occurrence of this well; reload before saving."
+            ),
+        )
     reused: set[str] = set()
     enhanced = len(paths) > 1 or any(p.origin != "original" for p in paths)
     for row in sections:
@@ -317,8 +395,21 @@ def reconcile_section_instances(
             instance = known.get(row.instance_id)
         if instance is not None:
             if row.path_id and instance.path_id != row.path_id:
-                instance.path_id = row.path_id
-            elif row.path_id is None and instance.path_id:
+                # An occurrence belongs to the path that owns its history.
+                # Moving it silently would reparent drilled metres, frozen
+                # baselines and costs, so the save fails with a row error
+                # instead (F03). A genuine move is a documented revision with
+                # its own command — never an incidental configuration save.
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Section row error: {instance.wb_code} already belongs to another "
+                        "drilling path. A wellbore occurrence cannot change path during a "
+                        "configuration save — remove the row from this path or record the "
+                        "change as a reviewed revision."
+                    ),
+                )
+            if row.path_id is None and instance.path_id:
                 # A round-tripped row inherits its instance's path so the
                 # well_sections.path_id join (daily cost, meterage) stays whole.
                 row.path_id = instance.path_id
@@ -406,6 +497,86 @@ def reconcile_section_instances(
 # --------------------------------------------------------------------------- #
 
 
+def _resolve_mh_authority(
+    db: Session,
+    organization_id: str,
+    well: Well,
+    plan_adjustment_id: str | None,
+) -> Any:
+    """Resolve the approved revision that authorizes a late Main Hole (F09).
+
+    Refuses a missing, blank, unknown, cross-workspace, cross-well, pending,
+    rejected/void or superseded reference, and a revision that does not
+    explicitly add a Main Hole. Financial authority stays separate: this
+    never touches AFE coverage or allowance.
+    """
+    from app.models.sow_adjustment import WellPlanAdjustment
+
+    reference = str(plan_adjustment_id or "").strip()
+    if not reference:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "A Main Hole added after configuration must reference the approved "
+                "plan adjustment that authorizes it (plan_adjustment_id)."
+            ),
+        )
+    adjustment = db.scalar(
+        select(WellPlanAdjustment).where(WellPlanAdjustment.id == reference)
+    )
+    if adjustment is None:
+        raise HTTPException(
+            status_code=422,
+            detail=f"The referenced plan adjustment '{reference}' does not exist.",
+        )
+    if adjustment.organization_id != organization_id:
+        raise HTTPException(status_code=404, detail="The referenced plan adjustment is not in this workspace")
+    if adjustment.well_id != well.id:
+        raise HTTPException(
+            status_code=422,
+            detail="The referenced plan adjustment belongs to a different well.",
+        )
+    if adjustment.configuration_scope != "drilling":
+        raise HTTPException(
+            status_code=422,
+            detail="The referenced plan adjustment is not a drilling revision.",
+        )
+    if adjustment.status != "approved":
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Plan adjustment Rev {adjustment.revision_number} is {adjustment.status}, "
+                "not approved. A Main Hole can only be activated by an approved revision."
+            ),
+        )
+    if (adjustment.adds_path_type or "").upper() != "MH":
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Plan adjustment Rev {adjustment.revision_number} does not add a Main Hole. "
+                "Record the revision with adds_path_type = MH so the authority is unambiguous."
+            ),
+        )
+    later = db.scalar(
+        select(func.max(WellPlanAdjustment.revision_number)).where(
+            WellPlanAdjustment.organization_id == organization_id,
+            WellPlanAdjustment.well_id == well.id,
+            WellPlanAdjustment.configuration_scope == "drilling",
+            WellPlanAdjustment.status == "approved",
+            WellPlanAdjustment.revision_number > adjustment.revision_number,
+        )
+    )
+    if later is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Plan adjustment Rev {adjustment.revision_number} has been superseded by "
+                f"approved Rev {later}; apply the current revision instead."
+            ),
+        )
+    return adjustment
+
+
 def create_path(
     db: Session,
     organization_id: str,
@@ -447,14 +618,10 @@ def create_path(
         )
     if not existing and origin != "original":
         raise HTTPException(status_code=422, detail="A well's first path is always the original plan")
-    if path_type == "MH" and origin == "added_by_revision" and plan_adjustment_id is None:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "A Main Hole added after configuration must reference the approved "
-                "plan adjustment that authorizes it (plan_adjustment_id)."
-            ),
-        )
+    if path_type == "MH" and origin == "added_by_revision":
+        # A non-empty reference is not authority (F09): the revision itself is
+        # resolved, checked and only then does it activate the Main Hole.
+        _resolve_mh_authority(db, organization_id, well, plan_adjustment_id)
     if path_type == "PH" and any(p.path_type == "PH" for p in existing):
         raise HTTPException(status_code=409, detail="This well already has a Pilot Hole path")
     if path_type == "MH" and any(p.path_type == "MH" for p in existing):
@@ -527,6 +694,7 @@ def initiate_sidetrack(
             WellDrilledInterval.organization_id == organization_id,
             WellDrilledInterval.path_id == parent.id,
             WellDrilledInterval.verification_state == "verified",
+            WellDrilledInterval.superseded_at.is_(None),
             WellDrilledInterval.work_kind == "new_hole",
         ).limit(1)
     )
@@ -581,26 +749,40 @@ def initiate_sidetrack(
     if kickoff_md < 0:
         raise HTTPException(status_code=422, detail="kickoff_md must not be negative")
 
-    # Kick-off must fall inside the parent's verified physical range.
-    from sqlalchemy import func
+    # Kick-off must be *covered* by verified new-hole drilling as it stood at
+    # the decision instant (F12). Min/max bounds are not enough: a gap between
+    # two verified advances is not drillable, and evidence verified later than
+    # the decision cannot justify a decision taken before it existed.
+    from app.services import drilling_meterage  # local import: shared ledger, no cycle at import time
 
-    bounds = db.execute(
-        select(
-            func.min(WellDrilledInterval.from_md_m),
-            func.max(WellDrilledInterval.to_md_m),
-        ).where(
-            WellDrilledInterval.organization_id == organization_id,
-            WellDrilledInterval.path_id == parent.id,
-            WellDrilledInterval.verification_state == "verified",
-            WellDrilledInterval.work_kind == "new_hole",
-        )
-    ).one()
-    if bounds[0] is not None and not (Decimal(bounds[0]) <= kickoff_md <= Decimal(bounds[1])):
+    effective = drilling_meterage._verified_intervals(  # noqa: SLF001 - shared ledger
+        db, organization_id, well, as_of=decision_at
+    )
+    covered: list[tuple[Decimal, Decimal]] = []
+    for interval in effective:
+        if interval.path_id != parent.id or interval.work_kind != "new_hole":
+            continue
+        covered.append((Decimal(interval.from_md_m), Decimal(interval.to_md_m)))
+    if covered:
+        inside = any(from_md <= kickoff_md <= to_md for from_md, to_md in covered)
+        if not inside:
+            boundaries = ", ".join(f"{a}–{b} m" for a, b in sorted(covered))
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"kickoff_md {kickoff_md} m is not inside the parent's verified drilling "
+                    f"as of the decision time ({decision_at.isoformat()}). Verified coverage: "
+                    f"{boundaries}. A kick-off must be covered by actual evidence — a gap, an "
+                    "undrilled interval or a later-reading survey cannot be used."
+                ),
+            )
+    if not covered:
         raise HTTPException(
-            status_code=422,
+            status_code=409,
             detail=(
-                f"kickoff_md {kickoff_md} m is outside the parent's verified drilled range "
-                f"({bounds[0]}–{bounds[1]} m)"
+                "The parent path has no verified new-hole evidence effective at the decision "
+                "instant, so the kick-off cannot be placed. Record and verify the drilling "
+                "evidence first."
             ),
         )
 
@@ -971,3 +1153,210 @@ def purge_well_path_data(db: Session, organization_id: str, well_id: str) -> dic
         ).delete(synchronize_session=False)
     db.flush()
     return removed
+
+
+# --------------------------------------------------------------------------- #
+# Legacy mapping: preview, apply and repeat (F01/F10/F27)
+# --------------------------------------------------------------------------- #
+
+MAPPING_VERSION = "r3.1"
+
+
+def _mapping_candidates(db: Session, organization_id: str) -> list[dict[str, Any]]:
+    """Per-well mapping proposal for the workspace (read-only; F10).
+
+    Only ordinary confirmed drilling gets a default MH and one occurrence per
+    configured section. A well with no configured drilling section, a deleted or
+    purged scope, or a history that already carries paths is reported as an
+    exception or as already mapped — never a blanket assignment.
+    """
+    wells = list(
+        db.scalars(
+            select(Well).where(Well.organization_id == organization_id).order_by(Well.well_code)
+        ).all()
+    )
+    proposals: list[dict[str, Any]] = []
+    for well in wells:
+        sections = [
+            row
+            for row in db.scalars(
+                select(WellSection).where(
+                    WellSection.organization_id == organization_id,
+                    WellSection.well_id == well.id,
+                    WellSection.scope == "drilling",
+                )
+            ).all()
+        ]
+        existing_paths = paths_for_well(db, organization_id, well.id)
+        mapped_sections = {
+            inst.hole_section_id
+            for inst in instances_for_well(db, organization_id, well.id)
+        }
+        deleted = bool(well.scope_is_deleted("drilling"))
+        purged = bool(getattr(well, "drilling_purged", False))
+        exception = ""
+        confidence = "high"
+        if purged:
+            exception = "Scope purged — never remapped"
+            confidence = "n/a"
+        elif deleted:
+            exception = "Scope deleted — lifecycle preserved, no new path"
+            confidence = "n/a"
+        elif not sections:
+            exception = "No configured drilling sections — unknown baseline, left unmapped"
+            confidence = "unknown"
+        elif existing_paths:
+            missing = [
+                section.hole_section_id
+                for section in sections
+                if section.hole_section_id not in mapped_sections
+            ]
+            if not missing:
+                continue  # already fully mapped; repeating the run is a no-op
+            exception = f"{len(missing)} configured section(s) without a wellbore occurrence"
+            confidence = "review"
+        proposals.append(
+            {
+                "well_id": well.id,
+                "well_code": well.well_code,
+                "source": "configured_drilling_sections",
+                "prior_revision": existing_paths[0].path_code if existing_paths else None,
+                "proposed_path": None if existing_paths else "MH-01",
+                "sections_configured": len(sections),
+                "sections_without_occurrence": [
+                    section.hole_section_id
+                    for section in sections
+                    if section.hole_section_id not in mapped_sections
+                ],
+                "confidence": confidence,
+                "exception": exception,
+                "deleted": deleted,
+                "purged": purged,
+            }
+        )
+    return proposals
+
+
+def mapping_preview(db: Session, organization_id: str) -> dict[str, Any]:
+    """Dry run: what the mapping would do, per well, without writing (F10)."""
+    proposals = _mapping_candidates(db, organization_id)
+    return {
+        "organization_id": organization_id,
+        "mapping_version": MAPPING_VERSION,
+        "mode": "preview",
+        "proposal_count": len(proposals),
+        "proposals": proposals,
+        "exceptions": [p for p in proposals if p["exception"]],
+    }
+
+
+def mapping_apply(
+    db: Session,
+    organization_id: str,
+    *,
+    actor: User,
+    request: Any = None,
+) -> dict[str, Any]:
+    """Apply the reviewed mapping once; a repeat run creates nothing (F10/F27)."""
+    from app.models.drilling_path import WellboreMappingBatch
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    require_enhanced_writes(db, organization_id)
+    proposals = _mapping_candidates(db, organization_id)
+    batch = WellboreMappingBatch(
+        id=str(uuid4()),
+        organization_id=organization_id,
+        batch_key=f"{MAPPING_VERSION}:{uuid4()}",
+        source="manual_review",
+        mapping_version=MAPPING_VERSION,
+        mode="applied",
+        status="running",
+        started_at=datetime.now(timezone.utc),
+        created_by=_actor_name(actor),
+    )
+    db.add(batch)
+    _flush(db, "opening the mapping batch")
+    paths_created = 0
+    instances_created = 0
+    exception_lines: list[str] = []
+    details: list[str] = []
+    for proposal in proposals:
+        if proposal["exception"] and not proposal["sections_without_occurrence"]:
+            exception_lines.append(f"{proposal['well_code']}: {proposal['exception']}")
+            continue
+        well = well_or_404(db, organization_id, proposal["well_id"])
+        paths, created = ensure_default_paths(db, organization_id, well, actor=actor)
+        if created:
+            paths_created += 1
+        target_path = next((p for p in paths if p.path_type == "MH"), paths[0])
+        missing = set(proposal["sections_without_occurrence"])
+        for section in db.scalars(
+            select(WellSection).where(
+                WellSection.organization_id == organization_id,
+                WellSection.well_id == well.id,
+                WellSection.scope == "drilling",
+            )
+        ).all():
+            if section.hole_section_id not in missing:
+                continue
+            number = _next_wb_number(db, organization_id, well.id)
+            instance = WellSectionInstance(
+                id=_uid(),
+                organization_id=organization_id,
+                well_id=well.id,
+                path_id=target_path.id,
+                wb_number=number,
+                wb_code=f"WB-{number:03d}",
+                hole_section_id=section.hole_section_id,
+                origin="original",
+                execution_state="planned",
+                evidence_state="pending",
+                remarks="Occurrence assigned by the reviewed legacy mapping",
+            )
+            db.add(instance)
+            _flush(db, "allocating a wellbore identity during mapping")
+            section.instance_id = instance.id
+            section.path_id = section.path_id or target_path.id
+            instances_created += 1
+            missing.discard(section.hole_section_id)
+        details.append(
+            f"{proposal['well_code']}: path {target_path.path_code}, "
+            f"{len(proposal['sections_without_occurrence'])} occurrence(s)"
+        )
+        if missing:
+            exception_lines.append(
+                f"{proposal['well_code']}: {len(missing)} section(s) could not be mapped"
+            )
+    batch.paths_created = paths_created
+    batch.instances_created = instances_created
+    batch.wells_examined = len(proposals)
+    batch.exceptions = "\n".join(exception_lines)
+    batch.details = "\n".join(details)
+    batch.status = "completed"
+    batch.finished_at = datetime.now(timezone.utc)
+    record_audit(
+        db,
+        organization_id=organization_id,
+        actor=actor,
+        action="create",
+        entity_type="wellbore_mapping",
+        entity_id=batch.id,
+        entity_label=batch.batch_key,
+        summary=(
+            f"Applied wellbore mapping {MAPPING_VERSION}: {len(proposals)} well(s) examined, "
+            f"{paths_created} default path(s) and {instances_created} occurrence(s) created"
+        ),
+        request=request,
+    )
+    return {
+        "batch_id": batch.id,
+        "batch_key": batch.batch_key,
+        "mapping_version": MAPPING_VERSION,
+        "mode": "applied",
+        "wells_examined": batch.wells_examined,
+        "paths_created": paths_created,
+        "instances_created": instances_created,
+        "exceptions": exception_lines,
+        "details": details,
+    }

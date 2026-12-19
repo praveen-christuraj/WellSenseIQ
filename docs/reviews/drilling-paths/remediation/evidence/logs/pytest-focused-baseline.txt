@@ -1,0 +1,25 @@
+# Focused suites on a pristine worktree of the base commit 0c7a5d8:
+#   python -m pytest -q tests/test_drilling_paths.py tests/test_supplemental_rates.py
+#                            tests/test_depth_and_usd_standardization.py
+# Raw output reduced to the result, the failing node ids and the distinct errors.
+
+1 failed, 2 passed, 8 warnings, 11 errors in 18.69s
+
+non-passing node ids (12):
+ERROR tests/test_depth_and_usd_standardization.py::test_depth_to_meters_uses_exact_international_foot
+ERROR tests/test_depth_and_usd_standardization.py::test_mixed_ft_and_m_wells_last_entered_depth_and_usd_conversion_end_to_end
+ERROR tests/test_drilling_paths.py::test_a05_nested_sidetrack_and_invalid_links_are_refused
+ERROR tests/test_drilling_paths.py::test_a27_a28_exact_conversion_and_union_arithmetic
+ERROR tests/test_drilling_paths.py::test_a30_a32_planned_remaining_out_of_plan_enlargement_and_period_split
+ERROR tests/test_drilling_paths.py::test_a31_corrections_supersede_and_pending_evidence_is_excluded
+ERROR tests/test_drilling_paths.py::test_rollout_gate_blocks_enhanced_writes_until_enabled_and_reads_stay_open
+ERROR tests/test_drilling_paths.py::test_well_purge_removes_paths_instances_and_intervals
+ERROR tests/test_supplemental_rates.py::test_a36_a41_new_master_item_prices_from_its_history_and_is_never_restated
+ERROR tests/test_supplemental_rates.py::test_a37_cement_additive_created_after_the_lock_prices_from_master
+ERROR tests/test_supplemental_rates.py::test_a56_sheets_split_across_ph_mh_and_st_carry_their_own_path
+FAILED tests/test_drilling_paths.py::test_a25_sidetrack_gates_and_unplanned_origin_for_life
+
+most frequent error/assertion lines:
+    11x  E       sqlite3.IntegrityError: FOREIGN KEY constraint failed
+    11x  E       sqlalchemy.exc.IntegrityError: (sqlite3.IntegrityError) FOREIGN KEY constraint failed
+     1x  E           assert 'never returns to Planned' in [{'type': 'literal_error', 'loc': ['body', 'status'], 'msg': "Input should be 'active', 'suspended', 'completed', 'abandoned' or 'cancelled'", 'ctx': {'expected': "'active', 'suspended', 'completed', 'abandoned' or 'cancelled'"}}]

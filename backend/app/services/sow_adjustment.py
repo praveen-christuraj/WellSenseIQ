@@ -35,6 +35,7 @@ from app.models import (
     Well,
     WellSection,
 )
+from app.models.drilling_path import WellDrillingPath, WellSectionInstance
 from app.models.entities import User
 from app.models.sow_adjustment import (
     AfeSowAdjustment,
@@ -252,8 +253,59 @@ def _assign_pair_keys(
 # ---------------------------------------------------------------------------
 
 
-def _validate_plan_grid(db: Session, organization_id: str, sections: Sequence[PlanSectionIn]) -> None:
-    """Mirror the well-configuration save rules for the revised grid."""
+def _validate_adds_path_type(
+    db: Session,
+    organization_id: str,
+    well: Well | None,
+    adds_path_type: str | None,
+    configuration_scope: str,
+) -> None:
+    """A revision can only add a drilling path the well does not have (F11)."""
+    if not adds_path_type:
+        return
+    if configuration_scope != "drilling":
+        raise HTTPException(
+            status_code=422,
+            detail="Only a drilling plan adjustment can add a drilling path",
+        )
+    if well is None:
+        raise HTTPException(status_code=404, detail="Well not found in this workspace")
+    if adds_path_type == "PH":
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "A Pilot Hole is part of the original plan and is chosen when the well is "
+                "configured — a later revision only adds a Main Hole."
+            ),
+        )
+    existing = db.scalar(
+        select(WellDrillingPath.id).where(
+            WellDrillingPath.organization_id == organization_id,
+            WellDrillingPath.well_id == well.id,
+            WellDrillingPath.path_type == adds_path_type,
+        ).limit(1)
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"This well already has a {adds_path_type} path; a revision cannot add a second one",
+        )
+
+
+def _validate_plan_grid(
+    db: Session,
+    organization_id: str,
+    sections: Sequence[PlanSectionIn],
+    *,
+    well: Well | None = None,
+) -> None:
+    """Validate the revised grid per drilling path (F14).
+
+    Ordering is a property of one path, not of the whole grid: a PH row ending
+    at 1,000 m and an MH row beginning at 0 m are both valid because they
+    describe different physical paths. Duplicate occurrences, duplicate phases
+    within an occurrence and a silent path move are refused.
+    """
 
     def record_or_422(model: Any, record_id: str, label: str) -> Any:
         record = db.scalar(
@@ -263,30 +315,101 @@ def _validate_plan_grid(db: Session, organization_id: str, sections: Sequence[Pl
             raise HTTPException(status_code=422, detail=f"{label} not found in this workspace")
         return record
 
+    configured_paths: dict[str, str] = {}
+    if well is not None:
+        from app.models.rig_well import WellSection
+
+        for row in db.execute(
+            select(WellSection.hole_section_id, WellSection.path_id, WellSection.scope).where(
+                WellSection.organization_id == organization_id,
+                WellSection.well_id == well.id,
+                WellSection.scope == "drilling",
+            )
+        ).all():
+            if row.path_id:
+                configured_paths[row.hole_section_id] = row.path_id
+
     # The same master may occur once per drilling path in the revised plan (the
     # Revision 2 multi-path model — PH, MH, later ST each carry their own
-    # occurrence). One physical interval is still a hard collision: the same
-    # id AND the same range appearing twice.
-    seen_intervals: set[tuple[str, Decimal, Decimal]] = set()
-    previous_to_depth: Decimal | None = None
+    # occurrence). One physical occurrence is still a hard collision: the same
+    # identity AND range appearing twice on the same path.
+    seen_intervals: set[tuple[str, Decimal, Decimal, str]] = set()
+    seen_occurrences: set[str] = set()
+    previous_by_path: dict[str, Decimal] = {}
     for section_index, section_input in enumerate(sections, start=1):
         section = record_or_422(HoleSection, section_input.hole_section_id, "Hole Section")
+        path_key = section_input.path_id or ""
+        if section_input.path_id:
+            path_or_422 = db.scalar(
+                select(WellDrillingPath.id).where(
+                    WellDrillingPath.id == section_input.path_id,
+                    WellDrillingPath.organization_id == organization_id,
+                    WellDrillingPath.well_id == well.id if well is not None else True,
+                )
+            )
+            if path_or_422 is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Section {section_index}: drilling path not found on this well",
+                )
+        if section_input.section_instance_id:
+            if section_input.section_instance_id in seen_occurrences:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Section {section_index}: wellbore occurrence "
+                        f"{section_input.section_instance_id} appears twice in the revised plan"
+                    ),
+                )
+            seen_occurrences.add(section_input.section_instance_id)
+            if well is not None:
+                instance = db.scalar(
+                    select(WellSectionInstance).where(
+                        WellSectionInstance.id == section_input.section_instance_id,
+                        WellSectionInstance.organization_id == organization_id,
+                        WellSectionInstance.well_id == well.id,
+                    )
+                )
+                if instance is None:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"Section {section_index}: wellbore occurrence not found on this well",
+                    )
+                if instance.path_id and section_input.path_id and instance.path_id != section_input.path_id:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            f"Section {section_index}: occurrence {instance.wb_code} belongs to "
+                            "another drilling path and cannot be moved by a plan revision"
+                        ),
+                    )
+                if instance.path_id and not section_input.path_id:
+                    path_key = instance.path_id
+        elif section_input.path_id is None:
+            # A row without an explicit occurrence inherits the configured path
+            # of its master when exactly one path was configured for it.
+            path_key = configured_paths.get(section.id, "")
         interval_key = (
             section.id,
             Decimal(section_input.from_depth),
             Decimal(section_input.to_depth),
+            path_key,
         )
         if interval_key in seen_intervals:
             raise HTTPException(status_code=422, detail=f"Hole Section '{section.section_code}' is duplicated")
         seen_intervals.add(interval_key)
         if Decimal(section_input.from_depth) > Decimal(section_input.to_depth):
             raise HTTPException(status_code=422, detail=f"Section {section_index}: from depth must not exceed to depth")
+        previous_to_depth = previous_by_path.get(path_key)
         if previous_to_depth is not None and Decimal(section_input.from_depth) < previous_to_depth:
             raise HTTPException(
                 status_code=422,
-                detail=f"Section {section_index}: from depth must be at least the previous section's to depth ({previous_to_depth})",
+                detail=(
+                    f"Section {section_index}: on this path the from depth must be at least the "
+                    f"previous section's to depth ({previous_to_depth})"
+                ),
             )
-        previous_to_depth = Decimal(section_input.to_depth)
+        previous_by_path[path_key] = Decimal(section_input.to_depth)
         seen_phases: set[str] = set()
         for phase_input in section_input.phases:
             phase = record_or_422(Phase, phase_input.phase_id, "Phase")
@@ -310,6 +433,9 @@ def _before_plan_rows(
             plan_side="before",
             pair_key=f"s{section_index}",
             hole_section_id=section.hole_section_id,
+            path_id=getattr(section, "path_id", None),
+            section_instance_id=getattr(section, "instance_id", None),
+            work_kind=getattr(section, "drilling_kind", None) or "new_hole",
             from_depth=section.from_depth,
             to_depth=section.to_depth,
             remarks=section.remarks or "",
@@ -352,6 +478,9 @@ def _after_plan_rows(
             plan_side="after",
             pair_key=section_key,
             hole_section_id=payload.hole_section_id,
+            path_id=payload.path_id,
+            section_instance_id=payload.section_instance_id,
+            work_kind=payload.work_kind or "new_hole",
             from_depth=Decimal(payload.from_depth),
             to_depth=Decimal(payload.to_depth),
             remarks=payload.remarks or "",
@@ -475,6 +604,9 @@ def _plan_out(db: Session, row: WellPlanAdjustment, well: Well | None = None) ->
                     pair_key=section.pair_key,
                     plan_side=side,
                     hole_section_id=section.hole_section_id,
+                    path_id=getattr(section, "path_id", None),
+                    section_instance_id=getattr(section, "section_instance_id", None),
+                    work_kind=getattr(section, "work_kind", None),
                     section_code=hole.section_code if hole else "",
                     section_name=hole.section_name if hole else "Removed section",
                     from_depth=Decimal(section.from_depth),
@@ -574,7 +706,8 @@ def create_well_plan_adjustment(
             status_code=409,
             detail=f"Revision {open_draft} for {well.well_code} ({data.configuration_scope}) is still a draft. Approve or void it before starting another.",
         )
-    _validate_plan_grid(db, organization_id, data.sections)
+    _validate_plan_grid(db, organization_id, data.sections, well=well)
+    _validate_adds_path_type(db, organization_id, well, data.adds_path_type, data.configuration_scope)
     revision = int(
         db.scalar(
             select(func.coalesce(func.max(WellPlanAdjustment.revision_number), 0)).where(
@@ -592,6 +725,7 @@ def create_well_plan_adjustment(
         revision_number=revision,
         status="draft",
         reason=data.reason.strip(),
+        adds_path_type=data.adds_path_type,
         sow_summary=data.sow_summary.strip(),
         created_by=_actor_name(user),
         created_by_user_id=user.id,
@@ -647,8 +781,16 @@ def update_well_plan_adjustment(
         if payload.get(field) is not None and payload[field] != getattr(row, field):
             setattr(row, field, payload[field])
             changed.append(field)
+    if "adds_path_type" in payload:
+        well_for_validation = db.get(Well, row.well_id)
+        _validate_adds_path_type(
+            db, organization_id, well_for_validation, data.adds_path_type, row.configuration_scope
+        )
+        if data.adds_path_type != row.adds_path_type:
+            row.adds_path_type = data.adds_path_type
+            changed.append("added path authority")
     if data.sections is not None:
-        _validate_plan_grid(db, organization_id, data.sections)
+        _validate_plan_grid(db, organization_id, data.sections, well=db.get(Well, row.well_id))
         before_rows = [section for section in row.sections if section.plan_side == "before"]
         for stale in [section for section in row.sections if section.plan_side == "after"]:
             db.delete(stale)

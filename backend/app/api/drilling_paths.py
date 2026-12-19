@@ -12,7 +12,7 @@ Operations history — the shared foundation is read-only for both.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -26,6 +26,7 @@ from app.schemas.drilling_paths import (
     IntervalCorrectIn,
     IntervalCreateIn,
     IntervalVerifyIn,
+    IntervalWithdrawIn,
     PathCreateIn,
     PathTransitionIn,
     RolloutSettingIn,
@@ -206,10 +207,19 @@ def get_meterage(
     user: Current,
     period_from: date | None = Query(default=None),
     period_to: date | None = Query(default=None),
+    as_of: datetime | None = Query(
+        default=None,
+        description="Reproduce the effective evidence as it stood at this instant (F07).",
+    ),
 ) -> dict[str, Any]:
     well = _well_or_404(db, user, well_id)
     return drilling_meterage.meterage_rollup(
-        db, user.organization_id, well, period_from=period_from, period_to=period_to
+        db,
+        user.organization_id,
+        well,
+        period_from=period_from,
+        period_to=period_to,
+        as_of=as_of,
     )
 
 
@@ -234,6 +244,11 @@ def list_intervals(well_id: str, db: Db, user: Current) -> list[dict[str, Any]]:
             "from_md_input": str(row.from_md_input) if row.from_md_input is not None else None,
             "to_md_input": str(row.to_md_input) if row.to_md_input is not None else None,
             "input_unit": row.input_unit,
+            "from_input_unit": row.from_input_unit or row.input_unit,
+            "to_input_unit": row.to_input_unit or row.input_unit,
+            "superseded_at": row.superseded_at.isoformat() if row.superseded_at else None,
+            "withdrawn_at": row.withdrawn_at.isoformat() if row.withdrawn_at else None,
+            "effective": row.verification_state == "verified" and row.superseded_at is None,
             "datum": row.datum,
             "work_kind": row.work_kind,
             "verification_state": row.verification_state,
@@ -310,3 +325,52 @@ def post_interval_correct(
     )
     db.commit()
     return {"id": interval.id, "verification_state": interval.verification_state, "supersedes_id": interval.supersedes_id}
+
+
+@router.post(
+    "/wells/{well_id}/intervals/{interval_id}/withdraw",
+    dependencies=[Depends(require("rig-well:verify"))],
+)
+def post_interval_withdraw(
+    well_id: str,
+    interval_id: str,
+    data: IntervalWithdrawIn,
+    request: Request,
+    db: Db,
+    user: Current,
+) -> dict[str, Any]:
+    """Withdraw an open correction proposal. Approved evidence keeps counting."""
+    well = _well_or_404(db, user, well_id)
+    interval = drilling_meterage.withdraw_interval(
+        db,
+        user.organization_id,
+        well,
+        interval_id,
+        reason=data.reason,
+        actor=user,
+        request=request,
+    )
+    db.commit()
+    return {"id": interval.id, "verification_state": interval.verification_state}
+
+
+# --------------------------------------------------------------------------- #
+# Legacy mapping (F01/F10/F27): preview, apply, repeat
+# --------------------------------------------------------------------------- #
+
+
+@router.get("/mapping/preview")
+def get_mapping_preview(db: Db, user: Current) -> dict[str, Any]:
+    """Dry run of the legacy read mapping for this workspace. Writes nothing."""
+    return drilling_paths.mapping_preview(db, user.organization_id)
+
+
+@router.post(
+    "/mapping/apply",
+    dependencies=[Depends(require("rig-well:import"))],
+)
+def post_mapping_apply(request: Request, db: Db, user: Current) -> dict[str, Any]:
+    """Apply the reviewed mapping once. A repeat run creates nothing new."""
+    result = drilling_paths.mapping_apply(db, user.organization_id, actor=user, request=request)
+    db.commit()
+    return result

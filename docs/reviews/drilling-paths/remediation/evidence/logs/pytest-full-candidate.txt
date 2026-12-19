@@ -1,0 +1,125 @@
+# Full suite, candidate tree b937d91 (python -m pytest -q).
+# Raw pytest output was reduced to its result: the summary line, every
+# failing/erroring node id and the distinct error signatures. The counts
+# below are the machine-generated result of the run, unedited.
+
+103 failed, 512 passed, 456 warnings in 2019.83s (0:33:39)
+
+non-passing node ids (103):
+FAILED tests/test_afe.py::test_afe_prices_and_validates_only_the_selected_configuration_scope
+FAILED tests/test_afe.py::test_scoped_plans_keep_rows_units_days_and_lifecycles_independent
+FAILED tests/test_audit_grant_migration.py::test_audit_grant_migration_preserves_users_passwords_and_audit_rows
+FAILED tests/test_business_dashboard.py::test_business_dashboard_aggregates_plan_budget_and_actuals
+FAILED tests/test_business_dashboard.py::test_business_dashboard_respects_rbac_and_tenant_scope
+FAILED tests/test_business_dashboard.py::test_business_dashboard_uses_allocated_hours_for_fractional_npt_upa_days
+FAILED tests/test_business_dashboard.py::test_dashboard_actual_days_are_exact_fractional_elapsed_time
+FAILED tests/test_cost_intelligence.py::test_overview_matches_the_dashboard_and_respects_access
+FAILED tests/test_daily_cost.py::test_bulk_deleted_entries_purge_clears_owned_baselines_too
+FAILED tests/test_daily_cost.py::test_cost_report_exposes_the_well_scope_used_by_the_print_title
+FAILED tests/test_daily_cost.py::test_cost_report_groups_services_by_the_configured_service_group
+FAILED tests/test_daily_cost.py::test_current_afe_rates_are_versioned_without_repricing_history
+FAILED tests/test_daily_cost.py::test_daily_cost_classification_is_derived_from_the_master_data_activity
+FAILED tests/test_daily_cost.py::test_daily_cost_import_reports_an_unknown_charging_basis_instead_of_failing
+FAILED tests/test_daily_cost.py::test_daily_cost_is_tenant_scoped_and_rejects_unjustified_upa
+FAILED tests/test_daily_cost.py::test_daily_cost_lines_require_sub_activity_and_split_service_by_sub_activity
+FAILED tests/test_daily_cost.py::test_daily_cost_locks_rates_prices_bulk_actuals_and_tracks_submission
+FAILED tests/test_daily_cost.py::test_daily_cost_reference_and_sheet_survive_an_unusable_afe
+FAILED tests/test_daily_cost.py::test_daily_cost_requires_configured_well_sub_activities
+FAILED tests/test_daily_cost.py::test_daily_reports_follow_the_afe_service_group_configuration
+FAILED tests/test_daily_cost.py::test_daily_sheets_follow_the_well_status_ladder
+FAILED tests/test_daily_cost.py::test_deleted_entries_purge_cascades_locked_baselines_afe_well_and_rig
+FAILED tests/test_daily_cost.py::test_draft_sheet_date_correction_keeps_costs_locks_and_reorders_cumulative_totals
+FAILED tests/test_daily_cost.py::test_every_daily_cost_write_locks_without_a_join
+FAILED tests/test_daily_cost.py::test_itemized_service_costs_roundtrip_preview_and_submit
+FAILED tests/test_daily_cost.py::test_moved_sheet_code_falls_back_when_the_new_day_code_is_already_taken
+FAILED tests/test_daily_cost.py::test_one_time_day_rate_is_charged_once_even_when_quantity_is_entered
+FAILED tests/test_daily_cost.py::test_other_expense_entry_rules_remarks_scope_and_rate
+FAILED tests/test_daily_cost.py::test_other_expense_remarks_are_enforced_by_the_database_too
+FAILED tests/test_daily_cost.py::test_other_expense_rows_import_with_aliases_and_are_audited
+FAILED tests/test_daily_cost.py::test_other_expenses_are_accounted_separately_and_deducted_from_the_afe
+FAILED tests/test_daily_cost.py::test_other_expenses_flow_into_well_analysis_register_and_print
+FAILED tests/test_daily_cost.py::test_other_expenses_follow_the_sheet_tenant_rbac_and_workflow_rules
+FAILED tests/test_daily_cost.py::test_register_shows_only_the_latest_sheet_per_rig_and_drops_inactive_rigs
+FAILED tests/test_daily_cost.py::test_report_lines_follow_the_afe_estimate_order
+FAILED tests/test_daily_cost.py::test_report_settings_and_day_split_live_in_the_register
+FAILED tests/test_daily_cost.py::test_responsible_party_separates_booked_cost_from_npt_upa_liability
+FAILED tests/test_daily_cost.py::test_scoped_day_rate_allowances_fan_out_once_per_section_and_club_actuals
+FAILED tests/test_daily_cost.py::test_well_analysis_never_sums_mixed_standard_currencies
+FAILED tests/test_daily_cost.py::test_well_cost_report_is_complete_scoped_and_respects_dates_status_and_deletion
+FAILED tests/test_daily_cost.py::test_well_cost_report_requires_read_and_export_and_audits_scope
+FAILED tests/test_daily_cost.py::test_well_cost_summary_reports_daily_and_factor_views
+FAILED tests/test_database_browser.py::test_export_audit_records_grid_structure_and_catalogue_exports
+FAILED tests/test_decimal_precision.py::test_all_decimal_database_columns_retain_three_places
+FAILED tests/test_entry_checks.py::test_a_failure_inside_the_checks_never_breaks_the_sheet
+FAILED tests/test_entry_checks.py::test_a_new_afe_is_judged_by_its_own_workspace_and_no_other
+FAILED tests/test_entry_checks.py::test_entry_checks_follow_tenant_permission_and_draft_rules
+FAILED tests/test_entry_checks.py::test_exchange_rate_and_depth_checks_on_saved_sheets
+FAILED tests/test_entry_checks.py::test_keeping_a_value_as_entered_is_audited_and_lapses_when_the_value_changes
+FAILED tests/test_entry_checks.py::test_preview_points_out_slips_and_a_finding_never_blocks_the_save
+FAILED tests/test_entry_checks.py::test_reviews_are_removed_with_their_sheet
+FAILED tests/test_entry_checks.py::test_the_well_review_lists_the_sheets_that_need_a_look
+FAILED tests/test_invoice_processing.py::test_digital_approval_roles_access_reassignment_and_return
+FAILED tests/test_invoice_processing.py::test_idvs_calculations_workflow_documents_dashboard_and_tenant_isolation
+FAILED tests/test_invoice_processing.py::test_idvs_day_count_digital_approval_categories_and_shared_signers
+FAILED tests/test_invoice_processing.py::test_invoice_classification_filters_and_digital_assignment_snapshots
+FAILED tests/test_lih_cost.py::test_lih_cost_is_added_to_actual_and_deducted_from_the_afe_everywhere
+FAILED tests/test_lih_cost.py::test_lih_import_saves_rows_per_date_and_reports_row_errors_beside_the_row
+FAILED tests/test_lih_cost.py::test_lih_register_reference_items_totals_and_deletion_lifecycle
+FAILED tests/test_lih_cost.py::test_worksheet_save_posts_many_items_at_once_and_only_touches_changed_rows
+FAILED tests/test_master_data.py::test_overview_and_read_permissions_are_workspace_scoped
+FAILED tests/test_ollama_ai.py::test_assistant_ai_studies_afes_catalogue_registers_invoices_and_workspace_memory
+FAILED tests/test_ollama_ai.py::test_assistant_well_comparison_ai_grounding_tenant_rbac_and_comm_alert
+FAILED tests/test_ollama_ai.py::test_cost_intelligence_ai_review_opt_in_anomalies_mistakes_rbac_and_alerts
+FAILED tests/test_ollama_ai.py::test_ollama_client_protocols_probe_and_think_fallback
+FAILED tests/test_ollama_ai.py::test_ollama_settings_defaults_lan_urls_normalization_and_secret_masking
+FAILED tests/test_operations_studies.py::test_timeline_csv_units_round_after_conversion
+FAILED tests/test_operations_workflow.py::test_custom_rules_and_tabular_workbook
+FAILED tests/test_operations_workflow.py::test_parser_edge_cases_and_ambiguous_depth
+FAILED tests/test_rig_well.py::test_configuration_uses_workspace_master_data_and_enforces_lifecycle_and_depth_order
+FAILED tests/test_rig_well.py::test_upcoming_wells_are_planned_started_and_can_return_to_planning
+FAILED tests/test_scoped_sub_activities_and_well_deletion.py::test_daily_cost_creation_uses_the_completion_plan_selected_by_the_afe
+FAILED tests/test_scoped_sub_activities_and_well_deletion.py::test_sub_activities_and_well_deletion_are_strictly_scope_specific
+FAILED tests/test_service_master.py::test_services_soft_delete_restore_bulk_actions_and_audit_are_scoped
+FAILED tests/test_sow_adjustment.py::test_late_reopen_is_logged_as_an_amendment
+FAILED tests/test_sow_adjustment.py::test_recent_reopen_needs_no_amendment_right
+FAILED tests/test_sow_adjustment.py::test_sow_adjustment_add_and_remove_estimate_lines
+FAILED tests/test_sow_adjustment.py::test_sow_adjustment_lifecycle_and_effective_totals
+FAILED tests/test_supplemental_rates.py::test_a56_sheets_split_across_ph_mh_and_st_carry_their_own_path
+FAILED tests/test_usage_reports.py::test_drill_bits_report_carries_make_model_size_and_iadc_details
+FAILED tests/test_usage_reports.py::test_eur_currency_report_excludes_usd_and_marks_excluded_sheets
+FAILED tests/test_usage_reports.py::test_filters_block_scope_lifecycle_date_range_and_explicit_wells
+FAILED tests/test_usage_reports.py::test_mud_chemicals_matrix_quantities_costs_sections_and_well_totals
+FAILED tests/test_usage_reports.py::test_npt_upa_report_separates_allocated_duration_affected_dates_and_costs
+FAILED tests/test_usage_reports.py::test_reference_lists_blocks_wells_scopes_and_currencies
+FAILED tests/test_usage_reports.py::test_service_and_vendor_reports_are_cost_only_and_vendor_spans_groups
+FAILED tests/test_usage_reports.py::test_tangibles_report_groups_rows_by_category_and_subcategory
+FAILED tests/test_usage_reports.py::test_usage_reports_are_tenant_scoped_rbac_gated_and_audited
+FAILED tests/test_well_lifecycle.py::test_a_closed_scope_takes_no_plan_edit_budget_or_adjustment_until_rolled_back
+FAILED tests/test_well_lifecycle.py::test_every_step_forward_has_one_step_back_to_the_previous_status
+FAILED tests/test_well_lifecycle.py::test_forward_moves_need_update_and_rollbacks_need_the_rollback_permission
+FAILED tests/test_well_lifecycle.py::test_moves_cannot_skip_a_step_or_run_from_the_wrong_status
+FAILED tests/test_well_lifecycle.py::test_roll_up_rules_are_the_same_in_python_and_in_the_register_filter
+FAILED tests/test_well_lifecycle.py::test_the_register_offers_exactly_the_moves_the_api_accepts
+FAILED tests/test_well_progress.py::test_browser_utc_instants_are_normalized_to_wat_for_progress
+FAILED tests/test_well_progress.py::test_day_sheet_summary_and_plan_adjustment_report_progress
+FAILED tests/test_well_progress.py::test_milestone_label_is_saved_once_with_the_register
+FAILED tests/test_well_progress.py::test_milestone_order_and_future_dates_are_rejected
+FAILED tests/test_well_progress.py::test_permissions_and_tenant_scope_guard_the_milestones
+FAILED tests/test_well_progress.py::test_progress_completed_stops_the_count_and_freezes_the_variance
+FAILED tests/test_well_progress.py::test_progress_overview_returns_exact_days_for_every_tracked_well
+FAILED tests/test_well_progress.py::test_spud_cannot_be_cleared_only_edited_and_days_recalculate
+FAILED tests/test_well_progress.py::test_spud_sets_fractional_actual_days_from_the_spud_instant
+
+most frequent error/assertion lines:
+    66x  E       AssertionError: {"detail":"Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling policy. It is required before the drilling scope can become Active."}
+    65x  E       assert 409 == 201
+     6x  E           AssertionError: assert 409 == 200
+     5x  E           AssertionError: {"detail":"Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling policy. It is required before the drilling scope can become Active."}
+     5x  E           assert 409 == 200
+     2x  E               AssertionError: {"detail":"Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling policy. It is required before the drilling scope can become Active."}
+     2x  E               assert 409 == 200
+     2x  E           assert 14 == 13
+     2x  E       pydantic_core._pydantic_core.ValidationError: 1 validation error for Settings
+     2x  E           assert 409 in (200, 201)
+     2x  E                   AttributeError: 'AfeSowAdjustmentCreate' object has no attribute 'adds_path_type'
+     1x  E       assert 409 == 200

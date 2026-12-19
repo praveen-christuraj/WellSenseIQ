@@ -52,6 +52,25 @@ def _child_header_columns() -> list[sa.Column]:
     ]
 
 
+def _sow_scope_header_columns() -> list[sa.Column]:
+    """SOW child rows also inherit the two-sided ``SowLineRecord`` base (F02).
+
+    ``plan_side``/``pair_key`` were missing from the two SOW scope tables, so an
+    ORM read against an Alembic-built schema failed. They are inherited from
+    the parent service line: the child row belongs to exactly one side of the
+    revision and to the pair it revises.
+    """
+    return [
+        sa.Column('id', sa.String(36), primary_key=True),
+        _org_column(),
+        sa.Column('plan_side', sa.String(10), nullable=False),
+        sa.Column('pair_key', sa.String(64), nullable=False),
+        sa.Column('sort_order', sa.Integer(), server_default='0', nullable=False),
+        sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
+    ]
+
+
 def upgrade() -> None:
     op.create_table(
         'afe_service_scope_rates',
@@ -92,7 +111,7 @@ def upgrade() -> None:
     
     op.create_table(
         'afe_sow_service_scope_rates',
-        *_child_header_columns(),
+        *_sow_scope_header_columns(),
         sa.Column(
             'line_id', sa.String(36), sa.ForeignKey('afe_sow_service_lines.id', ondelete='CASCADE'), nullable=False
         ),
@@ -113,7 +132,7 @@ def upgrade() -> None:
 
     op.create_table(
         'afe_sow_service_scope_days',
-        *_child_header_columns(),
+        *_sow_scope_header_columns(),
         sa.Column(
             'line_id', sa.String(36), sa.ForeignKey('afe_sow_service_lines.id', ondelete='CASCADE'), nullable=False
         ),

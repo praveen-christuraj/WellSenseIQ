@@ -39,7 +39,7 @@ from app.models import Organization, Permission, Role, User
 PERMISSIONS = [
     *(f"rig-well:{action}" for action in (
         "read", "create", "update", "delete", "restore", "permanent-delete",
-        "import", "export", "rollback", "paths", "verify",
+        "import", "export", "rollback", "paths", "verify", "plan-adjust", "plan-approve",
     )),
     *(f"master-data:{action}" for action in (
         "read", "create", "update", "delete", "restore", "permanent-delete", "import", "export",
@@ -77,14 +77,29 @@ def fresh_database():
                 password_hash=hash_password("correct-password-123"),
                 roles=[owner_role],
             ))
+            # Separation of duties: the plan approver is never the author (F09).
+            approver_role = Role(
+                organization_id=organization.id, name="Drilling Authority", is_owner=False,
+                permissions=[
+                    permission for permission in permissions
+                    if permission.key in ("rig-well:read", "rig-well:plan-adjust", "rig-well:plan-approve")
+                ],
+            )
+            db.add(User(
+                organization_id=organization.id,
+                email="approver@example.com",
+                full_name="Drilling Authority",
+                password_hash=hash_password("correct-password-123"),
+                roles=[approver_role],
+            ))
         db.commit()
     yield
 
 
-def login(client: TestClient, organization: str = "north") -> dict[str, str]:
+def login(client: TestClient, organization: str = "north", *, email: str = "owner@example.com") -> dict[str, str]:
     response = client.post("/api/v1/auth/login", json={
         "organization": organization,
-        "email": "owner@example.com",
+        "email": email,
         "password": "correct-password-123",
     })
     assert response.status_code == 200, response.text
@@ -383,12 +398,32 @@ def test_a56_sheets_split_across_ph_mh_and_st_carry_their_own_path():
         setup = _setup(client, headers)
         well_id = setup["well"]["id"]
 
-        # The plan-adjustment workflow adds a late MH with its own master.
+        # A late MH is only legal on the authority of a real approved revision
+        # (F09), so the fixture records and approves one rather than passing a
+        # placeholder reference.
         assert client.put("/api/v1/rig-well/rollout", headers=headers,
                           json={"enhanced_writes": True}).status_code == 200
+        approver = login(client, email="approver@example.com")
+        revision = _post(client, f"/api/v1/rig-well/wells/{well_id}/plan-adjustments", headers, {
+            "configuration_scope": "drilling",
+            "reason": "Main hole added while drilling surface hole",
+            "sow_summary": "",
+            "adds_path_type": "MH",
+            "sections": [
+                {"hole_section_id": setup["hole_a"]["id"], "from_depth": "0", "to_depth": "1000",
+                 "remarks": "", "phases": [{"phase_id": setup["phase"]["id"], "days": "10", "remarks": ""}]},
+                {"hole_section_id": setup["hole_c"]["id"], "from_depth": "0", "to_depth": "2000",
+                 "remarks": "", "phases": [{"phase_id": setup["phase"]["id"], "days": "5", "remarks": ""}]},
+            ],
+        })
+        approved = client.post(
+            f"/api/v1/rig-well/plan-adjustments/{revision['id']}/approve",
+            headers=approver, json={"remarks": "Approved by the drilling authority"},
+        )
+        assert approved.status_code == 200, approved.text
         mh = _post(client, f"/api/v1/rig-well/wells/{well_id}/paths", headers, {
             "path_type": "MH", "origin": "added_by_revision",
-            "plan_adjustment_id": "pa-sup-mh", "planned_td": "2000",
+            "plan_adjustment_id": approved.json()["id"], "planned_td": "2000",
         })
         config = setup["config"]
         ph_row = config["sections"][0]

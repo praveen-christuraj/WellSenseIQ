@@ -1,0 +1,23 @@
+....                                                                     [100%]
+=============================== warnings summary ===============================
+tests/test_schema_migration_r311.py::test_f01_upgrade_reaches_one_head_and_is_idempotent
+  /tmp/venv/lib/python3.11/site-packages/alembic/config.py:604: DeprecationWarning: No path_separator found in configuration; falling back to legacy splitting on spaces, commas, and colons for prepend_sys_path.  Consider adding path_separator=os to Alembic config.
+    util.warn_deprecated(
+
+tests/test_schema_migration_r311.py::test_f02_sow_scope_tables_match_the_model_and_round_trip
+  /home/user/WellSenseIQ/backend/tests/test_schema_migration_r311.py:228: SAWarning: Skipped unsupported reflection of expression-based index uq_services_org_name_ci
+    differences = compare_metadata(MigrationContext.configure(conn), Base.metadata)
+
+tests/test_schema_migration_r311.py::test_f02_sow_scope_tables_match_the_model_and_round_trip
+  /tmp/venv/lib/python3.11/site-packages/alembic/ddl/impl.py:859: UserWarning: autogenerate skipping metadata-specified expression-based index 'uq_services_org_name_ci'; dialect 'sqlite' under SQLAlchemy 2.1.6 can't reflect these indexes so they can't be compared
+    util.warn(
+
+tests/test_schema_migration_r311.py::test_f02_sow_scope_tables_match_the_model_and_round_trip
+tests/test_schema_migration_r311.py::test_f02_sow_scope_tables_match_the_model_and_round_trip
+tests/test_schema_migration_r311.py::test_f02_sow_scope_tables_match_the_model_and_round_trip
+tests/test_schema_migration_r311.py::test_f02_sow_scope_tables_match_the_model_and_round_trip
+  /home/user/WellSenseIQ/backend/tests/test_schema_migration_r311.py:265: SADeprecationWarning: The ``noload`` loader strategy is deprecated and will be removed in a future release.  This option produces incorrect results by returning ``None`` for related items. (deprecated since: 2.1) (This warning originated from the `configure_mappers()` process, which was invoked automatically in response to a user-initiated operation.)
+    afe = Afe(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+4 passed, 7 warnings in 20.16s

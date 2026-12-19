@@ -1,0 +1,27 @@
+.........                                                                [100%]
+=============================== warnings summary ===============================
+../../../../tmp/venv/lib/python3.11/site-packages/fastapi/testclient.py:1
+  /tmp/venv/lib/python3.11/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+tests/test_drilling_paths.py::test_a23_ph_only_configuration_has_no_mh_placeholder_and_defaults_unchanged
+tests/test_drilling_paths.py::test_a23_ph_only_configuration_has_no_mh_placeholder_and_defaults_unchanged
+tests/test_drilling_paths.py::test_a23_ph_only_configuration_has_no_mh_placeholder_and_defaults_unchanged
+tests/test_drilling_paths.py::test_a23_ph_only_configuration_has_no_mh_placeholder_and_defaults_unchanged
+  /home/user/WellSenseIQ/backend/tests/test_drilling_paths.py:83: SADeprecationWarning: The ``noload`` loader strategy is deprecated and will be removed in a future release.  This option produces incorrect results by returning ``None`` for related items. (deprecated since: 2.1) (This warning originated from the `configure_mappers()` process, which was invoked automatically in response to a user-initiated operation.)
+    organization = Organization(slug=slug, name=f"{slug.title()} Energy")
+
+tests/test_drilling_paths.py::test_a23_ph_only_configuration_has_no_mh_placeholder_and_defaults_unchanged
+tests/test_drilling_paths.py::test_a24_late_mh_is_added_once_and_never_extends_the_original_plan
+tests/test_drilling_paths.py::test_a25_sidetrack_gates_and_unplanned_origin_for_life
+tests/test_drilling_paths.py::test_a05_nested_sidetrack_and_invalid_links_are_refused
+tests/test_drilling_paths.py::test_rollout_gate_blocks_enhanced_writes_until_enabled_and_reads_stay_open
+tests/test_drilling_paths.py::test_a27_a28_exact_conversion_and_union_arithmetic
+tests/test_drilling_paths.py::test_a31_corrections_supersede_and_pending_evidence_is_excluded
+tests/test_drilling_paths.py::test_a30_a32_planned_remaining_out_of_plan_enlargement_and_period_split
+tests/test_drilling_paths.py::test_well_purge_removes_paths_instances_and_intervals
+  /tmp/venv/lib/python3.11/site-packages/alembic/config.py:604: DeprecationWarning: No path_separator found in configuration; falling back to legacy splitting on spaces, commas, and colons for prepend_sys_path.  Consider adding path_separator=os to Alembic config.
+    util.warn_deprecated(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+9 passed, 14 warnings in 33.34s

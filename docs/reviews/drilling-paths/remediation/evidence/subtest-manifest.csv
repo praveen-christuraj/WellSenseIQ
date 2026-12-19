@@ -1,0 +1,43 @@
+manifest_id,file,node_id,requirement_ids,subtests,asserts,status
+S01,tests/test_drilling_paths.py,test_a23_ph_only_configuration_has_no_mh_placeholder_and_defaults_unchanged,A23,
+"PH-only save with no MH placeholder; no occurrence created for a placeholder; conventional default MH-01 on a first conventional save","no MH path row; instance count 0; default path selection unchanged",pass
+S02,tests/test_drilling_paths.py,test_a24_late_mh_is_added_once_and_never_extends_the_original_plan,A24 F09 F12,
+"approved revision adds MH; second add refused 409; original planned target stays 3,000 m","MH-01 created once; 409 on repeat; frozen plan untouched",pass
+S03,tests/test_drilling_paths.py,test_a25_sidetrack_gates_and_unplanned_origin_for_life,A25 F12,
+"sidetrack from an uncovered kick-off refused; nested ST-01/ST-02 allowed; origin stays unplanned","422 with coverage reason; nested codes unique; origin null after logging",pass
+S04,tests/test_drilling_paths.py,test_a05_nested_sidetrack_and_invalid_links_are_refused,A05,
+"nested sidetrack chain; foreign parent refused; self-parent refused; duplicate code refused","422 on each invalid lineage; unique ST codes",pass
+S05,tests/test_drilling_paths.py,test_rollout_gate_blocks_enhanced_writes_until_enabled_and_reads_stay_open,A21 F10,
+"enhanced writes off blocks write endpoints; read endpoints stay open; enabling restores writes","403 with flag reason; 200 on reads; writes succeed after enable",pass
+S06,tests/test_drilling_paths.py,test_a27_a28_exact_conversion_and_union_arithmetic,A27 A28 F06 F08,
+"0.3048 exactness; legacy 3.281 reproduction; ten 1-ft increments; mixed-unit interval","274.320 m; never 325.989696 m; 3.048 m; 195.200 m",pass
+S07,tests/test_drilling_paths.py,test_a31_corrections_supersede_and_pending_evidence_is_excluded,A31 F07,
+"150 m certified; pending excluded; approval switches to 145 m; as-issued 150 m still readable; trip adds no metres","superseded_at filter; duplicate evidence adds 0 m",pass
+S08,tests/test_drilling_paths.py,test_a30_a32_planned_remaining_out_of_plan_enlargement_and_period_split,A30 A32 F13,
+"200 planned / 190 actual; remaining 30; outside 20; enlargement to 250; period split","variance -10; remaining 60 after enlargement; month split exact",pass
+S09,tests/test_drilling_paths.py,test_well_purge_removes_paths_instances_and_intervals,F01 F28,
+"purge removes paths, instances and intervals; no orphan rows","counts drop to zero; scope flags set",pass
+S10,tests/test_remediation_r311.py,test_f08_range_maths_survives_empty_trips_and_nesting,F08,
+"empty/all-degenerate/duplicate/adjoining/nested ranges; 50 randomized unions","union 150 m; random invariants hold; outside_ranges exact",pass
+S11,tests/test_remediation_r311.py,test_f08_zero_length_trip_does_not_crash_the_rollup,F08,
+"120-120 trip through the rollup","no exception; metres unchanged",pass
+S12,tests/test_remediation_r311.py,test_f06_partial_correction_converts_once_and_keeps_raw_input,F06,
+"100-1000 ft; partial end correction to 1100 ft; mixed 1000 ft to 500 m","274.320 m; 30.480-335.280 m; raw input kept; 195.200 m",pass
+S13,tests/test_remediation_r311.py,test_f07_pending_rejected_and_withdrawn_proposals_preserve_approved_metres,F07,
+"pending/rejected/withdrawn; replay decision; superseded correction; as-of reads","approved metres unchanged; 409s; as-of reproduces 150 m",pass
+S14,tests/test_remediation_r311.py,test_f03_identity_is_never_duplicated_borrowed_or_moved,F03,
+"duplicate identity; unknown identity; cross-path move; reorder","422 each; tree unchanged; identities preserved",pass
+S15,tests/test_remediation_r311.py,test_f09_late_mh_requires_a_real_approved_revision,F09,
+"missing/blank/unknown/pending/void/wrong-path references; matching approved revision; repeat add","422/409 with reason; MH-01 once; no AFE created",pass
+S16,tests/test_remediation_r311.py,test_f13_pending_proposal_is_reported_as_a_separate_delta,F13,
+"approved 3,000 with 1,000 proposal; void the proposal","pending 1,000; delta -2,000; pending 0 after void",pass
+S17,tests/test_remediation_r311.py,test_f14_plan_revision_validates_each_path_independently,F14,
+"PH 0-1000 with MH 0-3000; reversed pair on one path; duplicate occurrence","create 200; 422 'on this path'; 422 duplicate",pass
+S18,tests/test_schema_migration_r311.py,test_f01_upgrade_reaches_one_head_and_is_idempotent,F01 F27,
+"populated pre-drilling database; upgrade head twice; single head","version_num equals single head; second run no-op",pass
+S19,tests/test_schema_migration_r311.py,test_f01_mapping_is_recorded_and_creates_one_default_path,F01 F10 A01,
+"forward repair batch; default MH; one occurrence per configured section","1 completed batch; MH-01; WB-001/WB-002; no duplicates",pass
+S20,tests/test_schema_migration_r311.py,test_f01_boolean_predicates_are_used_by_the_backfill,F01,
+"historical and forward revisions use a typed Boolean test","no 'boolean = 0'; 'IS NOT TRUE' present",pass
+S21,tests/test_schema_migration_r311.py,test_f02_sow_scope_tables_match_the_model_and_round_trip,F02,
+"migrated schema parity for affected tables; ORM round trip of both child collections","zero metadata differences; side/pair/rate/quantity preserved",pass

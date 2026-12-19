@@ -86,6 +86,10 @@ class IntervalCreateIn(BaseModel):
     from_md: Decimal = Field(ge=0)
     to_md: Decimal = Field(ge=0)
     input_unit: Literal["m", "ft"] = "m"
+    # Mixed-unit entry: each endpoint may declare its own unit. Omitted means
+    # "same as input_unit" (F06).
+    from_unit: Literal["m", "ft"] | None = None
+    to_unit: Literal["m", "ft"] | None = None
     datum: str = Field(default="DR", max_length=50)
     work_kind: Literal["new_hole", "reaming", "enlargement", "trip", "repeat_pass", "other"] = "new_hole"
     effective_from: datetime | None = None
@@ -114,9 +118,13 @@ class IntervalVerifyIn(BaseModel):
 
 
 class IntervalCorrectIn(BaseModel):
+    """A proposed correction: an untouched bound keeps its raw value and unit."""
+
     from_md: Decimal | None = Field(default=None, ge=0)
     to_md: Decimal | None = Field(default=None, ge=0)
-    input_unit: Literal["m", "ft"] = "m"
+    input_unit: Literal["m", "ft"] | None = None
+    from_unit: Literal["m", "ft"] | None = None
+    to_unit: Literal["m", "ft"] | None = None
     evidence: str = Field(default="", max_length=1000)
     reason: str = Field(min_length=3, max_length=1000)
 
@@ -125,6 +133,17 @@ class IntervalCorrectIn(BaseModel):
     @field_validator("reason", "evidence", mode="before")
     @classmethod
     def trim_text(cls, value: object) -> str:
+        return _trim(value)
+
+
+class IntervalWithdrawIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=1000)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def trim_reason(cls, value: object) -> str:
         return _trim(value)
 
 

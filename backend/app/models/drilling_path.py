@@ -498,7 +498,7 @@ class WellDrilledInterval(Base):
             name="ck_well_drilled_intervals_work_kind",
         ),
         CheckConstraint(
-            "verification_state IN ('pending', 'verified', 'rejected')",
+            "verification_state IN ('pending', 'verified', 'rejected', 'withdrawn')",
             name="ck_well_drilled_intervals_verification",
         ),
         CheckConstraint(
@@ -527,10 +527,16 @@ class WellDrilledInterval(Base):
     # Canonical interval (metres), computed server-side from raw input.
     from_md_m: Mapped[Decimal] = mapped_column(Numeric(28, MD_PRECISION), nullable=False)
     to_md_m: Mapped[Decimal] = mapped_column(Numeric(28, MD_PRECISION), nullable=False)
-    # Raw input and declared unit, preserved for audit (no reinterpretation).
+    # Raw input exactly as entered, with the unit each endpoint was entered in.
+    # ``from_md_m``/``to_md_m`` are the one-way canonical conversion of these
+    # values; the raw pair is never recomputed from the canonical pair (F06).
     from_md_input: Mapped[Decimal | None] = mapped_column(Numeric(28, MD_PRECISION), nullable=True)
     to_md_input: Mapped[Decimal | None] = mapped_column(Numeric(28, MD_PRECISION), nullable=True)
     input_unit: Mapped[str] = mapped_column(String(5), default="m", server_default="m", nullable=False)
+    # Per-endpoint units for mixed-unit entries. NULL means "same as
+    # ``input_unit``" so every historical row keeps its original meaning.
+    from_input_unit: Mapped[str | None] = mapped_column(String(5), nullable=True)
+    to_input_unit: Mapped[str | None] = mapped_column(String(5), nullable=True)
     datum: Mapped[str] = mapped_column(String(50), default="DR", server_default="DR", nullable=False)
     work_kind: Mapped[str] = mapped_column(String(20), default="new_hole", server_default="new_hole", nullable=False)
     # Effective interval and WAT reporting date for period attribution.
@@ -549,6 +555,12 @@ class WellDrilledInterval(Base):
     supersedes_id: Mapped[str | None] = mapped_column(
         ForeignKey("well_drilled_intervals.id", ondelete="RESTRICT"), nullable=True, index=True
     )
+    # Set only when an approved replacement becomes effective (F07). Until
+    # then the predecessor stays effective and keeps counting; after that the
+    # predecessor remains readable as-of any instant before ``superseded_at``.
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A proposal closed by its author rather than a decision (F07).
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[str] = mapped_column(String(255), default="", server_default="", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -723,3 +735,40 @@ class WellboreRolloutSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now, onupdate=now, nullable=False
     )
+
+
+class WellboreMappingBatch(Base):
+    """One audited run of the legacy-read mapping preview or application (F10).
+
+    A mapping batch records what was examined, what was created and which wells
+    were left as exceptions, so a repeated mapping is provably duplicate-free
+    and an operator can review the source of every path and occurrence.
+    """
+
+    __tablename__ = "wellbore_mapping_batches"
+    __table_args__ = (
+        UniqueConstraint("batch_key", name="uq_wellbore_mapping_batches_key"),
+        CheckConstraint("mode IN ('preview', 'applied')", name="ck_wellbore_mapping_mode"),
+        CheckConstraint(
+            "status IN ('running', 'completed', 'failed')", name="ck_wellbore_mapping_status"
+        ),
+        Index("ix_wellbore_mapping_batches_org", "organization_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str | None] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True
+    )
+    batch_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    source: Mapped[str] = mapped_column(String(50), nullable=False)
+    mapping_version: Mapped[str] = mapped_column(String(50), nullable=False)
+    mode: Mapped[str] = mapped_column(String(10), default="applied", server_default="applied", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="running", server_default="running", nullable=False)
+    wells_examined: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    paths_created: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    instances_created: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    exceptions: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    details: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(255), default="migration", server_default="migration", nullable=False)

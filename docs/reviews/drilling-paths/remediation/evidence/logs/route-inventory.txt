@@ -1,0 +1,51 @@
+{
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/",
+      "public_allowlisted": true,
+      "authenticated_dependency": false,
+      "capabilities": [],
+      "handler": "app.main.api_root",
+      "source_line": 210,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/health",
+      "public_allowlisted": true,
+      "authenticated_dependency": false,
+      "capabilities": [],
+      "handler": "app.main.health",
+      "source_line": 222,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/afe/afes",
+... [13880 lines of route table omitted] ...
+      ],
+      "handler": "app.api.rbac.update_user",
+      "source_line": 121,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/users/{item_id}/roles",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "assignments:write"
+          ]
+        }
+      ],
+      "handler": "app.api.rbac.assign_roles",
+      "source_line": 163,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    }
+  ],
+  "violations": []
+}
