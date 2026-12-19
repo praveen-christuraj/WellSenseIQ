@@ -57,7 +57,10 @@ FIT_BAND = 1.5
 DIGIT_FIT = 0.05
 EXACT = 1e-9
 
-FEET_PER_METRE = Decimal("3.281")
+# Exact international foot (Revision 2 §4.6): 1 ft = 0.3048 m, so metres per
+# foot is 1/0.3048 = 3.280839895…  Supersedes the legacy 3.281 for new
+# calculations; slip corrections divide/multiply through this constant.
+FEET_PER_METRE = Decimal(1) / Decimal("0.3048")
 HOURS_PER_DAY = Decimal("24")
 
 # Keying slips, most frequent first. Ties between equally good corrections are

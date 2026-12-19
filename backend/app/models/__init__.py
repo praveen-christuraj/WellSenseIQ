@@ -21,6 +21,19 @@ from app.models.vendor_master import (
 )
 from app.models.service_master import Service
 from app.models.rig_well import Block, Rig, Well, WellPhase, WellSection
+from app.models.drilling_path import (
+    AfePathAssignment,
+    DailyCostPathWorksheet,
+    DailyCostSupplementalRateSnapshot,
+    WellDrilledInterval,
+    WellDrillingPath,
+    WellOccurrenceEvent,
+    WellPathOrigin,
+    WellPathPolicyHistory,
+    WellRigAssignment,
+    WellSectionInstance,
+    WellboreRolloutSetting,
+)
 from app.models.well_sub_activity import WellSubActivity
 from app.models.afe import (
     Afe,

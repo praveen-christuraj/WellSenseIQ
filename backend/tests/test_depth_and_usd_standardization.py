@@ -1,6 +1,12 @@
-"""End-to-end verification of standardized meter depths (feet / 3.281),
+"""End-to-end verification of standardized meter depths (feet x 0.3048 exact),
 daily cost register actual depth entry (last-entered per date/well/section),
 and USD default/standard currency conversion across all wells.
+
+Revision 2 re-version: the engineering conversion is the exact international
+foot (1 ft = 0.3048 m, rounded once to 3 dp). The historical 3.281 as-issued
+expectations are kept as ``legacy_depth_to_meters`` reproductions so a future
+reader can still see what the old factor produced — they are never the live
+contract.
 """
 
 import os
@@ -17,7 +23,7 @@ from fastapi.testclient import TestClient
 
 from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
-from app.core.units import FEET_PER_METER, depth_to_meters
+from app.core.units import FEET_PER_METER, depth_to_meters, legacy_depth_to_meters
 from app.main import app
 from app.models import Organization, Role, User
 from app.services import provisioning
@@ -53,12 +59,18 @@ def _login(client: TestClient, slug: str = "north") -> dict[str, str]:
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
 
-def test_depth_to_meters_uses_exact_3_281_factor():
-    assert FEET_PER_METER == Decimal("3.281")
-    assert depth_to_meters(Decimal("3281"), "ft") == Decimal("1000.00")
-    assert depth_to_meters(Decimal("1640.5"), "feet") == Decimal("500.00")
-    assert depth_to_meters(Decimal("750"), "m") == Decimal("750.00")
+def test_depth_to_meters_uses_exact_international_foot():
+    # Live contract: exact 0.3048, rounded once to the 3 dp store quantum.
+    assert FEET_PER_METER == Decimal("0.3048")
+    assert depth_to_meters(Decimal("3281"), "ft") == Decimal("1000.049")
+    assert depth_to_meters(Decimal("1640.5"), "feet") == Decimal("500.024")
+    assert depth_to_meters(Decimal("750"), "m") == Decimal("750.000")
     assert depth_to_meters(None, "ft") is None
+    # Re-versioned legacy expectations: the as-issued 3.281 reproductions are
+    # preserved verbatim (historical values stay as they were issued).
+    assert legacy_depth_to_meters(Decimal("3281"), "ft") == Decimal("1000.000")
+    assert legacy_depth_to_meters(Decimal("1640.5"), "feet") == Decimal("500.000")
+    assert legacy_depth_to_meters(Decimal("6562"), "ft") == Decimal("2000.000")
 
 
 def test_mixed_ft_and_m_wells_last_entered_depth_and_usd_conversion_end_to_end():
@@ -144,7 +156,7 @@ def test_mixed_ft_and_m_wells_last_entered_depth_and_usd_conversion_end_to_end()
             },
         ).json()
 
-        # Create WELL-FT in feet: 0 -> 3281 ft (1000.00 m), 3281 -> 6562 ft (2000.00 m).
+        # Create WELL-FT in feet: 0 -> 3281 ft (1000.049 m), 3281 -> 6562 ft (2000.098 m) exact.
         block_b1 = client.post(
             "/api/v1/rig-well/blocks", headers=headers,
             json={"block_code": "B1", "block_name": "Block B1", "description": ""},
@@ -189,9 +201,9 @@ def test_mixed_ft_and_m_wells_last_entered_depth_and_usd_conversion_end_to_end()
         cfg_ft_data = cfg_ft.json()
         assert cfg_ft_data["depth_unit"] == "ft"
         assert cfg_ft_data["standard_depth_unit"] == "m"
-        assert Decimal(cfg_ft_data["total_depth_m"]) == Decimal("2000.00")
-        assert Decimal(cfg_ft_data["sections"][0]["to_depth_m"]) == Decimal("1000.00")
-        assert Decimal(cfg_ft_data["sections"][1]["to_depth_m"]) == Decimal("2000.00")
+        assert Decimal(cfg_ft_data["total_depth_m"]) == Decimal("2000.098")
+        assert Decimal(cfg_ft_data["sections"][0]["to_depth_m"]) == Decimal("1000.049")
+        assert Decimal(cfg_ft_data["sections"][1]["to_depth_m"]) == Decimal("2000.098")
         assert client.post(
             f"/api/v1/rig-well/wells/{well_ft['id']}/transition",
             headers=headers,
@@ -263,6 +275,23 @@ def test_mixed_ft_and_m_wells_last_entered_depth_and_usd_conversion_end_to_end()
             },
         ).json()["id"]
 
+        # A scope needs its casing policy before it can become Active (D3), and
+        # the first daily cost sheet auto-starts the drilling scope — so both
+        # wells take the same standard Drilling policy here.
+        casing_policy = client.post(
+            "/api/v1/master-data/casing-policies",
+            headers=headers,
+            json={"code": "STD-CAS", "name": "Standard Casing Policy", "policy_scope": "Drilling"},
+        )
+        assert casing_policy.status_code == 201, casing_policy.text
+        for policy_well in (well_ft, well_m):
+            assigned = client.patch(
+                f"/api/v1/rig-well/wells/{policy_well['id']}",
+                headers=headers,
+                json={"drilling_casing_policy_id": casing_policy.json()["id"]},
+            )
+            assert assigned.status_code == 200, assigned.text
+
         # Create & save AFE on WELL-FT leaving standard_currency="" -> defaults automatically to USD!
         afe_ft = client.post(
             "/api/v1/afe/afes",
@@ -312,7 +341,7 @@ def test_mixed_ft_and_m_wells_last_entered_depth_and_usd_conversion_end_to_end()
         )
         assert save_afe_ft.status_code == 200, save_afe_ft.text
         assert save_afe_ft.json()["summary"]["currency"]["standard_currency"] == "USD"
-        assert Decimal(save_afe_ft.json()["well"]["total_depth_m"]) == Decimal("2000.00")
+        assert Decimal(save_afe_ft.json()["well"]["total_depth_m"]) == Decimal("2000.098")
 
         afe_m = client.post(
             "/api/v1/afe/afes",
@@ -357,7 +386,7 @@ def test_mixed_ft_and_m_wells_last_entered_depth_and_usd_conversion_end_to_end()
         #   - EUR line without exchange_rate is rejected with 422 asking for USD conversion rate.
         #   - EUR line with exchange_rate=1.10 succeeds and converts to USD ($1,100.00).
         #   - Multiple depths entered on (2026-10-12, WELL-FT, 17-1/2) in feet take the LAST entered value,
-        #     even when the last entered depth is shallower (2296.7 ft / 3.281 = 700.00 m after 2624.8 ft = 800.00 m).
+        #     even when the last entered depth is shallower (2296.7 ft x 0.3048 = 700.034 m after 2624.8 ft = 800.039 m).
         entry_ft = client.post(
             "/api/v1/daily-cost/entries",
             headers=headers,
@@ -454,17 +483,18 @@ def test_mixed_ft_and_m_wells_last_entered_depth_and_usd_conversion_end_to_end()
         )
         assert saved_ft.status_code == 200, saved_ft.text
         saved_ft_body = saved_ft.json()
-        # 1640.5 ft -> 500.00 m, 2624.8 ft -> 800.00 m, 2296.7 ft -> 700.00 m (LAST entered wins!).
-        assert Decimal(saved_ft_body["services"][0]["actual_depth"]) == Decimal("500.00")
-        assert Decimal(saved_ft_body["consumables"][0]["actual_depth"]) == Decimal("800.00")
-        assert Decimal(saved_ft_body["other_expenses"][0]["actual_depth"]) == Decimal("700.00")
-        assert Decimal(saved_ft_body["entry"]["actual_depth"]) == Decimal("700.00")
+        # 1640.5 ft -> 500.024 m, 2624.8 ft -> 800.039 m, 2296.7 ft -> 700.034 m
+        # (exact 0.3048, rounded once to 3 dp; LAST entered wins!).
+        assert Decimal(saved_ft_body["services"][0]["actual_depth"]) == Decimal("500.024")
+        assert Decimal(saved_ft_body["consumables"][0]["actual_depth"]) == Decimal("800.039")
+        assert Decimal(saved_ft_body["other_expenses"][0]["actual_depth"]) == Decimal("700.034")
+        assert Decimal(saved_ft_body["entry"]["actual_depth"]) == Decimal("700.034")
         assert saved_ft_body["entry"]["depth_unit"] == "m"
         # 1000 USD service + 500 USD barite + 1100 USD (1000 EUR * 1.10) = 2600.00 USD
         assert Decimal(saved_ft_body["entry"]["total_cost"]) == Decimal("2600.00")
         assert Decimal(saved_ft_body["entry"]["total_cost_usd"]) == Decimal("2600.00")
 
-        # Import another row on the same sheet/date/section with 2952.9 ft (= 900.00 m) ->
+        # Import another row on the same sheet/date/section with 2952.9 ft (= 900.044 m) ->
         # verifies existing feet depths do NOT double-divide AND new imported depth becomes last-entered!
         imp = client.post(
             f"/api/v1/daily-cost/entries/{entry_ft_id}/import",
@@ -490,8 +520,8 @@ def test_mixed_ft_and_m_wells_last_entered_depth_and_usd_conversion_end_to_end()
         day_after_import = client.get(
             f"/api/v1/daily-cost/entries/{entry_ft_id}", headers=headers
         ).json()
-        assert Decimal(day_after_import["services"][0]["actual_depth"]) == Decimal("500.00")
-        assert Decimal(day_after_import["entry"]["actual_depth"]) == Decimal("900.00")
+        assert Decimal(day_after_import["services"][0]["actual_depth"]) == Decimal("500.024")
+        assert Decimal(day_after_import["entry"]["actual_depth"]) == Decimal("900.044")
 
         # Record GBP sheet on WELL-M with usd_exchange_rate=1.25 (800 GBP * 1.25 = 1000.00 USD) and 320 m depth.
         entry_m = client.post(
@@ -544,8 +574,8 @@ def test_mixed_ft_and_m_wells_last_entered_depth_and_usd_conversion_end_to_end()
         # Verify Business Dashboard:
         #   - Default currency is USD
         #   - ZERO "Wells use different depth units" error!
-        #   - Planned depth = 2000.00 m + 500.00 m = 2500.00 m
-        #   - Actual depth = 900.00 m + 320.00 m = 1220.00 m
+        #   - Planned depth = 2000.098 m + 500.000 m = 2500.098 m (exact foot)
+        #   - Actual depth = 900.044 m + 320.000 m = 1220.044 m
         #   - Standardized USD actual across BOTH wells = $2,850.00 + $1,000.00 = $3,850.00!
         dash = client.get("/api/v1/dashboard/business", headers=headers)
         assert dash.status_code == 200, dash.text
@@ -555,15 +585,15 @@ def test_mixed_ft_and_m_wells_last_entered_depth_and_usd_conversion_end_to_end()
         assert all(alert["kind"] != "mixed_depth_units" for alert in dash_body["alerts"])
         assert all("different depth units" not in alert["title"] for alert in dash_body["alerts"])
         assert dash_body["kpis"]["depth_unit"] == "m"
-        assert Decimal(dash_body["kpis"]["planned_depth"]) == Decimal("2500.00")
-        assert Decimal(dash_body["kpis"]["actual_depth"]) == Decimal("1220.00")
+        assert Decimal(dash_body["kpis"]["planned_depth"]) == Decimal("2500.098")
+        assert Decimal(dash_body["kpis"]["actual_depth"]) == Decimal("1220.044")
         assert Decimal(dash_body["kpis"]["actual_amount"]) == Decimal("3850.00")
 
         by_code = {row["well_code"]: row for row in dash_body["wells"]}
         assert by_code["WELL-FT"]["depth_unit"] == "m"
         assert by_code["WELL-FT"]["configured_depth_unit"] == "ft"
-        assert Decimal(by_code["WELL-FT"]["planned_depth"]) == Decimal("2000.00")
-        assert Decimal(by_code["WELL-FT"]["actual_depth"]) == Decimal("900.00")
+        assert Decimal(by_code["WELL-FT"]["planned_depth"]) == Decimal("2000.098")
+        assert Decimal(by_code["WELL-FT"]["actual_depth"]) == Decimal("900.044")
         assert Decimal(by_code["WELL-FT"]["actual_amount"]) == Decimal("2850.00")
         assert by_code["WELL-M"]["depth_unit"] == "m"
         assert Decimal(by_code["WELL-M"]["planned_depth"]) == Decimal("500.00")

@@ -1358,7 +1358,7 @@ def dashboard(
     total_recon_total = mud_recon_total + cost_recon_total
     any_cost_recon = any(row.has_cost_reconciliation for row in well_rows)
     any_recon = any(row.has_any_reconciliation for row in well_rows)
-    # All depths are standardized to metres (feet / 3.281), so totals always reconcile cleanly.
+    # All depths are standardized to metres (feet × 0.3048 exact), so totals always reconcile cleanly.
     depth_unit = "m" if well_rows else ""
     depths_comparable = True
     planned_depth_total = sum((row.planned_depth or Decimal("0") for row in well_rows), Decimal("0"))
@@ -1995,7 +1995,7 @@ def well_detail(
                 reached=True,
             ))
         notes.append(
-            "All depths are standardized to metres (feet / 3.281), and each section's actual depth "
+            "All depths are standardized to metres (feet × 0.3048 exact), and each section's actual depth "
             "uses the last depth value entered in the daily cost register."
         )
     else:

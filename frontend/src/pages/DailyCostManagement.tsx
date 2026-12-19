@@ -149,6 +149,8 @@ export default function DailyCostManagement() {
   const [usdExchangeRate, setUsdExchangeRate] = useState('')
   const [remarks, setRemarks] = useState('')
   const [filterWell, setFilterWell] = useState('')
+  /** Section 5.6 path filter: narrows the register to one drilling path of the selected well. */
+  const [filterPath, setFilterPath] = useState('')
   const [filterAfe, setFilterAfe] = useState('')
   const [filterStatus, setFilterStatus] = useState<'' | DailyCostStatus>('')
   const [dateFrom, setDateFrom] = useState('')
@@ -161,9 +163,13 @@ export default function DailyCostManagement() {
   const [collapsedRigs, setCollapsedRigs] = useState<Record<string, boolean>>({})
 
   const filterQuery = entryQuery({
-    well_id: filterWell, afe_id: filterAfe, status: filterStatus, from: dateFrom, to: dateTo,
+    well_id: filterWell, path_id: filterPath, afe_id: filterAfe, status: filterStatus, from: dateFrom, to: dateTo,
   })
-  const filtersActive = Boolean(filterWell || filterAfe || filterStatus || dateFrom || dateTo)
+  const filtersActive = Boolean(filterWell || filterPath || filterAfe || filterStatus || dateFrom || dateTo)
+  const wellPaths = useMemo(
+    () => (reference?.paths ?? []).filter(path => !filterWell || path.well_id === filterWell),
+    [reference, filterWell],
+  )
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -768,18 +774,34 @@ export default function DailyCostManagement() {
             </ToggleButtonGroup>
             <Typography fontSize={11} color="text.secondary" className="tnum">{tabRows.length} sheet{tabRows.length === 1 ? '' : 's'}</Typography>
             <Button size="small" color="inherit" startIcon={<FilterAltOffOutlined sx={{ fontSize: 16 }}/>} onClick={() => {
-              setFilterWell(''); setFilterAfe(''); setFilterStatus(''); setDateFrom(''); setDateTo('')
+              setFilterWell(''); setFilterPath(''); setFilterAfe(''); setFilterStatus(''); setDateFrom(''); setDateTo('')
             }} disabled={!filtersActive}>Clear</Button>
           </Box>
         </Box>
-        <Box sx={{ p: 1.6, display: 'grid', gap: 1.3, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: '1.25fr 1.35fr .75fr .85fr .85fr' } }}>
+        <Box sx={{ p: 1.6, display: 'grid', gap: 1.3, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: '1.25fr 1fr .95fr 1.35fr .75fr .85fr .85fr' } }}>
           <TextField select label="Well" value={filterWell} onChange={event => {
             const next = event.target.value
             setFilterWell(next)
+            setFilterPath('')
             setFilterAfe('')
           }}>
             <MenuItem value="">All wells</MenuItem>
             {(reference?.wells ?? []).map(well => <MenuItem key={well.id} value={well.id}>{well.well_code} · {well.well_name}</MenuItem>)}
+          </TextField>
+          <TextField
+            select
+            label="Path"
+            value={filterPath}
+            onChange={event => setFilterPath(event.target.value)}
+            disabled={!filterWell || !wellPaths.length}
+            helperText={!filterWell ? 'Choose a well first' : undefined}
+          >
+            <MenuItem value="">All paths</MenuItem>
+            {wellPaths.map(path => (
+              <MenuItem key={path.id} value={path.id}>
+                {path.path_code} · {path.path_name} ({path.path_type})
+              </MenuItem>
+            ))}
           </TextField>
           <TextField select label="AFE" value={filterAfe} onChange={event => setFilterAfe(event.target.value)} disabled={!reference?.afes.length}>
             <MenuItem value="">All AFEs</MenuItem>

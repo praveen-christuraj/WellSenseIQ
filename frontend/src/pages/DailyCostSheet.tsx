@@ -1701,7 +1701,7 @@ export default function DailyCostSheet() {
       <StatCard
         label="Actual depth"
         value={formatDepthMeters(hasPreviewForEdits ? preview?.actual_depth : entry.actual_depth, 'm')}
-        hint="Last entered depth (ft ÷ 3.281 → m)"
+        hint="Last entered depth (ft × 0.3048 → m)"
       />
       <StatCard label="Other expenses deducted" value={<KpiMoney value={otherToDate} currency={standard}/>} hint={otherItemSummary || 'LIH, hole problems and similar charges'} tone={otherToDate ? 'bad' : undefined}/>
       <StatCard

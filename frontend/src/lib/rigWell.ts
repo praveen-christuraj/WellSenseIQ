@@ -171,6 +171,16 @@ export type WellSectionDraft = {
   remarks: string
   total_days: string | number
   phases: WellPhaseDraft[]
+  /**
+   * Durable wellbore identity of this planned occurrence (Revision 2). The
+   * configuration dialog round-trips it so an unchanged row keeps its WB
+   * instance — the server never re-derives identity from depths or order.
+   */
+  path_id?: string | null
+  instance_id?: string | null
+  wb_code?: string | null
+  path_code?: string | null
+  drilling_kind?: 'new_hole' | 'enlargement' | 'shared'
 }
 
 export type WellConfiguration = {

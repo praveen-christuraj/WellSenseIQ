@@ -861,7 +861,7 @@ export default function BusinessDashboard() {
       hint: `${decimal(data!.kpis.actual_depth, 0)} of ${decimal(data!.kpis.planned_depth, 0)} m`,
       icon: <TerrainOutlined fontSize="small"/>,
       tone: 'info' as const,
-      title: 'Actual depth from the daily cost register (standardized in meters, ft ÷ 3.281) against planned well depth in meters across all wells.',
+      title: 'Actual depth from the daily cost register (standardized in meters, ft × 0.3048 exact) against planned well depth in meters across all wells.',
       badge: <Box sx={{ mt: .25 }}>
         <LinearProgress variant="determinate" value={Math.min(100, Math.max(0, Number(data!.kpis.depth_progress_percent ?? 0)))} aria-label={`Depth progress ${percent(data!.kpis.depth_progress_percent)}`}
           sx={{ height: 4, borderRadius: 1.5, bgcolor: 'divider', '& .MuiLinearProgress-bar': { transition: 'none', bgcolor: 'primary.main' } }}/>

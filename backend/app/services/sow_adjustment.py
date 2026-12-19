@@ -263,13 +263,22 @@ def _validate_plan_grid(db: Session, organization_id: str, sections: Sequence[Pl
             raise HTTPException(status_code=422, detail=f"{label} not found in this workspace")
         return record
 
-    seen_sections: set[str] = set()
+    # The same master may occur once per drilling path in the revised plan (the
+    # Revision 2 multi-path model — PH, MH, later ST each carry their own
+    # occurrence). One physical interval is still a hard collision: the same
+    # id AND the same range appearing twice.
+    seen_intervals: set[tuple[str, Decimal, Decimal]] = set()
     previous_to_depth: Decimal | None = None
     for section_index, section_input in enumerate(sections, start=1):
         section = record_or_422(HoleSection, section_input.hole_section_id, "Hole Section")
-        if section.id in seen_sections:
+        interval_key = (
+            section.id,
+            Decimal(section_input.from_depth),
+            Decimal(section_input.to_depth),
+        )
+        if interval_key in seen_intervals:
             raise HTTPException(status_code=422, detail=f"Hole Section '{section.section_code}' is duplicated")
-        seen_sections.add(section.id)
+        seen_intervals.add(interval_key)
         if Decimal(section_input.from_depth) > Decimal(section_input.to_depth):
             raise HTTPException(status_code=422, detail=f"Section {section_index}: from depth must not exceed to depth")
         if previous_to_depth is not None and Decimal(section_input.from_depth) < previous_to_depth:

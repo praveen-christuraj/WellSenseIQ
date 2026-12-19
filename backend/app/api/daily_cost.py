@@ -225,10 +225,11 @@ def list_entries(
     status: Literal["", "draft", "submitted"] = Query(default=""),
     date_from: date | None = Query(default=None, alias="from"),
     date_to: date | None = Query(default=None, alias="to"),
+    path_id: str = Query(default="", max_length=36),
 ) -> list[DailyCostEntryOut]:
     return service.list_entries(
         db, user.organization_id, well_id=well_id, afe_id=afe_id, status=status,
-        date_from=date_from, date_to=date_to,
+        date_from=date_from, date_to=date_to, path_id=path_id,
     )
 
 

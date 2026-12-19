@@ -349,6 +349,23 @@ class WellSection(Base):
     hole_section_id: Mapped[str] = mapped_column(
         ForeignKey("hole_sections.id", ondelete="RESTRICT"), nullable=False, index=True
     )
+    # Durable occurrence identity for multi-path wells (Revision 2 §3): the
+    # editable plan row references the permanent wellbore instance and the path
+    # it belongs to. NULL on legacy/conventional rows until reconciled; never
+    # use row id, depth, label, order or size as durable identity.
+    path_id: Mapped[str | None] = mapped_column(
+        ForeignKey("well_drilling_paths.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    instance_id: Mapped[str | None] = mapped_column(
+        ForeignKey("well_section_instances.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # Explicit engineering decision (never inferred from depth numbers alone):
+    # whether this planned interval cuts new ground, enlarges a pilot or merely
+    # shares an existing interval. Only ``new_hole`` counts toward planned new
+    # metres (section 4.7).
+    drilling_kind: Mapped[str] = mapped_column(
+        String(20), default="new_hole", server_default="new_hole", nullable=False
+    )
     from_depth: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=False)
     to_depth: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=False)
     remarks: Mapped[str] = mapped_column(String(1000), default="", server_default="", nullable=False)

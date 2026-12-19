@@ -496,7 +496,7 @@ SYSTEM_MEMORY: tuple[dict[str, Any], ...] = (
         "permission": "",
         "sort_order": 110,
         "body": (
-            "Depths may be entered in feet or metres and are standardized to metres (feet ÷ 3.281) "
+            "Depths may be entered in feet or metres and are standardized to metres (feet × 0.3048, the exact international foot) "
             "wherever they are added or compared, so a total never mixes units. The page prints the "
             "unit it is using."
         ),
