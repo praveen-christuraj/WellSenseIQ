@@ -3021,6 +3021,12 @@ def save_well_configuration(
                 ),
             )
 
+    # Validate every supplied wellbore identity before anything is deleted or
+    # inserted (F03): a duplicate, an unknown reference or a silent path move
+    # then fails atomically as a row error instead of a late foreign-key fault.
+    if data.scope == "drilling":
+        paths.validate_supplied_identities(db, user.organization_id, well, data.sections)
+
     # Delete old rows through the ORM so the phase cascade is handled in the
     # same transaction. The configuration itself has one explicit audit event.
     for old_section in list(well.sections_for_scope(data.scope)):
