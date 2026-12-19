@@ -68,7 +68,6 @@ export default function WellboreSettings() {
   }, [load])
 
   const savedMode = setting ? wellboreMode(setting) : null
-  const proposedMode = selected || null
   const choice = choices.find(item => item.value === selected)
   const dirty = Boolean(setting && selected && (
     choice?.reporting !== setting.enhanced_reporting || choice?.writes !== setting.enhanced_writes
@@ -184,7 +183,7 @@ export default function WellboreSettings() {
           {setting?.updated_by && ` · by ${setting.updated_by}`}
         </Typography>
 
-        {canManage ? <>
+        {setting && canManage ? <>
           {staleReview && <Alert severity="warning" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={() => void load()} disabled={loading}>Refresh latest mode</Button>}>The saved mode changed or a previous save has an uncertain outcome. Review it, then deliberately select a mode again before saving.</Alert>}
           <FormControl disabled={loading || saving} fullWidth>
             <RadioGroup value={selected} onChange={event => { setSelected(event.target.value as Choice); setStaleReview(false); setNotice('') }}>

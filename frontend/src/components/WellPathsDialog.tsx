@@ -12,7 +12,7 @@ import { api } from '../lib/api'
 import {
   createRigAssignment, closeRigAssignment, getRollout, getPathTree, initiateSidetrack,
   isRolloutGate, listIntervals, listPolicyHistory, listRigAssignments, recordAdvance,
-  setPathPolicy, transitionPath, wellboreMode, type DrilledInterval, type PathPolicyRow,
+  setPathPolicy, transitionPath, type DrilledInterval, type PathPolicyRow,
   type PathTree, type RigAssignment, type RolloutSetting, type SectionInstance, type WellPath,
 } from '../lib/drillingPaths'
 import type { MasterDataRecord } from '../lib/masterData'
