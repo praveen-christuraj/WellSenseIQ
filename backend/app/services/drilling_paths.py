@@ -36,6 +36,7 @@ from app.models.drilling_path import (
     PATH_ORIGINS,
     PATH_STATUSES,
     PATH_TYPES,
+    WellDrilledInterval,
     WellDrillingPath,
     WellOccurrenceEvent,
     WellPathOrigin,
@@ -43,7 +44,7 @@ from app.models.drilling_path import (
     WellboreRolloutSetting,
 )
 from app.models.master_data import CasingCompletionPolicy, HoleSection
-from app.models.rig_well import Well, WellSection
+from app.models.rig_well import Rig, Well, WellSection
 from app.services.audit import record as record_audit
 
 _WRITE_LOCK = threading.RLock()
@@ -105,6 +106,26 @@ def require_enhanced_writes(db: Session, organization_id: str) -> WellboreRollou
                 "Enhanced wellbore writes are disabled for this workspace. "
                 "Review the wellbore register in read-only mode and enable enhanced writes "
                 "from Workspace settings when the pilot is approved."
+            ),
+        )
+    return setting
+
+
+def require_enhanced_reporting(db: Session, organization_id: str) -> WellboreRolloutSetting:
+    """Gate the read-only wellbore register preview (section 9.1).
+
+    The enhanced report surface is separately controllable from enhanced
+    writes: until the workspace opts in, the new register's read endpoints
+    answer 409 with the same review-and-enable message.
+    """
+    setting = rollout_setting(db, organization_id)
+    if not setting.enhanced_reporting:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Enhanced wellbore reporting is disabled for this workspace. "
+                "Review the wellbore register in read-only mode and enable enhanced "
+                "reporting from Workspace settings when the pilot is approved."
             ),
         )
     return setting
@@ -619,6 +640,20 @@ def create_path(
     if not existing and origin != "original":
         raise HTTPException(status_code=422, detail="A well's first path is always the original plan")
     if path_type == "MH" and origin == "added_by_revision":
+        # Retry-safe activation: the approval transaction may already have
+        # created this revision's Main Hole. Replaying the same request returns
+        # that path instead of failing or minting a second one.
+        reference = str(plan_adjustment_id or "").strip()
+        already = next(
+            (
+                path
+                for path in existing
+                if path.path_type == "MH" and reference and path.plan_adjustment_id == reference
+            ),
+            None,
+        )
+        if already is not None:
+            return already
         # A non-empty reference is not authority (F09): the revision itself is
         # resolved, checked and only then does it activate the Main Hole.
         _resolve_mh_authority(db, organization_id, well, plan_adjustment_id)
@@ -744,6 +779,14 @@ def initiate_sidetrack(
     if kickoff_input is None:
         raise HTTPException(status_code=422, detail="kickoff_md (the kick-off measured depth) is required")
     unit = normalize_depth_unit(payload.get("kickoff_unit") or "m")
+    depth_reference = str(payload.get("depth_reference") or "MD")[:20].upper()
+    if depth_reference != "MD":
+        # A kick-off is a measured-depth event; a TVD value cannot be checked
+        # against MD interval coverage without a trajectory (datum guard).
+        raise HTTPException(
+            status_code=422,
+            detail="kickoff_md must be referenced to MD (measured depth); TVD cannot place a kick-off",
+        )
     kickoff_md = depth_to_meters(kickoff_input, unit, quant=None)
     assert kickoff_md is not None
     if kickoff_md < 0:
@@ -751,18 +794,26 @@ def initiate_sidetrack(
 
     # Kick-off must be *covered* by verified new-hole drilling as it stood at
     # the decision instant (F12). Min/max bounds are not enough: a gap between
-    # two verified advances is not drillable, and evidence verified later than
-    # the decision cannot justify a decision taken before it existed.
+    # two verified advances is not drillable, evidence verified later than the
+    # decision cannot justify a decision taken before it existed, and an
+    # advance still open at the decision instant (straddling the cut-off) only
+    # counts once a measured boundary at or before the decision exists.
     from app.services import drilling_meterage  # local import: shared ledger, no cycle at import time
 
     effective = drilling_meterage._verified_intervals(  # noqa: SLF001 - shared ledger
         db, organization_id, well, as_of=decision_at
     )
     covered: list[tuple[Decimal, Decimal]] = []
+    straddling: list[tuple[Decimal, Decimal]] = []
     for interval in effective:
         if interval.path_id != parent.id or interval.work_kind != "new_hole":
             continue
-        covered.append((Decimal(interval.from_md_m), Decimal(interval.to_md_m)))
+        span = (Decimal(interval.from_md_m), Decimal(interval.to_md_m))
+        effective_to = drilling_meterage._as_utc(interval.effective_to)  # noqa: SLF001
+        if effective_to is not None and effective_to > drilling_meterage._as_utc(decision_at):  # noqa: SLF001
+            straddling.append(span)
+            continue  # measured boundary of this advance lies after the cut-off
+        covered.append(span)
     if covered:
         inside = any(from_md <= kickoff_md <= to_md for from_md, to_md in covered)
         if not inside:
@@ -777,6 +828,16 @@ def initiate_sidetrack(
                 ),
             )
     if not covered:
+        if straddling:
+            spans = ", ".join(f"{a}–{b} m" for a, b in sorted(straddling))
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"The only candidate advance ({spans}) was still open at the decision "
+                    "instant, so its extent at that time is unmeasured. Record and verify a "
+                    "measured interval boundary at or before the decision time, then retry."
+                ),
+            )
         raise HTTPException(
             status_code=409,
             detail=(
@@ -800,6 +861,43 @@ def initiate_sidetrack(
                 status_code=422,
                 detail="The parent section must belong to the parent path in this workspace",
             )
+    else:
+        # Resolve the owning parent section from the configured plan of the
+        # parent path. A kick-off exactly on a boundary shared by two sections
+        # (or matching none) is ambiguous: the caller must select explicitly
+        # rather than let the server guess (F12).
+        from app.core.units import depth_to_meters as _to_m
+        from app.models.rig_well import WellSection
+
+        unit_name = well.scope_value("drilling", "depth_unit")
+        containing: list[str] = []
+        for plan_row in db.scalars(
+            select(WellSection).where(
+                WellSection.organization_id == organization_id,
+                WellSection.well_id == well.id,
+                WellSection.scope == "drilling",
+                WellSection.path_id == parent.id,
+            )
+        ).all():
+            from_m = _to_m(plan_row.from_depth, unit_name, quant=None)
+            to_m = _to_m(plan_row.to_depth, unit_name, quant=None)
+            if from_m is None or to_m is None:
+                continue
+            # Inclusive bounds: a kick-off on the depth shared by two sections
+            # matches both, which is exactly the ambiguity that must be resolved
+            # by an explicit selection instead of a server-side guess.
+            if from_m <= kickoff_md <= to_m and plan_row.instance_id:
+                containing.append(plan_row.instance_id)
+        if len(containing) != 1:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"kickoff_md {kickoff_md} m matches {len(containing)} parent sections. "
+                    "Select parent_section_instance_id explicitly (required at shared "
+                    "boundaries)."
+                ),
+            )
+        parent_section_id = containing[0]
 
     number = _next_path_number(db, organization_id, well.id, "ST")
     proposed_td = payload.get("proposed_td")
@@ -837,7 +935,7 @@ def initiate_sidetrack(
         parent_section_instance_id=parent_section_id,
         kickoff_md_m=kickoff_md,
         kickoff_tvd_m=depth_to_meters(payload.get("kickoff_tvd"), unit, quant=None),
-        depth_reference=str(payload.get("depth_reference") or "MD")[:20],
+        depth_reference=depth_reference[:20],
         incident_depth_m=depth_to_meters(payload.get("incident_depth"), unit, quant=None),
         incident_description=str(payload.get("incident_description") or "")[:1000],
         survey_tie_in_ref=str(payload.get("survey_tie_in_ref") or "")[:200],
@@ -1359,4 +1457,634 @@ def mapping_apply(
         "instances_created": instances_created,
         "exceptions": exception_lines,
         "details": details,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Effective-dated rig assignments and per-path policy history (F23 / section 03)
+# --------------------------------------------------------------------------- #
+
+
+def rig_assignments(
+    db: Session, organization_id: str, well_id: str, *, at: datetime | None = None
+) -> list[WellRigAssignment]:
+    """Assignment history for one well, newest first; ``at`` resolves the row
+    applicable to that instant (the rig of an event)."""
+    rows = list(
+        db.scalars(
+            select(WellRigAssignment)
+            .where(
+                WellRigAssignment.organization_id == organization_id,
+                WellRigAssignment.well_id == well_id,
+            )
+            .order_by(WellRigAssignment.effective_from.desc(), WellRigAssignment.id)
+        ).all()
+    )
+    if at is None:
+        return rows
+    instant = at.replace(tzinfo=timezone.utc) if at.tzinfo is None else at
+    applicable = [
+        row
+        for row in rows
+        if row.effective_from <= instant and (row.effective_to is None or row.effective_to > instant)
+    ]
+    return applicable[:1] or []
+
+
+def _dependency_review(db: Session, well: Well, effective_from: datetime, new_rig_id: str) -> list[str]:
+    """Unresolved dependencies a rig handover would move under (F22.4).
+
+    Mud stock entries are rig-scoped: a handover effective on or before dates
+    that already carry mud movements under another rig needs an explicit,
+    reviewed confirmation — earlier records are never transferred.
+    """
+    from datetime import date as _date
+
+    from app.models.mud_cost import MudCostEntry
+
+    effective_day = effective_from.date()
+    rows = list(
+        db.execute(
+            select(MudCostEntry.rig_id, func.count()).where(
+                MudCostEntry.organization_id == well.organization_id,
+                MudCostEntry.well_id == well.id,
+                MudCostEntry.entry_date >= effective_day,
+            ).group_by(MudCostEntry.rig_id)
+    ).all())
+    conflicts = []
+    for rig_id, count in rows:
+        if rig_id != new_rig_id and count:
+            rig_code = db.scalar(select(Rig.rig_code).where(Rig.id == rig_id)) or rig_id
+            conflicts.append(f"{count} mud movement(s) under rig {rig_code} on/after {effective_day.isoformat()}")
+    return conflicts
+
+
+def create_rig_assignment(
+    db: Session,
+    organization_id: str,
+    well: Well,
+    payload: dict[str, Any],
+    *,
+    actor: User,
+    request: Any = None,
+) -> WellRigAssignment:
+    """Open a dated rig assignment, closing the previous one at the handover.
+
+    Conflict rules: the new window starts at or after the current one, exactly
+    one open row exists per (well, scope), the rig exists in the workspace and
+    is not deleted, and dependencies (mud movements) are reviewed explicitly
+    when the handover would move work under a different rig.
+    """
+    require_enhanced_writes(db, organization_id)
+    scope = str(payload.get("scope") or "drilling").strip()
+    if scope not in ("drilling", "completion"):
+        raise HTTPException(status_code=422, detail="scope must be drilling or completion")
+    rig_id = str(payload.get("rig_id") or "").strip()
+    if not rig_id:
+        raise HTTPException(status_code=422, detail="rig_id is required")
+    rig = db.scalar(
+        select(Rig).where(
+            Rig.id == rig_id, Rig.organization_id == organization_id, Rig.is_deleted.is_(False)
+        )
+    )
+    if rig is None:
+        raise HTTPException(status_code=422, detail="Rig not found in this workspace")
+    raw_from = payload.get("effective_from")
+    if not raw_from:
+        raise HTTPException(status_code=422, detail="effective_from is required")
+    try:
+        effective_from = datetime.fromisoformat(str(raw_from).replace("Z", "+00:00"))
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail="effective_from must be an ISO date-time") from error
+    if effective_from.tzinfo is None:
+        effective_from = effective_from.replace(tzinfo=timezone.utc)
+    if effective_from > _now():
+        raise HTTPException(status_code=422, detail="A rig assignment cannot take effect in the future")
+    path_id = payload.get("path_id")
+    if path_id:
+        path_or_404(db, organization_id, well.id, str(path_id))
+    reason = str(payload.get("reason") or "").strip()
+    if len(reason) < 3:
+        raise HTTPException(status_code=422, detail="A reason of at least 3 characters is required")
+
+    open_row = db.scalar(
+        select(WellRigAssignment).where(
+            WellRigAssignment.organization_id == organization_id,
+            WellRigAssignment.well_id == well.id,
+            WellRigAssignment.scope == scope,
+            WellRigAssignment.path_id.is_(None) if path_id is None else WellRigAssignment.path_id == path_id,
+            WellRigAssignment.effective_to.is_(None),
+        )
+    )
+    if open_row is not None:
+        if effective_from <= open_row.effective_from:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"The current assignment already starts at {open_row.effective_from.isoformat()}; "
+                    "a handover must begin after it (windows never overlap)."
+                ),
+            )
+        if rig.id == open_row.rig_id and not payload.get("confirm_dependencies"):
+            raise HTTPException(
+                status_code=409,
+                detail="This rig is already assigned; record a different rig or an explicit reason.",
+            )
+        conflicts = _dependency_review(db, well, effective_from, rig.id)
+        if conflicts and not payload.get("confirm_dependencies"):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Handover needs a dependency review: " + "; ".join(conflicts)
+                    + ". Confirm the handover (confirm_dependencies) to proceed — earlier "
+                    "records are never transferred to the new rig."
+                ),
+            )
+        open_row.effective_to = effective_from
+        open_row.revision = int(open_row.revision or 1) + 1
+    elif not payload.get("confirm_dependencies"):
+        conflicts = _dependency_review(db, well, effective_from, rig.id)
+        if conflicts:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Assignment needs a dependency review: " + "; ".join(conflicts)
+                    + ". Confirm explicitly to proceed."
+                ),
+            )
+
+    row = WellRigAssignment(
+        id=_uid(),
+        organization_id=organization_id,
+        well_id=well.id,
+        rig_id=rig.id,
+        scope=scope,
+        path_id=str(path_id) if path_id else None,
+        effective_from=effective_from,
+        effective_to=None,
+        source=str(payload.get("source") or "manual")[:30],
+        verification="pending",
+        reason=reason[:1000],
+        actor=_actor_name(actor),
+    )
+    db.add(row)
+    _flush(db, "recording the rig assignment")
+    record_audit(
+        db,
+        organization_id=organization_id,
+        actor=actor,
+        action="create",
+        entity_type="well_rig_assignment",
+        entity_id=row.id,
+        entity_label=f"{well.well_code} → {rig.rig_code}",
+        summary=(
+            f"Rig assignment: {rig.rig_code} effective {effective_from.isoformat()} "
+            f"for {well.well_code} ({scope}) — {reason[:120]}"
+        ),
+        request=request,
+    )
+    return row
+
+
+def close_rig_assignment(
+    db: Session,
+    organization_id: str,
+    well: Well,
+    assignment_id: str,
+    *,
+    effective_to: datetime,
+    reason: str,
+    actor: User,
+    request: Any = None,
+) -> WellRigAssignment:
+    """Close an open assignment window with a reason (handover or release)."""
+    require_enhanced_writes(db, organization_id)
+    row = db.scalar(
+        select(WellRigAssignment).where(
+            WellRigAssignment.id == assignment_id,
+            WellRigAssignment.organization_id == organization_id,
+            WellRigAssignment.well_id == well.id,
+        )
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Rig assignment not found on this well")
+    if row.effective_to is not None:
+        raise HTTPException(status_code=409, detail="This assignment window is already closed")
+    if effective_to.tzinfo is None:
+        effective_to = effective_to.replace(tzinfo=timezone.utc)
+    if effective_to <= row.effective_from:
+        raise HTTPException(status_code=422, detail="effective_to must be after effective_from")
+    if len((reason or "").strip()) < 3:
+        raise HTTPException(status_code=422, detail="A reason is required")
+    row.effective_to = effective_to
+    row.revision = int(row.revision or 1) + 1
+    row.reason = (reason or "")[:1000]
+    _flush(db, "closing the rig assignment")
+    record_audit(
+        db,
+        organization_id=organization_id,
+        actor=actor,
+        action="update",
+        entity_type="well_rig_assignment",
+        entity_id=row.id,
+        entity_label=well.well_code,
+        summary=f"Rig assignment closed at {effective_to.isoformat()} — {reason[:120]}",
+        request=request,
+    )
+    return row
+
+
+def rig_assignment_out(row: WellRigAssignment) -> dict[str, Any]:
+    rig_code = row.rig.rig_code if row.rig else ""
+    rig_name = row.rig.rig_name if row.rig else ""
+    return {
+        "id": row.id,
+        "well_id": row.well_id,
+        "rig_id": row.rig_id,
+        "rig_code": rig_code,
+        "rig_name": rig_name,
+        "scope": row.scope,
+        "path_id": row.path_id,
+        "effective_from": row.effective_from.isoformat(),
+        "effective_to": row.effective_to.isoformat() if row.effective_to else None,
+        "source": row.source,
+        "verification": row.verification,
+        "reason": row.reason,
+        "actor": row.actor,
+        "revision": int(row.revision or 1),
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+def policy_history(
+    db: Session, organization_id: str, well: Well, *, path_id: str | None = None, at: datetime | None = None
+) -> list[dict[str, Any]]:
+    """Effective-dated policy rows for the well's paths (or one path).
+
+    Rows with no explicit override are absent: the inherited default is the
+    well/scope casing policy, which the resolver returns alongside the rows so
+    a reader never has to guess which policy applied at an event date.
+    """
+    statement = select(WellPathPolicyHistory).where(
+        WellPathPolicyHistory.organization_id == organization_id
+    )
+    if path_id:
+        path_or_404(db, organization_id, well.id, path_id)
+        statement = statement.where(WellPathPolicyHistory.path_id == path_id)
+    else:
+        path_ids = [path.id for path in paths_for_well(db, organization_id, well.id)]
+        statement = statement.where(WellPathPolicyHistory.path_id.in_(path_ids or [""]))
+    rows = list(
+        db.scalars(
+            statement.order_by(WellPathPolicyHistory.effective_from.desc(), WellPathPolicyHistory.id)
+        ).all()
+    )
+    if at is not None:
+        instant = at if at.tzinfo is not None else at.replace(tzinfo=timezone.utc)
+        rows = [
+            row
+            for row in rows
+            if row.effective_from <= instant and (row.effective_to is None or row.effective_to > instant)
+        ]
+    inherited_id = well.drilling_casing_policy_id
+    return [
+        {
+            **policy_out(row),
+            "resolved_policy_id": row.policy_id,
+            "is_inherited_default": bool(row.inherited),
+        }
+        for row in rows
+    ] + (
+        []
+        if rows or path_id or not inherited_id
+        else [
+            {
+                "id": None,
+                "path_id": None,
+                "policy_id": inherited_id,
+                "inherited": True,
+                "effective_from": None,
+                "effective_to": None,
+                "approval": "inherited",
+                "reason": "Well/scope casing policy — no path override recorded",
+                "policy_code_snapshot": "",
+                "policy_name_snapshot": "",
+                "revision": 0,
+                "resolved_policy_id": inherited_id,
+                "is_inherited_default": True,
+            }
+        ]
+    )
+
+
+def policy_out(row: WellPathPolicyHistory) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "path_id": row.path_id,
+        "policy_id": row.policy_id,
+        "inherited": bool(row.inherited),
+        "effective_from": row.effective_from.isoformat(),
+        "effective_to": row.effective_to.isoformat() if row.effective_to else None,
+        "approval": row.approval,
+        "reason": row.reason,
+        "policy_code_snapshot": row.policy_code_snapshot,
+        "policy_name_snapshot": row.policy_name_snapshot,
+        "revision": int(row.revision or 1),
+    }
+
+
+def set_path_policy(
+    db: Session,
+    organization_id: str,
+    well: Well,
+    path_id: str,
+    payload: dict[str, Any],
+    *,
+    actor: User,
+    request: Any = None,
+) -> WellPathPolicyHistory:
+    """Set (or explicitly override) the casing policy of one path, dated.
+
+    The previous effective row closes at the new effective_from; a change never
+    reclassifies work already issued under the earlier policy, and the spud or
+    any earlier transaction is untouched.
+    """
+    require_enhanced_writes(db, organization_id)
+    path = path_or_404(db, organization_id, well.id, path_id)
+    policy_id = str(payload.get("policy_id") or "").strip()
+    if not policy_id:
+        raise HTTPException(status_code=422, detail="policy_id is required")
+    policy = db.scalar(
+        select(CasingCompletionPolicy).where(
+            CasingCompletionPolicy.id == policy_id,
+            CasingCompletionPolicy.organization_id == organization_id,
+            CasingCompletionPolicy.is_deleted.is_(False),
+        )
+    )
+    if policy is None:
+        raise HTTPException(status_code=422, detail="Policy not found in this workspace")
+    if policy.policy_scope != "Drilling":
+        raise HTTPException(
+            status_code=422,
+            detail="A drilling path takes a Drilling casing policy (Completion policies track completion scope)",
+        )
+    raw_from = payload.get("effective_from")
+    if not raw_from:
+        raise HTTPException(status_code=422, detail="effective_from is required")
+    try:
+        effective_from = datetime.fromisoformat(str(raw_from).replace("Z", "+00:00"))
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail="effective_from must be an ISO date-time") from error
+    if effective_from.tzinfo is None:
+        effective_from = effective_from.replace(tzinfo=timezone.utc)
+    if effective_from > _now():
+        raise HTTPException(status_code=422, detail="A policy cannot take effect in the future")
+    reason = str(payload.get("reason") or "").strip()
+    if len(reason) < 3:
+        raise HTTPException(status_code=422, detail="A reason of at least 3 characters is required")
+    expected_revision = payload.get("expected_revision")
+    open_row = db.scalar(
+        select(WellPathPolicyHistory).where(
+            WellPathPolicyHistory.organization_id == organization_id,
+            WellPathPolicyHistory.path_id == path.id,
+            WellPathPolicyHistory.effective_to.is_(None),
+        )
+    )
+    if open_row is not None:
+        if expected_revision is not None and int(expected_revision) != int(open_row.revision or 1):
+            raise HTTPException(
+                status_code=409,
+                detail=f"The effective policy changed since you loaded it (revision {open_row.revision}). Reload and retry.",
+            )
+        if effective_from <= open_row.effective_from:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"The current policy already starts at {open_row.effective_from.isoformat()}; "
+                    "a change must begin after it (windows never overlap)."
+                ),
+            )
+        open_row.effective_to = effective_from
+        open_row.revision = int(open_row.revision or 1) + 1
+    row = WellPathPolicyHistory(
+        id=_uid(),
+        organization_id=organization_id,
+        path_id=path.id,
+        policy_id=policy.id,
+        inherited=bool(payload.get("inherited", False)),
+        effective_from=effective_from,
+        effective_to=None,
+        approval="approved",
+        reason=reason[:1000],
+        policy_code_snapshot=policy.policy_code,
+        policy_name_snapshot=policy.policy_name,
+    )
+    db.add(row)
+    _flush(db, "setting the path policy")
+    record_audit(
+        db,
+        organization_id=organization_id,
+        actor=actor,
+        action="create",
+        entity_type="well_path_policy_history",
+        entity_id=row.id,
+        entity_label=f"{path.path_code} · {policy.policy_code}",
+        summary=(
+            f"Policy {policy.policy_code} effective {effective_from.isoformat()} for "
+            f"{path.path_code} on {well.well_code} — {reason[:120]}"
+        ),
+        request=request,
+    )
+    return row
+
+
+def resolve_policy_at(
+    db: Session, organization_id: str, well: Well, path_id: str, at: datetime
+) -> dict[str, Any]:
+    """The policy in force for one path at an instant (event-date resolution)."""
+    path = path_or_404(db, organization_id, well.id, path_id)
+    instant = at if at.tzinfo is not None else at.replace(tzinfo=timezone.utc)
+    row = db.scalar(
+        select(WellPathPolicyHistory)
+        .where(
+            WellPathPolicyHistory.organization_id == organization_id,
+            WellPathPolicyHistory.path_id == path.id,
+            WellPathPolicyHistory.effective_from <= instant,
+        )
+        .order_by(WellPathPolicyHistory.effective_from.desc())
+        .limit(1)
+    )
+    if row is not None and (row.effective_to is None or row.effective_to > instant):
+        return {
+            "path_id": path.id,
+            "at": instant.isoformat(),
+            "policy_id": row.policy_id,
+            "policy_code": row.policy_code_snapshot,
+            "policy_name": row.policy_name_snapshot,
+            "inherited": bool(row.inherited),
+            "source": "path_override",
+            "revision": int(row.revision or 1),
+        }
+    inherited = well.drilling_casing_policy
+    return {
+        "path_id": path.id,
+        "at": instant.isoformat(),
+        "policy_id": well.drilling_casing_policy_id,
+        "policy_code": inherited.policy_code if inherited else "",
+        "policy_name": inherited.policy_name if inherited else "",
+        "inherited": True,
+        "source": "well_default",
+        "revision": 0,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Section 12 — annual wellbore register counts (F23 / F25)
+# --------------------------------------------------------------------------- #
+
+
+def annual_wb_counts(db: Session, organization_id: str, year: int) -> dict[str, Any]:
+    """Distinct physical-well and wellbore-occurrence counts for one year.
+
+    Counting rules (section 12): a physical well is counted once no matter
+    how many paths it carries; each drilling occurrence counts once at its
+    first verified physical drilling start, and a start that is later
+    abandoned stays counted. Plans, cancelled-before-start rows, trips and
+    reaming contribute nothing. Outcomes are counted in the event year of
+    their own verified finish, and activity year never becomes completion
+    cohort. Unknown denominators are returned as ``None`` — never zero.
+    """
+    from datetime import timezone as _tz
+
+    year_start = datetime(year, 1, 1, tzinfo=_tz.utc)
+    year_end = datetime(year + 1, 1, 1, tzinfo=_tz.utc)
+
+    def _in_year(column: Any) -> Any:
+        return (column >= year_start) & (column < year_end)
+
+    # Distinct physical wells spudded in the year (either scope's spud).
+    spudded: set[str] = set()
+    for column_name in ("drilling_spud_at", "completion_spud_at"):
+        column = getattr(Well, column_name, None)
+        if column is None:
+            continue
+        spudded.update(
+            db.scalars(
+                select(Well.id).where(
+                    Well.organization_id == organization_id,
+                    Well.is_deleted.is_(False),
+                    column.isnot(None),
+                    _in_year(column),
+                )
+            ).all()
+        )
+
+    # Occurrences counted once at first verified physical start.
+    started_rows = db.execute(
+        select(
+            WellSectionInstance.id,
+            WellSectionInstance.well_id,
+            WellSectionInstance.path_id,
+            WellSectionInstance.execution_state,
+            WellSectionInstance.verified_finish_at,
+        ).where(
+            WellSectionInstance.organization_id == organization_id,
+            WellSectionInstance.verified_start_at.isnot(None),
+            _in_year(WellSectionInstance.verified_start_at),
+        )
+    ).all()
+    occurrences_started = {row[0] for row in started_rows}
+    wells_worked: set[str] = {row[1] for row in started_rows}
+
+    # Outcomes in their own event year: finishes recorded this year, whether
+    # or not the start happened in this year (an abandoned start counted in
+    # its start year still reports its outcome here).
+    finished_rows = db.execute(
+        select(
+            WellSectionInstance.id,
+            WellSectionInstance.well_id,
+            WellSectionInstance.execution_state,
+        ).where(
+            WellSectionInstance.organization_id == organization_id,
+            WellSectionInstance.verified_finish_at.isnot(None),
+            _in_year(WellSectionInstance.verified_finish_at),
+        )
+    ).all()
+    outcomes = {"completed": 0, "abandoned": 0, "cancelled": 0, "other": 0}
+    wells_finished: set[str] = set()
+    for _instance_id, _well_id, state in finished_rows:
+        outcomes[state if state in outcomes else "other"] += 1
+        wells_finished.add(_well_id)
+
+    # Wells worked also include verified meterage advanced in the year even
+    # when the occurrence started earlier (legacy wells without instances).
+    interval_wells = db.scalars(
+        select(WellDrilledInterval.well_id)
+        .where(
+            WellDrilledInterval.organization_id == organization_id,
+            WellDrilledInterval.verification_state == "verified",
+            WellDrilledInterval.superseded_at.is_(None),
+            WellDrilledInterval.withdrawn_at.is_(None),
+            WellDrilledInterval.effective_from < year_end,
+        )
+        .distinct()
+    ).all()
+    wells_worked.update(interval_wells)
+
+    # Path starts by type: a path counts in the year of its earliest verified
+    # occurrence start; ST incidence counts field decisions in the year.
+    first_start = db.execute(
+        select(
+            WellSectionInstance.path_id,
+            func.min(WellSectionInstance.verified_start_at),
+        )
+        .where(
+            WellSectionInstance.organization_id == organization_id,
+            WellSectionInstance.verified_start_at.isnot(None),
+        )
+        .group_by(WellSectionInstance.path_id)
+    ).all()
+    path_ids_in_year = [path_id for path_id, earliest in first_start if earliest and year_start <= earliest < year_end]
+    path_types = (
+        dict(
+            db.execute(
+                select(WellDrillingPath.path_type, func.count(func.distinct(WellDrillingPath.id)))
+                .where(
+                    WellDrillingPath.organization_id == organization_id,
+                    WellDrillingPath.id.in_(path_ids_in_year),
+                )
+                .group_by(WellDrillingPath.path_type)
+            ).all()
+        )
+        if path_ids_in_year
+        else {}
+    )
+    st_decisions = db.scalar(
+        select(func.count(func.distinct(WellDrillingPath.id))).where(
+            WellDrillingPath.organization_id == organization_id,
+            WellDrillingPath.path_type == "ST",
+            WellDrillingPath.decision_at.isnot(None),
+            _in_year(WellDrillingPath.decision_at),
+        )
+    ) or 0
+
+    return {
+        "year": year,
+        "wells_spudded": len(spudded),
+        "wells_worked": len(wells_worked),
+        "wells_drilling_completed": len(
+            {row[1] for row in finished_rows if row[2] == "completed"}
+        ),
+        "occurrences_started": len(occurrences_started),
+        "occurrences_finished": len({row[0] for row in finished_rows}),
+        "wb_outcomes": outcomes,
+        "path_starts_by_type": {
+            "PH": path_types.get("PH", 0),
+            "MH": path_types.get("MH", 0),
+            "ST": path_types.get("ST", 0),
+        },
+        "st_decisions": st_decisions,
+        # Distinct-denominator hygiene: physical wells are never summed from
+        # their path counts (one well with PH, MH and two STs counts once).
+        "distinct_wells_in_scope": None,
     }

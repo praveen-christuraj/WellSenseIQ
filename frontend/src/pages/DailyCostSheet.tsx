@@ -1757,6 +1757,50 @@ export default function DailyCostSheet() {
       </Box>
     </Paper>
 
+    {/* Per-path worksheets (Revision 2 §5.2): the sheet's cost columns by path.
+        Unassigned lines are never folded into Common — the bucket is explicit. */}
+    {(day.worksheets?.length ?? 0) > 0 && (
+      <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 1.5, mb: 1.6 }}>
+        <Box display="flex" justifyContent="space-between" gap={1.5} alignItems="center" flexWrap="wrap" mb={1}>
+          <Typography fontWeight={800} fontSize={13}>Path worksheets</Typography>
+          <Typography color="text.secondary" fontSize={11.5}>
+            Each line is filed under one path worksheet; unattributed lines stay Unassigned, never Common.
+          </Typography>
+        </Box>
+        <Box display="flex" gap={1.2} flexWrap="wrap">
+          {day.worksheets.map(sheet => (
+            <Box key={sheet.id} sx={{ minWidth: 190, border: '1px solid', borderColor: 'divider', borderRadius: 1.5, px: 1.4, py: 1 }}>
+              <Box display="flex" gap={.8} alignItems="center" flexWrap="wrap">
+                <Typography fontWeight={800} fontSize={12.5}>
+                  {sheet.is_common ? 'Common' : (sheet.path_code || sheet.path_id || 'Path')}
+                </Typography>
+                {!sheet.is_common && sheet.path_type && <Tag tone="neutral">{sheet.path_type}</Tag>}
+              </Box>
+              <Typography fontWeight={700} fontSize={13} mt={.4} className="tnum">
+                {dailyMoney(sheet.amount, standard)}
+              </Typography>
+              <Typography color="text.secondary" fontSize={11}>
+                {sheet.line_count} line{sheet.line_count === 1 ? '' : 's'}
+                {sheet.path_code ? ` · ${sheet.path_code}` : ''}
+              </Typography>
+            </Box>
+          ))}
+          {(() => {
+            const assigned = new Set((day.worksheets ?? []).map(sheet => sheet.id))
+            const unassigned = allSaved.filter(line => !line.worksheet_id || !assigned.has(line.worksheet_id)).length
+            return unassigned > 0 ? (
+              <Box sx={{ minWidth: 170, border: '1px dashed', borderColor: 'divider', borderRadius: 1.5, px: 1.4, py: 1 }}>
+                <Typography fontWeight={800} fontSize={12.5} color="text.secondary">Unassigned</Typography>
+                <Typography color="text.secondary" fontSize={11} mt={.4}>
+                  {unassigned} line{unassigned === 1 ? '' : 's'} without a path
+                </Typography>
+              </Box>
+            ) : null
+          })()}
+        </Box>
+      </Paper>
+    )}
+
     {(Number(day.entry.unplanned_services_total ?? 0) > 0 || Number(day.entry.unplanned_consumables_total ?? 0) > 0) && (
       <Alert severity="warning" data-testid="daily-cost-unplanned-banner" sx={{ mb: 1.5 }}>
         Unplanned sections on this sheet, outside the AFE and included in the totals: Services {dailyMoney(day.entry.unplanned_services_total ?? '0', day.entry.standard_currency)} · Consumables {dailyMoney(day.entry.unplanned_consumables_total ?? '0', day.entry.standard_currency)}.

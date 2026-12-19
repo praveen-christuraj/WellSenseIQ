@@ -33,6 +33,9 @@ export type OpsSurvey = {
   vsec_m: string | null
   dls_deg_per_30m: string | null
   md_m: string | null
+  /** Path and occurrence of the station (section 11); null on legacy rows. */
+  path_id?: string | null
+  section_instance_id?: string | null
   tvd_m: string | null
   inc_deg: string | null
   azi_deg: string | null
@@ -657,6 +660,9 @@ export type OpsBlock = {
   duration_minutes: number
   phase_raw: string
   hole_section_id: string | null
+  /** Path and permanent occurrence this line's work belongs to (section 10). */
+  path_id?: string | null
+  section_instance_id?: string | null
   phase_id: string | null
   sub_phase_id: string | null
   activity_id: string | null

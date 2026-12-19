@@ -107,7 +107,7 @@ class WellPlanAdjustmentCreate(BaseModel):
     sow_summary: str = Field(default="", max_length=2000)
     # A revision that adds a drilling path declares it here. The approved
     # revision — not a free-text id — is what authorizes a late Main Hole.
-    adds_path_type: Literal["PH", "MH"] | None = None
+    adds_path_type: Literal["MH"] | None = None
 
     model_config = ConfigDict(extra="forbid")
 
@@ -123,7 +123,7 @@ class WellPlanAdjustmentUpdate(BaseModel):
     sections: list[PlanSectionIn] | None = Field(default=None, min_length=1, max_length=50)
     reason: str | None = Field(default=None, min_length=3, max_length=500)
     sow_summary: str | None = Field(default=None, max_length=2000)
-    adds_path_type: Literal["PH", "MH"] | None = None
+    adds_path_type: Literal["MH"] | None = None
 
     model_config = ConfigDict(extra="forbid")
 
@@ -191,6 +191,9 @@ class WellPlanAdjustmentOut(BaseModel):
     depth_unit: str = "m"
     well_code: str = ""
     well_name: str = ""
+    # The approved revision — when set — is the authority that adds a Main
+    # Hole path (only MH may be declared; PH/ST are rejected on input).
+    adds_path_type: str | None = None
     created_by: str
     approved_by: str
     approved_at: datetime | None

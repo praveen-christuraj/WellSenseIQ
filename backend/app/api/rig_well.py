@@ -3008,6 +3008,18 @@ def save_well_configuration(
     # PH-only well and never a behaviour change for legacy clients (4.5).
     path_by_type: dict[str, Any] = {}
     if data.scope == "drilling":
+        # Rollout policy (section 9.1): an explicit path request — PH only,
+        # PH+MH together, or rows that name their path — is an enhanced write
+        # and is refused while the switch is off. A conventional save (the
+        # default MH-01, rows without path references) keeps working exactly
+        # as before. The gate runs BEFORE ensure_default_paths so nothing is
+        # provisioned behind a refused request.
+        explicit_path_request = any(
+            getattr(section, "path_id", None) or getattr(section, "path_role", None)
+            for section in data.sections
+        ) or (data.path_selection or "").strip().lower() in ("ph", "ph_mh")
+        if explicit_path_request:
+            paths.require_enhanced_writes(db, user.organization_id)
         default_paths, paths_created = paths.ensure_default_paths(
             db, user.organization_id, well, path_selection=data.path_selection, actor=user
         )

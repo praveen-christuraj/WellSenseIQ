@@ -2087,6 +2087,8 @@ def save_report(
                 "duration_minutes",
                 "phase_raw",
                 "hole_section_id",
+                "path_id",
+                "section_instance_id",
                 "phase_id",
                 "sub_phase_id",
                 "activity_id",
@@ -2278,6 +2280,9 @@ def save_report(
                     ended_at=seg_z,
                     duration_minutes=seg_min,
                     hole_section_id=parent.get("hole_section_id"),
+                    # Identity travels with every split part; only metrics stay on part 1.
+                    path_id=parent.get("path_id"),
+                    section_instance_id=parent.get("section_instance_id"),
                     phase_id=parent.get("phase_id"),
                     sub_phase_id=parent.get("sub_phase_id"),
                     activity_id=parent.get("activity_id"),

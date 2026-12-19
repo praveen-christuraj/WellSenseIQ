@@ -106,6 +106,7 @@ def update_rollout(
 def get_paths(well_id: str, db: Db, user: Current) -> dict[str, Any]:
     """Path tree, permanent section instances and rollout state (no financials)."""
     well = _well_or_404(db, user, well_id)
+    drilling_paths.require_enhanced_reporting(db, user.organization_id)
     return drilling_paths.path_tree(db, user.organization_id, well)
 
 
@@ -213,6 +214,7 @@ def get_meterage(
     ),
 ) -> dict[str, Any]:
     well = _well_or_404(db, user, well_id)
+    drilling_paths.require_enhanced_reporting(db, user.organization_id)
     return drilling_meterage.meterage_rollup(
         db,
         user.organization_id,
@@ -226,6 +228,7 @@ def get_meterage(
 @router.get("/wells/{well_id}/intervals")
 def list_intervals(well_id: str, db: Db, user: Current) -> list[dict[str, Any]]:
     well = _well_or_404(db, user, well_id)
+    drilling_paths.require_enhanced_reporting(db, user.organization_id)
     rows = db.scalars(
         select(WellDrilledInterval)
         .where(
@@ -362,6 +365,7 @@ def post_interval_withdraw(
 @router.get("/mapping/preview")
 def get_mapping_preview(db: Db, user: Current) -> dict[str, Any]:
     """Dry run of the legacy read mapping for this workspace. Writes nothing."""
+    drilling_paths.require_enhanced_reporting(db, user.organization_id)
     return drilling_paths.mapping_preview(db, user.organization_id)
 
 
@@ -374,3 +378,145 @@ def post_mapping_apply(request: Request, db: Db, user: Current) -> dict[str, Any
     result = drilling_paths.mapping_apply(db, user.organization_id, actor=user, request=request)
     db.commit()
     return result
+
+
+# --------------------------------------------------------------------------- #
+# Rig assignments and per-path policy history (F23 / section 03)
+# --------------------------------------------------------------------------- #
+
+
+@router.get("/wells/{well_id}/rig-assignments")
+def get_rig_assignments(
+    well_id: str,
+    db: Db,
+    user: Current,
+    at: datetime | None = Query(
+        default=None,
+        description="Resolve only the assignment applicable at this instant (event date).",
+    ),
+) -> dict[str, Any]:
+    well = _well_or_404(db, user, well_id)
+    drilling_paths.require_enhanced_reporting(db, user.organization_id)
+    rows = drilling_paths.rig_assignments(db, user.organization_id, well.id, at=at)
+    return {
+        "well_id": well.id,
+        "well_code": well.well_code,
+        "assignments": [drilling_paths.rig_assignment_out(row) for row in rows],
+        "resolved_at": at.isoformat() if at else None,
+    }
+
+
+@router.post("/wells/{well_id}/rig-assignments", status_code=201, dependencies=[Depends(require("rig-well:paths"))])
+def post_rig_assignment(
+    well_id: str, data: dict[str, Any], request: Request, db: Db, user: Current
+) -> dict[str, Any]:
+    well = _well_or_404(db, user, well_id)
+    row = drilling_paths.create_rig_assignment(
+        db, user.organization_id, well, data, actor=user, request=request
+    )
+    db.commit()
+    return drilling_paths.rig_assignment_out(row)
+
+
+@router.post(
+    "/wells/{well_id}/rig-assignments/{assignment_id}/close",
+    dependencies=[Depends(require("rig-well:paths"))],
+)
+def close_rig_assignment(
+    well_id: str,
+    assignment_id: str,
+    data: dict[str, Any],
+    request: Request,
+    db: Db,
+    user: Current,
+) -> dict[str, Any]:
+    well = _well_or_404(db, user, well_id)
+    raw_to = data.get("effective_to")
+    if not raw_to:
+        raise HTTPException(status_code=422, detail="effective_to is required")
+    try:
+        effective_to = datetime.fromisoformat(str(raw_to).replace("Z", "+00:00"))
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail="effective_to must be an ISO date-time") from error
+    row = drilling_paths.close_rig_assignment(
+        db,
+        user.organization_id,
+        well,
+        assignment_id,
+        effective_to=effective_to,
+        reason=str(data.get("reason") or ""),
+        actor=user,
+        request=request,
+    )
+    db.commit()
+    return drilling_paths.rig_assignment_out(row)
+
+
+@router.get("/wells/{well_id}/policy-history")
+def get_policy_history(
+    well_id: str,
+    db: Db,
+    user: Current,
+    path_id: str | None = Query(default=None),
+    at: datetime | None = Query(default=None, description="Rows applicable at this instant."),
+) -> dict[str, Any]:
+    well = _well_or_404(db, user, well_id)
+    drilling_paths.require_enhanced_reporting(db, user.organization_id)
+    rows = drilling_paths.policy_history(
+        db, user.organization_id, well, path_id=path_id, at=at
+    )
+    return {
+        "well_id": well.id,
+        "well_code": well.well_code,
+        "well_policy_id": well.drilling_casing_policy_id,
+        "policy_history": rows,
+        "resolved_at": at.isoformat() if at else None,
+    }
+
+
+@router.post(
+    "/wells/{well_id}/paths/{path_id}/policy",
+    dependencies=[Depends(require("rig-well:paths"))],
+)
+def post_path_policy(
+    well_id: str,
+    path_id: str,
+    data: dict[str, Any],
+    request: Request,
+    db: Db,
+    user: Current,
+) -> dict[str, Any]:
+    well = _well_or_404(db, user, well_id)
+    row = drilling_paths.set_path_policy(
+        db, user.organization_id, well, path_id, data, actor=user, request=request
+    )
+    db.commit()
+    return drilling_paths.policy_out(row)
+
+
+@router.get("/wells/{well_id}/paths/{path_id}/policy-at")
+def get_policy_at(
+    well_id: str,
+    path_id: str,
+    db: Db,
+    user: Current,
+    at: datetime = Query(..., description="Event instant to resolve the applicable policy."),
+) -> dict[str, Any]:
+    well = _well_or_404(db, user, well_id)
+    drilling_paths.require_enhanced_reporting(db, user.organization_id)
+    return drilling_paths.resolve_policy_at(db, user.organization_id, well, path_id, at)
+
+
+@router.get("/wellbore-annual")
+def wellbore_annual(
+    db: Db,
+    user: Current,
+    year: int = Query(..., ge=2000, le=2100, description="Calendar year of the annual register."),
+) -> dict[str, Any]:
+    """Annual WB register counts: distinct physical wells and occurrences (section 12).
+
+    Physical wells count once regardless of path count; occurrences count at
+    first verified start and outcomes in their own event year.
+    """
+    drilling_paths.require_enhanced_reporting(db, user.organization_id)
+    return drilling_paths.annual_wb_counts(db, user.organization_id, year)

@@ -8,6 +8,7 @@ import { ErrorMessage, FormDialog, PageHeading, Tag, useFormDirty } from '../com
 import { Caution, RestoreCautions } from '../components/ui/Caution'
 import { ImportDialog } from '../components/ImportDialog'
 import { PlanAdjustmentDialog } from '../components/PlanAdjustmentDialog'
+import WellPathsDialog from '../components/WellPathsDialog'
 import { WellConfigurationDialog } from '../components/WellConfigurationDialog'
 import { CasingPolicyAssignDialog, type PolicyAssignTarget } from '../components/CasingPolicyAssignDialog'
 import { PlanStatusTag, WellStatusTag, WellTransitionDialog } from '../components/WellLifecycle'
@@ -116,24 +117,28 @@ export function WellActions({
   canEdit,
   canDelete,
   canAdjustPlan,
+  canPaths,
   onEdit,
   onConfigure,
   onDelete,
   onTransition,
   onAdjustPlan,
   onActivateOtherScope,
+  onPaths,
 }: {
   well: Well
   scope: WellConfigurationScope
   canEdit: boolean
   canDelete: boolean
   canAdjustPlan: boolean
+  canPaths: boolean
   onEdit: () => void
   onConfigure: () => void
   onDelete: () => void
   onTransition: (option: WellTransitionOption) => void
   onAdjustPlan: () => void
   onActivateOtherScope: (otherScope: WellConfigurationScope) => void
+  onPaths: () => void
 }) {
   const plan = scopeState(well, scope)
   const label = scopeName(scope)
@@ -186,6 +191,9 @@ export function WellActions({
       </Tooltip>
       {canAdjustPlan && plan.config_status !== 'draft' && <Tooltip title={`SOW plan adjustments (${label.toLowerCase()} planned days)`}>
         <Button size="small" onClick={onAdjustPlan}>Plan adj.</Button>
+      </Tooltip>}
+      {canPaths && <Tooltip title="Wellbore paths, sidetracks, advances, rig and policy history">
+        <Button size="small" onClick={onPaths}>Paths</Button>
       </Tooltip>}
       {(moves.length > 0 || canEdit || canDelete) && <>
         <Button size="small" color="inherit" endIcon={<ArrowDropDownRounded/>} aria-label={`Change ${label} status of ${well.well_code}`} onClick={event => setAnchor(event.currentTarget)}>Status</Button>
@@ -243,6 +251,7 @@ export default function Wells() {
   const [deleting, setDeleting] = useState(false)
   const [configurationTarget, setConfigurationTarget] = useState<ScopeRow | null>(null)
   const [adjustTarget, setAdjustTarget] = useState<ScopeRow | null>(null)
+  const [pathsTarget, setPathsTarget] = useState<ScopeRow | null>(null)
   const [transitionTarget, setTransitionTarget] = useState<ScopeRow | null>(null)
   const [transitionOption, setTransitionOption] = useState<WellTransitionOption | null>(null)
   const [policies, setPolicies] = useState<CasingPolicyOption[]>([])
@@ -535,12 +544,14 @@ export default function Wells() {
         canEdit={can('rig-well:update')}
         canDelete={can('rig-well:delete')}
         canAdjustPlan={can('rig-well:plan-adjust')}
+        canPaths={can('rig-well:read')}
         onEdit={() => openEdit(data.well)}
         onConfigure={() => setConfigurationTarget(data)}
         onDelete={() => openDelete(data)}
         onTransition={option => openTransition(data, option)}
         onAdjustPlan={() => setAdjustTarget(data)}
         onActivateOtherScope={otherScope => void activateScope(data.well, otherScope)}
+        onPaths={() => setPathsTarget(data)}
       />,
     },
   ], [can])
@@ -800,6 +811,15 @@ export default function Wells() {
         onClose={() => setAdjustTarget(null)}
         onChanged={() => { setNotice('Plan adjustment recorded.'); void load() }}
       />}
+
+      <WellPathsDialog
+        open={!!pathsTarget}
+        well={pathsTarget
+          ? { id: pathsTarget.well.id, code: pathsTarget.well.well_code, name: pathsTarget.well.well_name }
+          : null}
+        onClose={() => setPathsTarget(null)}
+        onChanged={() => void load()}
+      />
 
       <WellTransitionDialog
         well={transitionTarget?.well ?? null}

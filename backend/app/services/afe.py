@@ -53,6 +53,8 @@ from app.models.master_data import HoleSection, Phase
 from app.models.service_master import Service
 from app.schemas.afe import (
     AfeEstimateOut,
+    AfePathAssignmentIn,
+    AfePathAssignmentOut,
     CurrencySetupOut,
     ExchangeRateOut,
     AfeIDs,
@@ -1179,6 +1181,8 @@ def _well_scope_out(well: Well, configuration_scope: str = "drilling") -> WellSc
                 to_depth=section.to_depth,
                 from_depth_m=depth_to_meters(section.from_depth, scope_unit),
                 to_depth_m=depth_to_meters(section.to_depth, scope_unit),
+                path_id=getattr(section, "path_id", None),
+                instance_id=getattr(section, "instance_id", None),
                 total_days=sum((phase.days for phase in section.phases), Decimal("0")),
                 phases=[
                     ScopePhaseOut(
@@ -2352,3 +2356,183 @@ def record_print(db: Session, organization_id: str, afe_id: str, user: User, req
         summary=f"Printed AFE cost estimate sheet for {afe.afe_code}", request=request,
     )
     _commit(db)
+
+
+# --------------------------------------------------------------------------- #
+# F03 — one path per AFE: separate approved funding on one physical well
+# --------------------------------------------------------------------------- #
+
+
+def _path_assignment_out(row: Any) -> AfePathAssignmentOut:
+    return AfePathAssignmentOut(
+        path_id=row.path_id,
+        hole_section_ids=[],
+        section_instance_ids=[row.section_instance_id] if row.section_instance_id else [],
+        scope_id=getattr(row, "scope_id", None),
+        source=getattr(row, "funding_kind", "original"),
+        created_at=row.created_at,
+        updated_at=getattr(row, "updated_at", None),
+        created_by=getattr(row, "approved_by", "") or None,
+    )
+
+
+def list_path_assignments(db: Session, organization_id: str, afe_id: str) -> list[AfePathAssignmentOut]:
+    """Active path coverage recorded for this AFE (empty when never assigned)."""
+    from app.models import AfePathAssignment
+
+    afe_or_404(db, afe_id, organization_id)
+    rows = (
+        db.scalars(
+            select(AfePathAssignment)
+            .where(
+                AfePathAssignment.organization_id == organization_id,
+                AfePathAssignment.afe_id == afe_id,
+                AfePathAssignment.is_active.is_(True),
+            )
+            .order_by(AfePathAssignment.path_id, AfePathAssignment.section_instance_id)
+        )
+        .all()
+    )
+    grouped: dict[str, AfePathAssignmentOut] = {}
+    for row in rows:
+        out = grouped.get(row.path_id)
+        if out is None:
+            grouped[row.path_id] = out = _path_assignment_out(row)
+        elif row.section_instance_id:
+            out.section_instance_ids.append(row.section_instance_id)
+        out.hole_section_ids = [
+            section.hole_section_id
+            for section in db.scalars(
+                select(WellSectionInstance.hole_section_id)
+                .where(WellSectionInstance.id.in_(out.section_instance_ids))
+                .distinct()
+            ).all()
+        ] if out.section_instance_ids else []
+    return list(grouped.values())
+
+
+def set_path_assignment(
+    db: Session,
+    organization_id: str,
+    afe_id: str,
+    data: AfePathAssignmentIn,
+    user: User,
+    request: Request | None,
+) -> list[AfePathAssignmentOut]:
+    """Attach (or replace) this AFE's funding on one approved path.
+
+    One path per AFE: any previous active coverage on another path is
+    deactivated in the same transaction, so the AFE's approved funding always
+    names exactly one path. When ``section_instance_ids`` is given, only those
+    wellbore occurrences are funded — the pilot drilled before the sidetrack
+    stays with the original AFE. Every write is audited with both IDs.
+    """
+    from app.models import AfePathAssignment, WellDrillingPath, WellSectionInstance
+
+    afe = afe_or_404(db, afe_id, organization_id, lock=True)
+    path = db.scalar(
+        select(WellDrillingPath).where(
+            WellDrillingPath.id == data.path_id,
+            WellDrillingPath.well_id == afe.well_id,
+        )
+    )
+    if path is None:
+        raise HTTPException(
+            status_code=422,
+            detail="The selected path does not belong to this AFE's well.",
+        )
+
+    instance_rows: list[WellSectionInstance] = []
+    if data.section_instance_ids:
+        instance_rows = list(
+            db.scalars(
+                select(WellSectionInstance).where(
+                    WellSectionInstance.id.in_(set(data.section_instance_ids)),
+                    WellSectionInstance.well_id == afe.well_id,
+                )
+            ).all()
+        )
+        found = {row.id for row in instance_rows}
+        missing = [value for value in set(data.section_instance_ids) if value not in found]
+        if missing:
+            raise HTTPException(
+                status_code=422,
+                detail="Some selected wellbore occurrences do not exist on this well.",
+            )
+        wrong_path = [row.wb_code for row in instance_rows if row.path_id != path.id]
+        if wrong_path:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Occurrence(s) " + ", ".join(sorted(wrong_path))
+                    + " are not on the selected path."
+                ),
+            )
+
+    existing = list(
+        db.scalars(
+            select(AfePathAssignment).where(
+                AfePathAssignment.organization_id == organization_id,
+                AfePathAssignment.afe_id == afe_id,
+                AfePathAssignment.is_active.is_(True),
+            ).with_for_update()
+        ).all()
+    )
+    if any(row.path_id != path.id for row in existing):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This AFE already funds another path. Detach it first (or confirm "
+                "replacement) before assigning a new one — one AFE, one path."
+            ),
+        )
+
+    wanted = (
+        [(row.id, row.hole_section_id) for row in instance_rows]
+        if data.section_instance_ids
+        else [(None, None)]
+    )
+    have = {(row.section_instance_id, row.path_id) for row in existing}
+    stale = {
+        row.section_instance_id
+        for row in existing
+        if row.section_instance_id not in {key[0] for key in wanted}
+    }
+    for row in existing:
+        if row.section_instance_id in stale:
+            row.is_active = False
+    added: list[str] = []
+    for instance_id, master_id in wanted:
+        if (instance_id, path.id) in have:
+            continue
+        db.add(
+            AfePathAssignment(
+                organization_id=organization_id,
+                afe_id=afe_id,
+                path_id=path.id,
+                section_instance_id=instance_id,
+                funding_kind="original",
+                approval="approved",
+                approved_by=f"{user.email} — {user.full_name}".strip(" —"),
+                approved_at=datetime.now(timezone.utc),
+                is_active=True,
+            )
+        )
+        added.append(instance_id or "(whole path)")
+    db.flush()
+    _record_audit(
+        db,
+        user=user,
+        action="path_assignment.update",
+        entity_type="afe_path_assignment",
+        record_id=afe_id,
+        entity_label=afe.afe_code,
+        summary=(
+            f"AFE {afe.afe_code} funding set on path {path.path_code} for "
+            + (", ".join(added) if added else "no new coverage")
+            + ("; detached: " + ", ".join(sorted(stale)) if stale else "")
+        ),
+        request=request,
+    )
+    _commit(db)
+    return list_path_assignments(db, organization_id, afe_id)

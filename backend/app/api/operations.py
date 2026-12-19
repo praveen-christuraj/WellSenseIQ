@@ -476,6 +476,9 @@ def _block_out(b, db=None, organization_id: str | None = None) -> dict:
         **_block_source_codes(b),
         # Criteria in review order.
         "hole_section_id": b.hole_section_id,
+        # Path / occurrence identity of the line's work (section 10).
+        "path_id": getattr(b, "path_id", None),
+        "section_instance_id": getattr(b, "section_instance_id", None),
         "phase_id": b.phase_id,
         "sub_phase_id": b.sub_phase_id,
         "activity_id": b.activity_id,

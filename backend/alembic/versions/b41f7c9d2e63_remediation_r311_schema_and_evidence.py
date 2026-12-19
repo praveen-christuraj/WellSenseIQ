@@ -35,6 +35,7 @@ Create Date: 2026-12-19 08:40:00.000000
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import re
 from typing import Sequence, Union
 from uuid import uuid4
 
@@ -57,8 +58,11 @@ def _columns(table: str) -> set[str]:
     return {column["name"] for column in inspector.get_columns(table)}
 
 
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+def _now():
+    # Typed timestamp binds: every consumer (mapping-batch ledger stamps and
+    # the path/occurrence backfill) writes into DateTime(timezone=True)
+    # columns, so bind an aware datetime, not an ISO string.
+    return datetime.now(timezone.utc)
 
 
 # --------------------------------------------------------------------------- #
@@ -274,13 +278,104 @@ def _mapping_ledger() -> None:
     )
 
 
+def _section_hints(code: str, name: str) -> tuple[bool, bool, bool]:
+    """PH / ST / MH hints from a configured section master's code and name."""
+    text = f"{code or ''} {name or ''}".upper()
+    tokens = set(re.split(r"[^A-Z0-9]+", text))
+    ph = "PH" in tokens or "PILOT" in text
+    st = "ST" in tokens or "SIDETRACK" in text or "SIDE TRACK" in text
+    mh = "MH" in tokens or "MAIN" in text
+    return ph, st, mh
+
+
+def _map_section_row(
+    bind,
+    organization_id: str,
+    well_id: str,
+    section_id: str,
+    hole_section_id: str,
+    target_path_id: str,
+    next_wb: list[int] | None = None,
+) -> bool:
+    """Map ONE source section row onto one permanent occurrence.
+
+    Idempotent by construction: the row's own ``instance_id`` decides. When it
+    is already set the row is left exactly as it is (a retry creates nothing),
+    and when two rows share a master each still receives its own occurrence —
+    the master size is never used as identity.
+    """
+    current = bind.execute(
+        sa.text("SELECT instance_id FROM well_sections WHERE id = :sid"),
+        {"sid": section_id},
+    ).scalar()
+    if current is not None:
+        return False
+    if next_wb is None:
+        max_wb = bind.execute(
+            sa.text("SELECT COALESCE(MAX(wb_number), 0) FROM well_section_instances WHERE well_id = :wid"),
+            {"wid": well_id},
+        ).scalar() or 0
+        number = int(max_wb) + 1
+    else:
+        number = int(next_wb[0]) + 1
+        next_wb[0] = number
+    instance_id = str(uuid4())
+    stamp = _now()
+    bind.execute(
+        sa.text(
+            "INSERT INTO well_section_instances (id, organization_id, well_id, path_id,"
+            " wb_number, wb_code, hole_section_id, origin, execution_state, evidence_state,"
+            " original_planned_from_m, original_planned_to_m, verified_start_at,"
+            " verified_finish_at, remarks, created_at, updated_at)"
+            " VALUES (:id, :org, :well, :path, :num, :code, :hs, 'original', 'planned',"
+            " 'pending', NULL, NULL, NULL, NULL,"
+            " 'Occurrence assigned by the Revision 3.1 forward repair', :now, :now)"
+        ),
+        {
+            "id": instance_id,
+            "org": organization_id,
+            "well": well_id,
+            "path": target_path_id,
+            "num": number,
+            "code": f"WB-{number:03d}",
+            "hs": hole_section_id,
+            "now": stamp,
+        },
+    )
+    result = bind.execute(
+        sa.text(
+            "UPDATE well_sections SET path_id = COALESCE(path_id, :path), instance_id = :inst"
+            " WHERE id = :sid AND instance_id IS NULL"
+        ),
+        {"path": target_path_id, "inst": instance_id, "sid": section_id},
+    )
+    # A concurrent retry that mapped the same row first wins: drop the
+    # occurrence we just minted so the source-to-target mapping stays unique.
+    if getattr(result, "rowcount", 1) == 0:
+        bind.execute(
+            sa.text("DELETE FROM well_section_instances WHERE id = :inst"), {"inst": instance_id}
+        )
+        return False
+    return True
+
+
 def _repair_default_path_mapping() -> None:
     """Re-run the reviewed mapping for wells the blocked upgrade left unmapped.
 
-    Same rules as the original revision: one default ``MH-01`` and one wellbore
-    occurrence per configured drilling section, only for wells that have
-    configured drilling sections, never for deleted, purged or ambiguous
-    histories, and never rewriting a path or occurrence that already exists.
+    Same rules as the original revision, with the source-to-target contract
+    made explicit (F01/F03/F10):
+
+    * every occurrence is mapped **from its original section row** — never by
+      "the well's first path" and never by master hole size with ``LIMIT 1``
+      (a master size legitimately recurs across PH/MH/ST);
+    * the source row's ``instance_id`` is the stable link, so a retried run
+      maps the same row to the same occurrence and creates nothing twice;
+    * one default ``MH-01`` is created only with unambiguous conventional
+      evidence — PH-only, historical ST, suffix-labelled, conflicting or
+      unresolvable multi-path histories are recorded as exceptions in the
+      batch ledger and left for the reviewed forward-mapping flow;
+    * deleted, purged and completion scopes are excluded, and existing rows
+      are never rewritten.
     """
     bind = op.get_bind()
     batch_key = f"{MAPPING_VERSION}:{uuid4()}"
@@ -296,7 +391,7 @@ def _repair_default_path_mapping() -> None:
     )
     wells = bind.execute(
         sa.text(
-            "SELECT w.id, w.organization_id FROM wells w "
+            "SELECT w.id, w.organization_id, w.well_code FROM wells w "
             "WHERE w.drilling_is_deleted IS NOT TRUE AND w.drilling_purged IS NOT TRUE "
             "AND EXISTS (SELECT 1 FROM well_sections s WHERE s.well_id = w.id AND s.scope = 'drilling')"
         )
@@ -304,12 +399,75 @@ def _repair_default_path_mapping() -> None:
     paths_created = 0
     instances_created = 0
     exceptions: list[str] = []
-    for well_id, organization_id in wells:
-        path_id = bind.execute(
-            sa.text("SELECT id FROM well_drilling_paths WHERE well_id = :wid LIMIT 1"),
+    details: list[str] = []
+    for well_id, organization_id, well_code in wells:
+        section_rows = bind.execute(
+            sa.text(
+                "SELECT s.id, s.hole_section_id, s.path_id, s.instance_id,"
+                " COALESCE(h.section_code, ''), COALESCE(h.section_name, '')"
+                " FROM well_sections s"
+                " LEFT JOIN hole_sections h ON h.id = s.hole_section_id"
+                " WHERE s.well_id = :wid AND s.scope = 'drilling' ORDER BY s.sort_order, s.id"
+            ),
             {"wid": well_id},
-        ).scalar()
-        if path_id is None:
+        ).fetchall()
+        unmapped = [row for row in section_rows if row[3] is None]
+        if not unmapped:
+            continue  # stable mapping already complete: a repeat is a no-op
+
+        any_ph = any_st = any_mh = False
+        for _sid, _hs, _p, _i, code, name in section_rows:
+            ph, st, mh = _section_hints(code, name)
+            any_ph = any_ph or ph
+            any_st = any_st or st
+            any_mh = any_mh or mh
+        suffix_tokens = re.split(r"[^A-Z0-9]+", (well_code or "").upper())
+        suffix_labelled = len(suffix_tokens) > 1 and suffix_tokens[-1] in {"PH", "MH", "ST"}
+        if any_st:
+            exceptions.append(f"{well_code}: historical sidetrack-labelled section — left for review")
+            continue
+        if any_ph and not any_mh:
+            exceptions.append(f"{well_code}: PH-only (pilot) history — no default Main Hole created")
+            continue
+        if any_ph and any_mh:
+            exceptions.append(f"{well_code}: conflicting PH/MH section labels — left for review")
+            continue
+        if suffix_labelled:
+            exceptions.append(f"{well_code}: path suffix on the well code — left for review")
+            continue
+
+        existing_paths = bind.execute(
+            sa.text(
+                "SELECT id FROM well_drilling_paths WHERE well_id = :wid"
+                " ORDER BY programme_order, path_number, id"
+            ),
+            {"wid": well_id},
+        ).scalars().all()
+        path_id: str | None = None
+        if len(existing_paths) == 1:
+            path_id = existing_paths[0]
+        elif len(existing_paths) > 1:
+            # Several paths already exist; a row without its own path reference
+            # cannot be attributed safely (never "the well's first path").
+            mapped_count = 0
+            for section_id, hole_section_id, section_path_id, _linked, _code, _name in unmapped:
+                if section_path_id and _map_section_row(
+                    bind, organization_id, well_id, section_id, hole_section_id, section_path_id
+                ):
+                    mapped_count += 1
+            instances_created += mapped_count
+            if mapped_count:
+                details.append(
+                    f"{well_code}: {mapped_count} section row(s) mapped onto their referenced path(s)"
+                )
+            unresolved = sum(1 for row in unmapped if row[2] is None)
+            if unresolved:
+                exceptions.append(
+                    f"{well_code}: {unresolved} section row(s) unresolved —"
+                    " multiple paths and no per-row path reference"
+                )
+            continue
+        else:
             path_id = str(uuid4())
             stamp = _now()
             bind.execute(
@@ -327,76 +485,50 @@ def _repair_default_path_mapping() -> None:
                 {"id": path_id, "org": organization_id, "well": well_id, "now": stamp},
             )
             paths_created += 1
-        section_rows = bind.execute(
-            sa.text(
-                "SELECT id, hole_section_id FROM well_sections WHERE well_id = :wid"
-                " AND scope = 'drilling' ORDER BY sort_order, id"
-            ),
-            {"wid": well_id},
-        ).fetchall()
-        max_wb = bind.execute(
-            sa.text("SELECT COALESCE(MAX(wb_number), 0) FROM well_section_instances WHERE well_id = :wid"),
-            {"wid": well_id},
-        ).scalar() or 0
-        stamp = _now()
-        for section_id, hole_section_id in section_rows:
-            linked = bind.execute(
-                sa.text(
-                    "SELECT id FROM well_section_instances WHERE well_id = :wid"
-                    " AND hole_section_id = :hs LIMIT 1"
-                ),
-                {"wid": well_id, "hs": hole_section_id},
-            ).scalar()
-            if linked is not None:
+
+        next_wb = [
+            int(
+                bind.execute(
+                    sa.text(
+                        "SELECT COALESCE(MAX(wb_number), 0) FROM well_section_instances WHERE well_id = :wid"
+                    ),
+                    {"wid": well_id},
+                ).scalar()
+                or 0
+            )
+        ]
+        created_for_well = 0
+        unresolved_for_well = 0
+        for section_id, hole_section_id, section_path_id, _linked, _code, _name in unmapped:
+            target_path = section_path_id or path_id
+            if target_path is None:
+                unresolved_for_well += 1
                 continue
-            max_wb += 1
-            bind.execute(
-                sa.text(
-                    "INSERT INTO well_section_instances (id, organization_id, well_id, path_id,"
-                    " wb_number, wb_code, hole_section_id, origin, execution_state, evidence_state,"
-                    " original_planned_from_m, original_planned_to_m, verified_start_at,"
-                    " verified_finish_at, remarks, created_at, updated_at)"
-                    " VALUES (:id, :org, :well, :path, :num, :code, :hs, 'original', 'planned',"
-                    " 'pending', NULL, NULL, NULL, NULL,"
-                    " 'Occurrence assigned by the Revision 3.1 forward repair', :now, :now)"
-                ),
-                {
-                    "id": str(uuid4()),
-                    "org": organization_id,
-                    "well": well_id,
-                    "path": path_id,
-                    "num": max_wb,
-                    "code": f"WB-{max_wb:03d}",
-                    "hs": hole_section_id,
-                    "now": stamp,
-                },
-            )
-            instances_created += 1
-            bind.execute(
-                sa.text(
-                    "UPDATE well_sections SET path_id = COALESCE(path_id, :path),"
-                    " instance_id = COALESCE(instance_id, (SELECT id FROM well_section_instances"
-                    " WHERE well_id = :well AND hole_section_id = :hs ORDER BY wb_number DESC LIMIT 1))"
-                    " WHERE well_id = :well AND hole_section_id = :hs AND scope = 'drilling'"
-                ),
-                {"path": path_id, "well": well_id, "hs": hole_section_id},
-            )
+            if _map_section_row(
+                bind, organization_id, well_id, section_id, hole_section_id, target_path, next_wb
+            ):
+                created_for_well += 1
+        instances_created += created_for_well
+        if created_for_well:
+            details.append(f"{well_code}: {created_for_well} occurrence(s) created from source section row(s)")
+        if unresolved_for_well:
+            exceptions.append(f"{well_code}: {unresolved_for_well} section row(s) left unmapped (unresolved)")
     bind.execute(
         sa.text(
             "UPDATE wellbore_mapping_batches SET status = 'completed', finished_at = :finished,"
             " wells_examined = :wells, paths_created = :paths, instances_created = :instances,"
-            " exceptions = :exceptions WHERE batch_key = :key"
+            " exceptions = :exceptions, details = :details WHERE batch_key = :key"
         ),
         {
             "finished": _now(),
             "wells": len(wells),
             "paths": paths_created,
             "instances": instances_created,
-            "exceptions": "\n".join(exceptions),
+            "exceptions": chr(10).join(exceptions),
+            "details": chr(10).join(details),
             "key": batch_key,
         },
     )
-
 
 def upgrade() -> None:
     _repair_sow_scope_tables()

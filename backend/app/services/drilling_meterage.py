@@ -95,6 +95,9 @@ def record_interval(
     request: Any = None,
 ) -> WellDrilledInterval:
     """Record one physical advance (pending verification by default)."""
+    # Interval certification is an enhanced write (rollout switch, section 9.1).
+    require_enhanced_writes(db, organization_id)
+
     path_id = payload.get("path_id")
     if not path_id:
         raise HTTPException(status_code=422, detail="path_id is required")
@@ -228,6 +231,9 @@ def set_interval_verification(
     * Rejecting a replacement closes only the proposal — the approved original
       keeps counting.
     """
+    # Interval certification is an enhanced write (rollout switch, section 9.1).
+    require_enhanced_writes(db, organization_id)
+
     if state not in ("verified", "rejected"):
         raise HTTPException(status_code=422, detail="state must be verified or rejected")
     if len((reason or "").strip()) < 3:
@@ -332,6 +338,9 @@ def correct_interval(
     Only an approved replacement supersedes the predecessor, exactly once, in
     ``set_interval_verification``.
     """
+    # Interval certification is an enhanced write (rollout switch, section 9.1).
+    require_enhanced_writes(db, organization_id)
+
     original = db.scalar(
         select(WellDrilledInterval).where(
             WellDrilledInterval.id == interval_id,
@@ -450,6 +459,9 @@ def withdraw_interval(
     request: Any = None,
 ) -> WellDrilledInterval:
     """Withdraw an open proposal. The predecessor keeps counting (F07)."""
+    # Interval certification is an enhanced write (rollout switch, section 9.1).
+    require_enhanced_writes(db, organization_id)
+
     interval = db.scalar(
         select(WellDrilledInterval).where(
             WellDrilledInterval.id == interval_id,
@@ -615,6 +627,83 @@ def _original_planned_by_path(db: Session, organization_id: str, well: Well) -> 
     return result
 
 
+def _first_authorized_by_path(
+    db: Session,
+    organization_id: str,
+    well: Well,
+    paths: list[WellDrillingPath],
+    original: dict[str, list[tuple[Decimal, Decimal]]],
+    planned: dict[str, list[tuple[Decimal, Decimal, str]]],
+) -> dict[str, Decimal | None]:
+    """First authorized target per path, derived from real version history (F13).
+
+    * An original path keeps its frozen first-authorization ranges; when those
+      are missing the authority is genuinely unknown — never zero, never the
+      current plan.
+    * A late MH or ST has zero original contribution; its first authorized
+      target is the earliest *approved* revision that put ranges on that path
+      (falling back to the planned TD it was created with). Copying the well's
+      original total onto such a path would misrepresent its approval.
+    """
+    from app.models.sow_adjustment import WellPlanAdjustment, WellPlanAdjustmentSection
+
+    unit = well.scope_value("drilling", "depth_unit")
+    result: dict[str, Decimal | None] = {}
+    for path in paths:
+        if path.id in original:
+            result[path.id] = union_length(original[path.id])
+            continue
+        # Late path: walk approved revisions in order and take the first one
+        # that carries after-rows on this path.
+        authority: Decimal | None = None
+        adjustments = list(
+            db.scalars(
+                select(WellPlanAdjustment)
+                .where(
+                    WellPlanAdjustment.organization_id == organization_id,
+                    WellPlanAdjustment.well_id == well.id,
+                    WellPlanAdjustment.configuration_scope == "drilling",
+                    WellPlanAdjustment.status == "approved",
+                )
+                .order_by(WellPlanAdjustment.revision_number)
+            ).all()
+        )
+        for adjustment in adjustments:
+            ranges: list[tuple[Decimal, Decimal]] = []
+            rows = db.scalars(
+                select(WellPlanAdjustmentSection).where(
+                    WellPlanAdjustmentSection.adjustment_id == adjustment.id,
+                    WellPlanAdjustmentSection.plan_side == "after",
+                )
+            ).all()
+            for row in rows:
+                row_path = row.path_id
+                if row_path is None and row.section_instance_id:
+                    row_path = db.scalar(
+                        select(WellSectionInstance.path_id).where(
+                            WellSectionInstance.id == row.section_instance_id
+                        )
+                    )
+                if row_path != path.id:
+                    continue
+                if (row.work_kind or "new_hole") != "new_hole":
+                    continue
+                from_m = depth_to_meters(row.from_depth, unit, quant=None)
+                to_m = depth_to_meters(row.to_depth, unit, quant=None)
+                if from_m is not None and to_m is not None and to_m > from_m:
+                    ranges.append((from_m, to_m))
+            if ranges:
+                authority = union_length(ranges)
+                break
+        if authority is None:
+            # No revision carried ranges for this path: the creation approval's
+            # planned TD is the only documented authority; otherwise the first
+            # authorization is genuinely unknown (never zero, never the plan).
+            authority = path.planned_td_m
+        result[path.id] = authority
+    return result
+
+
 def _kickoff_by_path(db: Session, organization_id: str, well: Well) -> dict[str, Decimal]:
     rows = db.execute(
         select(WellPathOrigin.path_id, WellPathOrigin.kickoff_md_m).where(
@@ -648,11 +737,16 @@ def _as_utc(value: datetime | None) -> datetime | None:
 def _verified_intervals(
     db: Session, organization_id: str, well: Well, *, as_of: datetime | None = None
 ) -> list[WellDrilledInterval]:
-    """Effective approved evidence as of an instant (F07).
+    """Effective approved evidence as of an instant (F07 / F12).
 
     A row counts when a verifier approved it and nothing has replaced it —
-    or, for an as-of read, when it had not yet been replaced at that instant.
-    Rejected, withdrawn and pending proposals never count.
+    or, for an as-of read, when it had not yet been replaced at that instant
+    **and** it was already part of the known evidence then: verification must
+    have happened at or before the cut-off (an approval recorded after the
+    instant cannot justify a decision taken before it existed), and the
+    physical advance must already have been effective at the instant.
+    Rejected, withdrawn and pending proposals never count. Undated legacy
+    evidence falls back to its recording instant for the knowledge check.
     """
     rows = list(
         db.scalars(
@@ -666,16 +760,27 @@ def _verified_intervals(
     if as_of is None:
         return [row for row in rows if row.superseded_at is None]
     instant = _as_utc(as_of)
-    # Reconstruction keys off the supersession instant: that is the only event
-    # that changes what was certified. An interval that was approved before
-    # the instant and not yet replaced by it was part of the certified figure,
-    # no matter when the approval was recorded (F07 "old reports still show
-    # 274.320 m").
-    return [
-        row
-        for row in rows
-        if row.superseded_at is None or _as_utc(row.superseded_at) > instant
-    ]
+
+    def _knowledge_at(row: WellDrilledInterval) -> datetime | None:
+        return _as_utc(row.verified_at) or _as_utc(row.created_at)
+
+    # Reconstruction keys off two windows together: the supersession instant
+    # (what was certified) and the verification/knowledge instant (when it
+    # became knowable). An interval approved before the instant and not yet
+    # replaced by it was part of the certified figure — but one approved
+    # *after* the instant never was (F12: no later progress may justify an
+    # earlier decision).
+    effective: list[WellDrilledInterval] = []
+    for row in rows:
+        if row.superseded_at is not None and _as_utc(row.superseded_at) <= instant:
+            continue
+        known_at = _knowledge_at(row)
+        if known_at is not None and known_at > instant:
+            continue
+        if _as_utc(row.effective_from) is not None and _as_utc(row.effective_from) > instant:
+            continue  # physical progress not yet effective at the cut-off
+        effective.append(row)
+    return effective
 
 
 def _pending_proposed_by_path(
@@ -774,6 +879,7 @@ def meterage_rollup(
     kickoffs = _kickoff_by_path(db, organization_id, well)
     intervals = _verified_intervals(db, organization_id, well, as_of=as_of)
     pending = _pending_proposed_by_path(db, organization_id, well)
+    first_authorized = _first_authorized_by_path(db, organization_id, well, paths, original, planned)
 
     per_path: dict[str, dict[str, Any]] = {}
     totals = {
@@ -850,6 +956,14 @@ def meterage_rollup(
             "path_type": path.path_type,
             "origin": path.origin,
             "kickoff_md_m": str(kickoff) if kickoff is not None else None,
+            # First approved target of THIS path: the frozen original for an
+            # original path, the earliest approving revision for a late MH/ST,
+            # and null when no authority can be proven (F13).
+            "first_authorized_target_m": (
+                str(_quant(first_authorized[path.id]))
+                if first_authorized.get(path.id) is not None
+                else None
+            ),
             "original_planned_new_m": str(_quant(original_length)),
             "revised_planned_new_m": str(_quant(planned_length)),
             "actual_new_m": str(_quant(actual_new_length)),
@@ -894,7 +1008,18 @@ def meterage_rollup(
         "unit": "m",
         "conversion": "intl-ft-0.3048",
         "original_planned_new_m": str(_quant(original_total)),
-        "first_authorized_target_m": str(_quant(original_total)),
+        # Sum of each path's own first authorized target — not a copy of the
+        # original total (a late MH/ST has its own approval and zero original
+        # contribution). Unknown authorities are reported per path; the
+        # well-level figure only adds what is proven.
+        "first_authorized_target_m": (
+            str(_quant(sum(value for value in first_authorized.values() if value is not None)))
+            if any(value is not None for value in first_authorized.values())
+            else None
+        ),
+        "first_authorized_unknown_paths": sum(
+            1 for value in first_authorized.values() if value is None
+        ),
         "revised_planned_new_m": str(_quant(revised_total)),
         "pending_planned_new_m": str(_quant(pending["pending_new_m"])),
         "pending_delta_m": str(_quant(pending["pending_new_m"] - revised_total)),

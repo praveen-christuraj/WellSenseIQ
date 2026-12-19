@@ -36,7 +36,12 @@ from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.units import depth_to_meters, normalize_depth_unit
-from app.models.drilling_path import DailyCostSupplementalRateSnapshot, WellDrillingPath, WellSectionInstance
+from app.models.drilling_path import (
+    DailyCostPathWorksheet,
+    DailyCostSupplementalRateSnapshot,
+    WellDrillingPath,
+    WellSectionInstance,
+)
 from app.models import (
     Activity, Afe, AfeServiceLine, AuditLog, CementAdditive, Currency, DailyCostBaseline,
     DailyCostBaselineBudgetLine, DailyCostBaselineExchangeRate, DailyCostBaselinePhase,
@@ -76,6 +81,7 @@ from app.schemas.daily_cost import (
     DailyCostWellMudOverviewItem,
     DailyCostWellProgressUpdate, DailyCostWellSummary, DailyCostWellTotals,
     DailyCostForecast, DailyCostOutOfScope, DailyCostOutOfScopeLine, DailyCostCriteriaRow,
+    DailyCostWorksheetOut,
 )
 from app.services import afe as afe_service
 from app.services import audit
@@ -460,6 +466,9 @@ def _section_option(section: DailyCostBaselineSection) -> DailyCostSectionOption
         hole_section_id=section.hole_section_id, section_code=section.section_code_snapshot,
         section_name=section.section_name_snapshot, from_depth=section.from_depth,
         to_depth=section.to_depth, total_days=section.total_days,
+        # Permanent occurrence identity (F04): lets the entry form price the
+        # exact locked row when one master occurs twice.
+        instance_id=section.section_instance_id,
         phases=[{
             "phase_id": phase.phase_id, "phase_code": phase.phase_code_snapshot,
             "phase_name": phase.phase_name_snapshot, "days": phase.days,
@@ -1054,8 +1063,18 @@ def _ensure_afe_baseline(
         ]
         section_snapshots: dict[str, DailyCostBaselineSection] = {}
         for section_index, section in enumerate(estimate.well.sections):
+            # Identity is the permanent occurrence (F04): a PH 0–1,000 and an
+            # MH 0–3,000 using the same master both survive as separate frozen
+            # rows. Legacy/complete scopes without an occurrence keep a stable
+            # per-row key so nothing collapses silently.
+            instance_id = getattr(section, "instance_id", None)
+            scope_key = instance_id or f"section:{getattr(section, 'section_id', None) or section_index}"
+            if scope_key in section_snapshots:
+                scope_key = f"{scope_key}#{section_index}"
             snapshot = DailyCostBaselineSection(
                 id=uid(), organization_id=organization_id, hole_section_id=section.hole_section_id,
+                section_instance_id=instance_id,
+                scope_key=scope_key,
                 section_code_snapshot=section.section_code, section_name_snapshot=section.section_name,
                 from_depth=depth_to_meters(section.from_depth, estimate.well.depth_unit) or Decimal("0.00"),
                 to_depth=depth_to_meters(section.to_depth, estimate.well.depth_unit) or Decimal("0.00"),
@@ -1068,7 +1087,7 @@ def _ensure_afe_baseline(
                     days=Decimal(phase.days), sort_order=phase_index,
                 ) for phase_index, phase in enumerate(section.phases)
             ]
-            section_snapshots[section.hole_section_id] = snapshot
+            section_snapshots[scope_key] = snapshot
         baseline.well_sections = list(section_snapshots.values())
 
         budgets: list[DailyCostBaselineBudgetLine] = []
@@ -1591,13 +1610,49 @@ def _validate_scope(
     hole_section_id: str | None,
     phase_id: str | None,
     require_section: bool = False,
+    section_instance_id: str | None = None,
 ) -> tuple[DailyCostBaselineSection | None, DailyCostBaselinePhase | None]:
-    sections = _section_map(baseline)
-    if require_section and not hole_section_id:
+    """Resolve the frozen scope row a line prices (F04).
+
+    The permanent occurrence wins when the client names it. Without one, a
+    master that occurs on several frozen rows is refused with a row error —
+    two occurrences of one size (pilot and main hole) must never silently
+    collapse onto whichever row the dictionary kept last.
+    """
+    if require_section and not hole_section_id and not section_instance_id:
         raise HTTPException(status_code=422, detail="Select a hole section for this daily cost line")
-    section = sections.get(hole_section_id or "")
-    if hole_section_id and section is None:
-        raise HTTPException(status_code=422, detail="The selected hole section is not in this AFE's locked well plan")
+    section: DailyCostBaselineSection | None = None
+    if section_instance_id:
+        section = next(
+            (row for row in baseline.well_sections if row.section_instance_id == section_instance_id),
+            None,
+        )
+        if section is None:
+            raise HTTPException(
+                status_code=422,
+                detail="The selected wellbore occurrence is not in this AFE's locked well plan",
+            )
+        if hole_section_id and section.hole_section_id != hole_section_id:
+            raise HTTPException(
+                status_code=422,
+                detail="The selected occurrence belongs to a different hole section master",
+            )
+    elif hole_section_id:
+        candidates = [row for row in baseline.well_sections if row.hole_section_id == hole_section_id]
+        if len(candidates) > 1:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"This AFE locks {len(candidates)} occurrences of hole section "
+                    f"{hole_section_id}. Choose the wellbore occurrence (section_instance_id) "
+                    "this line prices."
+                ),
+            )
+        section = candidates[0] if candidates else None
+        if section is None:
+            raise HTTPException(
+                status_code=422, detail="The selected hole section is not in this AFE's locked well plan"
+            )
     phase = None
     if phase_id:
         if section is None:
@@ -1801,6 +1856,7 @@ def _base_fields(
             hole_section_id=data.hole_section_id,
             phase_id=data.phase_id,
             require_section=require_section,
+            section_instance_id=getattr(data, "section_instance_id", None),
         )
     entry_scope = (
         entry.afe.configuration_scope
@@ -1861,6 +1917,8 @@ def _base_fields(
             "sub_activity_name_snapshot": sub_activity.sub_activity_name if sub_activity else "",
             "sub_activity_party_snapshot": sub_activity.responsible_party if sub_activity else "",
             "hole_section_id": section.hole_section_id if section else None,
+            "section_instance_id": getattr(section, "section_instance_id", None),
+            "worksheet_id": resolve_line_worksheet(db, entry, data=data, section=section),
             "phase_id": phase.phase_id if phase else None,
             "unplanned_section_id": unplanned.id if unplanned is not None else None,
             "classification": classification,
@@ -2023,9 +2081,19 @@ def _service_rate_or_422(
                 continue
             return candidate
     if classification == "Planned" and not unplanned:
+        # F18: an authorized override — an entered rate plus its saved reason
+        # and charging basis — is a valid Planned exception. Only a bare
+        # Planned line with neither a locked rate nor such an override is
+        # refused; the override path prices the line like any manual entry.
+        if line.override_rate is not None and line.charging_basis:
+            return None
         raise HTTPException(
             status_code=422,
-            detail=f"Service {service.service_code}: select its saved AFE rate, or record the service under a UPA/NPT Master Data Activity with a justified rate.",
+            detail=(
+                f"Service {service.service_code}: select its saved AFE rate, or enter an "
+                "authorized override rate with a reason and charging basis, or record the "
+                "service under a UPA/NPT Master Data Activity."
+            ),
         )
     if line.override_rate is None:
         raise HTTPException(status_code=422, detail=f"Service {service.service_code}: an unplanned service needs an entered rate and reason")
@@ -2156,7 +2224,11 @@ def _normalise_service(
                     budget = scoped_budget
                     budget_key = f"service:{budget.item_key}"
             if component_line.hole_section_id and not base["unplanned_section_id"]:
-                _validate_scope(entry.baseline, hole_section_id=component_line.hole_section_id, phase_id=component_line.phase_id, require_section=True)
+                _validate_scope(
+                    entry.baseline, hole_section_id=component_line.hole_section_id,
+                    phase_id=component_line.phase_id, require_section=True,
+                    section_instance_id=getattr(component_line, "section_instance_id", None),
+                )
         else:
             base_rate = Decimal("0")
             base_currency = (component_line.currency or "").upper()
@@ -3018,6 +3090,8 @@ def _daily_line_common(line: Any, labels: dict[str, DailyCostBaselineBudgetLine]
         "budget_name": _line_budget_name(line, labels),
         "override_reason": line.override_reason,
         "remarks": line.remarks,
+        "worksheet_id": getattr(line, "worksheet_id", None),
+        "section_instance_id": getattr(line, "section_instance_id", None),
         "supplemental_rate_snapshot_id": getattr(line, "supplemental_rate_snapshot_id", None),
     }
 
@@ -4583,6 +4657,7 @@ def get_day(
         other_expenses=other_expenses,
         comparison=comparison,
         warnings=_warnings(entry, comparison),
+        worksheets=worksheets_for_entry(db, entry),
         progress=_entry_progress_row(db, entry, progress_cache),
     )
 
@@ -8837,3 +8912,209 @@ def delete_unplanned_section(db: Session, organization_id: str, section_id: str,
 
 def restore_unplanned_section(db: Session, organization_id: str, section_id: str, user: User, request: Request | None) -> DailyCostUnplannedSectionOut:
     return _set_unplanned_deleted(db, organization_id, section_id, user, request, deleted=False)
+
+
+# --------------------------------------------------------------------------- #
+# Revision 2 §5.2 — one worksheet per path under each daily sheet header
+# --------------------------------------------------------------------------- #
+
+_COMMON_BUCKET = "common"
+
+
+def _worksheet_totals(entry: DailyCostEntry, worksheet_id: str) -> tuple[int, Decimal, Decimal]:
+    count = 0
+    total = Decimal("0")
+    total_usd = Decimal("0")
+    for rows in (
+        entry.service_lines, entry.consumable_lines,
+        entry.tangible_lines, entry.other_expense_lines,
+    ):
+        for row in rows:
+            if getattr(row, "worksheet_id", None) == worksheet_id:
+                count += 1
+                total += Decimal(row.amount)
+                total_usd += Decimal(row.usd_amount)
+    return count, total, total_usd
+
+
+def _worksheet_out(entry: DailyCostEntry, worksheet: DailyCostPathWorksheet, path: Any | None) -> DailyCostWorksheetOut:
+    count, total, total_usd = _worksheet_totals(entry, worksheet.id)
+    return DailyCostWorksheetOut(
+        id=worksheet.id,
+        path_id=worksheet.path_id,
+        path_code=getattr(path, "path_code", "") or "",
+        path_type=getattr(path, "path_type", "") or "",
+        bucket_key=worksheet.bucket_key,
+        is_common=worksheet.bucket_key == _COMMON_BUCKET,
+        status=worksheet.status,
+        revision=int(worksheet.revision or 1),
+        line_count=count,
+        amount=total,
+        amount_usd=total_usd,
+        created_at=worksheet.created_at,
+        updated_at=worksheet.updated_at,
+    )
+
+
+def _get_worksheet(
+    db: Session, entry: DailyCostEntry, *, path_id: str | None, create: bool,
+) -> DailyCostPathWorksheet | None:
+    """Fetch the worksheet for one path (or the explicit Common bucket).
+
+    Common is only ever materialised when explicitly requested — an
+    unattributed line stays Unassigned, never silently common (Revision 2 §5.2).
+    """
+    bucket = _COMMON_BUCKET if path_id is None else path_id
+    worksheet = db.scalar(
+        select(DailyCostPathWorksheet).where(
+            DailyCostPathWorksheet.entry_id == entry.id,
+            DailyCostPathWorksheet.bucket_key == bucket,
+        )
+    )
+    if worksheet is None and not create:
+        return None
+    if worksheet is None:
+        worksheet = DailyCostPathWorksheet(
+            organization_id=entry.organization_id,
+            entry_id=entry.id,
+            path_id=path_id,
+            bucket_key=bucket,
+            status="draft" if entry.status == "draft" else entry.status,
+        )
+        db.add(worksheet)
+        db.flush()
+    return worksheet
+
+
+def worksheets_for_entry(db: Session, entry: DailyCostEntry) -> list[DailyCostWorksheetOut]:
+    """Every worksheet under this header: one per well path plus Common when used.
+
+    On a draft sheet the path rows are materialised on read so the editor can
+    drop lines straight into a path tab; a submitted sheet only reports the
+    worksheets that already exist.
+    """
+    existing = list(
+        db.scalars(
+            select(DailyCostPathWorksheet)
+            .where(DailyCostPathWorksheet.entry_id == entry.id)
+            .order_by(DailyCostPathWorksheet.created_at)
+        ).all()
+    )
+    known = {row.bucket_key for row in existing}
+    if entry.status == "draft":
+        paths = list(
+            db.scalars(
+                select(WellDrillingPath).where(
+                    WellDrillingPath.well_id == entry.well_id,
+                    WellDrillingPath.status != "cancelled",
+                ).order_by(WellDrillingPath.programme_order, WellDrillingPath.path_number)
+            ).all()
+        )
+        for path in paths:
+            if path.id not in known:
+                worksheet = DailyCostPathWorksheet(
+                    organization_id=entry.organization_id,
+                    entry_id=entry.id,
+                    path_id=path.id,
+                    bucket_key=path.id,
+                    status="draft",
+                )
+                db.add(worksheet)
+                existing.append(worksheet)
+                known.add(path.id)
+        db.flush()
+    by_bucket = {row.bucket_key: row for row in existing}
+    paths_by_id = {
+        path.id: path
+        for path in db.scalars(
+            select(WellDrillingPath).where(
+                WellDrillingPath.well_id == entry.well_id,
+                WellDrillingPath.id.in_([row.path_id for row in existing if row.path_id]),
+            )
+        ).all()
+    } if any(row.path_id for row in existing) else {}
+    outs = [
+        _worksheet_out(entry, row, paths_by_id.get(row.path_id) if row.path_id else None)
+        for row in existing
+    ]
+    # Common sorts last; path rows keep programme order.
+    outs.sort(key=lambda out: (out.is_common, out.path_code or out.bucket_key))
+    return outs
+
+
+def resolve_line_worksheet(
+    db: Session, entry: DailyCostEntry, *, data: Any, section: Any,
+) -> str | None:
+    """Which worksheet one saved line belongs to (Revision 2 §5.2).
+
+    Explicit ``worksheet_id`` wins (validated against this header). Otherwise
+    the line's wellbore occurrence names its path worksheet, then the legacy
+    single-path entry header. Absence stays Unassigned — Common is never
+    inferred.
+    """
+    requested = getattr(data, "worksheet_id", None)
+    if requested:
+        row = db.scalar(
+            select(DailyCostPathWorksheet).where(
+                DailyCostPathWorksheet.id == requested,
+                DailyCostPathWorksheet.entry_id == entry.id,
+            )
+        )
+        if row is None:
+            raise HTTPException(
+                status_code=422,
+                detail="The selected worksheet does not belong to this daily sheet.",
+            )
+        return row.id
+    instance_id = getattr(section, "section_instance_id", None)
+    path_id: str | None = None
+    if instance_id:
+        path_id = db.scalar(
+            select(WellSectionInstance.path_id).where(WellSectionInstance.id == instance_id)
+        )
+    if not path_id:
+        path_id = getattr(entry, "path_id", None)
+    if not path_id:
+        return None
+    worksheet = _get_worksheet(db, entry, path_id=path_id, create=entry.status == "draft")
+    return worksheet.id if worksheet is not None else None
+
+
+def ensure_worksheet(
+    db: Session, organization_id: str, entry_id: str, data: Any, user: User, request: Request | None,
+) -> list[DailyCostWorksheetOut]:
+    """Open one worksheet tab explicitly (path or Common) on a Draft sheet."""
+    entry = _get_entry(db, organization_id=organization_id, entry_id=entry_id, deleted=False)
+    if entry.status != "draft":
+        raise HTTPException(status_code=409, detail="Worksheets can only be changed while the daily sheet is a draft.")
+    path: WellDrillingPath | None = None
+    if data.path_id:
+        path = db.scalar(
+            select(WellDrillingPath).where(
+                WellDrillingPath.id == data.path_id,
+                WellDrillingPath.well_id == entry.well_id,
+            )
+        )
+        if path is None:
+            raise HTTPException(status_code=422, detail="The selected path does not belong to this sheet's well.")
+    worksheet = _get_worksheet(db, entry, path_id=path.id if path else None, create=True)
+    if worksheet is not None and path is not None:
+        audit.record(
+            db,
+            organization_id=organization_id,
+            actor=user,
+            action="daily_cost.worksheet_open",
+            entity_type="daily_cost_path_worksheet",
+            record_id=worksheet.id,
+            entity_label=f"{entry.daily_cost_code} / {path.path_code}",
+            summary=f"Opened path worksheet {path.path_code} for {entry.daily_cost_code}.",
+            request=request,
+        )
+    _commit(db)
+    return worksheets_for_entry(db, entry)
+
+
+def list_entry_worksheets(db: Session, organization_id: str, entry_id: str) -> list[DailyCostWorksheetOut]:
+    """Worksheet tabs for one header (Draft sheets materialise path tabs)."""
+    entry = _get_entry(db, entry_id, organization_id, deleted=False)
+    return worksheets_for_entry(db, entry)

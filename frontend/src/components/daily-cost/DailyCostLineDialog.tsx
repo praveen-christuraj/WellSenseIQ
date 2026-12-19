@@ -119,6 +119,8 @@ type ServiceEntryRow = {
   remarks: string
   customScope: boolean
   custom_hole_section_id: string | null
+  /** Occurrence key of the custom section (instance id when the plan has the master twice). */
+  custom_section_key: string | null
   custom_phase_id: string | null
   customQuantity: boolean
   custom_quantity: string
@@ -231,6 +233,8 @@ export function DailyCostLineDialog({
   const [commonActivityId, setCommonActivityId] = useState('')
   const [commonSubActivityId, setCommonSubActivityId] = useState<string | null>(null)
   const [commonHoleSectionId, setCommonHoleSectionId] = useState<string | null>(null)
+  // Occurrence key of the chosen section (instance id on multi-path plans; F04).
+  const [commonSectionKey, setCommonSectionKey] = useState<string | null>(null)
   const [commonPhaseId, setCommonPhaseId] = useState<string | null>(null)
   // Set when the common hole section is an unplanned section (outside the AFE).
   const [commonUnplannedId, setCommonUnplannedId] = useState<string | null>(null)
@@ -278,6 +282,11 @@ export function DailyCostLineDialog({
     setCommonActivityId(initialActivity)
     setCommonSubActivityId(initialSubId)
     setCommonHoleSectionId(initialLine ? initialLine.hole_section_id : defaultSection?.hole_section_id ?? null)
+    setCommonSectionKey(
+      initialLine
+        ? initialLine.section_instance_id || initialLine.hole_section_id || null
+        : defaultSection ? (defaultSection.instance_id || defaultSection.hole_section_id) : null,
+    )
     setCommonUnplannedId((initialLine && 'unplanned_section_id' in initialLine ? initialLine.unplanned_section_id : null) ?? null)
     setCommonPhaseId(initialLine ? initialLine.phase_id : defaultSection?.phases[0]?.phase_id ?? null)
     setCommonActualDepth(
@@ -321,6 +330,7 @@ export function DailyCostLineDialog({
             remarks: initialLine.remarks,
             customScope: false,
             custom_hole_section_id: initialLine.hole_section_id,
+            custom_section_key: initialLine.section_instance_id || initialLine.hole_section_id || null,
             custom_phase_id: initialLine.phase_id,
             customQuantity: false,
             custom_quantity: initialLine.quantity,
@@ -352,6 +362,7 @@ export function DailyCostLineDialog({
             remarks: '',
             customScope: false,
             custom_hole_section_id: defaultSection?.hole_section_id ?? null,
+            custom_section_key: defaultSection ? (defaultSection.instance_id || defaultSection.hole_section_id) : null,
             custom_phase_id: defaultSection?.phases[0]?.phase_id ?? null,
             customQuantity: false,
             custom_quantity: '24',
@@ -368,6 +379,9 @@ export function DailyCostLineDialog({
             charging_basis: rate?.charging_basis ?? 'Day Rate', charge_category: (rate?.charge_category || 'Operation') as ChargeCategory,
             currency: cur, exchange_rate: defaultUsdRateForCurrency(cur, baseline), override_rate: null, override_reason: '', remarks: '',
             customScope: Boolean(rate?.hole_section_id), custom_hole_section_id: rate?.hole_section_id ?? defaultSection?.hole_section_id ?? null,
+            custom_section_key: rate?.hole_section_id
+              ? (sections.find(s => s.hole_section_id === rate.hole_section_id)?.instance_id || rate.hole_section_id)
+              : defaultSection ? (defaultSection.instance_id || defaultSection.hole_section_id) : null,
             custom_phase_id: rate?.phase_id ?? null, customQuantity: false, custom_quantity: '24', custom_quantity_unit: 'hours' as DailyQuantityUnit }
         }))
       }
@@ -508,7 +522,12 @@ export function DailyCostLineDialog({
   const dirty = allocations.length > 0 || queuedLines.length > 0 || (baselineState !== '' && currentState !== baselineState)
 
   const sections = baseline.sections
-  const selectedCommonSection = sections.find(section => section.hole_section_id === commonHoleSectionId)
+  // Occurrence-aware keys (F04): one master size can occur on two paths, so
+  // the select is keyed by instance id where the plan carries one.
+  const sectionKey = (sec: { hole_section_id: string; instance_id?: string | null }) => sec.instance_id || sec.hole_section_id
+  const findSectionByKey = (key: string | null) => (key ? sections.find(sec => sectionKey(sec) === key) ?? null : null)
+  const instanceIdOfKey = (key: string | null) => findSectionByKey(key)?.instance_id ?? null
+  const selectedCommonSection = findSectionByKey(commonSectionKey) ?? sections.find(section => section.hole_section_id === commonHoleSectionId)
   // Unplanned sections are a Services / Consumables choice only (D7).
   const offerUnplanned = (kind === 'service' || kind === 'consumable') && unplannedSections.length > 0
   const selectedUnplanned = commonUnplannedId ? unplannedSections.find(item => item.id === commonUnplannedId) ?? null : null
@@ -664,6 +683,7 @@ export function DailyCostLineDialog({
         remarks: '',
         customScope: false,
         custom_hole_section_id: defaultSection?.hole_section_id ?? null,
+        custom_section_key: defaultSection ? (defaultSection.instance_id || defaultSection.hole_section_id) : null,
         custom_phase_id: defaultSection?.phases[0]?.phase_id ?? null,
         customQuantity: false,
         custom_quantity: commonQuantity,
@@ -820,8 +840,13 @@ export function DailyCostLineDialog({
 
         const subId = commonSubActivityId || ''
         const sectionId = row.customScope ? row.custom_hole_section_id : commonHoleSectionId
+        // Identity is the occurrence, not the master: PH and MH sharing one
+        // master size are two different scopes, never a duplicate row (F04).
+        const occurrenceId = row.customScope
+          ? (row.custom_section_key ?? row.custom_hole_section_id)
+          : (commonSectionKey ?? commonHoleSectionId)
         const phaseId = row.customScope ? row.custom_phase_id : commonPhaseId
-        const identity = [row.service_id, commonActivityId, subId, sectionId ?? '', phaseId ?? ''].join(':')
+        const identity = [row.service_id, commonActivityId, subId, occurrenceId ?? '', phaseId ?? ''].join(':')
         const selectedRates = rowRates(row)
         if (selectedRates.length > 1 && (row.cost_items ?? []).length) {
           problems.push(`${rowLabel}: Manual actual-cost breakdowns replace rate pricing and can only be used with one selected AFE cost item.`)
@@ -977,6 +1002,7 @@ export function DailyCostLineDialog({
         activity_id: commonActivityId,
         sub_activity_id: commonSubActivityId,
         hole_section_id: commonHoleSectionId,
+        section_instance_id: instanceIdOfKey(commonSectionKey),
         // Tangibles never carry an unplanned section: the backend contract
         // rejects the field on them (even as null), so omit it entirely.
         ...(kind === 'tangible' ? {} : { unplanned_section_id: commonUnplannedId }),
@@ -1032,6 +1058,9 @@ export function DailyCostLineDialog({
             vendor_id: derivedClassification === 'Planned' ? null : commonVendorId,
             party_name: derivedClassification === 'Planned' ? 'Not Applicable' : commonPartyName.trim(),
             hole_section_id: secId,
+            section_instance_id: row.customScope
+              ? instanceIdOfKey(row.custom_section_key ?? row.custom_hole_section_id)
+              : instanceIdOfKey(commonSectionKey),
             // A row on its own AFE section is never an unplanned cost, even when the common section is unplanned.
             unplanned_section_id: row.customScope ? null : commonUnplannedId,
             phase_id: secId ? phId : null,
@@ -1070,6 +1099,13 @@ export function DailyCostLineDialog({
             }
             const allocationsForComponent = allocateService(component, allocations, baseline, reference)
             for (const allocated of allocationsForComponent) {
+              // Each allocation line carries the occurrence of the section it
+              // actually bills to (the matrix can differ from the common row).
+              allocated.section_instance_id = !allocated.hole_section_id
+                ? null
+                : (allocated.hole_section_id === commonHoleSectionId
+                    ? instanceIdOfKey(commonSectionKey)
+                    : sections.find(sec => sec.hole_section_id === allocated.hole_section_id)?.instance_id ?? null)
               const key = [allocated.service_id, allocated.activity_id, allocated.sub_activity_id ?? '',
                 allocated.hole_section_id ?? '', allocated.phase_id ?? '', allocated.currency.toUpperCase()].join(':')
               const existing = byIdentity.get(key)
@@ -1117,6 +1153,7 @@ export function DailyCostLineDialog({
           activity_id: commonActivityId,
           sub_activity_id: commonSubActivityId,
           hole_section_id: commonHoleSectionId,
+          section_instance_id: instanceIdOfKey(commonSectionKey),
           // Tangibles never carry an unplanned section: the backend contract
           // rejects the field on them (even as null), so omit it entirely.
           ...(kind === 'tangible' ? {} : { unplanned_section_id: commonUnplannedId }),
@@ -1252,7 +1289,7 @@ export function DailyCostLineDialog({
             <TextField
               select
               label="Hole section"
-              value={commonUnplannedId ? `unplanned:${commonUnplannedId}` : (commonHoleSectionId ?? '')}
+              value={commonUnplannedId ? `unplanned:${commonUnplannedId}` : (commonSectionKey ?? '')}
               onChange={e => {
                 const value = e.target.value
                 if (value.startsWith('unplanned:')) {
@@ -1260,20 +1297,21 @@ export function DailyCostLineDialog({
                   const unplanned = unplannedSections.find(item => item.id === id)
                   setCommonUnplannedId(id)
                   setCommonHoleSectionId(unplanned?.hole_section_id ?? null)
+                  setCommonSectionKey(null)
                   setCommonPhaseId(null)
                   return
                 }
-                const sId = value || null
-                const sec = sections.find(s => s.hole_section_id === sId)
+                const sec = findSectionByKey(value || null)
                 setCommonUnplannedId(null)
-                setCommonHoleSectionId(sId)
+                setCommonHoleSectionId(sec?.hole_section_id ?? null)
+                setCommonSectionKey(value || null)
                 setCommonPhaseId(sec?.phases[0]?.phase_id ?? null)
               }}
             >
               <MenuItem value="">No hole section</MenuItem>
               {offerUnplanned && <ListSubheader>AFE sections</ListSubheader>}
               {sections.map(sec => (
-                <MenuItem key={sec.hole_section_id} value={sec.hole_section_id}>
+                <MenuItem key={sectionKey(sec)} value={sectionKey(sec)}>
                   {sectionLabel(sec)}
                 </MenuItem>
               ))}
@@ -1634,12 +1672,19 @@ export function DailyCostLineDialog({
                               select
                               size="small"
                               label="Custom hole section"
-                              value={row.custom_hole_section_id ?? ''}
-                              onChange={e => updateServiceRow(row.id, { custom_hole_section_id: e.target.value || null, custom_phase_id: null })}
+                              value={row.custom_section_key ?? row.custom_hole_section_id ?? ''}
+                              onChange={e => {
+                                const sec = findSectionByKey(e.target.value || null)
+                                updateServiceRow(row.id, {
+                                  custom_hole_section_id: sec?.hole_section_id ?? null,
+                                  custom_section_key: e.target.value || null,
+                                  custom_phase_id: null,
+                                })
+                              }}
                             >
                               <MenuItem value="">No hole section</MenuItem>
                               {sections.map(sec => (
-                                <MenuItem key={sec.hole_section_id} value={sec.hole_section_id}>
+                                <MenuItem key={sectionKey(sec)} value={sectionKey(sec)}>
                                   {sectionLabel(sec)}
                                 </MenuItem>
                               ))}

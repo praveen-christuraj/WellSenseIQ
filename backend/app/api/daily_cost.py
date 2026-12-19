@@ -33,6 +33,8 @@ from app.schemas.daily_cost import (
     DailyCostWellProgressReport,
     DailyCostWellProgressUpdate,
     DailyCostWellSummary,
+    DailyCostWorksheetIn,
+    DailyCostWorksheetOut,
 )
 from app.schemas.entry_check import (
     DailyCostCheckReopenIn,
@@ -427,3 +429,23 @@ def export_audit(data: DailyCostExportAudit, request: Request, db: Db, user: Cur
              dependencies=[Depends(require("daily-cost:update"))])
 def refresh_service_rates(entry_id: str, request: Request, db: Db, user: Current):
     return service.refresh_service_rates(db, user.organization_id, entry_id, user, request)
+
+
+@router.get(
+    "/entries/{entry_id}/worksheets", response_model=list[DailyCostWorksheetOut],
+    dependencies=[Depends(require("daily-cost:read"))],
+)
+def entry_worksheets(entry_id: str, db: Db, user: Current) -> list[DailyCostWorksheetOut]:
+    """Path worksheets under this header (Draft sheets materialise the tabs)."""
+    return service.list_entry_worksheets(db, user.organization_id, entry_id)
+
+
+@router.post(
+    "/entries/{entry_id}/worksheets", response_model=list[DailyCostWorksheetOut],
+    dependencies=[Depends(require("daily-cost:update"))],
+)
+def open_worksheet(
+    entry_id: str, data: DailyCostWorksheetIn, request: Request, db: Db, user: Current,
+) -> list[DailyCostWorksheetOut]:
+    """Open a path worksheet or the explicit Common bucket (audited)."""
+    return service.ensure_worksheet(db, user.organization_id, entry_id, data, user, request)

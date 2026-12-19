@@ -278,6 +278,9 @@ export type WellScope = {
     from_depth: string
     to_depth: string
     total_days: string
+    /** Permanent path / occurrence identity of this row (F04); null on legacy rows. */
+    path_id?: string | null
+    instance_id?: string | null
     phases: { phase_id: string; phase_code: string; phase_name: string; days: string }[]
   }[]
 }

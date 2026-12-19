@@ -476,14 +476,14 @@ def upgrade() -> None:
     from datetime import datetime, timezone
     from uuid import uuid4
 
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(timezone.utc)
     permissions = sa.table(
         "permissions",
         sa.column("id", sa.String(36)),
         sa.column("organization_id", sa.String(36)),
         sa.column("key", sa.String(100)),
         sa.column("description", sa.String(500)),
-        sa.column("created_at", sa.String(50)),
+        sa.column("created_at", sa.DateTime(timezone=True)),
     )
     roles = sa.table("roles", sa.column("id", sa.String(36)), sa.column("organization_id", sa.String(36)), sa.column("is_owner", sa.Boolean()))
     role_permissions = sa.table(
@@ -524,13 +524,33 @@ def upgrade() -> None:
                 )
 
     # ------------------------------------------------------- backfill
-    # Ordinary unambiguous drilling records only: a well with configured
-    # drilling sections gets one default MH-01 and one WB instance per section
-    # row. Wells without sections (PH-only or undecided) are never given a
-    # blind MH (section 9.4).
+    # Ordinary unambiguous drilling records only (section 9.4 / F10):
+    #
+    # * one default MH-01 is created only when the configured sections offer
+    #   unambiguous conventional evidence — no PH/pilot hint, no sidetrack
+    #   hint, no conflicting labels and no path suffix on the well code;
+    # * every occurrence is mapped FROM its original section row (the source
+    #   of truth), never by "first path of the well" or by master hole size
+    #   with LIMIT 1 — a master size can recur across PH/MH/ST;
+    # * the source row's own ``instance_id`` is the stable source-to-target
+    #   link, so a retry of this migration maps the same row to the same
+    #   occurrence and can never create a duplicate;
+    # * PH-only, historical ST, suffix-labelled and conflicting wells are
+    #   left unmapped for the reviewed forward-mapping ledger
+    #   (b41f7c9d2e63 records them explicitly as exceptions).
+    import re as _re
+
+    def _section_hints(code: str, name: str) -> tuple[bool, bool, bool]:
+        text = f"{code or ''} {name or ''}".upper()
+        tokens = set(_re.split(r"[^A-Z0-9]+", text))
+        ph = "PH" in tokens or "PILOT" in text
+        st = "ST" in tokens or "SIDETRACK" in text or "SIDE TRACK" in text
+        mh = "MH" in tokens or "MAIN" in text
+        return ph, st, mh
+
     wells = bind.execute(
         sa.text(
-            "SELECT w.id, w.organization_id FROM wells w "
+            "SELECT w.id, w.organization_id, w.well_code FROM wells w "
             # Typed Boolean predicates: ``= 0`` raises "operator does not
             # exist: boolean = integer" on PostgreSQL (F01). ``IS NOT TRUE``
             # reads identically on PostgreSQL and SQLite, including NULL.
@@ -538,14 +558,49 @@ def upgrade() -> None:
             "AND EXISTS (SELECT 1 FROM well_sections s WHERE s.well_id = w.id AND s.scope = 'drilling')"
         )
     ).fetchall()
-    for well_id, organization_id in wells:
-        existing = bind.execute(
-            sa.text("SELECT id FROM well_drilling_paths WHERE well_id = :wid LIMIT 1"),
+    for well_id, organization_id, well_code in wells:
+        section_rows = bind.execute(
+            sa.text(
+                "SELECT s.id, s.hole_section_id, s.path_id, s.instance_id,"
+                " COALESCE(h.section_code, ''), COALESCE(h.section_name, '')"
+                " FROM well_sections s"
+                " LEFT JOIN hole_sections h ON h.id = s.hole_section_id"
+                " WHERE s.well_id = :wid AND s.scope = 'drilling' ORDER BY s.sort_order, s.id"
+            ),
             {"wid": well_id},
-        ).scalar()
-        if existing is None:
+        ).fetchall()
+        unmapped = [row for row in section_rows if row[3] is None]
+        if not unmapped:
+            continue  # already mapped: a retry is a no-op for this well
+
+        any_ph = any_st = any_mh = False
+        for _sid, _hs, _p, _i, code, name in section_rows:
+            ph, st, mh = _section_hints(code, name)
+            any_ph = any_ph or ph
+            any_st = any_st or st
+            any_mh = any_mh or mh
+        suffix = _re.split(r"[^A-Z0-9]+", (well_code or "").upper())
+        suffix_labelled = len(suffix) > 1 and suffix[-1] in {"PH", "MH", "ST"}
+        conventional = not any_ph and not any_st and not suffix_labelled
+
+        existing_paths = bind.execute(
+            sa.text(
+                "SELECT id FROM well_drilling_paths WHERE well_id = :wid"
+                " ORDER BY programme_order, path_number, id"
+            ),
+            {"wid": well_id},
+        ).scalars().all()
+        path_id: str | None = None
+        if len(existing_paths) == 1:
+            # Exactly one path already owns this well's history: no guesswork.
+            path_id = existing_paths[0]
+        elif len(existing_paths) > 1:
+            # Several paths already exist; a section row without its own path
+            # reference cannot be attributed safely — left for review.
+            path_id = None
+        elif conventional:
             path_id = str(uuid4())
-            stamp = datetime.now(timezone.utc).isoformat()
+            stamp = datetime.now(timezone.utc)
             bind.execute(
                 sa.text(
                     "INSERT INTO well_drilling_paths (id, organization_id, well_id, path_type, path_number,"
@@ -558,57 +613,47 @@ def upgrade() -> None:
                 ),
                 {"id": path_id, "org": organization_id, "well": well_id, "now": stamp},
             )
-        else:
-            path_id = existing
-        section_rows = bind.execute(
-            sa.text(
-                "SELECT id, hole_section_id FROM well_sections"
-                " WHERE well_id = :wid AND scope = 'drilling' ORDER BY sort_order, id"
-            ),
-            {"wid": well_id},
-        ).fetchall()
+        # else: no path and no unambiguous evidence (PH-only, ST-like,
+        # suffix-labelled or conflicting) — every row stays unmapped and the
+        # forward repair records the well as an exception.
+
         max_wb = bind.execute(
             sa.text("SELECT COALESCE(MAX(wb_number), 0) FROM well_section_instances WHERE well_id = :wid"),
             {"wid": well_id},
         ).scalar() or 0
-        stamp = datetime.now(timezone.utc).isoformat()
-        for section_id, hole_section_id in section_rows:
-            linked = bind.execute(
-                sa.text("SELECT id FROM well_section_instances WHERE well_id = :wid AND hole_section_id = :hs LIMIT 1"),
-                {"wid": well_id, "hs": hole_section_id},
-            ).scalar()
-            if linked is None:
-                max_wb += 1
-                instance_id = str(uuid4())
-                bind.execute(
-                    sa.text(
-                        "INSERT INTO well_section_instances (id, organization_id, well_id, path_id, wb_number,"
-                        " wb_code, hole_section_id, origin, execution_state, verified_start_at, verified_finish_at,"
-                        " actual_md_from_m, actual_md_to_m, evidence_state, revision, remarks, created_at, updated_at)"
-                        " VALUES (:id, :org, :well, :path, :num, :code, :hs, 'original', 'planned', NULL, NULL,"
-                        " NULL, NULL, 'pending', 1, 'Mapped from configured section by wellbore register migration',"
-                        " :now, :now)"
-                    ),
-                    {
-                        "id": instance_id, "org": organization_id, "well": well_id, "path": path_id,
-                        "num": max_wb, "code": f"WB-{max_wb:03d}", "hs": hole_section_id, "now": stamp,
-                    },
-                )
-                bind.execute(
-                    sa.text(
-                        "UPDATE well_sections SET path_id = :path, instance_id = :inst"
-                        " WHERE id = :sid AND path_id IS NULL AND instance_id IS NULL"
-                    ),
-                    {"path": path_id, "inst": instance_id, "sid": section_id},
-                )
-            else:
-                bind.execute(
-                    sa.text(
-                        "UPDATE well_sections SET path_id = COALESCE(path_id, :path),"
-                        " instance_id = COALESCE(instance_id, :inst) WHERE id = :sid"
-                    ),
-                    {"path": path_id, "inst": linked, "sid": section_id},
-                )
+        stamp = datetime.now(timezone.utc)
+        for section_id, hole_section_id, section_path_id, _linked, _code, _name in unmapped:
+            # The row's own path reference always wins; otherwise the one
+            # unambiguous path resolved above. No path → unresolved (review).
+            target_path = section_path_id or path_id
+            if target_path is None:
+                continue
+            max_wb += 1
+            instance_id = str(uuid4())
+            bind.execute(
+                sa.text(
+                    "INSERT INTO well_section_instances (id, organization_id, well_id, path_id, wb_number,"
+                    " wb_code, hole_section_id, origin, execution_state, verified_start_at, verified_finish_at,"
+                    " actual_md_from_m, actual_md_to_m, evidence_state, revision, remarks, created_at, updated_at)"
+                    " VALUES (:id, :org, :well, :path, :num, :code, :hs, 'original', 'planned', NULL, NULL,"
+                    " NULL, NULL, 'pending', 1, 'Mapped from configured section by wellbore register migration',"
+                    " :now, :now)"
+                ),
+                {
+                    "id": instance_id, "org": organization_id, "well": well_id, "path": target_path,
+                    "num": max_wb, "code": f"WB-{max_wb:03d}", "hs": hole_section_id, "now": stamp,
+                },
+            )
+            # Stable source-to-target: only THIS source row is linked, and only
+            # while it is still unmapped, so a repeated run can never re-point
+            # a mapped row or mint a second occurrence for it.
+            bind.execute(
+                sa.text(
+                    "UPDATE well_sections SET path_id = :path, instance_id = :inst"
+                    " WHERE id = :sid AND instance_id IS NULL"
+                ),
+                {"path": target_path, "inst": instance_id, "sid": section_id},
+            )
 
 
 def downgrade() -> None:

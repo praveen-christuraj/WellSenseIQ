@@ -204,6 +204,13 @@ export type DailyCostEntry = {
 
 export type DailyCostLineBase = {
   id?: string | null; activity_id: string; hole_section_id: string | null; phase_id: string | null
+  /**
+   * Permanent wellbore occurrence this line prices (F04): required when the
+   * locked plan contains the same master size on more than one path.
+   */
+  section_instance_id?: string | null
+  /** Path worksheet this line is filed under (Revision 2 §5.2); null = Unassigned. */
+  worksheet_id?: string | null
   /** Set when a Services or Consumables line is costed against an unplanned section (outside the AFE). */
   unplanned_section_id?: string | null
   sub_activity_id: string | null; vendor_id: string | null; party_name: string
@@ -402,10 +409,29 @@ export type DailyCostWellMudOverviewItem = {
   // Mud Chemicals on unplanned sections, already inside actual_mud_chemicals.
   unplanned_mud_chemicals?: string
 }
+/** One path worksheet (or the explicit Common bucket) under a sheet header. */
+export type DailyCostWorksheet = {
+  id: string
+  path_id: string | null
+  path_code: string
+  path_type: string
+  bucket_key: string
+  is_common: boolean
+  status: string
+  revision: number
+  line_count: number
+  amount: string
+  amount_usd: string
+  created_at: string | null
+  updated_at: string | null
+}
+
 export type DailyCostDay = {
   entry: DailyCostEntry; services: DailyCostServiceLine[]; consumables: DailyCostConsumableLine[]
   tangibles: DailyCostTangibleLine[]; other_expenses: DailyCostOtherExpenseLine[]
   comparison: DailyCostComparison; warnings: DailyCostWarning[]
+  /** Per-path cost columns for the printed sheet; empty until worksheets exist. */
+  worksheets?: DailyCostWorksheet[]
   progress: WellProgressScope | null
 }
 export type DailyCostPreview = {
@@ -547,6 +573,7 @@ export function saveFromDay(day: DailyCostDay): DailyCostSavePayload {
       : null,
     services: day.services.map(line => ({
       id: line.id, activity_id: line.activity_id, hole_section_id: line.hole_section_id,
+      section_instance_id: line.section_instance_id, worksheet_id: line.worksheet_id,
       phase_id: line.phase_id, sub_activity_id: line.sub_activity_id,
       vendor_id: line.vendor_id, party_name: line.party_name, quantity: line.quantity,
       currency: line.currency, ...lineFxAndDepth(line), override_rate: line.override_rate, override_reason: line.override_reason,
@@ -562,6 +589,7 @@ export function saveFromDay(day: DailyCostDay): DailyCostSavePayload {
     })),
     consumables: day.consumables.map(line => ({
       id: line.id, activity_id: line.activity_id, hole_section_id: line.hole_section_id,
+      section_instance_id: line.section_instance_id, worksheet_id: line.worksheet_id,
       phase_id: line.phase_id, sub_activity_id: line.sub_activity_id,
       vendor_id: line.vendor_id, party_name: line.party_name, quantity: line.quantity,
       currency: line.currency, ...lineFxAndDepth(line), override_rate: line.override_rate, override_reason: line.override_reason,
@@ -570,6 +598,7 @@ export function saveFromDay(day: DailyCostDay): DailyCostSavePayload {
     })),
     tangibles: day.tangibles.map(line => ({
       id: line.id, activity_id: line.activity_id, hole_section_id: line.hole_section_id,
+      section_instance_id: line.section_instance_id, worksheet_id: line.worksheet_id,
       phase_id: line.phase_id, sub_activity_id: line.sub_activity_id,
       vendor_id: line.vendor_id, party_name: line.party_name, quantity: line.quantity,
       currency: line.currency, ...lineFxAndDepth(line), override_rate: line.override_rate, override_reason: line.override_reason,
@@ -577,6 +606,7 @@ export function saveFromDay(day: DailyCostDay): DailyCostSavePayload {
     })),
     other_expenses: day.other_expenses.map(line => ({
       id: line.id, activity_id: line.activity_id, hole_section_id: line.hole_section_id,
+      section_instance_id: line.section_instance_id, worksheet_id: line.worksheet_id,
       phase_id: line.phase_id, sub_activity_id: line.sub_activity_id,
       vendor_id: line.vendor_id, party_name: line.party_name, quantity: line.quantity,
       currency: line.currency, ...lineFxAndDepth(line), override_rate: null, override_reason: '',
