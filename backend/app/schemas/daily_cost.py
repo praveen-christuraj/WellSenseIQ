@@ -108,6 +108,12 @@ class DailyCostLineInput(_Strict):
     client_key: str | None = Field(default=None, max_length=64)
     activity_id: str = Field(min_length=1, max_length=36)
     hole_section_id: str | None = Field(default=None, max_length=36)
+    # Permanent occurrence when the master size occurs on more than one path
+    # (F04): names the exact frozen scope row this line prices.
+    section_instance_id: str | None = Field(default=None, max_length=36)
+    # Path worksheet this line is filed under (Revision 2 §5.2). Null keeps
+    # legacy attribution — Unassigned, never silently common.
+    worksheet_id: str | None = Field(default=None, max_length=36)
     phase_id: str | None = Field(default=None, max_length=36)
     sub_activity_id: str | None = Field(default=None, max_length=36)
     vendor_id: str | None = Field(default=None, max_length=36)
@@ -624,6 +630,11 @@ class DailyCostLineOut(BaseModel):
     activity_code: str
     activity_name: str
     hole_section_id: str | None
+    # Permanent wellbore occurrence this line prices (F04) and the path
+    # worksheet it is filed under (Revision 2 §5.2). NULL on legacy rows —
+    # shown as Unassigned, never silently treated as common.
+    section_instance_id: str | None = None
+    worksheet_id: str | None = None
     section_code: str
     section_name: str
     phase_id: str | None
@@ -858,6 +869,29 @@ class DailyCostComparison(BaseModel):
     reconciled_items_count: int = 0
 
 
+class DailyCostWorksheetOut(BaseModel):
+    """One path worksheet (or the explicit Common bucket) under a header.
+
+    Amounts are the summed native and standard/USD values of the lines filed
+    under this worksheet; ``is_common`` marks the explicitly chosen shared
+    bucket, which is never inferred from an unattributed line.
+    """
+
+    id: str
+    path_id: str | None = None
+    path_code: str = ""
+    path_type: str = ""
+    bucket_key: str
+    is_common: bool = False
+    status: str = "draft"
+    revision: int = 1
+    line_count: int = 0
+    amount: Decimal = Decimal("0")
+    amount_usd: Decimal = Decimal("0")
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
 class DailyCostSectionDepthOut(BaseModel):
     """Last depth value entered for a (date, well, section) in standardized metres."""
 
@@ -1040,6 +1074,9 @@ class DailyCostDayOut(BaseModel):
     other_expenses: list[DailyCostOtherExpenseLineOut]
     comparison: DailyCostComparison
     warnings: list[DailyCostWarnings]
+    # One row per path worksheet (plus an explicit Common bucket when used):
+    # the per-path cost columns the printed sheet shows beside the day total.
+    worksheets: list[DailyCostWorksheetOut] = Field(default_factory=list)
     # Milestones of the sheet's AFE scope, counted to the sheet's cost date.
     progress: DailyCostWellProgress | None = None
 
@@ -1691,3 +1728,21 @@ class DailyCostElapsedOut(_Strict):
     include_draft: bool = True
     kpis: DailyCostElapsedKpiOut
     rows: list[DailyCostElapsedRowOut]
+
+
+class DailyCostWorksheetIn(BaseModel):
+    """Explicitly open a worksheet tab under a daily sheet header.
+
+    ``path_id`` names a path of the sheet's well; ``common`` opens the shared
+    bucket. Common is only ever created by this explicit choice — an
+    unattributed line stays Unassigned (Revision 2 §5.2).
+    """
+
+    path_id: str | None = Field(default=None, max_length=36)
+    common: bool = False
+
+    @model_validator(mode="after")
+    def exactly_one_target(self):
+        if bool(self.path_id) == bool(self.common):
+            raise ValueError("Choose a path worksheet or the explicit Common bucket.")
+        return self

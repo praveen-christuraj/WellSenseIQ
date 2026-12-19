@@ -90,6 +90,9 @@ export type WellPlanAdjustment = {
   depth_unit: string
   well_code: string
   well_name: string
+  // When set ('MH' only), this approved revision is the authority that adds
+  // a Main Hole path to the well.
+  adds_path_type?: string | null
   created_by: string
   approved_by: string
   approved_at: string | null
@@ -102,6 +105,8 @@ export type WellPlanAdjustmentInput = {
   reason: string
   sow_summary?: string
   sections: PlanSectionEntry[]
+  // 'MH' only: the approved revision authorizes adding a Main Hole path.
+  adds_path_type?: 'MH' | null
 }
 
 // ---------------------------------------------------------------------------

@@ -278,6 +278,24 @@ def _validate_adds_path_type(
                 "configured — a later revision only adds a Main Hole."
             ),
         )
+    if adds_path_type == "ST":
+        # A sidetrack is never pre-planned (F12): it exists only after actual
+        # parent drilling and a recorded field decision through the explicit
+        # Initiate Sidetrack command. No revision, template, import or bulk
+        # action may originate one.
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "A sidetrack cannot be added by a plan revision. It originates only from a "
+                "recorded field decision after actual drilling — use Initiate Sidetrack on the "
+                "parent path."
+            ),
+        )
+    if adds_path_type != "MH":
+        raise HTTPException(
+            status_code=422,
+            detail="adds_path_type must be MH (or omitted) — only a Main Hole is added by revision",
+        )
     existing = db.scalar(
         select(WellDrillingPath.id).where(
             WellDrillingPath.organization_id == organization_id,
@@ -640,6 +658,9 @@ def _plan_out(db: Session, row: WellPlanAdjustment, well: Well | None = None) ->
         depth_unit=(well.scope_value(row.configuration_scope, "depth_unit") if well else "m"),
         well_code=well.well_code if well else "",
         well_name=well.well_name if well else "",
+        # The approved revision's path authority (MH only) so the register can
+        # show which revision authorized a late Main Hole.
+        adds_path_type=row.adds_path_type,
         created_by=row.created_by or "",
         approved_by=row.approved_by or "",
         approved_at=row.approved_at,
@@ -693,6 +714,12 @@ def create_well_plan_adjustment(
     blocker = well_lifecycle.planning_blocker(well, data.configuration_scope, "recording a plan adjustment")
     if blocker:
         raise HTTPException(status_code=409, detail=blocker)
+    if data.adds_path_type:
+        # Naming a path a revision will add is an enhanced write (rollout
+        # switch, section 9.1): conventional revisions never carry one.
+        from app.services.drilling_paths import require_enhanced_writes
+
+        require_enhanced_writes(db, organization_id)
     open_draft = db.scalar(
         select(WellPlanAdjustment.revision_number).where(
             WellPlanAdjustment.organization_id == organization_id,
@@ -787,6 +814,9 @@ def update_well_plan_adjustment(
             db, organization_id, well_for_validation, data.adds_path_type, row.configuration_scope
         )
         if data.adds_path_type != row.adds_path_type:
+            from app.services.drilling_paths import require_enhanced_writes
+
+            require_enhanced_writes(db, organization_id)
             row.adds_path_type = data.adds_path_type
             changed.append("added path authority")
     if data.sections is not None:
@@ -852,9 +882,51 @@ def _set_well_plan_status(
         row.status = "approved"
         row.approved_by = _actor_name(user)
         row.approved_at = _now()
+        activation_note = ""
+        # F09/F11: the approval transaction is the single activation point for
+        # a late Main Hole. The path is created here — atomically with the
+        # approval, at most once, and keyed to this revision — so a concurrent
+        # retry or a later replay can never activate a second MH or modify PH.
+        if row.adds_path_type == "MH" and row.configuration_scope == "drilling" and well is not None:
+            from app.services.drilling_paths import paths_for_well, require_enhanced_writes
+
+            require_enhanced_writes(db, organization_id)
+            existing_paths = paths_for_well(db, organization_id, well.id)
+            if not any(path.path_type == "MH" for path in existing_paths):
+                from uuid import uuid4
+
+                from app.models.drilling_path import WellDrillingPath
+
+                number = max(
+                    (path.path_number for path in existing_paths if path.path_type == "MH"),
+                    default=0,
+                ) + 1
+                mh_path = WellDrillingPath(
+                    id=str(uuid4()),
+                    organization_id=organization_id,
+                    well_id=well.id,
+                    path_type="MH",
+                    path_number=number,
+                    path_code=f"MH-{number:02d}",
+                    programme_order=max(
+                        (path.programme_order for path in existing_paths), default=0
+                    )
+                    + 1,
+                    origin="added_by_revision",
+                    status="planned",
+                    plan_adjustment_id=row.id,
+                    remarks=f"Main Hole activated by approved plan adjustment Rev {row.revision_number}",
+                    created_by=_actor_name(user),
+                )
+                db.add(mh_path)
+                db.flush()
+                activation_note = f" Main Hole {mh_path.path_code} activated by this revision."
+            else:
+                activation_note = " Main Hole already active under an earlier application of this revision."
         action, summary = "approve", (
             f"Approved {row.configuration_scope} plan adjustment Rev {row.revision_number} for well "
             f"{well.well_code if well else ''}: {Decimal(row.planned_days_after):,.3f} days"
+            + activation_note
             + (f". {remarks.strip()}" if remarks.strip() else "")
         )
     else:

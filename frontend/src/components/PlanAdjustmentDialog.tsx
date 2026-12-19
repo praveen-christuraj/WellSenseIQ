@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AddRounded, ArrowDownwardRounded, ArrowUpwardRounded, DeleteOutlineRounded } from '@mui/icons-material'
-import { Alert, Box, Button, Card, CardContent, CircularProgress, Divider, MenuItem, Paper, TextField, Typography } from '@mui/material'
+import { Alert, Box, Button, Card, CardContent, CircularProgress, Divider, FormControlLabel, MenuItem, Paper, Switch, TextField, Typography } from '@mui/material'
 import { ErrorMessage, FormDialog, PanelDialog, Tag } from './Common'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
@@ -98,6 +98,9 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
   const [error, setError] = useState('')
   const [reason, setReason] = useState('')
   const [scopeSummary, setScopeSummary] = useState('')
+  // Declares that this revision adds a Main Hole path (adds_path_type = MH).
+  // The approved revision — not a free-text id — authorizes the late MH.
+  const [addsMainHole, setAddsMainHole] = useState(false)
   const [sections, setSections] = useState<SectionInput[]>([])
   const [baseline, setBaseline] = useState<BaselineMap>(new Map())
   const [configuredTotalDays, setConfiguredTotalDays] = useState(0)
@@ -258,6 +261,7 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
     setEditingId(adjustment.id)
     setReason(adjustment.reason)
     setScopeSummary(adjustment.sow_summary)
+    setAddsMainHole(adjustment.adds_path_type === 'MH')
     seedFromDraft(adjustment)
     setFormError('')
   }
@@ -266,6 +270,7 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
     setEditingId(null)
     setReason('')
     setScopeSummary('')
+    setAddsMainHole(false)
     setFormError('')
     if (configuration) seedFromConfiguration(configuration)
   }
@@ -288,13 +293,16 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
     setSaving(true)
     setFormError('')
     try {
+      const addsPathType = addsMainHole && scope === 'drilling' ? 'MH' as const : null
       if (editingId) {
         await updateWellPlanAdjustment(editingId, {
           reason: reason.trim(), sow_summary: scopeSummary.trim(), sections: toPayload(),
+          adds_path_type: addsPathType,
         })
       } else {
         await createWellPlanAdjustment(well.id, {
           configuration_scope: scope, reason: reason.trim(), sow_summary: scopeSummary.trim(), sections: toPayload(),
+          adds_path_type: addsPathType,
         })
       }
       cancelEdit()
@@ -387,6 +395,12 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
               <Box display="grid" gap={1.5}>
                 <TextField label="Reason" required fullWidth value={reason} onChange={event => setReason(event.target.value)} inputProps={{ maxLength: 500 }} helperText="Why the plan changed — recorded permanently with the revision."/>
                 <TextField label="Scope summary" fullWidth multiline minRows={2} value={scopeSummary} onChange={event => setScopeSummary(event.target.value)} inputProps={{ maxLength: 2000 }} helperText="Narrative of what the scope change adds or removes."/>
+                {scope === 'drilling' && (
+                  <FormControlLabel
+                    control={<Switch checked={addsMainHole} onChange={event => setAddsMainHole(event.target.checked)} size="small"/>}
+                    label="This revision adds a Main Hole path (late MH authority)"
+                  />
+                )}
                 <Box display="flex" justifyContent="space-between" alignItems="center" gap={1} flexWrap="wrap">
                   <Box><Typography fontWeight={800} fontSize={13}>Revised sections and phases</Typography>
                     <Typography color="text.secondary" fontSize={11.5} mt={.25}>Each row starts from the entered value — changed values are marked, new rows are tagged New.</Typography></Box>
@@ -504,6 +518,7 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
                   <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
                     <Typography fontWeight={800} fontSize={14}>Revision {adjustment.revision_number}</Typography>
                     <Tag tone={SOW_STATUS_TONE[adjustment.status]}>{SOW_STATUS_LABEL[adjustment.status]}</Tag>
+                    {adjustment.adds_path_type === 'MH' && <Tag tone="info">Adds Main Hole</Tag>}
                     <Typography fontSize={12} color="text.secondary">
                       {formatWatDateTime(adjustment.created_at)} by {adjustment.created_by || 'workspace user'}
                     </Typography>

@@ -286,12 +286,20 @@ class DailyCostBaselineBudgetLine(Base):
 
 
 class DailyCostBaselineSection(Base):
-    """Well section snapshot: daily validation never follows a later plan edit."""
+    """Well section snapshot: daily validation never follows a later plan edit.
+
+    Identity is the permanent wellbore occurrence (``section_instance_id``),
+    carried through ``scope_key`` so two occurrences of one master size — a
+    pilot and a main hole — survive as separate frozen rows (F04). Legacy
+    rows without an occurrence keep their master key, and the master
+    reference itself stays on ``hole_section_id``.
+    """
 
     __tablename__ = "daily_cost_baseline_sections"
     __table_args__ = (
-        UniqueConstraint("baseline_id", "hole_section_id", name="uq_daily_cost_baseline_section"),
+        UniqueConstraint("baseline_id", "scope_key", name="uq_daily_cost_baseline_section_scope"),
         Index("ix_daily_cost_baseline_sections_baseline", "baseline_id", "sort_order"),
+        Index("ix_daily_cost_baseline_sections_instance", "section_instance_id"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
@@ -302,6 +310,14 @@ class DailyCostBaselineSection(Base):
         ForeignKey("daily_cost_baselines.id", ondelete="CASCADE"), nullable=False, index=True
     )
     hole_section_id: Mapped[str] = mapped_column(ForeignKey("hole_sections.id", ondelete="RESTRICT"), nullable=False)
+    # Durable occurrence this frozen row prices (NULL on legacy rows whose
+    # attribution could not be proven — never guessed from live config).
+    section_instance_id: Mapped[str | None] = mapped_column(
+        ForeignKey("well_section_instances.id", ondelete="SET NULL"), nullable=True
+    )
+    # Stable uniqueness key: the occurrence when known, otherwise the legacy
+    # master key. Set once when the baseline freezes; never rewritten.
+    scope_key: Mapped[str] = mapped_column(String(64), nullable=False)
     section_code_snapshot: Mapped[str] = mapped_column(String(50), nullable=False)
     section_name_snapshot: Mapped[str] = mapped_column(String(150), nullable=False)
     from_depth: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=False)
@@ -490,6 +506,12 @@ class DailyCostLine(Base):
     sub_activity_party_snapshot: Mapped[str] = mapped_column(String(200), default="", server_default="", nullable=False)
     hole_section_id: Mapped[str | None] = mapped_column(
         ForeignKey("hole_sections.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    # Permanent wellbore occurrence this line prices (F04): the durable
+    # reference that survives a master size recurring on another path. NULL on
+    # legacy lines whose attribution was never recorded — never inferred.
+    section_instance_id: Mapped[str | None] = mapped_column(
+        ForeignKey("well_section_instances.id", ondelete="SET NULL"), nullable=True, index=True
     )
     phase_id: Mapped[str | None] = mapped_column(ForeignKey("phases.id", ondelete="RESTRICT"), nullable=True, index=True)
     sub_activity_id: Mapped[str | None] = mapped_column(

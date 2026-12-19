@@ -320,6 +320,9 @@ class OpsActivityBlockIn(_Strict):
     # Review order: Hole Section -> Phase -> Sub-phase -> Activity -> Allocation
     # -> Cause -> Operations -> Agency / service vendor -> Responsible agency label.
     hole_section_id: str | None = None
+    # Path and permanent occurrence this line's work belongs to (section 10).
+    path_id: str | None = Field(default=None, max_length=36)
+    section_instance_id: str | None = Field(default=None, max_length=36)
     phase_id: str | None = None
     sub_phase_id: str | None = None
     activity_id: str | None = None
@@ -696,6 +699,10 @@ class OpsSurveyIn(_Strict):
     model_config = ConfigDict(from_attributes=True, extra="forbid")
     md_m: Decimal3 | None = None
     tvd_m: Decimal3 | None = None
+    # Path and occurrence of the station (section 11): equal-MD stations on
+    # different branches stay distinct because their path differs.
+    path_id: str | None = Field(default=None, max_length=36)
+    section_instance_id: str | None = Field(default=None, max_length=36)
     inc_deg: Decimal3 | None = Field(default=None, ge=0, le=180)
     azi_deg: Decimal3 | None = Field(default=None, ge=0, le=360)
     ns_m: Decimal3 | None = None

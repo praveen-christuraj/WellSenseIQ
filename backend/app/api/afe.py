@@ -10,6 +10,8 @@ from fastapi import APIRouter, Depends, Request, Response
 from app.api.deps import Current, Db, require
 from app.schemas.afe import (
     AfeBulkActionResponse,
+    AfePathAssignmentIn,
+    AfePathAssignmentOut,
     AfeCreate,
     AfeEstimateOut,
     AfeExportAudit,
@@ -154,3 +156,25 @@ def export_audit(data: AfeExportAudit, request: Request, db: Db, user: Current) 
         request=request,
     )
     return Response(status_code=204)
+
+
+@router.get(
+    "/afes/{afe_id}/path-assignments",
+    response_model=list[AfePathAssignmentOut],
+    dependencies=[Depends(require("afe:read"))],
+)
+def list_path_assignments(afe_id: str, db: Db, user: Current) -> list[AfePathAssignmentOut]:
+    """Which approved path this AFE funds (F03 — one path per AFE)."""
+    return service.list_path_assignments(db, user.organization_id, afe_id)
+
+
+@router.post(
+    "/afes/{afe_id}/path-assignments",
+    response_model=list[AfePathAssignmentOut],
+    dependencies=[Depends(require("afe:estimate"))],
+)
+def set_path_assignment(
+    afe_id: str, data: AfePathAssignmentIn, request: Request, db: Db, user: Current
+) -> list[AfePathAssignmentOut]:
+    """Attach this AFE's separate funding to one approved path (audited)."""
+    return service.set_path_assignment(db, user.organization_id, afe_id, data, user, request)

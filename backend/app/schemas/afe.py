@@ -569,6 +569,10 @@ class ScopeSectionOut(DecimalResponseModel):
     to_depth: Decimal
     from_depth_m: Decimal | None = None
     to_depth_m: Decimal | None = None
+    # Permanent path / occurrence identity of this configured row (F04): one
+    # master size can occur on several paths of the same physical well.
+    path_id: str | None = None
+    instance_id: str | None = None
     total_days: Decimal
     phases: list[ScopePhaseOut]
 
@@ -749,3 +753,28 @@ class AfeReference(BaseModel):
 AfeOut.model_rebuild()
 AfeOverview.model_rebuild()
 AfeEstimateOut.model_rebuild()
+
+
+class AfePathAssignmentIn(BaseModel):
+    """Assign one approved path to this AFE (F03): separate approved funding.
+
+    ``section_instance_ids`` names the exact wellbore occurrences the AFE
+    funds (e.g. only MH 0–3,000 even where the path also carries the pilot).
+    Omitted means every live section currently on the path.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    path_id: str = Field(min_length=1, max_length=36)
+    section_instance_ids: list[str] | None = Field(default=None, max_length=100)
+
+
+class AfePathAssignmentOut(BaseModel):
+    path_id: str
+    hole_section_ids: list[str]
+    section_instance_ids: list[str]
+    scope_id: str | None = None
+    source: str = "user"
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    created_by: str | None = None

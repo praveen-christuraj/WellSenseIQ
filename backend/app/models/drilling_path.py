@@ -440,6 +440,8 @@ class WellRigAssignment(Base):
     )
     reason: Mapped[str] = mapped_column(String(1000), default="", server_default="", nullable=False)
     actor: Mapped[str] = mapped_column(String(255), default="", server_default="", nullable=False)
+    # Optimistic concurrency: bumped whenever the window is closed or edited.
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
 
 
@@ -479,6 +481,8 @@ class WellPathPolicyHistory(Base):
     reason: Mapped[str] = mapped_column(String(1000), default="", server_default="", nullable=False)
     policy_code_snapshot: Mapped[str] = mapped_column(String(50), default="", server_default="", nullable=False)
     policy_name_snapshot: Mapped[str] = mapped_column(String(200), default="", server_default="", nullable=False)
+    # Optimistic concurrency: bumped when the effective window closes.
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
 
 

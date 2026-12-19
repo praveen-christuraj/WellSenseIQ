@@ -627,6 +627,15 @@ class OpsActivityBlock(Base):
     # Hole Section -> Phase -> Sub-phase -> Activity -> Allocation -> Cause ->
     # Operations -> Agency / service vendor -> Responsible agency label.
     hole_section_id: Mapped[str | None] = mapped_column(ForeignKey("hole_sections.id", ondelete="SET NULL"), nullable=True)
+    # Path and permanent occurrence this block's work belongs to (section 10):
+    # identity travels with the line so one chronological history can be read
+    # per path without re-deriving it from the hole-section master.
+    path_id: Mapped[str | None] = mapped_column(
+        ForeignKey("well_drilling_paths.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    section_instance_id: Mapped[str | None] = mapped_column(
+        ForeignKey("well_section_instances.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     phase_id: Mapped[str | None] = mapped_column(ForeignKey("phases.id", ondelete="SET NULL"), nullable=True)
     sub_phase_id: Mapped[str | None] = mapped_column(ForeignKey("ops_sub_phases.id", ondelete="SET NULL"), nullable=True)
     activity_id: Mapped[str | None] = mapped_column(ForeignKey("activities.id", ondelete="SET NULL"), nullable=True)
@@ -1024,6 +1033,14 @@ class OpsPlanSurveyStation(Base):
     source: Mapped[str] = mapped_column(String(20), nullable=False)
     source_file: Mapped[str] = mapped_column(String(255), nullable=False)
     source_sheet: Mapped[str] = mapped_column(String(100), nullable=False)
+    # Planned stations bind to a path (and occurrence) so each branch's
+    # programme draws independently (section 11).
+    path_id: Mapped[str | None] = mapped_column(
+        ForeignKey("well_drilling_paths.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    section_instance_id: Mapped[str | None] = mapped_column(
+        ForeignKey("well_section_instances.id", ondelete="SET NULL"), nullable=True
+    )
     survey_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -1038,6 +1055,14 @@ class OpsSurvey(Base):
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     well_id: Mapped[str] = mapped_column(ForeignKey("wells.id", ondelete="RESTRICT"), nullable=False, index=True)
     scope: Mapped[str] = mapped_column(String(20), default="drilling", nullable=False)
+    # Path and occurrence this station belongs to (section 11): stations on
+    # different branches keep equal MDs apart because their path differs.
+    path_id: Mapped[str | None] = mapped_column(
+        ForeignKey("well_drilling_paths.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    section_instance_id: Mapped[str | None] = mapped_column(
+        ForeignKey("well_section_instances.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     report_id: Mapped[str | None] = mapped_column(ForeignKey("ops_daily_reports.id", ondelete="SET NULL"), nullable=True)
     station_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
     md_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
