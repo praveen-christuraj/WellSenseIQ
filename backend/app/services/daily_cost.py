@@ -69,7 +69,7 @@ from app.schemas.daily_cost import (
     DailyCostLihDay, DailyCostLihDeduction, DailyCostLihSummary,
     DailyCostImportRequest, DailyCostImportResponse, DailyCostOtherExpenseLineIn,
     DailyCostOtherExpenseLineOut, DailyCostOtherExpenseTypeOption, DailyCostOverview, DailyCostPreviewOut,
-    DailyCostRateOut, DailyCostReference, DailyCostReopenIn, DailyCostRigOption, DailyCostSaveIn,
+    DailyCostRateOut, DailyCostReference, DailyCostReopenIn, DailyCostRigOption, DailyCostSaveIn, DailyCostPathOption,
     DailyCostServiceRateItemOut,
     DailyCostSectionDepthOut, DailyCostSectionOption, DailyCostServiceLineIn, DailyCostServiceLineOut, DailyCostStatusIn,
     DailyCostSubActivityOption, DailyCostTangibleLineIn, DailyCostTangibleLineOut,
@@ -1367,7 +1367,7 @@ def reference_data(db: Session, organization_id: str) -> DailyCostReference:
             id=row.id,
             well_id=row.well_id,
             path_code=row.path_code,
-            path_name=row.path_name,
+            path_name=f"{row.path_code} ({row.path_type})",
             path_type=row.path_type,
             status=row.status,
             origin=row.origin,
@@ -9065,6 +9065,19 @@ def resolve_line_worksheet(
                 status_code=422,
                 detail="The selected worksheet does not belong to this daily sheet.",
             )
+        instance_id = getattr(section, "section_instance_id", None)
+        if row.path_id:
+            if instance_id:
+                instance_path_id = db.scalar(
+                    select(WellSectionInstance.path_id).where(
+                        WellSectionInstance.id == instance_id,
+                        WellSectionInstance.well_id == entry.well_id,
+                    )
+                )
+                if instance_path_id != row.path_id:
+                    raise HTTPException(status_code=422, detail="The selected worksheet does not match this line's wellbore occurrence.")
+            elif getattr(entry, "path_id", None) and entry.path_id != row.path_id:
+                raise HTTPException(status_code=422, detail="The selected worksheet does not match this daily sheet path.")
         return row.id
     instance_id = getattr(section, "section_instance_id", None)
     path_id: str | None = None
@@ -9093,21 +9106,23 @@ def ensure_worksheet(
             select(WellDrillingPath).where(
                 WellDrillingPath.id == data.path_id,
                 WellDrillingPath.well_id == entry.well_id,
+                WellDrillingPath.organization_id == organization_id,
             )
         )
         if path is None:
             raise HTTPException(status_code=422, detail="The selected path does not belong to this sheet's well.")
     worksheet = _get_worksheet(db, entry, path_id=path.id if path else None, create=True)
-    if worksheet is not None and path is not None:
+    if worksheet is not None:
+        label = path.path_code if path is not None else "Common"
         audit.record(
             db,
             organization_id=organization_id,
             actor=user,
             action="daily_cost.worksheet_open",
             entity_type="daily_cost_path_worksheet",
-            record_id=worksheet.id,
-            entity_label=f"{entry.daily_cost_code} / {path.path_code}",
-            summary=f"Opened path worksheet {path.path_code} for {entry.daily_cost_code}.",
+            entity_id=worksheet.id,
+            entity_label=f"{entry.daily_cost_code} / {label}",
+            summary=f"Opened {label} worksheet for {entry.daily_cost_code}.",
             request=request,
         )
     _commit(db)

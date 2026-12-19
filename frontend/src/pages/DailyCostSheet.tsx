@@ -1768,7 +1768,7 @@ export default function DailyCostSheet() {
           </Typography>
         </Box>
         <Box display="flex" gap={1.2} flexWrap="wrap">
-          {day.worksheets.map(sheet => (
+          {(day.worksheets ?? []).map(sheet => (
             <Box key={sheet.id} sx={{ minWidth: 190, border: '1px solid', borderColor: 'divider', borderRadius: 1.5, px: 1.4, py: 1 }}>
               <Box display="flex" gap={.8} alignItems="center" flexWrap="wrap">
                 <Typography fontWeight={800} fontSize={12.5}>

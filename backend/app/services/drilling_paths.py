@@ -40,6 +40,8 @@ from app.models.drilling_path import (
     WellDrillingPath,
     WellOccurrenceEvent,
     WellPathOrigin,
+    WellRigAssignment,
+    WellPathPolicyHistory,
     WellSectionInstance,
     WellboreRolloutSetting,
 )
