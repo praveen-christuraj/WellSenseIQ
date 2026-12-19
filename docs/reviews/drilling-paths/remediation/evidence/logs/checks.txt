@@ -1,0 +1,146 @@
+/tmp/venv/lib/python3.11/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+test_bulk_assign_rules_and_concurrency (operations_accounting_unittest.ApiWorkflowTests.test_bulk_assign_rules_and_concurrency) ... /home/user/WellSenseIQ/backend/checks/operations_accounting_unittest.py:55: SADeprecationWarning: The ``noload`` loader strategy is deprecated and will be removed in a future release.  This option produces incorrect results by returning ``None`` for related items. (deprecated since: 2.1) (This warning originated from the `configure_mappers()` process, which was invoked automatically in response to a user-initiated operation.)
+  org = Organization(slug="north", name="North Energy")
+2026-12-19 08:50:59,692 INFO app Starting WellSenseIQ in development mode; settings {'secret_key': '***2345', 'seed_admin_password': '', 'database_url': 'sqlite:////tmp/ws_ops_check_ptprmblk/ops_check.sqlite3', 'seed_admin_email': '', 'ollama_api_key': '', 'ai_api_key': ''}
+/tmp/venv/lib/python3.11/site-packages/alembic/config.py:604: DeprecationWarning: No path_separator found in configuration; falling back to legacy splitting on spaces, commas, and colons for prepend_sys_path.  Consider adding path_separator=os to Alembic config.
+  util.warn_deprecated(
+2026-12-19 08:50:59,731 WARNING app Database schema is not migrated yet; run `cd backend && alembic upgrade head`.
+2026-12-19 08:50:59,732 INFO app Backup scheduler started
+2026-12-19 08:50:59,970 INFO httpx HTTP Request: POST http://testserver/api/v1/auth/login "HTTP/1.1 200 OK"
+2026-12-19 08:51:01,031 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:01,417 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/a66c66ce-fdc5-4408-bc3b-d87ca612b6fa "HTTP/1.1 200 OK"
+2026-12-19 08:51:01,427 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports/bulk-assign "HTTP/1.1 422 Unprocessable Entity"
+2026-12-19 08:51:01,438 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports/bulk-assign "HTTP/1.1 409 Conflict"
+2026-12-19 08:51:01,457 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports/bulk-assign "HTTP/1.1 200 OK"
+2026-12-19 08:51:01,475 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/reports/a66c66ce-fdc5-4408-bc3b-d87ca612b6fa "HTTP/1.1 200 OK"
+ok
+test_cross_boundary_split_and_quarantine (operations_accounting_unittest.ApiWorkflowTests.test_cross_boundary_split_and_quarantine) ... 2026-12-19 08:51:02,978 INFO app Starting WellSenseIQ in development mode; settings {'secret_key': '***2345', 'seed_admin_password': '', 'database_url': 'sqlite:////tmp/ws_ops_check_ptprmblk/ops_check.sqlite3', 'seed_admin_email': '', 'ollama_api_key': '', 'ai_api_key': ''}
+/tmp/venv/lib/python3.11/site-packages/alembic/config.py:604: DeprecationWarning: No path_separator found in configuration; falling back to legacy splitting on spaces, commas, and colons for prepend_sys_path.  Consider adding path_separator=os to Alembic config.
+  util.warn_deprecated(
+2026-12-19 08:51:03,001 WARNING app Database schema is not migrated yet; run `cd backend && alembic upgrade head`.
+2026-12-19 08:51:03,174 INFO httpx HTTP Request: POST http://testserver/api/v1/auth/login "HTTP/1.1 200 OK"
+2026-12-19 08:51:03,196 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/plans "HTTP/1.1 200 OK"
+2026-12-19 08:51:03,215 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/plans/dde0a51b-be95-43ea-8820-87af146b55b7/items "HTTP/1.1 200 OK"
+2026-12-19 08:51:03,236 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/plans/dde0a51b-be95-43ea-8820-87af146b55b7/activate "HTTP/1.1 200 OK"
+2026-12-19 08:51:03,270 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:03,294 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:03,361 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/7e6322d6-7e92-4a01-a492-bfb409c171cd "HTTP/1.1 200 OK"
+2026-12-19 08:51:03,385 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/457fb655-05a6-4c70-9651-060f03b6bd89 "HTTP/1.1 409 Conflict"
+2026-12-19 08:51:03,412 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/reports/7e6322d6-7e92-4a01-a492-bfb409c171cd "HTTP/1.1 200 OK"
+2026-12-19 08:51:03,472 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/7e6322d6-7e92-4a01-a492-bfb409c171cd "HTTP/1.1 200 OK"
+ok
+test_include_drafts_default_rejected_exclusion_and_scope_sections (operations_accounting_unittest.ApiWorkflowTests.test_include_drafts_default_rejected_exclusion_and_scope_sections) ... 2026-12-19 08:51:05,095 INFO app Starting WellSenseIQ in development mode; settings {'secret_key': '***2345', 'seed_admin_password': '', 'database_url': 'sqlite:////tmp/ws_ops_check_ptprmblk/ops_check.sqlite3', 'seed_admin_email': '', 'ollama_api_key': '', 'ai_api_key': ''}
+2026-12-19 08:51:05,118 WARNING app Database schema is not migrated yet; run `cd backend && alembic upgrade head`.
+2026-12-19 08:51:05,306 INFO httpx HTTP Request: POST http://testserver/api/v1/auth/login "HTTP/1.1 200 OK"
+2026-12-19 08:51:05,335 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:05,376 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/b1658ab2-e61e-4574-8204-046f0a54b5b2 "HTTP/1.1 200 OK"
+2026-12-19 08:51:05,401 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:05,439 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/801c4d95-0a3f-4e61-a818-fda2e1be0031 "HTTP/1.1 200 OK"
+2026-12-19 08:51:05,463 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:05,502 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/d7ca846d-3ce2-4823-8813-fc45c804d0fc "HTTP/1.1 200 OK"
+2026-12-19 08:51:05,527 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:05,567 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/8d0264fa-9262-4d75-ac7e-d49549a2683f "HTTP/1.1 200 OK"
+2026-12-19 08:51:05,588 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/elapsed-days?well_id=aa1be716-f755-434d-96ee-c63cc260f045 "HTTP/1.1 200 OK"
+2026-12-19 08:51:05,602 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/elapsed-days?well_id=aa1be716-f755-434d-96ee-c63cc260f045&include_drafts=true "HTTP/1.1 200 OK"
+2026-12-19 08:51:05,647 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/summary?well_id=aa1be716-f755-434d-96ee-c63cc260f045 "HTTP/1.1 200 OK"
+2026-12-19 08:51:05,670 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/dashboard "HTTP/1.1 200 OK"
+ok
+test_pairing_blocked_on_save_and_sp_whole_minutes_and_clear (operations_accounting_unittest.ApiWorkflowTests.test_pairing_blocked_on_save_and_sp_whole_minutes_and_clear) ... 2026-12-19 08:51:07,378 INFO app Starting WellSenseIQ in development mode; settings {'secret_key': '***2345', 'seed_admin_password': '', 'database_url': 'sqlite:////tmp/ws_ops_check_ptprmblk/ops_check.sqlite3', 'seed_admin_email': '', 'ollama_api_key': '', 'ai_api_key': ''}
+2026-12-19 08:51:07,401 WARNING app Database schema is not migrated yet; run `cd backend && alembic upgrade head`.
+2026-12-19 08:51:07,595 INFO httpx HTTP Request: POST http://testserver/api/v1/auth/login "HTTP/1.1 200 OK"
+2026-12-19 08:51:07,618 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/plans "HTTP/1.1 200 OK"
+2026-12-19 08:51:07,641 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/plans/d22f1d15-7de8-4516-8843-c8c906c15a2d/items "HTTP/1.1 200 OK"
+2026-12-19 08:51:07,677 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/plans/d22f1d15-7de8-4516-8843-c8c906c15a2d/activate "HTTP/1.1 200 OK"
+2026-12-19 08:51:07,721 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:07,750 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/b193162c-3434-4543-bf61-783b3fe8cc73 "HTTP/1.1 422 Unprocessable Entity"
+2026-12-19 08:51:07,815 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/b193162c-3434-4543-bf61-783b3fe8cc73 "HTTP/1.1 200 OK"
+2026-12-19 08:51:07,903 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/b193162c-3434-4543-bf61-783b3fe8cc73 "HTTP/1.1 200 OK"
+2026-12-19 08:51:07,943 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/reports/b193162c-3434-4543-bf61-783b3fe8cc73 "HTTP/1.1 200 OK"
+ok
+test_remaining_acceptance_cases_and_reject_reversal (operations_accounting_unittest.ApiWorkflowTests.test_remaining_acceptance_cases_and_reject_reversal) ... 2026-12-19 08:51:09,896 INFO app Starting WellSenseIQ in development mode; settings {'secret_key': '***2345', 'seed_admin_password': '', 'database_url': 'sqlite:////tmp/ws_ops_check_ptprmblk/ops_check.sqlite3', 'seed_admin_email': '', 'ollama_api_key': '', 'ai_api_key': ''}
+2026-12-19 08:51:09,918 WARNING app Database schema is not migrated yet; run `cd backend && alembic upgrade head`.
+2026-12-19 08:51:10,117 INFO httpx HTTP Request: POST http://testserver/api/v1/auth/login "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,146 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,169 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/30842c6b-5e06-48bf-a790-16c8a35109db "HTTP/1.1 409 Conflict"
+2026-12-19 08:51:10,193 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/30842c6b-5e06-48bf-a790-16c8a35109db "HTTP/1.1 422 Unprocessable Entity"
+2026-12-19 08:51:10,243 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/30842c6b-5e06-48bf-a790-16c8a35109db "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,268 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,312 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/25a7871f-2e65-4536-a65e-67e3a4c9fb1b "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,336 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,355 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/2ded20ae-8284-467e-b79b-02ad171460d1 "HTTP/1.1 422 Unprocessable Entity"
+2026-12-19 08:51:10,384 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,419 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/5dc2f2e8-93c1-4904-92f5-540bc16a6e8c "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,457 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports/5dc2f2e8-93c1-4904-92f5-540bc16a6e8c/submit "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,473 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/plans "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,489 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/plans/5eeaf953-4533-4389-b76d-20252e639352/items "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,510 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/plans/5eeaf953-4533-4389-b76d-20252e639352/activate "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,542 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,579 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/bd46a4e5-a111-483b-9c53-152b93f171ed "HTTP/1.1 422 Unprocessable Entity"
+2026-12-19 08:51:10,644 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/bd46a4e5-a111-483b-9c53-152b93f171ed "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,746 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports/bd46a4e5-a111-483b-9c53-152b93f171ed/submit "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,827 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports/bd46a4e5-a111-483b-9c53-152b93f171ed/reject "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,870 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,928 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/274e0ead-5b32-44e5-b926-ccb7b4ef5d57 "HTTP/1.1 200 OK"
+2026-12-19 08:51:10,968 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:11,033 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/e4ac2989-70f7-4c7e-abd6-d77ec92ffe1b "HTTP/1.1 200 OK"
+2026-12-19 08:51:11,085 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:11,150 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/1a9c3969-cc19-46ca-81f8-a083b384f892 "HTTP/1.1 200 OK"
+2026-12-19 08:51:11,184 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/elapsed-days?well_id=dc4c8ee2-74c7-444c-92a5-46f03cf60d77&scope=drilling "HTTP/1.1 200 OK"
+2026-12-19 08:51:11,209 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/elapsed-days?well_id=dc4c8ee2-74c7-444c-92a5-46f03cf60d77&scope= "HTTP/1.1 200 OK"
+2026-12-19 08:51:11,265 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:11,367 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/3467153b-b833-4014-8d2a-c89e22b880f7 "HTTP/1.1 200 OK"
+2026-12-19 08:51:11,413 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:11,461 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/d75649e3-45a1-4823-ad00-fbc18344bc58 "HTTP/1.1 200 OK"
+2026-12-19 08:51:11,485 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/dashboard?scope=drilling&from=2026-04-20&to=2026-04-20 "HTTP/1.1 200 OK"
+2026-12-19 08:51:11,507 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports/bulk-assign "HTTP/1.1 200 OK"
+2026-12-19 08:51:11,548 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/plans/5eeaf953-4533-4389-b76d-20252e639352/sequence-export "HTTP/1.1 200 OK"
+2026-12-19 08:51:11,561 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/guide "HTTP/1.1 200 OK"
+ok
+test_settings_24h_cap (operations_accounting_unittest.ApiWorkflowTests.test_settings_24h_cap) ... 2026-12-19 08:51:13,429 INFO app Starting WellSenseIQ in development mode; settings {'secret_key': '***2345', 'seed_admin_password': '', 'database_url': 'sqlite:////tmp/ws_ops_check_ptprmblk/ops_check.sqlite3', 'seed_admin_email': '', 'ollama_api_key': '', 'ai_api_key': ''}
+2026-12-19 08:51:13,455 WARNING app Database schema is not migrated yet; run `cd backend && alembic upgrade head`.
+2026-12-19 08:51:13,658 INFO httpx HTTP Request: POST http://testserver/api/v1/auth/login "HTTP/1.1 200 OK"
+2026-12-19 08:51:13,678 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/settings "HTTP/1.1 200 OK"
+2026-12-19 08:51:13,692 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/settings "HTTP/1.1 422 Unprocessable Entity"
+2026-12-19 08:51:13,705 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/settings "HTTP/1.1 200 OK"
+2026-12-19 08:51:13,734 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/settings "HTTP/1.1 200 OK"
+ok
+test_submit_concurrency_reopen_revisions_and_system_overrun_reversal (operations_accounting_unittest.ApiWorkflowTests.test_submit_concurrency_reopen_revisions_and_system_overrun_reversal) ... 2026-12-19 08:51:15,706 INFO app Starting WellSenseIQ in development mode; settings {'secret_key': '***2345', 'seed_admin_password': '', 'database_url': 'sqlite:////tmp/ws_ops_check_ptprmblk/ops_check.sqlite3', 'seed_admin_email': '', 'ollama_api_key': '', 'ai_api_key': ''}
+2026-12-19 08:51:15,729 WARNING app Database schema is not migrated yet; run `cd backend && alembic upgrade head`.
+2026-12-19 08:51:15,916 INFO httpx HTTP Request: POST http://testserver/api/v1/auth/login "HTTP/1.1 200 OK"
+2026-12-19 08:51:15,933 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/plans "HTTP/1.1 200 OK"
+2026-12-19 08:51:15,949 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/plans/0f2103a4-7bbd-4096-b6a3-d5a739ec6b92/items "HTTP/1.1 200 OK"
+2026-12-19 08:51:15,972 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/plans/0f2103a4-7bbd-4096-b6a3-d5a739ec6b92/activate "HTTP/1.1 200 OK"
+2026-12-19 08:51:15,981 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/settings "HTTP/1.1 200 OK"
+2026-12-19 08:51:15,995 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/settings "HTTP/1.1 200 OK"
+2026-12-19 08:51:16,024 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports "HTTP/1.1 200 OK"
+2026-12-19 08:51:16,080 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/471e4424-2f49-4007-a25a-a8d2094ec741 "HTTP/1.1 200 OK"
+2026-12-19 08:51:16,117 INFO httpx HTTP Request: PUT http://testserver/api/v1/operations/reports/471e4424-2f49-4007-a25a-a8d2094ec741/milestone "HTTP/1.1 200 OK"
+2026-12-19 08:51:16,138 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/reports/471e4424-2f49-4007-a25a-a8d2094ec741 "HTTP/1.1 200 OK"
+2026-12-19 08:51:16,157 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports/471e4424-2f49-4007-a25a-a8d2094ec741/submit "HTTP/1.1 409 Conflict"
+2026-12-19 08:51:16,211 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports/471e4424-2f49-4007-a25a-a8d2094ec741/submit "HTTP/1.1 200 OK"
+2026-12-19 08:51:16,279 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports/471e4424-2f49-4007-a25a-a8d2094ec741/reopen "HTTP/1.1 200 OK"
+2026-12-19 08:51:16,296 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/reports/471e4424-2f49-4007-a25a-a8d2094ec741/revisions "HTTP/1.1 200 OK"
+2026-12-19 08:51:16,328 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports/471e4424-2f49-4007-a25a-a8d2094ec741/timeline-review "HTTP/1.1 200 OK"
+2026-12-19 08:51:16,384 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports/471e4424-2f49-4007-a25a-a8d2094ec741/submit "HTTP/1.1 200 OK"
+2026-12-19 08:51:16,445 INFO httpx HTTP Request: POST http://testserver/api/v1/operations/reports/471e4424-2f49-4007-a25a-a8d2094ec741/reopen "HTTP/1.1 200 OK"
+2026-12-19 08:51:16,456 INFO httpx HTTP Request: GET http://testserver/api/v1/operations/reports/471e4424-2f49-4007-a25a-a8d2094ec741/revisions "HTTP/1.1 200 OK"
+ok
+test_alembic_round_trip_and_clamp (operations_accounting_unittest.DomainAccountingTests.test_alembic_round_trip_and_clamp) ... ok
+test_contracts_version_inventory_and_zero_json_cols (operations_accounting_unittest.DomainAccountingTests.test_contracts_version_inventory_and_zero_json_cols) ... ok
+test_dual_axis_and_legacy_sp (operations_accounting_unittest.DomainAccountingTests.test_dual_axis_and_legacy_sp) ... ok
+test_hamilton_reconciliation_and_tie_break (operations_accounting_unittest.DomainAccountingTests.test_hamilton_reconciliation_and_tie_break) ... ok
+test_openwells_boundary_aware_clock (operations_accounting_unittest.DomainAccountingTests.test_openwells_boundary_aware_clock) ... ok
+test_pairing_validation (operations_accounting_unittest.DomainAccountingTests.test_pairing_validation) ... ok
+test_schedule_origin_milestone_first (operations_accounting_unittest.DomainAccountingTests.test_schedule_origin_milestone_first) ... ok
+test_sp_is_label_only_in_sequence_and_milestone (operations_accounting_unittest.DomainAccountingTests.test_sp_is_label_only_in_sequence_and_milestone) ... ok
+test_split_interval_across_boundaries (operations_accounting_unittest.DomainAccountingTests.test_split_interval_across_boundaries) ... ok
+test_drafts_only_count_in_inclusive_view (slow_progress_unittest.SlowProgressLedgerChecks.test_drafts_only_count_in_inclusive_view) ... ok
+test_legacy_sp_is_not_double_counted (slow_progress_unittest.SlowProgressLedgerChecks.test_legacy_sp_is_not_double_counted) ... ok
+test_partial_slow_progress_is_included_not_added (slow_progress_unittest.SlowProgressLedgerChecks.test_partial_slow_progress_is_included_not_added) ... ok
+test_reopen_overrides_auto_close (slow_progress_unittest.SlowProgressLedgerChecks.test_reopen_overrides_auto_close) ... ok
+
+----------------------------------------------------------------------
+Ran 20 tests in 40.151s
+
+OK

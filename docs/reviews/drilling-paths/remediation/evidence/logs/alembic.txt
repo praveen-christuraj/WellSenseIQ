@@ -1,0 +1,15 @@
+$ alembic heads
+b41f7c9d2e63 (head)
+
+$ alembic current (sqlite:////tmp/mig_test.sqlite3)
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+b41f7c9d2e63 (head)
+
+$ alembic upgrade head (first)
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+
+$ alembic upgrade head (second)
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.

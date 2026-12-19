@@ -1,0 +1,12 @@
+$ cd frontend && npm ci --no-audit --no-fund
+npm error code EBADENGINE
+npm error engine Unsupported engine
+npm error engine Not compatible with your version of node/npm: wellsenseiq-web@0.1.0
+npm error notsup Not compatible with your version of node/npm: wellsenseiq-web@0.1.0
+npm error notsup Required: {"node":">=22.23.4 <23"}
+npm error notsup Actual:   {"npm":"10.9.8","node":"v22.22.3"}
+npm error A complete log of this run can be found in: /home/user/.npm/_logs/2026-12-19T08_51_52_820Z-debug-0.log
+
+Blocked: this sandbox runs node v22.22.3; frontend/package.json requires >=22.23.4 <23.
+Node 22.23.4 cannot be downloaded (only registry.npmjs.org/pypi/github are reachable and no system package manager is available).
+Consequence: npm run test:security and npm run build are NOT evidenced in this sandbox; no frontend source was changed by this wave.

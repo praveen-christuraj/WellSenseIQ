@@ -1,0 +1,25 @@
+........                                                                 [100%]
+=============================== warnings summary ===============================
+../../../../tmp/venv/lib/python3.11/site-packages/fastapi/testclient.py:1
+  /tmp/venv/lib/python3.11/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+tests/test_remediation_r311.py::test_f08_range_maths_survives_empty_trips_and_nesting
+tests/test_remediation_r311.py::test_f08_range_maths_survives_empty_trips_and_nesting
+tests/test_remediation_r311.py::test_f08_range_maths_survives_empty_trips_and_nesting
+tests/test_remediation_r311.py::test_f08_range_maths_survives_empty_trips_and_nesting
+  /home/user/WellSenseIQ/backend/tests/test_remediation_r311.py:67: SADeprecationWarning: The ``noload`` loader strategy is deprecated and will be removed in a future release.  This option produces incorrect results by returning ``None`` for related items. (deprecated since: 2.1) (This warning originated from the `configure_mappers()` process, which was invoked automatically in response to a user-initiated operation.)
+    organization = Organization(slug=slug, name=f"{slug.title()} Energy")
+
+tests/test_remediation_r311.py::test_f08_zero_length_trip_does_not_crash_the_rollup
+tests/test_remediation_r311.py::test_f06_partial_correction_converts_once_and_keeps_raw_input
+tests/test_remediation_r311.py::test_f07_pending_rejected_and_withdrawn_proposals_preserve_approved_metres
+tests/test_remediation_r311.py::test_f03_identity_is_never_duplicated_borrowed_or_moved
+tests/test_remediation_r311.py::test_f09_late_mh_requires_a_real_approved_revision
+tests/test_remediation_r311.py::test_f13_pending_proposal_is_reported_as_a_separate_delta
+tests/test_remediation_r311.py::test_f14_plan_revision_validates_each_path_independently
+  /tmp/venv/lib/python3.11/site-packages/alembic/config.py:604: DeprecationWarning: No path_separator found in configuration; falling back to legacy splitting on spaces, commas, and colons for prepend_sys_path.  Consider adding path_separator=os to Alembic config.
+    util.warn_deprecated(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+8 passed, 12 warnings in 27.06s

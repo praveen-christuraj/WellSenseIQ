@@ -40,7 +40,7 @@ def _alembic(url: str, *args: str) -> subprocess.CompletedProcess:
     environment = dict(os.environ)
     environment["DATABASE_URL"] = url
     environment["SECRET_KEY"] = environment.get(
-        "SECRET_KEY", "migration-test-secret-0123456789"
+        "SECRET_KEY", "test-only-secret-do-not-deploy-12345"
     )
     result = subprocess.run(
         [sys.executable, "-m", "alembic", *args],
@@ -213,7 +213,7 @@ def test_f02_sow_scope_tables_match_the_model_and_round_trip(migrated_database):
     from alembic.autogenerate import compare_metadata
     from alembic.migration import MigrationContext
 
-    os.environ.setdefault("SECRET_KEY", "schema-parity-secret-0123456789")
+    os.environ.setdefault("SECRET_KEY", "test-only-secret-do-not-deploy-12345")
     from app.core.database import Base
     import app.models  # noqa: F401  (register every mapped table)
 

@@ -1,0 +1,146 @@
+..F..                                                                    [100%]
+=================================== FAILURES ===================================
+________ test_a56_sheets_split_across_ph_mh_and_st_carry_their_own_path ________
+
+    def test_a56_sheets_split_across_ph_mh_and_st_carry_their_own_path():
+        with TestClient(app) as client:
+            headers = login(client)
+            setup = _setup(client, headers)
+            well_id = setup["well"]["id"]
+    
+            # A late MH is only legal on the authority of a real approved revision
+            # (F09), so the fixture records and approves one rather than passing a
+            # placeholder reference.
+            assert client.put("/api/v1/rig-well/rollout", headers=headers,
+                              json={"enhanced_writes": True}).status_code == 200
+            approver = login(client, email="approver@example.com")
+            revision = _post(client, f"/api/v1/rig-well/wells/{well_id}/plan-adjustments", headers, {
+                "configuration_scope": "drilling",
+                "reason": "Main hole added while drilling surface hole",
+                "sow_summary": "",
+                "adds_path_type": "MH",
+                "sections": [
+                    {"hole_section_id": setup["hole_a"]["id"], "from_depth": "0", "to_depth": "1000",
+                     "remarks": "", "phases": [{"phase_id": setup["phase"]["id"], "days": "10", "remarks": ""}]},
+                    {"hole_section_id": setup["hole_c"]["id"], "from_depth": "0", "to_depth": "2000",
+                     "remarks": "", "phases": [{"phase_id": setup["phase"]["id"], "days": "5", "remarks": ""}]},
+                ],
+            })
+            approved = client.post(
+                f"/api/v1/rig-well/plan-adjustments/{revision['id']}/approve",
+                headers=approver, json={"remarks": "Approved by the drilling authority"},
+            )
+            assert approved.status_code == 200, approved.text
+>           mh = _post(client, f"/api/v1/rig-well/wells/{well_id}/paths", headers, {
+                "path_type": "MH", "origin": "added_by_revision",
+                "plan_adjustment_id": approved.json()["id"], "planned_td": "2000",
+            })
+
+tests/test_supplemental_rates.py:424: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+client = <starlette.testclient.TestClient object at 0x7f6b854e0c10>
+path = '/api/v1/rig-well/wells/41a9bc1f-7c11-408d-96e8-7e164d86e665/paths'
+headers = {'Authorization': 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhNzlhZWQzNS04OTFiLTRlYzUtOWM1OS00MDRmZDRhMTA...lxIiwiaWF0IjoxNzk3NjcxMTg2LCJuYmYiOjE3OTc2NzExODYsImV4cCI6MTc5NzY3MjA4Nn0.DGhu9kjo1shim35vLStunYe-dYHxViyTT-jqNstvYeA'}
+payload = {'path_type': 'MH', 'origin': 'added_by_revision', 'plan_adjustment_id': 'f5260225-200a-40ab-8cf9-e0551f7e2eee', 'planned_td': '2000'}
+status = 201
+
+    def _post(client, path, headers, payload, status=201):
+        response = client.post(path, headers=headers, json=payload)
+>       assert response.status_code == status, response.text
+E       AssertionError: {"detail":"Plan adjustment Rev 1 does not add a Main Hole. Record the revision with adds_path_type = MH so the authority is unambiguous."}
+E       assert 422 == 201
+E        +  where 422 = <Response [422 Unprocessable Entity]>.status_code
+
+tests/test_supplemental_rates.py:111: AssertionError
+----------------------------- Captured stderr call -----------------------------
+2026-12-19 09:06:26,509 INFO app Starting WellSenseIQ in development mode; settings {'secret_key': '***2345', 'seed_admin_password': '', 'database_url': 'sqlite:////tmp/tmpatp4hkta.sqlite3', 'seed_admin_email': '', 'ollama_api_key': '', 'ai_api_key': ''}
+2026-12-19 09:06:26,533 WARNING app Database schema is not migrated yet; run `cd backend && alembic upgrade head`.
+2026-12-19 09:06:26,709 INFO httpx HTTP Request: POST http://testserver/api/v1/auth/login "HTTP/1.1 200 OK"
+2026-12-19 09:06:26,724 INFO httpx HTTP Request: POST http://testserver/api/v1/master-data/currencies "HTTP/1.1 201 Created"
+2026-12-19 09:06:26,737 INFO httpx HTTP Request: POST http://testserver/api/v1/master-data/uom "HTTP/1.1 201 Created"
+2026-12-19 09:06:26,750 INFO httpx HTTP Request: POST http://testserver/api/v1/master-data/hole-sections "HTTP/1.1 201 Created"
+2026-12-19 09:06:26,766 INFO httpx HTTP Request: POST http://testserver/api/v1/master-data/hole-sections "HTTP/1.1 201 Created"
+2026-12-19 09:06:26,778 INFO httpx HTTP Request: POST http://testserver/api/v1/master-data/hole-sections "HTTP/1.1 201 Created"
+2026-12-19 09:06:26,791 INFO httpx HTTP Request: POST http://testserver/api/v1/master-data/phases "HTTP/1.1 201 Created"
+2026-12-19 09:06:26,803 INFO httpx HTTP Request: POST http://testserver/api/v1/master-data/activities "HTTP/1.1 201 Created"
+2026-12-19 09:06:26,816 INFO httpx HTTP Request: POST http://testserver/api/v1/master-data/catalogue-options "HTTP/1.1 201 Created"
+2026-12-19 09:06:26,828 INFO httpx HTTP Request: POST http://testserver/api/v1/master-data/catalogue-options "HTTP/1.1 201 Created"
+2026-12-19 09:06:26,838 INFO httpx HTTP Request: POST http://testserver/api/v1/master-data/vendors "HTTP/1.1 201 Created"
+2026-12-19 09:06:26,850 INFO httpx HTTP Request: POST http://testserver/api/v1/master-data/services "HTTP/1.1 201 Created"
+2026-12-19 09:06:26,863 INFO httpx HTTP Request: POST http://testserver/api/v1/rig-well/rigs "HTTP/1.1 201 Created"
+2026-12-19 09:06:26,874 INFO httpx HTTP Request: POST http://testserver/api/v1/rig-well/blocks "HTTP/1.1 201 Created"
+2026-12-19 09:06:26,891 INFO httpx HTTP Request: POST http://testserver/api/v1/rig-well/wells "HTTP/1.1 201 Created"
+2026-12-19 09:06:26,904 INFO httpx HTTP Request: POST http://testserver/api/v1/master-data/casing-policies "HTTP/1.1 201 Created"
+2026-12-19 09:06:26,922 INFO httpx HTTP Request: PATCH http://testserver/api/v1/rig-well/wells/41a9bc1f-7c11-408d-96e8-7e164d86e665 "HTTP/1.1 200 OK"
+2026-12-19 09:06:26,944 INFO httpx HTTP Request: PUT http://testserver/api/v1/rig-well/wells/41a9bc1f-7c11-408d-96e8-7e164d86e665/configuration "HTTP/1.1 200 OK"
+2026-12-19 09:06:26,961 INFO httpx HTTP Request: POST http://testserver/api/v1/rig-well/wells/41a9bc1f-7c11-408d-96e8-7e164d86e665/transition "HTTP/1.1 200 OK"
+2026-12-19 09:06:26,979 INFO httpx HTTP Request: POST http://testserver/api/v1/rig-well/sub-activities "HTTP/1.1 201 Created"
+2026-12-19 09:06:27,001 INFO httpx HTTP Request: POST http://testserver/api/v1/afe/afes "HTTP/1.1 200 OK"
+2026-12-19 09:06:27,040 INFO httpx HTTP Request: PUT http://testserver/api/v1/afe/afes/18fda355-0c1c-4494-bd1c-68a056458c3e/estimate "HTTP/1.1 200 OK"
+2026-12-19 09:06:27,073 INFO httpx HTTP Request: POST http://testserver/api/v1/afe/afes/18fda355-0c1c-4494-bd1c-68a056458c3e/status "HTTP/1.1 200 OK"
+2026-12-19 09:06:27,101 INFO httpx HTTP Request: POST http://testserver/api/v1/afe/afes/18fda355-0c1c-4494-bd1c-68a056458c3e/status "HTTP/1.1 200 OK"
+2026-12-19 09:06:27,124 INFO httpx HTTP Request: POST http://testserver/api/v1/afe/afes/18fda355-0c1c-4494-bd1c-68a056458c3e/status "HTTP/1.1 200 OK"
+2026-12-19 09:06:27,140 INFO httpx HTTP Request: GET http://testserver/api/v1/afe/afes/18fda355-0c1c-4494-bd1c-68a056458c3e "HTTP/1.1 200 OK"
+2026-12-19 09:06:27,152 INFO httpx HTTP Request: PUT http://testserver/api/v1/rig-well/rollout "HTTP/1.1 200 OK"
+2026-12-19 09:06:27,335 INFO httpx HTTP Request: POST http://testserver/api/v1/auth/login "HTTP/1.1 200 OK"
+2026-12-19 09:06:27,390 INFO httpx HTTP Request: POST http://testserver/api/v1/rig-well/wells/41a9bc1f-7c11-408d-96e8-7e164d86e665/plan-adjustments "HTTP/1.1 201 Created"
+2026-12-19 09:06:27,440 INFO httpx HTTP Request: POST http://testserver/api/v1/rig-well/plan-adjustments/f5260225-200a-40ab-8cf9-e0551f7e2eee/approve "HTTP/1.1 200 OK"
+2026-12-19 09:06:27,458 INFO httpx HTTP Request: POST http://testserver/api/v1/rig-well/wells/41a9bc1f-7c11-408d-96e8-7e164d86e665/paths "HTTP/1.1 422 Unprocessable Entity"
+------------------------------ Captured log call -------------------------------
+INFO     app:main.py:43 Starting WellSenseIQ in development mode; settings {'secret_key': '***2345', 'seed_admin_password': '', 'database_url': 'sqlite:////tmp/tmpatp4hkta.sqlite3', 'seed_admin_email': '', 'ollama_api_key': '', 'ai_api_key': ''}
+WARNING  app:main.py:47 Database schema is not migrated yet; run `cd backend && alembic upgrade head`.
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/auth/login "HTTP/1.1 200 OK"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/master-data/currencies "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/master-data/uom "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/master-data/hole-sections "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/master-data/hole-sections "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/master-data/hole-sections "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/master-data/phases "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/master-data/activities "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/master-data/catalogue-options "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/master-data/catalogue-options "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/master-data/vendors "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/master-data/services "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/rig-well/rigs "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/rig-well/blocks "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/rig-well/wells "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/master-data/casing-policies "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: PATCH http://testserver/api/v1/rig-well/wells/41a9bc1f-7c11-408d-96e8-7e164d86e665 "HTTP/1.1 200 OK"
+INFO     httpx:_client.py:1025 HTTP Request: PUT http://testserver/api/v1/rig-well/wells/41a9bc1f-7c11-408d-96e8-7e164d86e665/configuration "HTTP/1.1 200 OK"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/rig-well/wells/41a9bc1f-7c11-408d-96e8-7e164d86e665/transition "HTTP/1.1 200 OK"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/rig-well/sub-activities "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/afe/afes "HTTP/1.1 200 OK"
+INFO     httpx:_client.py:1025 HTTP Request: PUT http://testserver/api/v1/afe/afes/18fda355-0c1c-4494-bd1c-68a056458c3e/estimate "HTTP/1.1 200 OK"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/afe/afes/18fda355-0c1c-4494-bd1c-68a056458c3e/status "HTTP/1.1 200 OK"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/afe/afes/18fda355-0c1c-4494-bd1c-68a056458c3e/status "HTTP/1.1 200 OK"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/afe/afes/18fda355-0c1c-4494-bd1c-68a056458c3e/status "HTTP/1.1 200 OK"
+INFO     httpx:_client.py:1025 HTTP Request: GET http://testserver/api/v1/afe/afes/18fda355-0c1c-4494-bd1c-68a056458c3e "HTTP/1.1 200 OK"
+INFO     httpx:_client.py:1025 HTTP Request: PUT http://testserver/api/v1/rig-well/rollout "HTTP/1.1 200 OK"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/auth/login "HTTP/1.1 200 OK"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/rig-well/wells/41a9bc1f-7c11-408d-96e8-7e164d86e665/plan-adjustments "HTTP/1.1 201 Created"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/rig-well/plan-adjustments/f5260225-200a-40ab-8cf9-e0551f7e2eee/approve "HTTP/1.1 200 OK"
+INFO     httpx:_client.py:1025 HTTP Request: POST http://testserver/api/v1/rig-well/wells/41a9bc1f-7c11-408d-96e8-7e164d86e665/paths "HTTP/1.1 422 Unprocessable Entity"
+=============================== warnings summary ===============================
+../../../../tmp/venv/lib/python3.11/site-packages/fastapi/testclient.py:1
+  /tmp/venv/lib/python3.11/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+tests/test_supplemental_rates.py::test_a36_a41_new_master_item_prices_from_its_history_and_is_never_restated
+tests/test_supplemental_rates.py::test_a36_a41_new_master_item_prices_from_its_history_and_is_never_restated
+tests/test_supplemental_rates.py::test_a36_a41_new_master_item_prices_from_its_history_and_is_never_restated
+tests/test_supplemental_rates.py::test_a36_a41_new_master_item_prices_from_its_history_and_is_never_restated
+  /home/user/WellSenseIQ/backend/tests/test_supplemental_rates.py:68: SADeprecationWarning: The ``noload`` loader strategy is deprecated and will be removed in a future release.  This option produces incorrect results by returning ``None`` for related items. (deprecated since: 2.1) (This warning originated from the `configure_mappers()` process, which was invoked automatically in response to a user-initiated operation.)
+    organization = Organization(slug=slug, name=f"{slug.title()} Energy")
+
+tests/test_supplemental_rates.py::test_a36_a41_new_master_item_prices_from_its_history_and_is_never_restated
+tests/test_supplemental_rates.py::test_a37_cement_additive_created_after_the_lock_prices_from_master
+tests/test_supplemental_rates.py::test_a56_sheets_split_across_ph_mh_and_st_carry_their_own_path
+tests/test_depth_and_usd_standardization.py::test_mixed_ft_and_m_wells_last_entered_depth_and_usd_conversion_end_to_end
+  /tmp/venv/lib/python3.11/site-packages/alembic/config.py:604: DeprecationWarning: No path_separator found in configuration; falling back to legacy splitting on spaces, commas, and colons for prepend_sys_path.  Consider adding path_separator=os to Alembic config.
+    util.warn_deprecated(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_supplemental_rates.py::test_a56_sheets_split_across_ph_mh_and_st_carry_their_own_path
+1 failed, 4 passed, 9 warnings in 21.32s

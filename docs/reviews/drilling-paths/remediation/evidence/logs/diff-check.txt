@@ -1,0 +1,21 @@
+$ git diff --check
+exit=0
+
+$ git status --short
+ M .agent/memory/architecture.dot
+ M backend/alembic/versions/d1e2f3a4b5c6_drilling_paths_meterage_and_supplemental_rates.py
+ M backend/alembic/versions/d7e3a91c4f60_afe_service_scope_rates.py
+ M backend/app/api/drilling_paths.py
+ M backend/app/api/rig_well.py
+ M backend/app/models/drilling_path.py
+ M backend/app/models/sow_adjustment.py
+ M backend/app/schemas/drilling_paths.py
+ M backend/app/schemas/sow_adjustment.py
+ M backend/app/services/drilling_meterage.py
+ M backend/app/services/drilling_paths.py
+ M backend/app/services/sow_adjustment.py
+ M backend/tests/test_drilling_paths.py
+?? backend/alembic/versions/b41f7c9d2e63_remediation_r311_schema_and_evidence.py
+?? backend/tests/test_remediation_r311.py
+?? backend/tests/test_schema_migration_r311.py
+?? docs/reviews/drilling-paths/remediation/evidence/
