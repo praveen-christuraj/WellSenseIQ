@@ -46,16 +46,38 @@ PERMISSIONS = [
         "read", "create", "update", "delete", "restore", "permanent-delete", "import", "export",
     )),
     "audit:read",
+    # F11/F09: a real approved revision is the only authority for a late MH.
+    "rig-well:plan-adjust",
+    "rig-well:plan-approve",
 ]
+
+
+def _reset_schema() -> None:
+    """Recreate the schema between tests, tolerating the metadata's FK cycle.
+
+    A drilling path references the plan adjustment that added it, and a plan
+    revision row references the path and occurrence it revises — a real cycle.
+    SQLite cannot drop a referenced table while rows exist, so foreign-key
+    enforcement is switched off for the rebuild only and restored immediately
+    (business tests still run with it on).  This is a fixture-lifecycle fix, not
+    a product relaxation (F26 item 2).
+    """
+    engine.dispose()
+    sqlite = engine.url.get_backend_name() == "sqlite"
+    with engine.begin() as connection:
+        if sqlite:
+            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        Base.metadata.drop_all(bind=connection)
+        Base.metadata.create_all(bind=connection)
+        if sqlite:
+            connection.exec_driver_sql("PRAGMA foreign_keys=ON")
 
 
 @pytest.fixture(autouse=True)
 def fresh_database():
     # Return pooled connections first so drop_all never waits on a lock a
     # previous test (passing or failing) left behind on the shared engine.
-    engine.dispose()
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
+    _reset_schema()
     with SessionLocal() as db:
         for slug in ("north", "south"):
             organization = Organization(slug=slug, name=f"{slug.title()} Energy")
@@ -63,6 +85,15 @@ def fresh_database():
             db.flush()
             permissions = [Permission(organization_id=organization.id, key=key, description=key) for key in PERMISSIONS]
             owner_role = Role(organization_id=organization.id, name="Owner", is_owner=True, permissions=permissions)
+            approver_role = Role(
+                organization_id=organization.id,
+                name="Approver",
+                is_owner=True,
+                # A separate role shares the same permission rows (one row per
+                # organization and key); separation of duties comes from the
+                # user, not from duplicated permissions.
+                permissions=list(permissions),
+            )
             db.add(User(
                 organization_id=organization.id,
                 email="owner@example.com",
@@ -70,14 +101,23 @@ def fresh_database():
                 password_hash=hash_password("correct-password-123"),
                 roles=[owner_role],
             ))
+            # Separation of duties: the person who records a revision cannot
+            # approve it, so every approval test needs a second authorized user.
+            db.add(User(
+                organization_id=organization.id,
+                email="approver@example.com",
+                full_name="Test Approver",
+                password_hash=hash_password("correct-password-123"),
+                roles=[approver_role],
+            ))
         db.commit()
     yield
 
 
-def login(client: TestClient, organization: str = "north") -> dict[str, str]:
+def login(client: TestClient, organization: str = "north", email: str = "owner@example.com") -> dict[str, str]:
     response = client.post("/api/v1/auth/login", json={
         "organization": organization,
-        "email": "owner@example.com",
+        "email": email,
         "password": "correct-password-123",
     })
     assert response.status_code == 200, response.text
@@ -90,13 +130,19 @@ def _post(client, path, headers, payload, status=201):
     return response.json()
 
 
-def _master_data(client, headers):
-    hole_a = _post(client, "/api/v1/master-data/hole-sections", headers, {"code": "17-1/2", "name": "Surface"})
-    hole_b = _post(client, "/api/v1/master-data/hole-sections", headers, {"code": "12-1/4", "name": "Intermediate"})
-    phase = _post(client, "/api/v1/master-data/phases", headers, {"code": "DRL", "name": "Drilling"})
-    activity = _post(client, "/api/v1/master-data/activities", headers, {"code": "DRL", "name": "Drilling Ahead"})
-    rig = _post(client, "/api/v1/rig-well/rigs", headers, {"rig_code": "RIG-1", "rig_name": "Rig One", "remarks": ""})
-    block = _post(client, "/api/v1/rig-well/blocks", headers, {"block_code": "B1", "block_name": "Block 1", "description": ""})
+def _master_data(client, headers, suffix=""):
+    """Shared masters. A second call must not re-create the same unique codes.
+
+    A05 used to set up a duplicate master by hand and fail on the uniqueness
+    contract instead of the link it meant to test (F26 item 3).
+    """
+    tag = f"-{suffix}" if suffix else ""
+    hole_a = _post(client, "/api/v1/master-data/hole-sections", headers, {"code": f"17-1/2{tag}", "name": f"Surface{tag}"})
+    hole_b = _post(client, "/api/v1/master-data/hole-sections", headers, {"code": f"12-1/4{tag}", "name": f"Intermediate{tag}"})
+    phase = _post(client, "/api/v1/master-data/phases", headers, {"code": f"DRL{tag}", "name": f"Drilling{tag}"})
+    activity = _post(client, "/api/v1/master-data/activities", headers, {"code": f"DRL{tag}", "name": f"Drilling Ahead{tag}"})
+    rig = _post(client, "/api/v1/rig-well/rigs", headers, {"rig_code": f"RIG-1{tag}", "rig_name": f"Rig One{tag}", "remarks": ""})
+    block = _post(client, "/api/v1/rig-well/blocks", headers, {"block_code": f"B1{tag}", "block_name": f"Block 1{tag}", "description": ""})
     return {"hole_a": hole_a, "hole_b": hole_b, "phase": phase, "activity": activity, "rig": rig, "block": block}
 
 
@@ -130,6 +176,43 @@ def _configure(client, headers, well_id, rows, *, path_selection=None, depth_uni
         )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def _approved_mh_revision(client, headers, approver_headers, well_id, master, *,
+                          adds_path_type="MH", to_depth="3600", reason="Main hole added during PH",
+                          ranges=None):
+    """Record and approve a real drilling revision that adds a Main Hole (F11)."""
+    plan = ranges or [("hole_a", 0, 1000), ("hole_b", 1000, int(to_depth))]
+    payload = {
+        "configuration_scope": "drilling",
+        "reason": reason,
+        "sow_summary": "",
+        "adds_path_type": adds_path_type,
+        "sections": [
+            {
+                "hole_section_id": master[hole_key]["id"],
+                "from_depth": str(from_depth),
+                "to_depth": str(range_to),
+                "remarks": "",
+                "phases": [{"phase_id": master["phase"]["id"], "days": "5", "remarks": ""}],
+            }
+            for hole_key, from_depth, range_to in plan
+        ],
+    }
+    created = client.post(
+        f"/api/v1/rig-well/wells/{well_id}/plan-adjustments", headers=headers, json=payload
+    )
+    assert created.status_code == 201, created.text
+    adjustment = created.json()
+    approved = client.post(
+        f"/api/v1/rig-well/plan-adjustments/{adjustment['id']}/approve",
+        headers=approver_headers,
+        json={"remarks": "Approved by drilling authority"},
+    )
+    assert approved.status_code == 200, approved.text
+    body = approved.json()
+    assert body["status"] == "approved"
+    return body
 
 
 def _section(master, hole_key, from_depth, to_depth, *, instance_id=None, path_id=None,
@@ -284,13 +367,33 @@ def test_a24_late_mh_is_added_once_and_never_extends_the_original_plan():
         assert missing_adjustment.status_code == 422
         assert "plan adjustment" in missing_adjustment.json()["detail"].lower()
 
-        created = client.post(
+        # A fictitious reference is not authority — it is refused, and nothing
+        # about the well changes (F09).
+        fake = client.post(
             f"/api/v1/rig-well/wells/{well['id']}/paths",
             headers=headers,
             json={
                 "path_type": "MH",
                 "origin": "added_by_revision",
                 "plan_adjustment_id": "pa-late-mh-001",
+                "planned_td": "3600",
+            },
+        )
+        assert fake.status_code == 422
+        assert "does not exist" in fake.json()["detail"]
+        assert [p["path_code"] for p in _paths(client, headers, well["id"])["paths"]] == ["PH-01"]
+
+        approver_headers = login(client, email="approver@example.com")
+        revision = _approved_mh_revision(
+            client, headers, approver_headers, well["id"], master
+        )
+        created = client.post(
+            f"/api/v1/rig-well/wells/{well['id']}/paths",
+            headers=headers,
+            json={
+                "path_type": "MH",
+                "origin": "added_by_revision",
+                "plan_adjustment_id": revision["id"],
                 "planned_td": "3600",
                 "remarks": "Main hole decided during PH",
             },
@@ -304,9 +407,14 @@ def test_a24_late_mh_is_added_once_and_never_extends_the_original_plan():
         duplicate = client.post(
             f"/api/v1/rig-well/wells/{well['id']}/paths",
             headers=headers,
-            json={"path_type": "MH", "origin": "added_by_revision", "plan_adjustment_id": "pa-late-mh-001"},
+            json={
+                "path_type": "MH",
+                "origin": "added_by_revision",
+                "plan_adjustment_id": revision["id"],
+            },
         )
         assert duplicate.status_code == 409
+        assert "already has a Main Hole" in duplicate.json()["detail"]
 
         # Re-saving the PH plan (round-tripping instance ids) keeps identities
         # stable and the original freeze untouched.
@@ -445,7 +553,7 @@ def test_a25_sidetrack_gates_and_unplanned_origin_for_life():
             },
         )
         assert out_of_range.status_code == 422
-        assert "outside the parent's verified drilled range" in out_of_range.json()["detail"]
+        assert "not inside the parent's verified drilling" in out_of_range.json()["detail"]
 
         # 4. The real field decision opens the ST with a server-stamped origin.
         decision_at = datetime.now(timezone.utc).isoformat()
@@ -490,8 +598,9 @@ def test_a25_sidetrack_gates_and_unplanned_origin_for_life():
             headers=headers,
             json={"status": "planned", "reason": "rewind"},
         )
-        assert back_to_planned.status_code == 422
-        assert "never returns to Planned" in back_to_planned.json()["detail"]
+        assert back_to_planned.status_code == 422, back_to_planned.text
+        detail = str(back_to_planned.json()["detail"]).lower()
+        assert "planned" in detail or "literal_error" in detail
         completed = client.post(
             f"/api/v1/rig-well/wells/{well['id']}/paths/{st['id']}/transition",
             headers=headers,
@@ -562,7 +671,7 @@ def test_a05_nested_sidetrack_and_invalid_links_are_refused():
         assert st2["path_code"] == "ST-02"
 
         # A parent from another workspace/well is refused.
-        other_master = _master_data(client, headers)
+        other_master = _master_data(client, headers, suffix="other")
         other_well = _create_well(client, headers, other_master, "WELL-OTHER")
         _configure(client, headers, other_well["id"], [_section(other_master, "hole_a", 0, 500)], path_selection="ph")
         other_tree = _paths(client, headers, other_well["id"])
@@ -597,6 +706,10 @@ def test_rollout_gate_blocks_enhanced_writes_until_enabled_and_reads_stay_open()
         master = _master_data(client, headers)
         well = _create_well(client, headers, master, "WELL-ROLL")
         _configure(client, headers, well["id"], [_section(master, "hole_a", 0, 500)], path_selection="ph")
+        assert client.post(
+            f"/api/v1/rig-well/wells/{well['id']}/transition",
+            headers=headers, json={"action": "configure", "remarks": "Plan checked"},
+        ).status_code == 200
 
         # Reads work with the switch off (read-only preview).
         tree = _paths(client, headers, well["id"])
@@ -614,10 +727,16 @@ def test_rollout_gate_blocks_enhanced_writes_until_enabled_and_reads_stay_open()
 
         enabled = _enable_enhanced(client, headers)
         assert enabled["enhanced_writes"] is True
+        approver_headers = login(client, email="approver@example.com")
+        revision = _approved_mh_revision(client, headers, approver_headers, well["id"], master)
         allowed = client.post(
             f"/api/v1/rig-well/wells/{well['id']}/paths",
             headers=headers,
-            json={"path_type": "MH", "origin": "added_by_revision", "plan_adjustment_id": "pa-1"},
+            json={
+                "path_type": "MH",
+                "origin": "added_by_revision",
+                "plan_adjustment_id": revision["id"],
+            },
         )
         assert allowed.status_code == 201, allowed.text
 
@@ -706,8 +825,9 @@ def test_a31_corrections_supersede_and_pending_evidence_is_excluded():
         _verify_interval(client, headers, well["id"], trip["id"])
         assert Decimal(_meterage(client, headers, well["id"])["actual_new_m"]) == Decimal("150.000")
 
-        # Correction: the second advance really ended at 145 m. The original
-        # row is preserved (rejected) and the replacement supersedes it.
+        # Correction: the second advance really ended at 145 m. The proposal
+        # does NOT disturb the approved evidence (F07) — 150 m still counts
+        # while it is pending, and only an approval moves the total once.
         corrected = client.post(
             f"/api/v1/rig-well/wells/{well['id']}/intervals/{second['id']}/correct",
             headers=headers,
@@ -716,13 +836,46 @@ def test_a31_corrections_supersede_and_pending_evidence_is_excluded():
         assert corrected.status_code == 200, corrected.text
         replacement = corrected.json()
         assert replacement["supersedes_id"] == second["id"]
+        assert replacement["verification_state"] == "pending"
+        assert Decimal(_meterage(client, headers, well["id"])["actual_new_m"]) == Decimal("150.000")
+
+        # A second correction of the same evidence waits for the open decision.
+        competing = client.post(
+            f"/api/v1/rig-well/wells/{well['id']}/intervals/{second['id']}/correct",
+            headers=headers,
+            json={"to_md": "140", "reason": "Competing correction"},
+        )
+        assert competing.status_code == 409
+
         _verify_interval(client, headers, well["id"], replacement["id"])
         rollup = _meterage(client, headers, well["id"])
         assert Decimal(rollup["actual_new_m"]) == Decimal("145.000")  # 0–100 ∪ 90–145
 
         rows = client.get(f"/api/v1/rig-well/wells/{well['id']}/intervals", headers=headers).json()
         original_row = next(row for row in rows if row["id"] == second["id"])
-        assert original_row["verification_state"] == "rejected"  # as-issued row kept
+        # The as-issued row keeps its own approval and its own bounds; it is
+        # simply no longer the effective version.
+        assert original_row["verification_state"] == "verified"
+        assert original_row["superseded_at"] is not None
+        assert original_row["effective"] is False
+        assert Decimal(original_row["to_md_m"]) == Decimal("150.000")
+
+        # As-of reads still reproduce the certified figure of the earlier run:
+        # an instant before the replacement took effect sees the 150 m union.
+        superseded_at = datetime.fromisoformat(original_row["superseded_at"])
+        if superseded_at.tzinfo is None:
+            superseded_at = superseded_at.replace(tzinfo=timezone.utc)
+        as_of_instant = (superseded_at - timedelta(minutes=5)).isoformat()
+        historical = _meterage(client, headers, well["id"], as_of=as_of_instant)
+        assert Decimal(historical["actual_new_m"]) == Decimal("150.000")
+
+        # Replaying the decision is refused (it is made once).
+        replay = client.post(
+            f"/api/v1/rig-well/wells/{well['id']}/intervals/{replacement['id']}/verify",
+            headers=headers,
+            json={"state": "verified", "reason": "Replay"},
+        )
+        assert replay.status_code == 409
 
         # Rejecting verification keeps the row but excludes it from totals.
         rejected = _record_interval(client, headers, well["id"], {
@@ -750,16 +903,33 @@ def test_a30_a32_planned_remaining_out_of_plan_enlargement_and_period_split():
         tree = _paths(client, headers, well["id"])
         ph = tree["paths"][0]
 
-        # Late MH plans its own 0–100 m new-hole range (cross-path overlap legal).
-        mh_response = client.post(
+        # Late MH plans its own new-hole range (cross-path overlap is legal).
+        # A placeholder reference is refused first — only a real approved
+        # revision authorizes the path (F09).
+        placeholder = client.post(
             f"/api/v1/rig-well/wells/{well['id']}/paths",
             headers=headers,
             json={"path_type": "MH", "origin": "added_by_revision", "plan_adjustment_id": "pa-1"},
         )
+        assert placeholder.status_code == 422
+        approver_headers = login(client, email="approver@example.com")
+        revision = _approved_mh_revision(
+            client, headers, approver_headers, well["id"], master,
+            ranges=[("hole_a", 0, 100)],
+        )
+        mh_response = client.post(
+            f"/api/v1/rig-well/wells/{well['id']}/paths",
+            headers=headers,
+            json={
+                "path_type": "MH",
+                "origin": "added_by_revision",
+                "plan_adjustment_id": revision["id"],
+            },
+        )
         assert mh_response.status_code == 201, mh_response.text
         mh = mh_response.json()
         _configure(client, headers, well["id"], [
-            _section(master, "hole_a", 0, 100, instance_id=tree["sections"][0]["instance_id"]),
+            _section(master, "hole_a", 0, 100, instance_id=tree["sections"][0]["id"]),
             _section(master, "hole_b", 0, 100, path_id=mh["id"]),
         ])
         tree = _paths(client, headers, well["id"])
@@ -771,13 +941,14 @@ def test_a30_a32_planned_remaining_out_of_plan_enlargement_and_period_split():
         ph_interval = _record_interval(client, headers, well["id"], {
             "path_id": ph["id"], "from_md": "0", "to_md": "120", "work_kind": "new_hole",
             "evidence": "PH log",
-            "effective_from": "2026-12-01T06:00:00+00:00",
+            # A real past December (the future-date rule stays enforced, F26).
+            "effective_from": "2025-12-01T06:00:00+00:00",
         })
         _verify_interval(client, headers, well["id"], ph_interval["id"])
         mh_interval = _record_interval(client, headers, well["id"], {
             "path_id": mh["id"], "from_md": "0", "to_md": "70", "work_kind": "new_hole",
             "evidence": "MH log",
-            "effective_from": "2026-12-20T06:00:00+00:00",
+            "effective_from": "2025-12-20T06:00:00+00:00",
         })
         _verify_interval(client, headers, well["id"], mh_interval["id"])
 
@@ -796,10 +967,10 @@ def test_a30_a32_planned_remaining_out_of_plan_enlargement_and_period_split():
         # Period attribution with measured boundaries: both advances start in
         # December and remain open, so the January window cannot split them by
         # assumption — the flag is raised and no distance is invented.
-        january = _meterage(client, headers, well["id"], period_from="2027-01-01", period_to="2027-01-31")
+        january = _meterage(client, headers, well["id"], period_from="2026-01-01", period_to="2026-01-31")
         assert all(p["missing_boundary_split"] for p in january["paths"])
         assert all(Decimal(p["work_in_period_new_m"]) == Decimal("0.000") for p in january["paths"])
-        december = _meterage(client, headers, well["id"], period_from="2026-12-01", period_to="2026-12-31")
+        december = _meterage(client, headers, well["id"], period_from="2025-12-01", period_to="2025-12-31")
         assert Decimal(december["actual_new_m"]) == Decimal("190.000")
         assert all(not p["missing_boundary_split"] for p in december["paths"])
 

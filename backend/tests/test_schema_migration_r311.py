@@ -1,0 +1,348 @@
+"""Schema and migration regressions for the Revision 3.1 remediation.
+
+These tests exercise the real Alembic chain against a disposable database — not
+model-generated tables — because the defects they cover (a blocked upgrade and
+missing inherited columns) are invisible when the schema comes from metadata.
+
+PostgreSQL 18.6 evidence: set ``TEST_POSTGRES_URL`` to a disposable PostgreSQL
+18.6 database to run the same chain there. The assertions are dialect-neutral;
+the version gate records ``SHOW server_version_num`` so certification evidence
+names the server that produced it.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+from alembic.config import Config
+
+BACKEND = Path(__file__).resolve().parents[1]
+MIGRATIONS = BACKEND / "alembic" / "versions"
+
+
+def _database_url() -> str:
+    return os.environ.get("TEST_POSTGRES_URL") or f"sqlite:///{tempfile.mktemp(suffix='.sqlite3')}"
+
+
+def _alembic(url: str, *args: str) -> subprocess.CompletedProcess:
+    """Run the real Alembic CLI against an explicit database URL.
+
+    A subprocess is used deliberately: ``alembic/env.py`` resolves the URL from
+    the application settings, so this is the only way to be certain the chain
+    ran against the disposable database and not the shared test one.
+    """
+    environment = dict(os.environ)
+    environment["DATABASE_URL"] = url
+    environment["SECRET_KEY"] = environment.get(
+        "SECRET_KEY", "migration-test-secret-0123456789"
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", *args],
+        cwd=str(BACKEND),
+        env=environment,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result
+
+
+def _seed_legacy_database(engine: sa.Engine) -> dict[str, str]:
+    """A pre-drilling database: one ordinary well with two configured sections.
+
+    The historical schema is used exactly as the old migrations built it, so the
+    insert statements are written against that shape (no later column).
+    """
+    import uuid
+
+    ids = {key: str(uuid.uuid4()) for key in (
+        "org", "role", "user", "rig", "block", "well", "hole_a", "hole_b",
+        "section_a", "section_b",
+    )}
+    with engine.begin() as conn:
+        conn.execute(sa.text(
+            "INSERT INTO organizations (id, slug, name, created_at)"
+            " VALUES (:id, 'north', 'North Energy', CURRENT_TIMESTAMP)"
+        ), {"id": ids["org"]})
+        conn.execute(
+            sa.text(
+                "INSERT INTO roles (id, organization_id, name, description, is_owner, created_at)"
+                " VALUES (:id, :org, 'Owner', '', :owner, CURRENT_TIMESTAMP)"
+            ).bindparams(sa.bindparam("owner", value=True)),
+            {"id": ids["role"], "org": ids["org"]},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO users (id, organization_id, email, full_name, password_hash,"
+                " is_active, token_version, failed_logins, created_at)"
+                " VALUES (:id, :org, 'owner@example.com', 'Owner', 'x', :active, 1, 0,"
+                " CURRENT_TIMESTAMP)"
+            ).bindparams(sa.bindparam("active", value=True)),
+            {"id": ids["user"], "org": ids["org"]},
+        )
+        conn.execute(sa.text(
+            "INSERT INTO rigs (id, organization_id, rig_code, rig_name, remarks, created_at, updated_at)"
+            " VALUES (:id, :org, 'RIG-1', 'Rig One', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        ), {"id": ids["rig"], "org": ids["org"]})
+        conn.execute(sa.text(
+            "INSERT INTO blocks (id, organization_id, block_code, block_name, description,"
+            " created_at, updated_at)"
+            " VALUES (:id, :org, 'B1', 'Block 1', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        ), {"id": ids["block"], "org": ids["org"]})
+        conn.execute(
+            sa.text(
+                "INSERT INTO wells (id, organization_id, rig_id, block_id, well_code, well_name,"
+                " well_location, objective, remarks, drilling_is_deleted, drilling_purged,"
+                " completion_is_deleted, completion_purged, created_at, updated_at)"
+                " VALUES (:id, :org, :rig, :block, 'WELL-101', 'Well 101', 'Field A', 'Appraisal',"
+                " '', :del, :purged, :del, :purged, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            ).bindparams(sa.bindparam("del", value=False), sa.bindparam("purged", value=False)),
+            {"id": ids["well"], "org": ids["org"], "rig": ids["rig"], "block": ids["block"]},
+        )
+        for key, code, name in (("hole_a", "17-1/2", "Surface"), ("hole_b", "12-1/4", "Intermediate")):
+            conn.execute(sa.text(
+                "INSERT INTO hole_sections (id, organization_id, section_code, section_name,"
+                " description, is_deleted, created_at, updated_at)"
+                " VALUES (:id, :org, :code, :name, '', :deleted, CURRENT_TIMESTAMP,"
+                " CURRENT_TIMESTAMP)"
+            ).bindparams(sa.bindparam("deleted", value=False)),
+                {"id": ids[key], "org": ids["org"], "code": code, "name": name})
+        for key, hole_key, from_depth, to_depth, order in (
+            ("section_a", "hole_a", 0, 1000, 0),
+            ("section_b", "hole_b", 1000, 3000, 1),
+        ):
+            conn.execute(sa.text(
+                "INSERT INTO well_sections (id, organization_id, well_id, scope, hole_section_id,"
+                " from_depth, to_depth, remarks, sort_order, created_at, updated_at)"
+                " VALUES (:id, :org, :well, 'drilling', :hole, :from_depth, :to_depth, '', :order,"
+                " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            ), {
+                "id": ids[key], "org": ids["org"], "well": ids["well"], "hole": ids[hole_key],
+                "from_depth": from_depth, "to_depth": to_depth, "order": order,
+            })
+    return ids
+
+
+@pytest.fixture(scope="module")
+def migrated_database():
+    url = _database_url()
+    # A database stopped at the revision *before* the blocked drilling revision.
+    _alembic(url, "upgrade", "f3a9c1e24b78")
+    engine = sa.create_engine(url)
+    ids = _seed_legacy_database(engine)
+    yield url, engine, ids
+    engine.dispose()
+
+
+def test_f01_upgrade_reaches_one_head_and_is_idempotent(migrated_database):
+    url, engine, _ids = migrated_database
+    from alembic.script import ScriptDirectory
+
+    _alembic(url, "upgrade", "head")
+    _alembic(url, "upgrade", "head")  # a second run must not re-run or duplicate
+    config = Config(str(BACKEND / "alembic.ini"))
+    config.set_main_option("script_location", str(BACKEND / "alembic"))
+    head = ScriptDirectory.from_config(config).get_current_head()
+    with engine.connect() as conn:
+        applied = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar()
+    assert applied == head
+
+    if engine.dialect.name == "postgresql":
+        with engine.connect() as conn:
+            version_num = conn.execute(sa.text("SHOW server_version_num")).scalar()
+            print(f"server_version_num={version_num}")
+
+
+def test_f01_mapping_is_recorded_and_creates_one_default_path(migrated_database):
+    _url, engine, ids = migrated_database
+    with engine.connect() as conn:
+        batches = conn.execute(sa.text(
+            "SELECT source, mapping_version, status, wells_examined, paths_created,"
+            " instances_created FROM wellbore_mapping_batches"
+        )).all()
+        paths = conn.execute(sa.text(
+            "SELECT path_type, path_code, origin FROM well_drilling_paths WHERE well_id = :well"
+        ), {"well": ids["well"]}).all()
+        instances = conn.execute(sa.text(
+            "SELECT wb_code, hole_section_id FROM well_section_instances WHERE well_id = :well"
+            " ORDER BY wb_number"
+        ), {"well": ids["well"]}).all()
+        sections = conn.execute(sa.text(
+            "SELECT id, instance_id, path_id FROM well_sections WHERE well_id = :well"
+        ), {"well": ids["well"]}).all()
+    # The forward repair is recorded once and reports what it examined. This
+    # fixture was already mapped by the historical revision, so the repair
+    # correctly created nothing — that is the idempotency proof.
+    assert len(batches) == 1
+    assert batches[0].status == "completed"
+    assert batches[0].wells_examined == 1
+    assert batches[0].paths_created == 0
+    assert batches[0].instances_created == 0
+    # One default MH, one occurrence per configured section, none renumbered.
+    assert [(row.path_type, row.path_code) for row in paths] == [("MH", "MH-01")]
+    assert [row.wb_code for row in instances] == ["WB-001", "WB-002"]
+    # Every configured row now names its occurrence and its path.
+    assert all(row.instance_id and row.path_id for row in sections)
+    assert len({row.instance_id for row in sections}) == 2
+
+
+def test_f01_boolean_predicates_are_used_by_the_backfill():
+    """The blocked upgrade compared a Boolean column to ``0``.
+
+    PostgreSQL rejects ``boolean = integer`` outright, so the predicate is
+    asserted at the source: the historical revision and the forward repair both
+    use a typed Boolean test.
+    """
+    historical = (MIGRATIONS / "d1e2f3a4b5c6_drilling_paths_meterage_and_supplemental_rates.py").read_text()
+    repair = (MIGRATIONS / "b41f7c9d2e63_remediation_r311_schema_and_evidence.py").read_text()
+    for source in (historical, repair):
+        assert "drilling_is_deleted = 0" not in source
+        assert "drilling_purged = 0" not in source
+        assert "IS NOT TRUE" in source
+
+
+def test_f02_sow_scope_tables_match_the_model_and_round_trip(migrated_database):
+    """Alembic-built scope tables must carry the inherited SowLineRecord columns."""
+    url, engine, _ids = migrated_database
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+
+    os.environ.setdefault("SECRET_KEY", "schema-parity-secret-0123456789")
+    from app.core.database import Base
+    import app.models  # noqa: F401  (register every mapped table)
+
+    affected = {
+        "afe_sow_service_scope_rates",
+        "afe_sow_service_scope_days",
+        "well_drilled_intervals",
+        "well_plan_adjustment_sections",
+        "wellbore_mapping_batches",
+    }
+    with engine.connect() as conn:
+        differences = compare_metadata(MigrationContext.configure(conn), Base.metadata)
+    relevant = [
+        diff for diff in differences
+        if any(f"'{table}'" in repr(diff) for table in affected)
+    ]
+    assert relevant == [], f"schema drift in affected tables: {relevant}"
+
+    inspector = sa.inspect(engine)
+    for table in ("afe_sow_service_scope_rates", "afe_sow_service_scope_days"):
+        columns = {column["name"] for column in inspector.get_columns(table)}
+        assert {"plan_side", "pair_key"} <= columns
+
+    # Round-trip both child collections on the migrated schema through the ORM.
+    from sqlalchemy.orm import Session
+
+    from app.models.sow_adjustment import (
+        AfeSowAdjustment,
+        AfeSowServiceLine,
+        AfeSowServiceScopeDays,
+        AfeSowServiceScopeRate,
+    )
+
+    session = Session(engine)
+    try:
+        organization_id = session.execute(sa.text("SELECT id FROM organizations LIMIT 1")).scalar()
+        rig_id = session.execute(sa.text("SELECT id FROM rigs LIMIT 1")).scalar()
+        well_id = session.execute(sa.text("SELECT id FROM wells LIMIT 1")).scalar()
+        hole_id = session.execute(sa.text("SELECT id FROM hole_sections LIMIT 1")).scalar()
+        from sqlalchemy.orm import Session as OrmSession
+
+        from app.models.afe import Afe
+        from app.models.master_data import HoleSection  # noqa: F401
+        from app.models.service_master import Service
+
+        orm = OrmSession(engine)
+        try:
+            rig_id_row = orm.execute(sa.text("SELECT id FROM rigs LIMIT 1")).scalar()
+            afe = Afe(
+                organization_id=organization_id,
+                rig_id=rig_id_row,
+                well_id=well_id,
+                afe_code="AFE-T1",
+                afe_name="Schema round-trip AFE",
+                configuration_scope="drilling",
+                afe_type="Drilling",
+                remarks="",
+                status="draft",
+                status_remarks="",
+                status_changed_by="",
+                standard_currency="USD",
+            )
+            orm.add(afe)
+            service = Service(
+                organization_id=organization_id,
+                service_code="SVC-1",
+                service_name="Service One",
+                service_category="Drilling Services",
+                provider_type="In House Services",
+            )
+            orm.add(service)
+            orm.commit()
+            afe_id = afe.id
+            service_id = service.id
+        finally:
+            orm.close()
+        adjustment = AfeSowAdjustment(
+            organization_id=organization_id,
+            afe_id=afe_id,
+            well_id=well_id,
+            rig_id=rig_id,
+            configuration_scope="drilling",
+            revision_number=1,
+            status="draft",
+            reason="Schema round-trip",
+            sow_summary="",
+            standard_currency="USD",
+        )
+        session.add(adjustment)
+        session.flush()
+        line = AfeSowServiceLine(
+            organization_id=organization_id,
+            adjustment_id=adjustment.id,
+            plan_side="after",
+            pair_key="s0",
+            service_id=service_id,
+            charging_basis="Day Rate",
+            currency="USD",
+            service_amount=0,
+            remarks="",
+        )
+        line.scope_rates = [AfeSowServiceScopeRate(
+            organization_id=organization_id,
+            plan_side="after",
+            pair_key="s0",
+            hole_section_id=hole_id,
+            charge_category="Operation",
+            unit_rate=1250,
+        )]
+        line.scope_days = [AfeSowServiceScopeDays(
+            organization_id=organization_id,
+            plan_side="after",
+            pair_key="s0",
+            hole_section_id=hole_id,
+            charge_category="Operation",
+            quantity=8,
+            quantity_unit="days",
+        )]
+        session.add(line)
+        session.commit()
+
+        reloaded = session.get(AfeSowServiceLine, line.id)
+        assert reloaded is not None
+        assert reloaded.scope_rates[0].plan_side == "after"
+        assert reloaded.scope_rates[0].pair_key == "s0"
+        assert reloaded.scope_rates[0].unit_rate == 1250
+        assert reloaded.scope_days[0].plan_side == "after"
+        assert reloaded.scope_days[0].quantity == 8
+        assert reloaded.scope_days[0].quantity_unit == "days"
+    finally:
+        session.rollback()
+        session.close()
