@@ -405,6 +405,26 @@ class DailyCostSectionOption(BaseModel):
     to_depth: Decimal
     total_days: Decimal
     phases: list[DailyCostPhaseOption]
+    # Multi-path identity (Revision 2): which path/occurrence this section row
+    # belongs to on the live well configuration. Baseline snapshot rows leave
+    # them unset.
+    path_id: str | None = None
+    instance_id: str | None = None
+    wb_code: str | None = None
+    drilling_kind: str = "new_hole"
+
+
+class DailyCostPathOption(BaseModel):
+    """One drilling path offered by the daily-cost path filter (section 5.6)."""
+
+    id: str
+    well_id: str
+    path_code: str
+    path_name: str
+    path_type: str
+    status: str
+    origin: str = ""
+    parent_path_id: str | None = None
 
 
 class DailyCostWellOption(BaseModel):
@@ -486,6 +506,11 @@ class DailyCostCatalogueOption(BaseModel):
     revision_number: int
     effective_date: date | None
     display_name: str
+    # Section 5.5 eligibility: a live master item whose catalogue price is
+    # effective on or before today can be priced without an override (the
+    # server resolves and freezes the rate at save time). Baseline snapshot
+    # rows predate the flag and default to available.
+    rate_available: bool = True
     # Master-data detail shown while adding a line (live reference rows only;
     # locked baseline snapshots predate these fields and leave them unset).
     unit_rate: Decimal | None = None  # rate as per PO
@@ -518,6 +543,7 @@ class DailyCostReference(BaseModel):
     activities: list[DailyCostActivityOption]
     sub_activities: list[DailyCostSubActivityOption]
     services: list[DailyCostServiceOption]
+    paths: list[DailyCostPathOption] = Field(default_factory=list)
     catalogue_items: list[DailyCostCatalogueOption]
     vendors: list[DailyCostVendorOption]
     currencies: list[str]
@@ -636,6 +662,9 @@ class DailyCostLineOut(BaseModel):
     budget_name: str
     override_reason: str
     remarks: str
+    # Section 5.5: immutable supplemental price backing this line, when the
+    # item was absent from the original lock.
+    supplemental_rate_snapshot_id: str | None = None
 
 
 class DailyCostServiceRateItemOut(BaseModel):
@@ -888,6 +917,9 @@ class DailyCostEntryOut(BaseModel):
     npt_total_usd: Decimal = Decimal("0")
     actual_depth: Decimal | None = None
     depth_unit: Literal["m"] = "m"
+    # The single path this sheet's section maps to (section 5.6), when the
+    # well's section rows resolve to exactly one path.
+    path_id: str | None = None
     section_depths: list[DailyCostSectionDepthOut] = Field(default_factory=list)
     rate_baseline_locked_at: datetime
     budget_baseline_locked_at: datetime

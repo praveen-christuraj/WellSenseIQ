@@ -376,6 +376,17 @@ class ConfigurationSectionIn(BaseModel):
     to_depth: Decimal3 = Field(ge=Decimal("0"))
     remarks: str = Field(default="", max_length=1000)
     phases: list[ConfigurationPhaseIn] = Field(min_length=1, max_length=50)
+    # Durable occurrence identity (Revision 2 §3): an unchanged row keeps its
+    # wellbore instance through the save cycle; a blank value reserves the
+    # next identity. Never inferred from depth, label, order or size.
+    instance_id: str | None = Field(default=None, max_length=36)
+    path_id: str | None = Field(default=None, max_length=36)
+    # First-configuration only: which freshly created path (PH / MH) this row
+    # belongs to, when PH and MH are planned together and no path IDs exist
+    # yet. Later saves round-trip path_id instead.
+    path_role: Literal["PH", "MH"] | None = None
+    # Explicit new-hole / enlargement / shared decision (section 4.2).
+    drilling_kind: Literal["new_hole", "enlargement", "shared"] = "new_hole"
 
     model_config = ConfigDict(extra="forbid")
 
@@ -389,6 +400,9 @@ class WellConfigurationIn(BaseModel):
     scope: Literal["drilling", "completion"] = "drilling"
     depth_unit: Literal["m", "ft"] = "m"
     sections: list[ConfigurationSectionIn] = Field(min_length=1, max_length=50)
+    # Conventional default (MH-01) when omitted — legacy clients keep their
+    # exact behaviour. PH-only never creates an MH placeholder.
+    path_selection: Literal["mh", "ph", "ph_mh"] | None = None
 
     model_config = ConfigDict(extra="forbid")
 
@@ -414,6 +428,36 @@ class ConfigurationSectionOut(BaseModel):
     remarks: str
     total_days: Decimal
     phases: list[ConfigurationPhaseOut]
+    # Durable identity of this planned occurrence (multi-path wells).
+    path_id: str | None = None
+    instance_id: str | None = None
+    wb_code: str | None = None
+    path_code: str | None = None
+    drilling_kind: Literal["new_hole", "enlargement", "shared"] = "new_hole"
+
+
+class DrillingPathOut(BaseModel):
+    """One drilling path of a physical well (PH / MH / ST)."""
+
+    id: str
+    well_id: str
+    path_type: Literal["PH", "MH", "ST"]
+    path_number: int
+    path_code: str
+    programme_order: int
+    origin: Literal["original", "added_by_revision", "unplanned_field_decision", "unresolved_legacy"]
+    parent_path_id: str | None = None
+    decision_at: datetime | None = None
+    decision_reason: str = ""
+    status: str
+    revision: int
+    planned_td_m: str | None = None
+    planned_td_input: str | None = None
+    planned_td_unit: str = "m"
+    actual_td_m: str | None = None
+    plan_adjustment_id: str | None = None
+    remarks: str = ""
+    section_instance_count: int = 0
 
 
 class WellConfigurationOut(BaseModel):

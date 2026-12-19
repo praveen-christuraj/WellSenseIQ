@@ -25,6 +25,19 @@ export type DailyCostPhaseOption = { phase_id: string; phase_code: string; phase
 export type DailyCostSectionOption = {
   hole_section_id: string; section_code: string; section_name: string
   from_depth: string; to_depth: string; total_days: string; phases: DailyCostPhaseOption[]
+  /**
+   * Multi-path identity on the live well configuration (Revision 2). Baseline
+   * snapshot rows omit them; the daily-cost path filter uses them to map a
+   * sheet section onto exactly one path (section 5.6).
+   */
+  path_id?: string | null; instance_id?: string | null; wb_code?: string | null
+  drilling_kind?: 'new_hole' | 'enlargement' | 'shared' | 'reentry' | string
+}
+/** One drilling path offered by the daily-cost path filter (section 5.6). */
+export type DailyCostPathOption = {
+  id: string; well_id: string; path_code: string; path_name: string
+  path_type: 'PH' | 'MH' | 'ST' | string; status: string
+  origin?: string; parent_path_id?: string | null
 }
 /** A hole section drilled without an AFE / SOW allowance (cost only; the AFE is unchanged). */
 export type DailyCostUnplannedPhase = { phase_id: string; phase_code: string; phase_name: string }
@@ -93,6 +106,13 @@ export type DailyCostCatalogueOption = {
   id: string; item_kind: ConsumableKind | 'tangible'; category: ConsumableCategory | 'Tangibles'
   item_code: string; item_name: string; description: string; uom: string; captured_rate: string
   currency: string; revision_number: number; effective_date: string | null; display_name: string
+  /**
+   * Section 5.5 eligibility: a live master item whose catalogue price is
+   * effective on or before today can be priced without an override (the
+   * server resolves and freezes the rate at save time). Baseline snapshot
+   * rows omit the flag and read as available.
+   */
+  rate_available?: boolean
   /** Master-data detail shown while adding a line; live reference rows only (baseline snapshots omit it). */
   unit_rate?: string | null; po_number?: string
   manufacturer_name?: string; category_name?: string; subcategory_name?: string
@@ -105,6 +125,8 @@ export type DailyCostReference = {
   rigs: DailyCostRigOption[]; wells: DailyCostWellOption[]; afes: DailyCostAfeOption[]
   activities: DailyCostActivityOption[]; sub_activities: DailyCostSubActivityOption[]
   services: DailyCostServiceOption[]; catalogue_items: DailyCostCatalogueOption[]
+  /** Every drilling path in the workspace, for the section 5.6 path filter. */
+  paths?: DailyCostPathOption[]
   vendors: DailyCostVendorOption[]; currencies: string[]; charge_categories: ChargeCategory[]
   charge_bases: ChargingBasis[]; quantity_units: DailyQuantityUnit[]; classifications: CostClassification[]
   consumable_categories: ConsumableCategory[]
@@ -169,6 +191,8 @@ export type DailyCostEntry = {
   total_cost_usd?: string; upa_total_usd?: string; npt_total_usd?: string
   actual_depth?: string | null
   depth_unit?: 'm'
+  /** The single path this sheet's section maps to (section 5.6), when unique. */
+  path_id?: string | null
   section_depths?: DailyCostSectionDepth[]
   rate_baseline_locked_at: string; budget_baseline_locked_at: string
   cumulative_raw_cost?: string; reconciliation_adjustment?: string; reconciliation_adjustment_usd?: string
@@ -263,6 +287,8 @@ export type DailyCostLineOutput = DailyCostLineBase & {
   actual_depth?: string | null; actual_depth_entered?: string | null; actual_depth_unit?: DepthUnit; depth_seq?: number
   rate_source: string; rate_revision_number: number | null; rate_effective_date: string | null
   baseline_budget_line_id: string | null; budget_key: string; budget_name: string
+  /** Section 5.5: immutable supplemental price backing this line, when the item was absent from the original lock. */
+  supplemental_rate_snapshot_id?: string | null
 }
 export type DailyCostServiceLine = DailyCostLineOutput & {
   cost_items?: ServiceCostItem[]; rate_items?: DailyCostServiceRateItem[]
@@ -752,11 +778,14 @@ export type DailyCostCriteriaRow = {
 export type DailyCostEntryFilter = {
   well_id?: string; afe_id?: string; status?: '' | DailyCostStatus
   from?: string; to?: string
+  /** Section 5.6 path filter — narrows the register to one drilling path. */
+  path_id?: string
 }
 
 export function entryQuery(filter: DailyCostEntryFilter): string {
   const params = new URLSearchParams()
   if (filter.well_id) params.set('well_id', filter.well_id)
+  if (filter.path_id) params.set('path_id', filter.path_id)
   if (filter.afe_id) params.set('afe_id', filter.afe_id)
   if (filter.status) params.set('status', filter.status)
   if (filter.from) params.set('from', filter.from)

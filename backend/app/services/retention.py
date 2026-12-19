@@ -105,7 +105,20 @@ def purge_owned_snapshots(
         "sow_adjustment": 0,
         "plan_adjustment": 0,
         "mud_setting": 0,
+        "drilling_path": 0,
     }
+
+    if well_id_list:
+        # Wellbore history (paths, permanent section instances, field-decision
+        # events, occurrence events, assignments, policy history, engineering
+        # intervals) travels with the well. It is children-first like the rest
+        # of this purge and is removed before the well's sections can go.
+        from app.services.drilling_paths import purge_well_path_data
+
+        removed["drilling_path"] = sum(
+            sum(purge_well_path_data(db, organization_id, one_well).values())
+            for one_well in well_id_list
+        )
 
     sow_revisions: dict[str, AfeSowAdjustment] = {}
     if afe_id_list:
@@ -200,6 +213,8 @@ def snapshot_summary(removed: dict[str, int]) -> str:
         parts.append(f"{removed['plan_adjustment']} well plan revision(s)")
     if removed.get("mud_setting"):
         parts.append(f"{removed['mud_setting']} Mud Cost section setting(s)")
+    if removed.get("drilling_path"):
+        parts.append(f"{removed['drilling_path']} wellbore path record(s)")
     return ", ".join(parts)
 
 

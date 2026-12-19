@@ -36,6 +36,7 @@ from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.units import depth_to_meters, normalize_depth_unit
+from app.models.drilling_path import DailyCostSupplementalRateSnapshot, WellDrillingPath, WellSectionInstance
 from app.models import (
     Activity, Afe, AfeServiceLine, AuditLog, CementAdditive, Currency, DailyCostBaseline,
     DailyCostBaselineBudgetLine, DailyCostBaselineExchangeRate, DailyCostBaselinePhase,
@@ -578,6 +579,216 @@ def _catalogue_rate_value(item: Any, kind: str) -> Decimal:
     return Decimal(item.unit_rate)
 
 
+def is_catalogue_line(kind: str | None) -> bool:
+    """Daily-cost lines priced from catalogue items (section 5.5)."""
+    return kind in ("mud_chemical", "cement_additive", "fuel", "drill_bit", "tangible")
+
+
+def _catalogue_rate_as_of(
+    db: Session,
+    organization_id: str,
+    kind: str,
+    item: Any,
+    cost_date: date,
+) -> tuple[Decimal, str, int, date | None] | None:
+    """Latest catalogue price effective on or before ``cost_date``.
+
+    Returns ``(rate, currency, revision_number, effective_date)`` or None when
+    the item has no price that qualifies as of that date. Revisioned masters
+    (mud chemicals, cement additives, tangibles) resolve from their append-only
+    revision history; fuel and drill bits carry an undated/current price which
+    only qualifies when its ``effective_date`` is on or before the cost date.
+    """
+    if kind in ("mud_chemical", "cement_additive", "tangible"):
+        # Append-only revision history (never edited in place); the newest
+        # revision effective on or before the cost date is the as-of price.
+        qualifying = [
+            revision
+            for revision in getattr(item, "revisions", [])
+            if revision.effective_date <= cost_date
+        ]
+        if qualifying:
+            revision = max(qualifying, key=lambda row: row.revision_number)
+            return (
+                Decimal(revision.unit_rate),
+                (revision.currency or "").upper(),
+                int(revision.revision_number),
+                revision.effective_date,
+            )
+    # No qualifying revision: the current undated price only counts when its
+    # own effective date is on or before the cost date (never a future price).
+    price = _catalogue_rate_value(item, kind)
+    effective = getattr(item, "effective_date", None)
+    if price and (effective is None or effective <= cost_date):
+        return (
+            price,
+            (getattr(item, "currency", "") or "USD").upper(),
+            int(getattr(item, "current_revision_number", 0) or 0),
+            effective,
+        )
+    return None
+
+
+def resolve_catalogue_rate(
+    db: Session,
+    organization_id: str,
+    *,
+    item: Any,
+    kind: str,
+    cost_date: date,
+    baseline: DailyCostWellRateBaseline | None,
+    well_id: str = "",
+    capture_actor: str = "",
+) -> dict[str, Any]:
+    """Section 5.5 resolution for one catalogue item on one sheet.
+
+    Order (exact, never "current price wins"):
+
+    1. The first original supplemental snapshot whose effective-from instant has
+       passed — the exact locked rate. Later master revisions never restate it.
+    2. A supplemental snapshot that exists but is not yet effective → 422 dated
+       message naming the exact expected date.
+    3. The latest catalogue revision effective on or before the cost date,
+       captured transactionally as a new supplemental snapshot (prospective).
+    4. Otherwise the current undated price when its effective date qualifies,
+       also captured as a snapshot.
+    5. Otherwise 422 with a dated message naming the exact date the price needs.
+
+    Returns ``{"rate", "currency", "revision_number", "effective_date",
+    "snapshot_id"}``. Raises HTTPException 422 when nothing qualifies.
+    """
+    label = _label(
+        getattr(item, "chemical_code", None)
+        or getattr(item, "additive_code", None)
+        or getattr(item, "fuel_code", None)
+        or getattr(item, "bit_code", None)
+        or getattr(item, "tangible_code", None)
+        or "",
+        getattr(item, "chemical_name", None)
+        or getattr(item, "additive_name", None)
+        or getattr(item, "fuel_name", None)
+        or getattr(item, "bit_name", None)
+        or getattr(item, "tangible_name", None)
+        or "",
+    )
+    snapshots: list[DailyCostSupplementalRateSnapshot] = []
+    if baseline is not None:
+        snapshots = list(
+            db.scalars(
+                select(DailyCostSupplementalRateSnapshot)
+                .where(
+                    DailyCostSupplementalRateSnapshot.organization_id == organization_id,
+                    DailyCostSupplementalRateSnapshot.rate_baseline_id == baseline.id,
+                    DailyCostSupplementalRateSnapshot.item_kind == kind,
+                    DailyCostSupplementalRateSnapshot.item_id == item.id,
+                )
+                .order_by(DailyCostSupplementalRateSnapshot.revision_number)
+            ).all()
+        )
+    for snapshot in snapshots:
+        # An undated captured price is always in force; a dated one qualifies
+        # from its own effective date forward.
+        if snapshot.effective_date is None or snapshot.effective_date <= cost_date:
+            return {
+                "rate": Decimal(snapshot.unit_rate),
+                "currency": (snapshot.currency or "").upper(),
+                "revision_number": int(snapshot.revision_number),
+                "effective_date": snapshot.effective_date,
+                "snapshot_id": snapshot.id,
+            }
+    if snapshots:
+        expected = min(snapshot.effective_date for snapshot in snapshots)
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Item {label}: the locked rate for this sheet takes effect from "
+                f"{expected.isoformat()}; price this line on or after that date "
+                f"(cost date is {cost_date.isoformat()})."
+            ),
+        )
+    priced = _catalogue_rate_as_of(db, organization_id, kind, item, cost_date)
+    if priced is None:
+        expected_date = getattr(item, "effective_date", None)
+        expected_text = (
+            f"effective from {expected_date.isoformat()}"
+            if expected_date is not None
+            else "with no effective price yet"
+        )
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Item {label}: no catalogue price is effective on or before "
+                f"{cost_date.isoformat()}; the master price is {expected_text}."
+            ),
+        )
+    rate, currency, revision_number, effective_date = priced
+    snapshot: DailyCostSupplementalRateSnapshot | None = None
+    if baseline is not None:
+        existing = db.scalar(
+            select(DailyCostSupplementalRateSnapshot).where(
+                DailyCostSupplementalRateSnapshot.organization_id == organization_id,
+                DailyCostSupplementalRateSnapshot.rate_baseline_id == baseline.id,
+                DailyCostSupplementalRateSnapshot.item_kind == kind,
+                DailyCostSupplementalRateSnapshot.item_id == item.id,
+                DailyCostSupplementalRateSnapshot.revision_number == revision_number,
+            )
+        )
+        if existing is not None:
+            # Already captured for this rate-lock era: replay it verbatim so
+            # two sheets never disagree about the same revision.
+            return {
+                "rate": Decimal(existing.unit_rate),
+                "currency": (existing.currency or "").upper(),
+                "revision_number": int(existing.revision_number),
+                "effective_date": existing.effective_date,
+                "snapshot_id": existing.id,
+            }
+        # The snapshot carries the PRICE's own effective date (never wall-clock
+        # capture time, or every backdated sheet would trip the "not yet
+        # effective" refusal on the next read); an undated current price stays
+        # effective for every sheet of this rate-lock era.
+        snapshot = DailyCostSupplementalRateSnapshot(
+            id=uid(),
+            organization_id=organization_id,
+            well_id=well_id,
+            rate_baseline_id=baseline.id,
+            item_kind=kind,
+            item_id=item.id,
+            item_code=str(
+                getattr(item, "chemical_code", None)
+                or getattr(item, "additive_code", None)
+                or getattr(item, "fuel_code", None)
+                or getattr(item, "bit_code", None)
+                or getattr(item, "tangible_code", None)
+                or ""
+            ),
+            item_name=str(
+                getattr(item, "chemical_name", None)
+                or getattr(item, "additive_name", None)
+                or getattr(item, "fuel_name", None)
+                or getattr(item, "bit_name", None)
+                or getattr(item, "tangible_name", None)
+                or ""
+            ),
+            uom=str(getattr(item, "uom", "") or ""),
+            revision_number=revision_number,
+            unit_rate=rate,
+            currency=currency,
+            effective_date=effective_date,
+            source="master_revision",
+            captured_by=capture_actor,
+        )
+        db.add(snapshot)
+        db.flush()
+    return {
+        "rate": rate,
+        "currency": currency,
+        "revision_number": revision_number,
+        "effective_date": effective_date,
+        "snapshot_id": snapshot.id if snapshot is not None else None,
+    }
+
+
 def _capture_catalogue_rates(db: Session, organization_id: str, well: Well, baseline: DailyCostWellRateBaseline) -> list[DailyCostCatalogueRateSnapshot]:
     specs = (
         ("mud_chemical", MudChemical, "chemical_code", "chemical_name"),
@@ -1111,6 +1322,12 @@ def reference_data(db: Session, organization_id: str) -> DailyCostReference:
                 currency=(getattr(row, "currency", "") or "").upper(),
                 revision_number=int(getattr(row, "current_revision_number", 0) or 0),
                 effective_date=getattr(row, "effective_date", None),
+                # Section 5.5: an item whose master price is not yet effective
+                # (or has no price at all) cannot be priced on save, so the
+                # dialog must not offer it as a no-override choice.
+                rate_available=_catalogue_rate_as_of(
+                    db, organization_id, kind, row, date.today()
+                ) is not None,
                 display_name=_label(getattr(row, code_attr), getattr(row, name_attr)),
                 unit_rate=Decimal(getattr(row, "unit_rate", 0) or 0),
                 po_number=getattr(row, "po_number", "") or "",
@@ -1118,8 +1335,46 @@ def reference_data(db: Session, organization_id: str) -> DailyCostReference:
                 category_name=option_names.get(getattr(row, "category_id", None) or "") or "",
                 subcategory_name=option_names.get(getattr(row, "subcategory_id", None) or "") or "",
             ))
+    # Multi-path register (section 5.6): every drilling path in the workspace
+    # so a sheet can be filtered — or created — per path. Completion-only
+    # wells simply have no rows here.
+    path_rows = db.scalars(
+        select(WellDrillingPath)
+        .where(WellDrillingPath.organization_id == organization_id)
+        .order_by(WellDrillingPath.well_id, WellDrillingPath.path_number)
+    ).all()
+    path_options = [
+        DailyCostPathOption(
+            id=row.id,
+            well_id=row.well_id,
+            path_code=row.path_code,
+            path_name=row.path_name,
+            path_type=row.path_type,
+            status=row.status,
+            origin=row.origin,
+            parent_path_id=row.parent_path_id,
+        )
+        for row in path_rows
+    ]
+    instance_ids = {
+        section.instance_id
+        for well in wells
+        for section in (*well.sections, *well.completion_sections)
+        if section.instance_id
+    }
+    wb_by_instance: dict[str, str] = {}
+    if instance_ids:
+        wb_by_instance = dict(
+            db.execute(
+                select(WellSectionInstance.id, WellSectionInstance.wb_code).where(
+                    WellSectionInstance.organization_id == organization_id,
+                    WellSectionInstance.id.in_(instance_ids),
+                )
+            ).all()
+        )
     rig_ids = {row.id for row in rigs}
     return DailyCostReference(
+        paths=path_options,
         rigs=[DailyCostRigOption(id=row.id, rig_code=row.rig_code, rig_name=row.rig_name, display_name=_label(row.rig_code, row.rig_name)) for row in rigs],
         wells=[DailyCostWellOption(
             id=well.id, rig_id=well.rig_id, well_code=well.well_code, well_name=well.well_name,
@@ -1143,6 +1398,10 @@ def reference_data(db: Session, organization_id: str) -> DailyCostReference:
                     "phase_id": phase.phase_id, "phase_code": phase.phase.phase_code,
                     "phase_name": phase.phase.phase_name, "days": Decimal(phase.days),
                 } for phase in section.phases],
+                path_id=section.path_id,
+                instance_id=section.instance_id,
+                wb_code=wb_by_instance.get(section.instance_id or "", None),
+                drilling_kind=getattr(section, "drilling_kind", "new_hole") or "new_hole",
             ) for section in well.sections],
             completion_sections=[DailyCostSectionOption(
                 hole_section_id=section.hole_section_id, section_code=section.hole_section.section_code,
@@ -1154,6 +1413,10 @@ def reference_data(db: Session, organization_id: str) -> DailyCostReference:
                     "phase_id": phase.phase_id, "phase_code": phase.phase.phase_code,
                     "phase_name": phase.phase.phase_name, "days": Decimal(phase.days),
                 } for phase in section.phases],
+                path_id=section.path_id,
+                instance_id=section.instance_id,
+                wb_code=wb_by_instance.get(section.instance_id or "", None),
+                drilling_kind=getattr(section, "drilling_kind", "new_hole") or "new_hole",
             ) for section in well.completion_sections],
         ) for well in wells if well.rig_id in rig_ids and well.rig and not well.rig.is_deleted],
         afes=afe_options,
@@ -2029,6 +2292,43 @@ def _normalise_catalogue_line(
         extra_rates=extra_rates,
     )
     snapshot = snapshots.get((kind, item.id))
+    # Section 5.5: a line already priced from a supplemental snapshot keeps
+    # that exact locked rate forever — later master-data edits never restate
+    # it (the A41 $100 stays $100 even after the master price becomes $15).
+    supplemental_id: str | None = None
+    supplemental_revision: int | None = None
+    supplemental_effective: date | None = None
+    old_supplemental: DailyCostSupplementalRateSnapshot | None = None
+    if old is not None and getattr(old, "supplemental_rate_snapshot_id", None):
+        old_supplemental = db.get(
+            DailyCostSupplementalRateSnapshot, old.supplemental_rate_snapshot_id
+        )
+
+    def _lock_supplemental() -> tuple[Decimal, str]:
+        """Run the §5.5 four-step resolver and remember its snapshot for this line."""
+        nonlocal supplemental_id, supplemental_revision, supplemental_effective
+        resolved = resolve_catalogue_rate(
+            db,
+            entry.organization_id,
+            item=item,
+            kind=kind,
+            cost_date=entry.cost_date,
+            baseline=entry.rate_baseline,
+            well_id=entry.well_id,
+        )
+        supplemental_id = resolved["snapshot_id"]
+        supplemental_revision = resolved["revision_number"]
+        supplemental_effective = resolved["effective_date"]
+        return resolved["rate"], resolved["currency"]
+
+    def _apply_locked_supplemental() -> tuple[Decimal, str]:
+        nonlocal supplemental_id, supplemental_revision, supplemental_effective
+        assert old_supplemental is not None
+        supplemental_id = old_supplemental.id
+        supplemental_revision = int(old_supplemental.revision_number)
+        supplemental_effective = old_supplemental.effective_date
+        return Decimal(old_supplemental.unit_rate), (old_supplemental.currency or "").upper()
+
     if kind == "drill_bit":
         item_key = f"drill_bit:{item.id}"
         matching_budget = budgets.get(item_key, [])
@@ -2043,7 +2343,10 @@ def _normalise_catalogue_line(
         # daily chemical/item from the frozen well catalogue, while mapping the
         # actual to its category allowance so the AFE balance still reconciles.
         budget = matching_budget[0] if matching_budget else None
-        if snapshot:
+        if old_supplemental is not None:
+            base_rate, base_currency = _apply_locked_supplemental()
+            source = "supplemental_rate_snapshot"
+        elif snapshot:
             base_rate = Decimal(snapshot.unit_rate)
             base_currency = snapshot.currency.upper()
             source = "catalogue_baseline"
@@ -2052,10 +2355,14 @@ def _normalise_catalogue_line(
             base_currency = ""
             source = "manual_unplanned"
         else:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Consumable {item_code}: this item was added after the well's rate snapshot; enter a justified daily rate override.",
-            )
+            # Item absent from the original lock: resolve prospectively against
+            # the master catalogue and freeze a supplemental snapshot (5.5).
+            base_rate, base_currency = _lock_supplemental()
+            source = "supplemental_rate_snapshot"
+    elif old_supplemental is not None:
+        budget = None
+        base_rate, base_currency = _apply_locked_supplemental()
+        source = "supplemental_rate_snapshot"
     elif matching_budget:
         base_rate = _weighted_rate(matching_budget)
         base_currency = matching_budget[0].currency.upper()
@@ -2066,16 +2373,18 @@ def _normalise_catalogue_line(
         base_currency = snapshot.currency.upper()
         budget = budgets.get(item_key, [None])[0]
         source = "catalogue_baseline"
-    else:
+    elif line.override_rate is not None:
         base_rate = Decimal("0")
         base_currency = ""
         budget = None
         source = "manual_unplanned"
-        if line.override_rate is None:
-            raise HTTPException(
-                status_code=422,
-                detail=f"{label_group} {item_code}: this item was added after the well's rate snapshot; enter a justified daily rate override.",
-            )
+    else:
+        # No baseline row and no override: the §5.5 resolver prices the item
+        # from its master history (capturing a supplemental snapshot), or
+        # refuses with a dated message when no price qualifies.
+        budget = None
+        base_rate, base_currency = _lock_supplemental()
+        source = "supplemental_rate_snapshot"
     currency = (line.currency or base_currency).upper()
     if not currency:
         raise HTTPException(status_code=422, detail=f"{label_group} {item_code}: enter a currency")
@@ -2115,8 +2424,8 @@ def _normalise_catalogue_line(
             "usd_exchange_rate": usd_fx,
             "usd_amount": _money(amount * usd_fx),
             "rate_source": source,
-            "rate_revision_number": snapshot.revision_number if snapshot else None,
-            "rate_effective_date": snapshot.effective_date if snapshot else None,
+            "rate_revision_number": snapshot.revision_number if snapshot else supplemental_revision,
+            "rate_effective_date": snapshot.effective_date if snapshot else supplemental_effective,
             "baseline_budget_line_id": None if base["unplanned_section_id"] else (budget.id if budget else None),
             "budget_key": (
                 _unplanned_budget_key(base["unplanned_section_id"], item_key)
@@ -2128,6 +2437,7 @@ def _normalise_catalogue_line(
             "quantity": quantity,
             "quantity_unit": "unit",
             "catalogue_rate_snapshot_id": snapshot.id if snapshot else None,
+            "supplemental_rate_snapshot_id": supplemental_id,
         }
     )
     if audit_change:
@@ -2708,6 +3018,7 @@ def _daily_line_common(line: Any, labels: dict[str, DailyCostBaselineBudgetLine]
         "budget_name": _line_budget_name(line, labels),
         "override_reason": line.override_reason,
         "remarks": line.remarks,
+        "supplemental_rate_snapshot_id": getattr(line, "supplemental_rate_snapshot_id", None),
     }
 
 
@@ -2804,7 +3115,7 @@ def resolve_actual_depths(
     """Resolve standardized meter actual depths from the daily cost register.
 
     Rule:
-      * Every entered depth is stored standardized in metres (``feet / 3.281``).
+      * Every entered depth is stored standardized in metres (``feet × 0.3048``, the exact international foot).
       * For a selected date, selected well, and selected section, actual depth
         always takes the **last depth value entered** ordered by ``depth_entry_seq``
         (with ``sort_order`` / ``id`` tie-breaking).
@@ -2958,6 +3269,65 @@ def _recon_fact_to_union_row(fact: Any) -> dict[str, Any]:
     }
 
 
+def _derive_entry_path(db: Session, entry: DailyCostEntry, hole_section_ids: set[str]) -> str | None:
+    """Section 5.6: attribute the sheet to the single path its sections map to.
+
+    A sheet's lines carry hole-section master ids only; the durable path
+    identity lives on the live well configuration. Every used section must
+    resolve to the same path (uniquely per section, by master id and, when the
+    master occurs on several paths, by the frozen plan depths). A sheet that
+    spans two paths — or a completion-scope sheet — carries no path.
+    """
+    if not hole_section_ids:
+        return None
+    well = db.get(Well, entry.well_id)
+    if well is None:
+        return None
+    live_rows = list(
+        db.scalars(
+            select(WellSection).where(
+                WellSection.organization_id == entry.organization_id,
+                WellSection.well_id == entry.well_id,
+                WellSection.hole_section_id.in_(hole_section_ids),
+            )
+        ).all()
+    )
+    baseline_by_master = {
+        section.hole_section_id: section for section in entry.baseline.well_sections
+    }
+    resolved: set[str] = set()
+    for master_id in hole_section_ids:
+        candidates = [row for row in live_rows if row.hole_section_id == master_id and row.path_id]
+        if not candidates:
+            continue
+        candidate_paths = {row.path_id for row in candidates}
+        if len(candidate_paths) == 1:
+            resolved.add(next(iter(candidate_paths)))
+            continue
+        # The same master legitimately occurs on several paths; the frozen
+        # plan depths pick the occurrence this sheet actually billed against.
+        base = baseline_by_master.get(master_id)
+        if base is None:
+            resolved = set()  # ambiguous and unbreakable → no path
+            break
+        matched = {
+            row.path_id
+            for row in candidates
+            if depth_to_meters(row.from_depth, well.depth_unit) == Decimal(base.from_depth)
+            and depth_to_meters(row.to_depth, well.depth_unit) == Decimal(base.to_depth)
+        }
+        if len(matched) == 1:
+            resolved.add(next(iter(matched)))
+        elif not matched:
+            continue
+        else:
+            resolved = set()
+            break
+    if len(resolved) == 1:
+        return next(iter(resolved))
+    return None
+
+
 def _entry_out(
     entry: DailyCostEntry,
     *,
@@ -3021,6 +3391,7 @@ def _entry_out(
         npt_total_usd=Decimal(entry.npt_total_usd),
         actual_depth=day_depth.actual_depth if day_depth is not None else None,
         depth_unit="m",
+        path_id=getattr(entry, "path_id", None),
         section_depths=section_depths or [],
         rate_baseline_locked_at=entry.rate_baseline.locked_at,
         budget_baseline_locked_at=entry.baseline.locked_at,
@@ -4313,6 +4684,12 @@ def save_day(
                 extra_rates=extra_rates, entry_usd_fx=entry_usd_fx,
                 user=user, request=request,
             )
+            used_section_ids = {
+                str(row.get("hole_section_id") or "")
+                for row in (*service_rows, *consumable_rows, *tangible_rows, *other_rows)
+                if row.get("hole_section_id")
+            }
+            entry.path_id = _derive_entry_path(db, entry, used_section_ids)
             entry.warning_count = (
                 int(bool(entry.upa_total)) + int(bool(entry.npt_total)) + int(bool(entry.other_expenses_total))
             )
@@ -4709,8 +5086,9 @@ def list_entries(
     status: str = "",
     date_from: date | None = None,
     date_to: date | None = None,
+    path_id: str = "",
 ) -> list[DailyCostEntryOut]:
-    """Daily register, optionally narrowed to one well, AFE, status or date range."""
+    """Daily register, optionally narrowed to one well, path, AFE, status or date range."""
     rows = db.scalars(
         select(DailyCostEntry)
         .options(
@@ -4724,6 +5102,10 @@ def list_entries(
     ).unique().all()
     if well_id:
         rows = [row for row in rows if row.well_id == well_id]
+    if path_id:
+        # Section 5.6 path filter: sheets that carry no path are excluded when
+        # a path is selected (they cannot be attributed to it).
+        rows = [row for row in rows if getattr(row, "path_id", None) == path_id]
     if afe_id:
         rows = [row for row in rows if row.afe_id == afe_id]
     if status:

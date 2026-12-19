@@ -371,7 +371,7 @@ export function DailyCostBulkScopeDialog({
       </FormControl>
       {depthMode === 'assign' && <Box display="grid" gap={1.5} sx={{ gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
         <TextField required type="number" label="Actual depth" value={actualDepth} onChange={event => setActualDepth(event.target.value)} inputProps={{ min: 0, step: 0.001 }} helperText="The last entered depth for the date and section governs the register."/>
-        <TextField select label="Depth unit" value={actualDepthUnit} onChange={event => setActualDepthUnit(event.target.value as DepthUnit)} helperText="Feet are standardized to metres using ft ÷ 3.281.">
+        <TextField select label="Depth unit" value={actualDepthUnit} onChange={event => setActualDepthUnit(event.target.value as DepthUnit)} helperText="Feet are standardized to metres using the exact factor ft × 0.3048.">
           <MenuItem value="m">Metres (m)</MenuItem>
           <MenuItem value="ft">Feet (ft)</MenuItem>
         </TextField>

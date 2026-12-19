@@ -173,7 +173,14 @@ function optionsForKind(
       subcategory_name: live.subcategory_name ?? snapshot.subcategory_name,
     } : snapshot)
   }
-  for (const item of active) if (!merged.has(item.id)) merged.set(item.id, item)
+  for (const item of active) {
+    // Section 5.5: a live master price that is not yet effective cannot price
+    // a line (the server would refuse with a dated message), so the picker
+    // never offers it. Locked snapshot rows above still qualify — they were
+    // frozen when they were effective.
+    if (item.rate_available === false && item.effective_date) continue
+    if (!merged.has(item.id)) merged.set(item.id, item)
+  }
   if (initialId && !merged.has(initialId)) {
     merged.set(initialId, {
       id: initialId,
@@ -512,12 +519,28 @@ export function DailyCostLineDialog({
     if (!itemId) return false
     if (baseline.catalogue_rates.some(rate => rate.item_kind === itemKind && rate.id === itemId)) return true
     if (itemKind === 'tangible') {
-      return baseline.budget_lines.some(row => row.cost_group === 'Tangibles' && row.budget_kind === 'tangible' && row.item_key === itemId)
+      if (baseline.budget_lines.some(row => row.cost_group === 'Tangibles' && row.budget_kind === 'tangible' && row.item_key === itemId)) return true
+    } else if (itemKind === 'drill_bit') {
+      if (baseline.budget_lines.some(row => row.budget_kind === 'drill_bit' && row.item_key === itemId)) return true
     }
-    if (itemKind === 'drill_bit') {
-      return baseline.budget_lines.some(row => row.budget_kind === 'drill_bit' && row.item_key === itemId)
+    // Section 5.5: a live master item whose catalogue price is effective today
+    // prices itself at save time — the server resolves it and freezes a
+    // supplemental snapshot, so no override is needed.
+    return reference.catalogue_items.some(
+      item => item.id === itemId && item.item_kind === itemKind && item.rate_available === true,
+    )
+  }
+
+  /** Why this item cannot be priced without an override (section 5.5 wording). */
+  const pricingProblem = (itemKind: ConsumableKind | 'tangible', itemId: string | null | undefined): string => {
+    const live = reference.catalogue_items.find(item => item.id === itemId && item.item_kind === itemKind)
+    if (live && live.rate_available === false && live.effective_date) {
+      return `The master price for ${live.display_name} is effective from ${live.effective_date}; this sheet cannot use it yet.`
     }
-    return false
+    if (live && live.rate_available === false) {
+      return `${live.display_name} has no catalogue price yet — enter the master price or use a justified daily rate override.`
+    }
+    return 'This item has no locked rate on this AFE — enter a justified daily rate override to price it.'
   }
 
   // An unplanned section with no declared phases takes any Master Data phase.
@@ -892,7 +915,7 @@ export function DailyCostLineDialog({
           !hasLockedRate(nonServiceForm.item_kind, nonServiceForm.item_id)
           && !(Number(nonServiceForm.override_rate) > 0)
         ) {
-          problems.push('This item has no locked rate on this AFE — enter a justified daily rate override to price it.')
+          problems.push(pricingProblem(nonServiceForm.item_kind, nonServiceForm.item_id))
         }
       } else {
         if (!('tangible_id' in nonServiceForm) || !nonServiceForm.tangible_id) problems.push('Select a tangible item.')
@@ -900,7 +923,7 @@ export function DailyCostLineDialog({
           !hasLockedRate('tangible', nonServiceForm.tangible_id)
           && !(Number(nonServiceForm.override_rate) > 0)
         ) {
-          problems.push('This tangible has no locked rate on this AFE — enter a justified daily rate override to price it.')
+          problems.push(pricingProblem('tangible', nonServiceForm.tangible_id))
         }
       }
     }
@@ -1138,15 +1161,15 @@ export function DailyCostLineDialog({
 
   const depthHelperText = commonActualDepth.trim()
     ? commonDepthUnit === 'ft'
-      ? `Standardized depth: ${formatDepthMeters(commonActualDepth, 'ft')} (feet ÷ 3.281). Last entered value governs this date & section.`
+      ? `Standardized depth: ${formatDepthMeters(commonActualDepth, 'ft')} (feet × 0.3048 exact). Last entered value governs this date & section.`
       : `Standardized depth: ${formatDepthMeters(commonActualDepth, 'm')}. Last entered value governs this date & section.`
-    : 'Actual depth reached on this date/section (last entered value in register wins; feet auto-convert via ÷ 3.281).'
+    : 'Actual depth reached on this date/section (last entered value in register wins; feet auto-convert via × 0.3048).'
 
   return <>
     <FormDialog
       open={open}
       title={dialogTitle}
-      subtitle="Dropdowns, actual depth (standardized to metres via feet ÷ 3.281), and currency conversion apply cleanly across the daily cost register."
+      subtitle="Dropdowns, actual depth (standardized to metres via feet × 0.3048 exact), and currency conversion apply cleanly across the daily cost register."
       onClose={onClose}
       onSubmit={() => handleSave()}
       busy={saving}
@@ -1305,10 +1328,10 @@ export function DailyCostLineDialog({
               label="Depth unit"
               value={commonDepthUnit}
               onChange={e => setCommonDepthUnit(e.target.value as DepthUnit)}
-              helperText="All depths standardize to metres (m = ft ÷ 3.281)."
+              helperText="All depths standardize to metres (m = ft × 0.3048)."
             >
               <MenuItem value="m">Metres (m) — Standard</MenuItem>
-              <MenuItem value="ft">Feet (ft ÷ 3.281 → m)</MenuItem>
+              <MenuItem value="ft">Feet (ft × 0.3048 → m)</MenuItem>
             </TextField>
 
             {/* Charged Quantity & Unit (Common) */}
@@ -2061,7 +2084,7 @@ export function DailyCostLineDialog({
 
         <Divider />
         <Typography fontSize={11.5} color="text.secondary">
-          All depths are standardized to metres (feet ÷ 3.281), and non-USD lines convert automatically to USD.
+          All depths are standardized to metres (feet × 0.3048 exact), and non-USD lines convert automatically to USD.
         </Typography>
       </Box>
     </FormDialog>

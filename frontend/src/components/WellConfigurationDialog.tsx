@@ -19,6 +19,12 @@ type SectionInput = {
   to_depth: string
   remarks: string
   phases: PhaseInput[]
+  /** Durable identity round-tripped to the server (blank on a brand-new row). */
+  instance_id?: string | null
+  path_id?: string | null
+  drilling_kind?: 'new_hole' | 'enlargement' | 'shared'
+  /** First configuration with PH + MH planned together: which path drills this row. */
+  path_role?: 'PH' | 'MH'
 }
 
 const numberValue = (value: string) => {
@@ -48,6 +54,7 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
     setScope(defaultScope)
     setDirty(false)
     setTransition(null)
+    setPathSelection('')
   }, [open, well?.id, initialScope])
   const [configuration, setConfiguration] = useState<WellConfiguration | null>(null)
   const [sections, setSections] = useState<SectionInput[]>([])
@@ -57,6 +64,8 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
   const [error, setError] = useState('')
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false)
   const [templateNotice, setTemplateNotice] = useState('')
+  /** First-configuration path choice (Revision 2 §4.5): '' = conventional MH default. */
+  const [pathSelection, setPathSelection] = useState<'' | 'mh' | 'ph' | 'ph_mh'>('')
 
   /**
    * Fill the plan from a well configuration template.
@@ -128,6 +137,9 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
         from_depth: String(section.from_depth),
         to_depth: String(section.to_depth),
         remarks: section.remarks ?? '',
+        instance_id: section.instance_id ?? null,
+        path_id: section.path_id ?? null,
+        drilling_kind: section.drilling_kind ?? 'new_hole',
         phases: section.phases.map(phase => ({
           key: nextKey(),
           phase_id: phase.phase_id,
@@ -155,6 +167,7 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
   }
   const addSection = () => { setDirty(true); setSections(rows => [...rows, {
     key: nextKey(), hole_section_id: '', from_depth: '', to_depth: '', remarks: '', phases: [],
+    ...(pathSelection === 'ph_mh' ? { path_role: 'PH' as const } : {}),
   }]) }
   const removeSection = (key: string) => { setDirty(true); setSections(rows => rows.filter(row => row.key !== key)) }
   const moveSection = (index: number, direction: -1 | 1) => {
@@ -177,13 +190,21 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
   const validate = (): string[] => {
     const problems: string[] = []
     if (!sections.length) return ['Add at least one hole section to create a well plan.']
+    // The same master may occur once per distinct interval — a second drilling
+    // path (late MH, later ST) carries its own occurrence of the same size.
+    // Ordering and duplicates are validated PER PATH: a late MH legitimately
+    // enlarges the pilot's range on another path. Rows without a path form one
+    // default group, keeping the conventional single-path rules unchanged.
     const seenSections = new Set<string>()
-    let previousTo: number | null = null
+    const previousToByPath = new Map<string, number | null>()
     sections.forEach((section, index) => {
       const label = `Section ${index + 1}`
+      const pathKey = section.path_id ?? section.path_role ?? ''
       if (!section.hole_section_id) problems.push(`${label}: choose a Hole Section.`)
-      if (section.hole_section_id && seenSections.has(section.hole_section_id)) problems.push(`${label}: each Hole Section can appear once.`)
-      if (section.hole_section_id) seenSections.add(section.hole_section_id)
+      const intervalKey = `${pathKey}|${section.hole_section_id}|${section.from_depth}|${section.to_depth}`
+      if (section.hole_section_id && seenSections.has(intervalKey)) problems.push(`${label}: this Hole Section already occupies this depth interval.`)
+      if (section.hole_section_id) seenSections.add(intervalKey)
+      if (!previousToByPath.has(pathKey)) previousToByPath.set(pathKey, null)
       if (section.from_depth.trim() === '' || section.to_depth.trim() === '') {
         problems.push(`${label}: enter both start and end depth.`)
       } else {
@@ -192,8 +213,9 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
         if (!Number.isFinite(from) || !Number.isFinite(to) || from < 0 || to < 0) problems.push(`${label}: depths must be non-negative numbers.`)
         else {
           if (from > to) problems.push(`${label}: start depth cannot exceed end depth.`)
-          if (previousTo !== null && from < previousTo) problems.push(`${label}: start depth must be at or beyond the previous section's end depth.`)
-          previousTo = to
+          const previousTo = previousToByPath.get(pathKey) ?? null
+          if (previousTo !== null && from < previousTo) problems.push(`${label}: start depth must be at or beyond the previous section's end depth on its path.`)
+          previousToByPath.set(pathKey, to)
         }
       }
       if (!section.phases.length) problems.push(`${label}: add at least one Phase.`)
@@ -225,11 +247,25 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
         body: body({
           scope,
           depth_unit: depthUnit,
+          // First configuration of a drilling scope offers the path choice once
+          // (conventional MH default, PH only, or PH with MH). A later save
+          // never re-selects: the paths already exist.
+          ...(scope === 'drilling' && configuration.sections.length === 0 && pathSelection
+            ? { path_selection: pathSelection }
+            : {}),
           sections: sections.map(section => ({
             hole_section_id: section.hole_section_id,
             from_depth: section.from_depth,
             to_depth: section.to_depth,
             remarks: section.remarks.trim(),
+            // Durable occurrence identity — the server keeps it through the
+            // save cycle instead of re-deriving it from depths or order.
+            ...(section.instance_id ? { instance_id: section.instance_id } : {}),
+            ...(section.path_id ? { path_id: section.path_id } : {}),
+            ...(section.drilling_kind ? { drilling_kind: section.drilling_kind } : {}),
+            ...(pathSelection === 'ph_mh' && configuration.sections.length === 0 && section.path_role
+              ? { path_role: section.path_role }
+              : {}),
             phases: section.phases.map(phase => ({
               phase_id: phase.phase_id,
               days: phase.days,
@@ -309,8 +345,28 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
       {options.hole_sections.length === 0 && <Alert severity="warning" action={can('master-data:read') ? <Button component={RouterLink} to="/master-data/records?module=hole-sections" size="small">Hole Sections</Button> : undefined}>No active Hole Sections are configured for this workspace yet.</Alert>}
       {options.phases.length === 0 && <Alert severity="warning" action={can('master-data:read') ? <Button component={RouterLink} to="/master-data/records?module=phases" size="small">Phases</Button> : undefined}>No active Phases are configured for this workspace yet.</Alert>}
 
+      {scope === 'drilling' && configuration && configuration.sections.length === 0 && !readOnly && (
+        <TextField
+          select
+          label="Drilling paths"
+          value={pathSelection}
+          onChange={event => { setDirty(true); setPathSelection(event.target.value as typeof pathSelection) }}
+          helperText={
+            pathSelection === 'ph'
+              ? 'PH only — no Main Hole placeholder is created. You can add the MH later through Plan Adjustments once the decision is made.'
+              : pathSelection === 'ph_mh'
+                ? 'Both paths are planned from the start with distinct identities.'
+                : 'Conventional default: one Main Hole path (MH-01), exactly as before. Choose PH only before the first save if the main hole is not yet defined.'
+          }
+        >
+          <MenuItem value="">Main Hole — conventional default (MH-01)</MenuItem>
+          <MenuItem value="ph">Pilot Hole only (no MH placeholder)</MenuItem>
+          <MenuItem value="ph_mh">Pilot Hole with Main Hole (PH + MH)</MenuItem>
+        </TextField>
+      )}
+
       <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: '1fr 1fr 1fr' }} gap={1.5}>
-        <TextField select label="Depth unit" value={depthUnit} disabled={readOnly} onChange={event => { setDirty(true); setDepthUnit(event.target.value as 'm' | 'ft') }} helperText={depthUnit === 'ft' ? 'Standardized automatically to metres (ft ÷ 3.281)' : 'Standard unit across all wells'}>
+        <TextField select label="Depth unit" value={depthUnit} disabled={readOnly} onChange={event => { setDirty(true); setDepthUnit(event.target.value as 'm' | 'ft') }} helperText={depthUnit === 'ft' ? 'Standardized automatically to metres (ft × 0.3048 exact)' : 'Standard unit across all wells'}>
           <MenuItem value="m">Metres (m)</MenuItem><MenuItem value="ft">Feet (ft)</MenuItem>
         </TextField>
         <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, px: 1.5, py: 1 }}>
@@ -345,7 +401,22 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
         return <Card key={section.key} variant="outlined" sx={{ borderRadius: 1.5 }}>
           <CardContent sx={{ p: '16px !important' }}>
             <Box display="flex" justifyContent="space-between" alignItems="center" gap={1} mb={1.5}>
-              <Box display="flex" alignItems="center" gap={1}><Box className="table-icon" sx={{ width: 28, height: 28, fontSize: 11.5, fontWeight: 800 }}>{String(sectionIndex + 1).padStart(2, '0')}</Box><Typography fontWeight={800} fontSize={13}>Hole Section {sectionIndex + 1}{selectedSection ? ` · ${selectedSection.code}` : ''}</Typography><Tag>{phaseDays.toFixed(3)} days</Tag></Box>
+              <Box display="flex" alignItems="center" gap={1}><Box className="table-icon" sx={{ width: 28, height: 28, fontSize: 11.5, fontWeight: 800 }}>{String(sectionIndex + 1).padStart(2, '0')}</Box><Typography fontWeight={800} fontSize={13}>Hole Section {sectionIndex + 1}{selectedSection ? ` · ${selectedSection.code}` : ''}</Typography><Tag>{phaseDays.toFixed(3)} days</Tag>
+                {scope === 'drilling' && pathSelection === 'ph_mh' && !configuration?.sections.length && (
+                  <TextField
+                    select
+                    size="small"
+                    label="Path"
+                    value={section.path_role ?? 'PH'}
+                    disabled={readOnly}
+                    onChange={event => updateSection(section.key, { path_role: event.target.value as 'PH' | 'MH' })}
+                    sx={{ minWidth: 140, ml: 1 }}
+                  >
+                    <MenuItem value="PH">Pilot Hole (PH)</MenuItem>
+                    <MenuItem value="MH">Main Hole (MH)</MenuItem>
+                  </TextField>
+                )}
+              </Box>
               {!readOnly && <Box display="flex" gap={.2}>
                 <Button size="small" aria-label="Move section up" disabled={sectionIndex === 0} onClick={() => moveSection(sectionIndex, -1)}><ArrowUpwardRounded fontSize="small"/></Button>
                 <Button size="small" aria-label="Move section down" disabled={sectionIndex === sections.length - 1} onClick={() => moveSection(sectionIndex, 1)}><ArrowDownwardRounded fontSize="small"/></Button>

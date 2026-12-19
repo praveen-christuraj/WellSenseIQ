@@ -396,6 +396,12 @@ class DailyCostEntry(Base):
     baseline_id: Mapped[str] = mapped_column(
         ForeignKey("daily_cost_baselines.id", ondelete="RESTRICT"), nullable=False, index=True
     )
+    # Section 5.6: the single path this sheet's sections attribute to. NULL
+    # when the sheet spans two paths (or belongs to completion scope); set on
+    # save by _derive_entry_path and filtered by the register's ?path_id=.
+    path_id: Mapped[str | None] = mapped_column(
+        ForeignKey("well_drilling_paths.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     daily_cost_code: Mapped[str] = mapped_column(String(100), nullable=False)
     cost_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     standard_currency: Mapped[str] = mapped_column(String(10), nullable=False)
@@ -490,6 +496,17 @@ class DailyCostLine(Base):
         ForeignKey("well_sub_activities.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     classification: Mapped[str] = mapped_column(String(10), default="Planned", server_default="Planned", nullable=False)
+    # Worksheet link (Revision 2 §5.2): which path worksheet (or explicit
+    # Common bucket) this line belongs to under the header. NULL on legacy
+    # attribution — displayed as Unassigned, never silently treated as common.
+    worksheet_id: Mapped[str | None] = mapped_column(
+        ForeignKey("daily_cost_path_worksheets.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    # Supplemental rate provenance for a line priced from a snapshot captured
+    # after the original well rate lock (§5.5). NULL for original-lock lines.
+    supplemental_rate_snapshot_id: Mapped[str | None] = mapped_column(
+        ForeignKey("daily_cost_supplemental_rate_snapshots.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
     vendor_id: Mapped[str | None] = mapped_column(ForeignKey("vendors.id", ondelete="RESTRICT"), nullable=True, index=True)
     vendor_code_snapshot: Mapped[str] = mapped_column(String(50), default="", server_default="", nullable=False)
     vendor_name_snapshot: Mapped[str] = mapped_column(String(200), default="", server_default="", nullable=False)

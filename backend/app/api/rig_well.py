@@ -52,7 +52,7 @@ from app.models import (
     WellSubActivity,
 )
 from app.models.rig_well import WELL_CLOSED_STATUSES, rolled_up_plan, rolled_up_status
-from app.services import casing_policies, well_lifecycle
+from app.services import casing_policies, drilling_paths as paths, well_lifecycle
 from app.services.retention import (
     AFE_LABEL,
     DAILY_SHEET_LABEL,
@@ -387,6 +387,21 @@ def _well_or_404(
     return well
 
 
+def _path_input_or_422(db: Session, organization_id: str, well_id: str, path_id: str) -> None:
+    """A section row may only reference a drilling path of this same well."""
+    from app.models.drilling_path import WellDrillingPath
+
+    path = db.scalar(
+        select(WellDrillingPath.id).where(
+            WellDrillingPath.id == path_id,
+            WellDrillingPath.organization_id == organization_id,
+            WellDrillingPath.well_id == well_id,
+        )
+    )
+    if path is None:
+        raise HTTPException(status_code=422, detail="path_id does not belong to this well")
+
+
 def _well_for_sub_activity(
     db: Session,
     well_id: str,
@@ -618,11 +633,28 @@ def _well_out(
     )
 
 
-def _well_configuration_out(well: Well, scope: str = "drilling", user: Any | None = None) -> WellConfigurationOut:
+def _well_configuration_out(
+    well: Well, scope: str = "drilling", user: Any | None = None, db: Session | None = None
+) -> WellConfigurationOut:
     scoped_sections = well.sections_for_scope(scope)
     scope_unit = well.scope_value(scope, "depth_unit")
     total_depth = scoped_sections[-1].to_depth if scoped_sections else None
     total_days = sum((phase.days for section in scoped_sections for phase in section.phases), Decimal("0"))
+    # Durable identity labels for multi-path wells (read-only lookup; a
+    # missing instance simply leaves the code blank on a legacy row).
+    instance_labels: dict[str, tuple[str, str]] = {}
+    if db is not None and scope == "drilling" and any(s.instance_id for s in scoped_sections):
+        from app.models.drilling_path import WellDrillingPath, WellSectionInstance
+
+        instance_ids = [s.instance_id for s in scoped_sections if s.instance_id]
+        for row in db.execute(
+            select(
+                WellSectionInstance.id, WellSectionInstance.wb_code, WellDrillingPath.path_code
+            )
+            .join(WellDrillingPath, WellSectionInstance.path_id == WellDrillingPath.id)
+            .where(WellSectionInstance.id.in_(instance_ids))
+        ).all():
+            instance_labels[row[0]] = (row[1], row[2])
     sections = []
     for section in scoped_sections:
         section_days = sum((phase.days for phase in section.phases), Decimal("0"))
@@ -637,6 +669,7 @@ def _well_configuration_out(well: Well, scope: str = "drilling", user: Any | Non
             }
             for phase in section.phases
         ]
+        wb_code, path_code = instance_labels.get(section.instance_id or "", ("", ""))
         sections.append(
             {
                 "id": section.id,
@@ -650,6 +683,11 @@ def _well_configuration_out(well: Well, scope: str = "drilling", user: Any | Non
                 "remarks": section.remarks or "",
                 "total_days": section_days,
                 "phases": phases,
+                "path_id": section.path_id,
+                "instance_id": section.instance_id,
+                "wb_code": wb_code or None,
+                "path_code": path_code or None,
+                "drilling_kind": getattr(section, "drilling_kind", "new_hole") or "new_hole",
             }
         )
     return WellConfigurationOut(
@@ -1865,6 +1903,12 @@ def _purge_well_scope_data(
     for section in list(well.sections_for_scope(scope)):
         db.delete(section)
     db.flush()
+    if scope == "drilling":
+        # The purged drilling scope takes its wellbore history with it: paths,
+        # permanent section instances, field-decision events and engineering
+        # intervals. The completion scope (and its own configuration) survives.
+        paths.purge_well_path_data(db, organization_id, well.id)
+        db.flush()
     # A purged scope has no plan and no history left, so if it is added again it
     # starts at the first rung of both ladders (Upcoming / Draft) like a new one.
     well_lifecycle.reset_scope(well, scope)
@@ -2543,8 +2587,18 @@ def permanently_delete_well(
                 "removed with the well once those records are gone."
             ),
         )
+    # The well's locked rate book, AFE baselines, plan adjustments and the
+    # whole path register (paths, instances, events, intervals) are audit
+    # snapshots owned by this well. They are purged with it, now that every
+    # sheet that priced from them is gone, so the well itself can be
+    # permanently removed. Everything runs in this transaction: if the
+    # retained-reference assert below still finds an external holder (LIH
+    # entries, SOW revisions), the 409 rolls the purge back untouched.
+    removed = purge_owned_snapshots(db, user.organization_id, well_ids=[well.id])
+    snapshot_note = snapshot_summary(removed)
     # LIH entries, SOW/plan revisions and any other RESTRICT reference are named
-    # explicitly; only an actionable 409 leaves this endpoint.
+    # explicitly; only an actionable 409 leaves this endpoint. Owned rows are
+    # already gone at this point, so anything counted here is genuinely external.
     assert_purgeable(
         db, user.organization_id, well,
         entity_label=f"well {well.well_code}",
@@ -2553,11 +2607,6 @@ def permanently_delete_well(
             "module first."
         ),
     )
-    # The well's locked rate book and any AFE baselines it still owns are audit
-    # snapshots of this well. They are purged with it, now that every sheet that
-    # priced from them is gone, so the well itself can be permanently removed.
-    removed = purge_owned_snapshots(db, user.organization_id, well_ids=[well.id])
-    snapshot_note = snapshot_summary(removed)
     _record_audit(
         db, user=user, action="permanent_delete", entity_type="well", record_id=well.id,
         entity_label=well.well_code,
@@ -2867,7 +2916,7 @@ def get_well_configuration(well_id: str, db: Db, user: Current, scope: Literal["
             status_code=409,
             detail=f"Restore or add the {_scope_label(scope)} scope on well {well.well_code} before viewing or editing its configuration",
         )
-    return _well_configuration_out(well, scope, user)
+    return _well_configuration_out(well, scope, user, db=db)
 
 
 @router.put(
@@ -2903,24 +2952,44 @@ def save_well_configuration(
             detail=f"The {data.scope} plan of {well.well_code} is Configured. Reopen it as Draft before editing it.",
         )
 
-    seen_sections: set[str] = set()
-    previous_to_depth: Decimal | None = None
+    # Depth ordering and duplicate-occurrence rules are PER PATH: the same
+    # master may drill the same interval on another path (section 4.2), and a
+    # late MH legitimately enlarges the pilot's range. Rows without an explicit
+    # path (the conventional single-path plan) form one default group, so the
+    # legacy behaviour is byte-for-byte unchanged.
+    seen_sections: set[tuple[str, str, str, str]] = set()
+    previous_to_depth: dict[str, Decimal] = {}
     resolved: list[tuple[Any, list[Any]]] = []
     for section_index, section_input in enumerate(data.sections, start=1):
         section = _master_record_or_422(
             db, HoleSection, section_input.hole_section_id, user.organization_id, "Hole Section"
         )
-        if section.id in seen_sections:
-            raise HTTPException(status_code=422, detail=f"Hole Section '{section.section_code}' is duplicated")
-        seen_sections.add(section.id)
-        if section_input.from_depth > section_input.to_depth:
-            raise HTTPException(status_code=422, detail=f"Section {section_index}: from depth must not exceed to depth")
-        if previous_to_depth is not None and section_input.from_depth < previous_to_depth:
+        group_key = section_input.path_id or section_input.path_role or ""
+        # A repeated master size is legal on different paths or distinct
+        # justified intervals on one path (section 4.2); only an identical
+        # (path, master, interval) row duplicates an occurrence.
+        interval_key = (group_key, section.id, str(section_input.from_depth), str(section_input.to_depth))
+        if interval_key in seen_sections:
             raise HTTPException(
                 status_code=422,
-                detail=f"Section {section_index}: from depth must be at least the previous section's to depth ({previous_to_depth})",
+                detail=(
+                    f"Hole Section '{section.section_code}' already occupies "
+                    f"{section_input.from_depth}–{section_input.to_depth} in this configuration; "
+                    "each occurrence needs its own interval"
+                ),
             )
-        previous_to_depth = section_input.to_depth
+        seen_sections.add(interval_key)
+        if section_input.path_id:
+            _path_input_or_422(db, user.organization_id, well.id, section_input.path_id)
+        if section_input.from_depth > section_input.to_depth:
+            raise HTTPException(status_code=422, detail=f"Section {section_index}: from depth must not exceed to depth")
+        prior_to = previous_to_depth.get(group_key)
+        if prior_to is not None and section_input.from_depth < prior_to:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Section {section_index}: from depth must be at least the previous section's to depth ({prior_to})",
+            )
+        previous_to_depth[group_key] = section_input.to_depth
         seen_phases: set[str] = set()
         resolved_phases = []
         for phase_index, phase_input in enumerate(section_input.phases, start=1):
@@ -2934,6 +3003,24 @@ def save_well_configuration(
             resolved_phases.append((phase, phase_input))
         resolved.append((section, [(phase, payload) for phase, payload in resolved_phases]))
 
+    # Conventional parity: the first drilling configuration provisions exactly
+    # one MH-01 (or an explicit PH / PH+MH selection) — never a dummy MH for a
+    # PH-only well and never a behaviour change for legacy clients (4.5).
+    path_by_type: dict[str, Any] = {}
+    if data.scope == "drilling":
+        default_paths, paths_created = paths.ensure_default_paths(
+            db, user.organization_id, well, path_selection=data.path_selection, actor=user
+        )
+        path_by_type = {path.path_type: path for path in default_paths}
+        if not paths_created and any(section.path_role for section in data.sections):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "path_role applies only to a well's first configuration. "
+                    "This well already has paths — send each section's path_id instead."
+                ),
+            )
+
     # Delete old rows through the ORM so the phase cascade is handled in the
     # same transaction. The configuration itself has one explicit audit event.
     for old_section in list(well.sections_for_scope(data.scope)):
@@ -2941,15 +3028,43 @@ def save_well_configuration(
     db.flush()
     well.set_scope_value(data.scope, "depth_unit", data.depth_unit)
     for section_order, (master_section, phase_rows) in enumerate(resolved):
+        section_input = data.sections[section_order]
+        row_path_id = section_input.path_id
+        if row_path_id is None and section_input.path_role:
+            role_path = path_by_type.get(section_input.path_role)
+            if role_path is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"path_role {section_input.path_role} names a path this configuration does not create",
+                )
+            row_path_id = role_path.id
+        if row_path_id is None and data.scope == "drilling" and section_input.instance_id is None:
+            # A single-path well's rows belong to its one path; a multi-path
+            # well never defaults a section to its first path (4.9) — the
+            # caller must send path_id, path_role, or a round-tripped
+            # instance_id that already names the path.
+            if len(path_by_type) == 1:
+                row_path_id = next(iter(path_by_type.values())).id
+            elif len(path_by_type) > 1:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        "A multi-path well never defaults a section to its first path. "
+                        "Send path_id (or path_role on the first configuration) for every section."
+                    ),
+                )
         section_row = WellSection(
             organization_id=user.organization_id,
             well_id=well.id,
             scope=data.scope,
             hole_section_id=master_section.id,
-            from_depth=data.sections[section_order].from_depth,
-            to_depth=data.sections[section_order].to_depth,
-            remarks=data.sections[section_order].remarks,
+            from_depth=section_input.from_depth,
+            to_depth=section_input.to_depth,
+            remarks=section_input.remarks,
             sort_order=section_order,
+            path_id=row_path_id,
+            instance_id=section_input.instance_id,
+            drilling_kind=section_input.drilling_kind,
         )
         db.add(section_row)
         db.flush()
@@ -2964,6 +3079,16 @@ def save_well_configuration(
                     sort_order=phase_order,
                 )
             )
+    # Permanent wellbore identities: reserve one WB per distinct planned
+    # occurrence and freeze the first-authorized new-hole ranges (section 4.7).
+    if data.scope == "drilling":
+        db.flush()
+        # The relationship was loaded for the delete pass above; expire it so
+        # reconcile walks the rows this save just inserted, not a stale cache.
+        db.expire(well, ["sections", "completion_sections"])
+        paths.reconcile_section_instances(
+            db, user.organization_id, well, list(well.sections_for_scope("drilling")), actor=user
+        )
     _record_audit(
         db, user=user, action="update", entity_type="well_configuration", record_id=well.id,
         entity_label=well.well_code,
@@ -2972,7 +3097,7 @@ def save_well_configuration(
     )
     _commit(db)
     db.expire(well, ["sections", "completion_sections"])
-    return _well_configuration_out(well, data.scope, user)
+    return _well_configuration_out(well, data.scope, user, db=db)
 
 
 @router.post(

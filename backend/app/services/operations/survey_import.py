@@ -14,7 +14,7 @@ Two source families are supported:
   inclination-like column), not by position, so title rows, logos and header
   blocks above the table do not matter. Units are read from the header cells
   (``md_ft``, ``TVD (ft)`` …) and default to metres; feet are converted exactly
-  with the same standardized depth factor as the daily reports (ft ÷ 3.281).
+  with the exact international foot (ft × 0.3048), the same factor as the daily reports.
 * **PDF** — delegated to the OpenWells study engine (``parse_pdf``), the same
   deterministic parser the DDR extraction uses, so the stations an engineer
   already trusts from DDR extraction come out of a standalone survey PDF

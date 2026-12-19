@@ -25,6 +25,7 @@ digraph WellSenseIQ {
   "backend/app/api/daily_cost.py";
   "backend/app/api/database_browser.py";
   "backend/app/api/deps.py";
+  "backend/app/api/drilling_paths.py";
   "backend/app/api/fuel_cost.py";
   "backend/app/api/invoice_management.py";
   "backend/app/api/invoice_processing.py";
@@ -107,6 +108,7 @@ digraph WellSenseIQ {
   "backend/app/models/costing_set.py";
   "backend/app/models/custom_data.py";
   "backend/app/models/daily_cost.py";
+  "backend/app/models/drilling_path.py";
   "backend/app/models/entities.py";
   "backend/app/models/entry_check.py";
   "backend/app/models/fuel_cost.py";
@@ -140,6 +142,7 @@ digraph WellSenseIQ {
   "backend/app/schemas/custom_data.py";
   "backend/app/schemas/daily_cost.py";
   "backend/app/schemas/database_browser.py";
+  "backend/app/schemas/drilling_paths.py";
   "backend/app/schemas/entry_check.py";
   "backend/app/schemas/fuel_cost.py";
   "backend/app/schemas/invoice_management.py";
@@ -195,6 +198,8 @@ digraph WellSenseIQ {
   "backend/app/services/daily_cost_elapsed.py";
   "backend/app/services/database_browser.py";
   "backend/app/services/dependencies.py";
+  "backend/app/services/drilling_meterage.py";
+  "backend/app/services/drilling_paths.py";
   "backend/app/services/entry_checks.py";
   "backend/app/services/fuel_cost.py";
   "backend/app/services/invoice_governance.py";
@@ -676,6 +681,13 @@ digraph WellSenseIQ {
   "backend/app/api/deps.py" -> "backend/app/core/database.py";
   "backend/app/api/deps.py" -> "backend/app/core/security.py";
   "backend/app/api/deps.py" -> "backend/app/models/__init__.py";
+  "backend/app/api/drilling_paths.py" -> "backend/app/api/deps.py";
+  "backend/app/api/drilling_paths.py" -> "backend/app/models/__init__.py";
+  "backend/app/api/drilling_paths.py" -> "backend/app/models/drilling_path.py";
+  "backend/app/api/drilling_paths.py" -> "backend/app/models/rig_well.py";
+  "backend/app/api/drilling_paths.py" -> "backend/app/schemas/drilling_paths.py";
+  "backend/app/api/drilling_paths.py" -> "backend/app/services/__init__.py";
+  "backend/app/api/drilling_paths.py" -> "backend/app/services/audit.py";
   "backend/app/api/fuel_cost.py" -> "backend/app/api/deps.py";
   "backend/app/api/fuel_cost.py" -> "backend/app/models/entities.py";
   "backend/app/api/fuel_cost.py" -> "backend/app/schemas/fuel_cost.py";
@@ -745,6 +757,7 @@ digraph WellSenseIQ {
   "backend/app/api/rig_well.py" -> "backend/app/core/units.py";
   "backend/app/api/rig_well.py" -> "backend/app/domain/activity_classification.py";
   "backend/app/api/rig_well.py" -> "backend/app/models/__init__.py";
+  "backend/app/api/rig_well.py" -> "backend/app/models/drilling_path.py";
   "backend/app/api/rig_well.py" -> "backend/app/models/rig_well.py";
   "backend/app/api/rig_well.py" -> "backend/app/models/sow_adjustment.py";
   "backend/app/api/rig_well.py" -> "backend/app/schemas/rig_well.py";
@@ -856,6 +869,7 @@ digraph WellSenseIQ {
   "backend/app/models/__init__.py" -> "backend/app/models/costing_set.py";
   "backend/app/models/__init__.py" -> "backend/app/models/custom_data.py";
   "backend/app/models/__init__.py" -> "backend/app/models/daily_cost.py";
+  "backend/app/models/__init__.py" -> "backend/app/models/drilling_path.py";
   "backend/app/models/__init__.py" -> "backend/app/models/entities.py";
   "backend/app/models/__init__.py" -> "backend/app/models/entry_check.py";
   "backend/app/models/__init__.py" -> "backend/app/models/fuel_cost.py";
@@ -898,6 +912,8 @@ digraph WellSenseIQ {
   "backend/app/models/daily_cost.py" -> "backend/app/core/precision.py";
   "backend/app/models/daily_cost.py" -> "backend/app/domain/service_groups.py";
   "backend/app/models/daily_cost.py" -> "backend/app/models/rig_well.py";
+  "backend/app/models/drilling_path.py" -> "backend/app/core/database.py";
+  "backend/app/models/drilling_path.py" -> "backend/app/models/master_data.py";
   "backend/app/models/entities.py" -> "backend/app/core/database.py";
   "backend/app/models/entry_check.py" -> "backend/app/core/database.py";
   "backend/app/models/entry_check.py" -> "backend/app/core/precision.py";
@@ -1123,6 +1139,7 @@ digraph WellSenseIQ {
   "backend/app/services/daily_cost.py" -> "backend/app/models/__init__.py";
   "backend/app/services/daily_cost.py" -> "backend/app/models/catalogue.py";
   "backend/app/services/daily_cost.py" -> "backend/app/models/daily_cost.py";
+  "backend/app/services/daily_cost.py" -> "backend/app/models/drilling_path.py";
   "backend/app/services/daily_cost.py" -> "backend/app/models/entities.py";
   "backend/app/services/daily_cost.py" -> "backend/app/models/rig_well.py";
   "backend/app/services/daily_cost.py" -> "backend/app/models/sow_adjustment.py";
@@ -1138,6 +1155,18 @@ digraph WellSenseIQ {
   "backend/app/services/daily_cost_elapsed.py" -> "backend/app/services/operational_time.py";
   "backend/app/services/database_browser.py" -> "backend/app/core/spreadsheets.py";
   "backend/app/services/dependencies.py" -> "backend/app/core/database.py";
+  "backend/app/services/drilling_meterage.py" -> "backend/app/core/units.py";
+  "backend/app/services/drilling_meterage.py" -> "backend/app/models/__init__.py";
+  "backend/app/services/drilling_meterage.py" -> "backend/app/models/drilling_path.py";
+  "backend/app/services/drilling_meterage.py" -> "backend/app/models/rig_well.py";
+  "backend/app/services/drilling_meterage.py" -> "backend/app/services/audit.py";
+  "backend/app/services/drilling_meterage.py" -> "backend/app/services/drilling_paths.py";
+  "backend/app/services/drilling_paths.py" -> "backend/app/core/units.py";
+  "backend/app/services/drilling_paths.py" -> "backend/app/models/__init__.py";
+  "backend/app/services/drilling_paths.py" -> "backend/app/models/drilling_path.py";
+  "backend/app/services/drilling_paths.py" -> "backend/app/models/master_data.py";
+  "backend/app/services/drilling_paths.py" -> "backend/app/models/rig_well.py";
+  "backend/app/services/drilling_paths.py" -> "backend/app/services/audit.py";
   "backend/app/services/entry_checks.py" -> "backend/app/core/config.py";
   "backend/app/services/entry_checks.py" -> "backend/app/core/database.py";
   "backend/app/services/entry_checks.py" -> "backend/app/core/precision.py";
@@ -1439,6 +1468,7 @@ digraph WellSenseIQ {
   "backend/app/services/retention.py" -> "backend/app/models/mud_cost.py";
   "backend/app/services/retention.py" -> "backend/app/models/sow_adjustment.py";
   "backend/app/services/retention.py" -> "backend/app/services/dependencies.py";
+  "backend/app/services/retention.py" -> "backend/app/services/drilling_paths.py";
   "backend/app/services/sow_adjustment.py" -> "backend/app/domain/__init__.py";
   "backend/app/services/sow_adjustment.py" -> "backend/app/models/__init__.py";
   "backend/app/services/sow_adjustment.py" -> "backend/app/models/entities.py";
