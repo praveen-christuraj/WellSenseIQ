@@ -150,6 +150,7 @@ class IntervalWithdrawIn(BaseModel):
 class RolloutSettingIn(BaseModel):
     enhanced_writes: bool
     enhanced_reporting: bool | None = None
+    expected_updated_at: datetime | None = None
 
     model_config = ConfigDict(extra="forbid")
 
@@ -158,5 +159,6 @@ class RolloutSettingOut(BaseModel):
     organization_id: str
     enhanced_writes: bool
     enhanced_reporting: bool
+    can_manage_rollout: bool = False
     updated_by: str = ""
     updated_at: datetime | None = None

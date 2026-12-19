@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link as RouterLink, useSearchParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link as RouterLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { AddRounded, ArrowDropDownRounded, DeleteOutlineRounded, EditOutlined, ListAltRounded, TuneRounded } from '@mui/icons-material'
 import { Alert, Box, Button, CircularProgress, Divider, IconButton, ListItemText, ListSubheader, Menu, MenuItem, Paper, Tab, Tabs, TextField, Tooltip, Typography } from '@mui/material'
 import type { ColDef } from 'ag-grid-community'
@@ -227,6 +227,8 @@ const CAUTION_PAGE = 'wells'
 
 export default function Wells() {
   const { can } = useAuth()
+  const location = useLocation()
+  const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const requested = params.get('tab')
   const active: WellTab = TABS.some(tab => tab.key === requested) ? (requested as WellTab) : 'upcoming'
@@ -252,6 +254,8 @@ export default function Wells() {
   const [configurationTarget, setConfigurationTarget] = useState<ScopeRow | null>(null)
   const [adjustTarget, setAdjustTarget] = useState<ScopeRow | null>(null)
   const [pathsTarget, setPathsTarget] = useState<ScopeRow | null>(null)
+  const [pathsInitialTab, setPathsInitialTab] = useState(0)
+  const restoreFilterPending = useRef(false)
   const [transitionTarget, setTransitionTarget] = useState<ScopeRow | null>(null)
   const [transitionOption, setTransitionOption] = useState<WellTransitionOption | null>(null)
   const [policies, setPolicies] = useState<CasingPolicyOption[]>([])
@@ -279,6 +283,7 @@ export default function Wells() {
       setError(caught instanceof Error ? caught.message : 'Wells could not be loaded')
     } finally {
       setLoading(false)
+      if (restoreFilterPending.current) restoreFilterPending.current = false
     }
   }, [blockFilter])
 
@@ -290,6 +295,28 @@ export default function Wells() {
     if (!well.completion_is_deleted) out.push({ well, scope: 'completion' })
     return out
   }), [rows])
+
+  useEffect(() => {
+    const state = location.state as { reopenWellId?: string; reopenScope?: WellConfigurationScope; reopenPathsTab?: number; blockFilter?: string } | null
+    if (!state?.reopenWellId || loading) return
+    const desiredBlock = state.blockFilter ?? ''
+    if (blockFilter !== desiredBlock) {
+      restoreFilterPending.current = true
+      setBlockFilter(desiredBlock)
+      return
+    }
+    if (restoreFilterPending.current || error) return
+    const target = scopeRows.find(row => row.well.id === state.reopenWellId && row.scope === state.reopenScope)
+      ?? scopeRows.find(row => row.well.id === state.reopenWellId)
+    if (!target) {
+      setNotice('The well from the prior Paths view is no longer available in this workspace list.')
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: null })
+      return
+    }
+    setPathsInitialTab(Number.isInteger(state.reopenPathsTab) ? Math.max(0, Math.min(2, state.reopenPathsTab!)) : 0)
+    setPathsTarget(target)
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null })
+  }, [location, loading, blockFilter, error, scopeRows, navigate])
 
   const tabRows = useMemo<ScopeRow[]>(
     () => scopeRows.filter(row => scopeState(row.well, row.scope).status === active),
@@ -567,6 +594,7 @@ export default function Wells() {
         title="Wells"
         subtitle="Every well belongs to one active rig. Each well tracks its Drilling and Completion scopes separately. A scope has a well status (Upcoming, Active, Final review, Completed) and a plan status (Draft, Configured, Completed); every status move can be rolled back one step from the Status menu."
         action={<Box display="flex" gap={1} flexWrap="wrap">
+          <Button component={RouterLink} to="/rig-well/wellbore-settings" variant="outlined">Wellbore Settings</Button>
           <Button component={RouterLink} to="/rig-well/deleted" variant="outlined" startIcon={<DeleteOutlineRounded/>}>Deleted entries</Button>
           {can('rig-well:create') && <Button variant="contained" startIcon={<AddRounded/>} onClick={openCreate} disabled={!rigs.length || !blocks.length}>Add well</Button>}
         </Box>}
@@ -815,8 +843,37 @@ export default function Wells() {
       <WellPathsDialog
         open={!!pathsTarget}
         well={pathsTarget
-          ? { id: pathsTarget.well.id, code: pathsTarget.well.well_code, name: pathsTarget.well.well_name }
+          ? {
+              id: pathsTarget.well.id,
+              code: pathsTarget.well.well_code,
+              name: pathsTarget.well.well_name,
+              scopeEligible: pathsTarget.scope === 'drilling'
+                && !pathsTarget.well.drilling_is_deleted
+                && !['final_review', 'completed'].includes(scopeState(pathsTarget.well, pathsTarget.scope).status),
+            }
           : null}
+        initialTab={pathsInitialTab}
+        onOpenSettings={tab => navigate('/rig-well/wellbore-settings', { state: {
+          returnTo: `${location.pathname}${location.search}`,
+          wellId: pathsTarget?.well.id,
+          scope: pathsTarget?.scope,
+          tab,
+          blockFilter,
+        } })}
+        onAddMainHoleRevision={() => {
+          if (pathsTarget) {
+            const target = pathsTarget
+            setPathsTarget(null)
+            setAdjustTarget(target)
+          }
+        }}
+        onConfigureInitialPaths={() => {
+          if (pathsTarget) {
+            const target = pathsTarget
+            setPathsTarget(null)
+            setConfigurationTarget(target)
+          }
+        }}
         onClose={() => setPathsTarget(null)}
         onChanged={() => void load()}
       />

@@ -122,6 +122,7 @@ export default function RigWellOverview() {
       title="Rig & well"
       subtitle="The operational directory every cost record hangs from: blocks, rigs, rig-scoped wells, well plans, and the sub activities that classify each day's work."
       action={<Box display="flex" gap={1} flexWrap="wrap">
+        <Button component={RouterLink} to="/rig-well/wellbore-settings" variant="outlined">Wellbore Settings</Button>
         <Button variant="outlined" startIcon={<RefreshRounded/>} onClick={() => void load()} disabled={busy}>{busy ? 'Refreshing…' : 'Refresh'}</Button>
         {can('rig-well:create') && <Button component={RouterLink} to="/rig-well/blocks" variant="outlined" startIcon={<AddRounded/>}>Add block</Button>}
         {can('rig-well:create') && <Button component={RouterLink} to="/rig-well/rigs" variant="outlined" startIcon={<AddRounded/>}>Add rig</Button>}

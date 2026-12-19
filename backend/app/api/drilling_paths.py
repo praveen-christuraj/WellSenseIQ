@@ -12,15 +12,15 @@ Operations history — the shared foundation is read-only for both.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 
 from app.api.deps import Current, Db, owner, require  # noqa: F401 - owner used below
-from app.models import User
-from app.models.drilling_path import WellDrilledInterval, WellDrillingPath
+from app.models import Organization
+from app.models.drilling_path import WellDrilledInterval, WellboreRolloutSetting
 from app.models.rig_well import Well
 from app.schemas.drilling_paths import (
     IntervalCorrectIn,
@@ -47,15 +47,17 @@ def _well_or_404(db: Db, user: Current, well_id: str) -> Well:
 # --------------------------------------------------------------------------- #
 
 
-@router.get("/rollout", response_model=RolloutSettingOut)
+@router.get("/rollout", response_model=RolloutSettingOut, dependencies=[Depends(require("rig-well:read"))])
 def get_rollout(db: Db, user: Current) -> RolloutSettingOut:
     setting = drilling_paths.rollout_setting(db, user.organization_id)
+    is_owner = owner(user)
     return RolloutSettingOut(
-        organization_id=setting.organization_id,
-        enhanced_writes=setting.enhanced_writes,
-        enhanced_reporting=setting.enhanced_reporting,
-        updated_by=setting.updated_by,
-        updated_at=setting.updated_at,
+        organization_id=user.organization_id,
+        enhanced_writes=bool(setting and setting.enhanced_writes),
+        enhanced_reporting=bool(setting and setting.enhanced_reporting),
+        can_manage_rollout=is_owner,
+        updated_by=(setting.updated_by if setting and is_owner else ""),
+        updated_at=(setting.updated_at if setting else None),
     )
 
 
@@ -64,34 +66,69 @@ def update_rollout(
     data: RolloutSettingIn, request: Request, db: Db, user: Current
 ) -> RolloutSettingOut:
     if not owner(user):
-        raise HTTPException(status_code=403, detail="Permission denied. This action needs an owner account.")
-    setting = drilling_paths.rollout_setting(db, user.organization_id)
-    setting.enhanced_writes = data.enhanced_writes
-    if data.enhanced_reporting is not None:
-        setting.enhanced_reporting = data.enhanced_reporting
-    setting.updated_by = user.full_name or user.email
-    db.flush()
-    from app.services.audit import record as record_audit
+        raise HTTPException(status_code=403, detail="Permission denied. This action needs an owner account.", headers={"X-Error-Code": "PERMISSION_DENIED"})
 
-    record_audit(
-        db,
-        organization_id=user.organization_id,
-        actor=user,
-        action="update",
-        entity_type="wellbore_rollout",
-        entity_id=setting.id,
-        entity_label="Wellbore register rollout",
-        summary=(
-            f"Enhanced writes {'enabled' if setting.enhanced_writes else 'disabled'}; "
-            f"enhanced reporting {'enabled' if setting.enhanced_reporting else 'disabled'}"
-        ),
-        request=request,
+    # Serialize first-save and concurrent mode changes on the workspace row.
+    db.scalar(select(Organization.id).where(Organization.id == user.organization_id).with_for_update())
+    setting = db.scalar(
+        select(WellboreRolloutSetting)
+        .where(WellboreRolloutSetting.organization_id == user.organization_id)
+        .with_for_update()
     )
+    has_expected_version = "expected_updated_at" in data.model_fields_set
+    if setting is None:
+        if has_expected_version and data.expected_updated_at is not None:
+            raise HTTPException(status_code=409, detail="Wellbore settings changed or were initialized after this page loaded. The latest safe default is Disabled; reload and review before saving.", headers={"X-Error-Code": "ROLLOUT_STALE"})
+        setting = drilling_paths.create_rollout_setting(db, user.organization_id)
+    elif has_expected_version and setting.updated_at != data.expected_updated_at:
+        saved_reporting = "on" if setting.enhanced_reporting else "off"
+        saved_management = "on" if setting.enhanced_writes else "off"
+        raise HTTPException(
+            status_code=409,
+            detail=f"Wellbore settings changed since you opened this page. Latest saved mode: reporting {saved_reporting}, management {saved_management}. Reload and review before saving.",
+            headers={"X-Error-Code": "ROLLOUT_STALE"},
+        )
+
+    previous_reporting = bool(setting.enhanced_reporting)
+    previous_writes = bool(setting.enhanced_writes)
+    next_reporting = previous_reporting if data.enhanced_reporting is None else data.enhanced_reporting
+    next_writes = data.enhanced_writes
+    if next_writes and not next_reporting:
+        raise HTTPException(status_code=422, detail="Management requires wellbore reporting. Enable reporting before management, or explicitly turn both off.", headers={"X-Error-Code": "ROLLOUT_INVALID_MODE"})
+
+    changed = previous_reporting != next_reporting or previous_writes != next_writes
+    if changed:
+        setting.enhanced_reporting = next_reporting
+        setting.enhanced_writes = next_writes
+        setting.updated_by = user.full_name or user.email
+        prior_updated_at = setting.updated_at
+        if prior_updated_at.tzinfo is None:
+            prior_updated_at = prior_updated_at.replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        setting.updated_at = max(now, prior_updated_at + timedelta(microseconds=1))
+        db.flush()
+    if changed:
+        from app.services.audit import record as record_audit
+        record_audit(
+            db,
+            organization_id=user.organization_id,
+            actor=user,
+            action="update",
+            entity_type="wellbore_rollout",
+            entity_id=setting.id,
+            entity_label="Wellbore register rollout",
+            summary=(
+                f"Mode changed from reporting={'on' if previous_reporting else 'off'}, management={'on' if previous_writes else 'off'} "
+                f"to reporting={'on' if next_reporting else 'off'}, management={'on' if next_writes else 'off'}"
+            ),
+            request=request,
+        )
     db.commit()
     return RolloutSettingOut(
-        organization_id=setting.organization_id,
+        organization_id=user.organization_id,
         enhanced_writes=setting.enhanced_writes,
         enhanced_reporting=setting.enhanced_reporting,
+        can_manage_rollout=True,
         updated_by=setting.updated_by,
         updated_at=setting.updated_at,
     )
@@ -102,7 +139,7 @@ def update_rollout(
 # --------------------------------------------------------------------------- #
 
 
-@router.get("/wells/{well_id}/paths")
+@router.get("/wells/{well_id}/paths", dependencies=[Depends(require("rig-well:read"))])
 def get_paths(well_id: str, db: Db, user: Current) -> dict[str, Any]:
     """Path tree, permanent section instances and rollout state (no financials)."""
     well = _well_or_404(db, user, well_id)
@@ -201,7 +238,7 @@ def post_transition(
 # --------------------------------------------------------------------------- #
 
 
-@router.get("/wells/{well_id}/meterage")
+@router.get("/wells/{well_id}/meterage", dependencies=[Depends(require("rig-well:read"))])
 def get_meterage(
     well_id: str,
     db: Db,
@@ -225,7 +262,7 @@ def get_meterage(
     )
 
 
-@router.get("/wells/{well_id}/intervals")
+@router.get("/wells/{well_id}/intervals", dependencies=[Depends(require("rig-well:read"))])
 def list_intervals(well_id: str, db: Db, user: Current) -> list[dict[str, Any]]:
     well = _well_or_404(db, user, well_id)
     drilling_paths.require_enhanced_reporting(db, user.organization_id)
@@ -362,7 +399,7 @@ def post_interval_withdraw(
 # --------------------------------------------------------------------------- #
 
 
-@router.get("/mapping/preview")
+@router.get("/mapping/preview", dependencies=[Depends(require("rig-well:read"))])
 def get_mapping_preview(db: Db, user: Current) -> dict[str, Any]:
     """Dry run of the legacy read mapping for this workspace. Writes nothing."""
     drilling_paths.require_enhanced_reporting(db, user.organization_id)
@@ -385,7 +422,7 @@ def post_mapping_apply(request: Request, db: Db, user: Current) -> dict[str, Any
 # --------------------------------------------------------------------------- #
 
 
-@router.get("/wells/{well_id}/rig-assignments")
+@router.get("/wells/{well_id}/rig-assignments", dependencies=[Depends(require("rig-well:read"))])
 def get_rig_assignments(
     well_id: str,
     db: Db,
@@ -452,7 +489,7 @@ def close_rig_assignment(
     return drilling_paths.rig_assignment_out(row)
 
 
-@router.get("/wells/{well_id}/policy-history")
+@router.get("/wells/{well_id}/policy-history", dependencies=[Depends(require("rig-well:read"))])
 def get_policy_history(
     well_id: str,
     db: Db,
@@ -494,7 +531,7 @@ def post_path_policy(
     return drilling_paths.policy_out(row)
 
 
-@router.get("/wells/{well_id}/paths/{path_id}/policy-at")
+@router.get("/wells/{well_id}/paths/{path_id}/policy-at", dependencies=[Depends(require("rig-well:read"))])
 def get_policy_at(
     well_id: str,
     path_id: str,
@@ -507,7 +544,7 @@ def get_policy_at(
     return drilling_paths.resolve_policy_at(db, user.organization_id, well, path_id, at)
 
 
-@router.get("/wellbore-annual")
+@router.get("/wellbore-annual", dependencies=[Depends(require("rig-well:read"))])
 def wellbore_annual(
     db: Db,
     user: Current,

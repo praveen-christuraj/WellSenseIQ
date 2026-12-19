@@ -2,10 +2,9 @@
 // screens (Add Main Hole, Initiate Sidetrack, Record Advance, rig handovers
 // and per-path casing-policy history).
 //
-// Every write runs server-side behind the workspace rollout switches: the
-// new registers answer 409 until enhanced writes (and enhanced reporting for
-// reads) are enabled from Workspace settings. The helpers surface that
-// message unchanged so the dialog can show the enable action.
+// Every write runs server-side behind workspace rollout switches. The typed
+// helpers preserve stable server error codes for the local register coordinator;
+// reads are only launched after the settings-first decision succeeds.
 
 import { api, body } from './api'
 
@@ -180,9 +179,18 @@ export type RolloutSetting = {
   organization_id: string
   enhanced_writes: boolean
   enhanced_reporting: boolean
+  can_manage_rollout: boolean
   updated_by: string
   updated_at: string | null
 }
+
+export type WellboreMode = 'disabled' | 'read-only' | 'management-enabled' | 'review-settings'
+export function wellboreMode(setting: RolloutSetting): WellboreMode {
+  if (!setting.enhanced_reporting && setting.enhanced_writes) return 'review-settings'
+  if (!setting.enhanced_reporting) return 'disabled'
+  return setting.enhanced_writes ? 'management-enabled' : 'read-only'
+}
+
 
 export type AnnualWbCounts = {
   year: number
@@ -201,31 +209,46 @@ export type AnnualWbCounts = {
 // Reads (gated by enhanced_reporting server-side)
 // --------------------------------------------------------------------------- #
 
-export function getRollout(): Promise<RolloutSetting> {
-  return api<RolloutSetting>('/rig-well/rollout')
+const rolloutInFlight = new Map<string, Promise<RolloutSetting>>()
+export function getRollout(workspaceKey = 'current'): Promise<RolloutSetting> {
+  const existing = rolloutInFlight.get(workspaceKey)
+  if (existing) return existing
+  const request = api<RolloutSetting>('/rig-well/rollout', { silent: true })
+    .finally(() => { if (rolloutInFlight.get(workspaceKey) === request) rolloutInFlight.delete(workspaceKey) })
+  rolloutInFlight.set(workspaceKey, request)
+  return request
 }
 
-export function setRollout(data: { enhanced_writes: boolean; enhanced_reporting?: boolean }): Promise<RolloutSetting> {
-  return api<RolloutSetting>('/rig-well/rollout', { method: 'PUT', body: body(data) })
+export async function setRollout(
+  data: { enhanced_writes: boolean; enhanced_reporting: boolean; expected_updated_at: string | null },
+  workspaceKey = 'current',
+): Promise<RolloutSetting> {
+  const request = api<RolloutSetting>('/rig-well/rollout', { method: 'PUT', body: body(data), silent: true })
+  rolloutInFlight.set(workspaceKey, request)
+  try {
+    return await request
+  } finally {
+    if (rolloutInFlight.get(workspaceKey) === request) rolloutInFlight.delete(workspaceKey)
+  }
 }
 
 export function getPathTree(wellId: string): Promise<PathTree> {
-  return api<PathTree>(`/rig-well/wells/${wellId}/paths`)
+  return api<PathTree>(`/rig-well/wells/${wellId}/paths`, { silent: true })
 }
 
 export function getMeterage(wellId: string, params?: { period_from?: string; period_to?: string; as_of?: string }): Promise<MeterageRollup> {
   const query = params
     ? '?' + Object.entries(params).filter(([, value]) => value).map(([key, value]) => `${key}=${encodeURIComponent(String(value))}`).join('&')
     : ''
-  return api<MeterageRollup>(`/rig-well/wells/${wellId}/meterage${query}`)
+  return api<MeterageRollup>(`/rig-well/wells/${wellId}/meterage${query}`, { silent: true })
 }
 
 export function listIntervals(wellId: string): Promise<DrilledInterval[]> {
-  return api<DrilledInterval[]>(`/rig-well/wells/${wellId}/intervals`)
+  return api<DrilledInterval[]>(`/rig-well/wells/${wellId}/intervals`, { silent: true })
 }
 
 export function getAnnualWbCounts(year: number): Promise<AnnualWbCounts> {
-  return api<AnnualWbCounts>(`/rig-well/wellbore-annual?year=${year}`)
+  return api<AnnualWbCounts>(`/rig-well/wellbore-annual?year=${year}`, { silent: true })
 }
 
 // --------------------------------------------------------------------------- #
@@ -233,11 +256,11 @@ export function getAnnualWbCounts(year: number): Promise<AnnualWbCounts> {
 // --------------------------------------------------------------------------- #
 
 export function createPath(wellId: string, data: PathCreateInput): Promise<WellPath> {
-  return api<WellPath>(`/rig-well/wells/${wellId}/paths`, { method: 'POST', body: body(data) })
+  return api<WellPath>(`/rig-well/wells/${wellId}/paths`, { method: 'POST', body: body(data), silent: true })
 }
 
 export function initiateSidetrack(wellId: string, parentId: string, data: SidetrackCreateInput): Promise<WellPath> {
-  return api<WellPath>(`/rig-well/wells/${wellId}/paths/${parentId}/sidetracks`, { method: 'POST', body: body(data) })
+  return api<WellPath>(`/rig-well/wells/${wellId}/paths/${parentId}/sidetracks`, { method: 'POST', body: body(data), silent: true })
 }
 
 export function transitionPath(
@@ -245,11 +268,11 @@ export function transitionPath(
   pathId: string,
   data: { status: string; reason?: string; effective_at?: string | null; expected_revision?: number | null },
 ): Promise<WellPath> {
-  return api<WellPath>(`/rig-well/wells/${wellId}/paths/${pathId}/transition`, { method: 'POST', body: body(data) })
+  return api<WellPath>(`/rig-well/wells/${wellId}/paths/${pathId}/transition`, { method: 'POST', body: body(data), silent: true })
 }
 
 export function recordAdvance(wellId: string, data: IntervalCreateInput): Promise<DrilledInterval> {
-  return api<DrilledInterval>(`/rig-well/wells/${wellId}/intervals`, { method: 'POST', body: body(data) })
+  return api<DrilledInterval>(`/rig-well/wells/${wellId}/intervals`, { method: 'POST', body: body(data), silent: true })
 }
 
 export function verifyInterval(
@@ -257,11 +280,11 @@ export function verifyInterval(
   intervalId: string,
   data: { state: 'verified' | 'rejected'; reason: string },
 ): Promise<DrilledInterval> {
-  return api<DrilledInterval>(`/rig-well/wells/${wellId}/intervals/${intervalId}/verify`, { method: 'POST', body: body(data) })
+  return api<DrilledInterval>(`/rig-well/wells/${wellId}/intervals/${intervalId}/verify`, { method: 'POST', body: body(data), silent: true })
 }
 
 export function withdrawInterval(wellId: string, intervalId: string, reason: string): Promise<DrilledInterval> {
-  return api<DrilledInterval>(`/rig-well/wells/${wellId}/intervals/${intervalId}/withdraw`, { method: 'POST', body: body({ reason }) })
+  return api<DrilledInterval>(`/rig-well/wells/${wellId}/intervals/${intervalId}/withdraw`, { method: 'POST', body: body({ reason }), silent: true })
 }
 
 // --------------------------------------------------------------------------- #
@@ -270,14 +293,14 @@ export function withdrawInterval(wellId: string, intervalId: string, reason: str
 
 export function listRigAssignments(wellId: string, at?: string): Promise<{ assignments: RigAssignment[]; resolved_at: string | null }> {
   const query = at ? `?at=${encodeURIComponent(at)}` : ''
-  return api<{ assignments: RigAssignment[]; resolved_at: string | null }>(`/rig-well/wells/${wellId}/rig-assignments${query}`)
+  return api<{ assignments: RigAssignment[]; resolved_at: string | null }>(`/rig-well/wells/${wellId}/rig-assignments${query}`, { silent: true })
 }
 
 export function createRigAssignment(
   wellId: string,
   data: { rig_id: string; scope?: string; path_id?: string | null; effective_from: string; reason: string },
 ): Promise<RigAssignment> {
-  return api<RigAssignment>(`/rig-well/wells/${wellId}/rig-assignments`, { method: 'POST', body: body(data) })
+  return api<RigAssignment>(`/rig-well/wells/${wellId}/rig-assignments`, { method: 'POST', body: body(data), silent: true })
 }
 
 export function closeRigAssignment(
@@ -285,7 +308,7 @@ export function closeRigAssignment(
   assignmentId: string,
   data: { effective_to: string; reason: string; confirm_dependencies?: boolean },
 ): Promise<RigAssignment> {
-  return api<RigAssignment>(`/rig-well/wells/${wellId}/rig-assignments/${assignmentId}/close`, { method: 'POST', body: body(data) })
+  return api<RigAssignment>(`/rig-well/wells/${wellId}/rig-assignments/${assignmentId}/close`, { method: 'POST', body: body(data), silent: true })
 }
 
 export function listPolicyHistory(
@@ -296,7 +319,7 @@ export function listPolicyHistory(
     ? '?' + Object.entries(params).filter(([, value]) => value).map(([key, value]) => `${key}=${encodeURIComponent(String(value))}`).join('&')
     : ''
   return api<{ policy_history: PathPolicyRow[]; well_policy_id: string | null; resolved_at: string | null }>(
-    `/rig-well/wells/${wellId}/policy-history${query}`,
+    `/rig-well/wells/${wellId}/policy-history${query}`, { silent: true },
   )
 }
 
@@ -305,16 +328,18 @@ export function setPathPolicy(
   pathId: string,
   data: { policy_id: string; effective_from: string; reason?: string; expected_revision?: number | null },
 ): Promise<PathPolicyRow> {
-  return api<PathPolicyRow>(`/rig-well/wells/${wellId}/paths/${pathId}/policy`, { method: 'POST', body: body(data) })
+  return api<PathPolicyRow>(`/rig-well/wells/${wellId}/paths/${pathId}/policy`, { method: 'POST', body: body(data), silent: true })
 }
 
 export function resolvePolicyAt(wellId: string, pathId: string, at: string): Promise<PathPolicyRow & { source?: string }> {
   return api<PathPolicyRow & { source?: string }>(
-    `/rig-well/wells/${wellId}/paths/${pathId}/policy-at?at=${encodeURIComponent(at)}`,
+    `/rig-well/wells/${wellId}/paths/${pathId}/policy-at?at=${encodeURIComponent(at)}`, { silent: true },
   )
 }
 
-/** True when a server message is the rollout gate (enable the switch first). */
+/** Stable API categories drive behavior; legacy text is deliberately not inspected. */
 export function isRolloutGate(error: unknown): boolean {
-  return error instanceof Error && /enhanced (wellbore )?(writes|reporting) are disabled/i.test(error.message)
+  return error instanceof Error && 'code' in error
+    && ((error as { code?: string }).code === 'WELLBORE_WRITES_DISABLED'
+      || (error as { code?: string }).code === 'WELLBORE_REPORTING_DISABLED')
 }

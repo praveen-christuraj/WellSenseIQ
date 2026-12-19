@@ -28,6 +28,7 @@ from typing import Any, Sequence
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.units import depth_to_meters, normalize_depth_unit
@@ -86,34 +87,40 @@ def _lock_row_id(db: Session, model: type[Any], *criteria: Any) -> str | None:
 # --------------------------------------------------------------------------- #
 
 
-def rollout_setting(db: Session, organization_id: str) -> WellboreRolloutSetting:
-    setting = db.scalar(
+def rollout_setting(db: Session, organization_id: str) -> WellboreRolloutSetting | None:
+    """Read the saved workspace flags without creating or mutating a row.
+
+    A missing row is the safe disabled default. First use is persisted only by
+    the owner's explicit PUT, so concurrent readers cannot race on insertion.
+    """
+    return db.scalar(
         select(WellboreRolloutSetting).where(
             WellboreRolloutSetting.organization_id == organization_id
         )
     )
-    if setting is None:
-        setting = WellboreRolloutSetting(id=_uid(), organization_id=organization_id)
-        db.add(setting)
-        db.flush()
+
+
+def create_rollout_setting(db: Session, organization_id: str) -> WellboreRolloutSetting:
+    setting = WellboreRolloutSetting(id=_uid(), organization_id=organization_id)
+    db.add(setting)
+    db.flush()
     return setting
 
 
-def require_enhanced_writes(db: Session, organization_id: str) -> WellboreRolloutSetting:
+def require_enhanced_writes(db: Session, organization_id: str) -> WellboreRolloutSetting | None:
     setting = rollout_setting(db, organization_id)
-    if not setting.enhanced_writes:
+    if not setting or not setting.enhanced_writes:
         raise HTTPException(
             status_code=409,
             detail=(
-                "Enhanced wellbore writes are disabled for this workspace. "
-                "Review the wellbore register in read-only mode and enable enhanced writes "
-                "from Workspace settings when the pilot is approved."
+                "Enhanced wellbore writes are disabled for this workspace. A workspace owner can enable management under Rig & Well Management → Wellbore Settings."
             ),
+            headers={"X-Error-Code": "WELLBORE_WRITES_DISABLED"},
         )
     return setting
 
 
-def require_enhanced_reporting(db: Session, organization_id: str) -> WellboreRolloutSetting:
+def require_enhanced_reporting(db: Session, organization_id: str) -> WellboreRolloutSetting | None:
     """Gate the read-only wellbore register preview (section 9.1).
 
     The enhanced report surface is separately controllable from enhanced
@@ -121,14 +128,11 @@ def require_enhanced_reporting(db: Session, organization_id: str) -> WellboreRol
     answer 409 with the same review-and-enable message.
     """
     setting = rollout_setting(db, organization_id)
-    if not setting.enhanced_reporting:
+    if not setting or not setting.enhanced_reporting:
         raise HTTPException(
             status_code=409,
-            detail=(
-                "Enhanced wellbore reporting is disabled for this workspace. "
-                "Review the wellbore register in read-only mode and enable enhanced "
-                "reporting from Workspace settings when the pilot is approved."
-            ),
+            detail="Wellbore reporting is off for this workspace. A workspace owner can enable it under Rig & Well Management → Wellbore Settings.",
+            headers={"X-Error-Code": "WELLBORE_REPORTING_DISABLED"},
         )
     return setting
 
@@ -571,6 +575,7 @@ def _resolve_mh_authority(
                 f"Plan adjustment Rev {adjustment.revision_number} is {adjustment.status}, "
                 "not approved. A Main Hole can only be activated by an approved revision."
             ),
+            headers={"X-Error-Code": "PLAN_NOT_APPROVED"},
         )
     if (adjustment.adds_path_type or "").upper() != "MH":
         raise HTTPException(
@@ -596,6 +601,7 @@ def _resolve_mh_authority(
                 f"Plan adjustment Rev {adjustment.revision_number} has been superseded by "
                 f"approved Rev {later}; apply the current revision instead."
             ),
+            headers={"X-Error-Code": "PLAN_SUPERSEDED"},
         )
     return adjustment
 
@@ -627,42 +633,48 @@ def create_path(
             ),
         )
     require_enhanced_writes(db, organization_id)
+    # Lock before checking eligibility, not only while allocating the number.
+    # The second caller then observes the first caller's committed path.
+    _lock_row_id(db, Well, Well.id == well.id, Well.organization_id == organization_id)
     existing = paths_for_well(db, organization_id, well.id)
     if origin not in ("original", "added_by_revision"):
         raise HTTPException(status_code=422, detail="origin must be original or added_by_revision")
+    if origin == "added_by_revision" and path_type != "MH":
+        raise HTTPException(
+            status_code=422,
+            detail="Plan Adjustments may add only a Main Hole. A Pilot Hole is selected only during first configuration.",
+            headers={"X-Error-Code": "PATH_REVISION_REQUIRED"},
+        )
+    if path_type == "PH" and any(p.path_type == "PH" for p in existing):
+        raise HTTPException(status_code=409, detail="This well already has a Pilot Hole path. Open the existing path instead of creating another.", headers={"X-Error-Code": "PATH_ALREADY_EXISTS"})
+    existing_mh = next((path for path in existing if path.path_type == "MH"), None)
+    if path_type == "MH" and existing_mh is not None:
+        # Retry-safe activation: the same approved revision returns its prior
+        # identity; an unrelated request cannot create or replace another MH.
+        reference = str(plan_adjustment_id or "").strip()
+        if origin == "added_by_revision" and reference and existing_mh.plan_adjustment_id == reference:
+            return existing_mh
+        raise HTTPException(status_code=409, detail="This well already has a Main Hole path. Open the existing path or use Plan Adjustments for a later addition.", headers={"X-Error-Code": "PATH_ALREADY_EXISTS"})
     if existing and origin != "added_by_revision":
         raise HTTPException(
             status_code=422,
-            detail=(
-                "This well already has drilling paths. A new path is an engineering "
-                "plan addition and must be recorded as added_by_revision through the "
-                "plan adjustment workflow."
-            ),
+            detail="This well already has drilling paths. A new path is an engineering plan addition and must be recorded through Plan Adjustments.",
+            headers={"X-Error-Code": "PATH_REVISION_REQUIRED"},
         )
     if not existing and origin != "original":
-        raise HTTPException(status_code=422, detail="A well's first path is always the original plan")
+        raise HTTPException(status_code=422, detail="A well's first path is always the original plan", headers={"X-Error-Code": "PATH_REVISION_REQUIRED"})
     if path_type == "MH" and origin == "added_by_revision":
-        # Retry-safe activation: the approval transaction may already have
-        # created this revision's Main Hole. Replaying the same request returns
-        # that path instead of failing or minting a second one.
-        reference = str(plan_adjustment_id or "").strip()
-        already = next(
-            (
-                path
-                for path in existing
-                if path.path_type == "MH" and reference and path.plan_adjustment_id == reference
-            ),
-            None,
-        )
-        if already is not None:
-            return already
         # A non-empty reference is not authority (F09): the revision itself is
         # resolved, checked and only then does it activate the Main Hole.
         _resolve_mh_authority(db, organization_id, well, plan_adjustment_id)
-    if path_type == "PH" and any(p.path_type == "PH" for p in existing):
-        raise HTTPException(status_code=409, detail="This well already has a Pilot Hole path")
-    if path_type == "MH" and any(p.path_type == "MH" for p in existing):
-        raise HTTPException(status_code=409, detail="This well already has a Main Hole path")
+
+    # A standalone original path is only valid on a configured, open drilling
+    # scope. First configuration (including PH, MH, or PH+MH) belongs to the
+    # atomic Well Configuration workflow.
+    from app.services import well_lifecycle
+    blocker = well_lifecycle.planning_blocker(well, "drilling", "adding a drilling path")
+    if blocker:
+        raise HTTPException(status_code=409, detail=blocker, headers={"X-Error-Code": "INVALID_SCOPE"})
 
     number = _next_path_number(db, organization_id, well.id, path_type)
     unit = normalize_depth_unit(planned_td_unit)
@@ -685,7 +697,38 @@ def create_path(
         created_by=_actor_name(actor),
     )
     db.add(path)
-    _flush(db, "creating the drilling path")
+    try:
+        db.flush()
+    except IntegrityError as error:
+        constraint = getattr(getattr(getattr(error, "orig", None), "diag", None), "constraint_name", None)
+        db.rollback()
+        if constraint in {"uq_well_drilling_paths_type_number", "uq_well_drilling_paths_code"}:
+            collision = db.scalar(
+                select(WellDrillingPath).where(
+                    WellDrillingPath.organization_id == organization_id,
+                    WellDrillingPath.well_id == well.id,
+                    WellDrillingPath.path_type == path_type,
+                    WellDrillingPath.path_number == number,
+                )
+            )
+            same_identity = collision is not None and (
+                origin == "original" or collision.plan_adjustment_id == plan_adjustment_id
+            )
+            if same_identity:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"This well already has the {path_type} identity {collision.path_code}. Open the existing path instead of creating another.",
+                    headers={"X-Error-Code": "PATH_ALREADY_EXISTS"},
+                ) from error
+            raise HTTPException(
+                status_code=409,
+                detail=f"A path changed concurrently while saving {path_type}. Refresh the well and review its current paths.",
+                headers={"X-Error-Code": "PATH_CONCURRENT_CHANGE"},
+            ) from error
+        raise
+    except Exception:
+        db.rollback()
+        raise
     record_audit(
         db,
         organization_id=organization_id,
@@ -722,6 +765,12 @@ def initiate_sidetrack(
     """
     require_enhanced_writes(db, organization_id)
     parent = path_or_404(db, organization_id, well.id, parent_path_id)
+    if parent.status not in ("active", "suspended"):
+        raise HTTPException(status_code=409, detail="A sidetrack can only be opened from an active or suspended parent path.", headers={"X-Error-Code": "PATH_STATE_CONFLICT"})
+    from app.services import well_lifecycle
+    blocker = well_lifecycle.planning_blocker(well, "drilling", "initiating a sidetrack")
+    if blocker:
+        raise HTTPException(status_code=409, detail=blocker, headers={"X-Error-Code": "INVALID_SCOPE"})
 
     # Execution evidence gate: no physical drilling, no sidetrack.
     from app.models.drilling_path import WellDrilledInterval
@@ -1022,7 +1071,8 @@ def transition_path(
     if expected_revision is not None and expected_revision != path.revision:
         raise HTTPException(
             status_code=409,
-            detail=f"{path.path_code} changed since you loaded it (revision {path.revision}). Reload and retry.",
+            detail=f"{path.path_code} changed since you loaded it (revision {path.revision}). Reload and review before retrying.",
+            headers={"X-Error-Code": "PATH_REVISION_CONFLICT"},
         )
     reason = (reason or "").strip()
     if to_status in TERMINAL_STATUSES or to_status == "suspended":
@@ -1136,10 +1186,11 @@ def path_tree(db: Session, organization_id: str, well: Well) -> dict[str, Any]:
     counts: dict[str, int] = {}
     for instance in instances:
         counts[instance.path_id] = counts.get(instance.path_id, 0) + 1
+    setting = rollout_setting(db, organization_id)
     return {
         "well_id": well.id,
         "well_code": well.well_code,
-        "enhanced_writes": rollout_setting(db, organization_id).enhanced_writes,
+        "enhanced_writes": bool(setting and setting.enhanced_writes),
         "paths": [path_out(path, counts.get(path.id, 0)) for path in paths],
         "sections": [instance_out(instance) for instance in instances],
     }

@@ -53,8 +53,13 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
       ?? (well?.drilling_is_deleted && !well?.completion_is_deleted ? 'completion' : 'drilling')
     setScope(defaultScope)
     setDirty(false)
+    setError('')
     setTransition(null)
     setPathSelection('')
+    setOutcomeUnknown(false)
+    setOutcomeReconciled(false)
+    setOutcomeAcknowledged(false)
+    setReconciledConfiguration(null)
   }, [open, well?.id, initialScope])
   const [configuration, setConfiguration] = useState<WellConfiguration | null>(null)
   const [sections, setSections] = useState<SectionInput[]>([])
@@ -62,6 +67,10 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [outcomeUnknown, setOutcomeUnknown] = useState(false)
+  const [outcomeReconciled, setOutcomeReconciled] = useState(false)
+  const [outcomeAcknowledged, setOutcomeAcknowledged] = useState(false)
+  const [reconciledConfiguration, setReconciledConfiguration] = useState<WellConfiguration | null>(null)
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false)
   const [templateNotice, setTemplateNotice] = useState('')
   /** First-configuration path choice (Revision 2 §4.5): '' = conventional MH default. */
@@ -232,9 +241,28 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
     return problems
   }
 
+  const reconcileConfiguration = async () => {
+    if (!well) return false
+    try {
+      const latest = await api<WellConfiguration>(`/rig-well/wells/${well.id}/configuration?scope=${scope}`, { silent: true })
+      setReconciledConfiguration(latest)
+      setOutcomeReconciled(true)
+      setError('Current server plan refreshed. Compare the saved plan below with your draft before deciding whether another save is appropriate.')
+      return true
+    } catch (caught) {
+      setReconciledConfiguration(null)
+      setOutcomeReconciled(false)
+      setError(caught instanceof Error ? `${caught.message} The save outcome remains unknown; retry this read before submitting again.` : 'The save outcome remains unknown; retry the current plan read before submitting again.')
+      return false
+    }
+  }
+
   const save = async () => {
-    if (!well || !configuration) return
+    if (!well || !configuration || (outcomeUnknown && !outcomeAcknowledged)) return
     setError('')
+    setOutcomeUnknown(false)
+    setOutcomeReconciled(false)
+    setOutcomeAcknowledged(false)
     const problems = validate()
     if (problems.length) {
       setError(problems.join(' '))
@@ -273,12 +301,20 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
             })),
           })),
         }),
+        silent: true,
       })
       onSaved()
       setDirty(false)
       setRevision(value => value + 1)
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'The well plan could not be saved')
+      const apiError = caught as Error & { code?: string }
+      setError(apiError.message || 'The well plan could not be saved')
+      if (apiError.code === 'write-outcome-unknown') {
+        setOutcomeUnknown(true)
+        setOutcomeReconciled(false)
+        setOutcomeAcknowledged(false)
+        await reconcileConfiguration()
+      }
     } finally {
       setSaving(false)
     }
@@ -299,7 +335,7 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
     onSubmit={() => void save()}
     busy={saving}
     dirty={dirty}
-    submitDisabled={loading || readOnly || !can('rig-well:update')}
+    submitDisabled={loading || readOnly || !can('rig-well:update') || (outcomeUnknown && !outcomeAcknowledged)}
     submitLabel="Save draft plan"
     maxWidth="lg"
   >
@@ -456,6 +492,21 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
         </Card>
       })}
       <ErrorMessage message={error}/>
+      {outcomeUnknown && <Alert severity="warning">
+        The configuration save may have committed. Review the refreshed server plan before any second submission.{' '}
+        {!outcomeReconciled
+          ? <Button size="small" onClick={() => void reconcileConfiguration()} disabled={loading || saving}>Refresh current plan</Button>
+          : <Button size="small" onClick={() => setOutcomeAcknowledged(true)} disabled={outcomeAcknowledged}>I reviewed the current plan; allow one new submission</Button>}
+        {reconciledConfiguration && <Box mt={1}>
+          <Typography fontWeight={800} fontSize={12}>
+            Saved server plan · {reconciledConfiguration.config_status} · {reconciledConfiguration.sections.length} section(s) · {reconciledConfiguration.total_days} planned days
+          </Typography>
+          {reconciledConfiguration.sections.map((section, index) => <Typography key={`${section.instance_id ?? section.id}-${index}`} fontSize={11.5}>
+            {section.path_code ? `${section.path_code} · ` : ''}{section.section_code} {section.section_name} · {section.from_depth}–{section.to_depth} {reconciledConfiguration.depth_unit} · {section.phases.map(phase => `${phase.phase_code} ${phase.days}d`).join(', ')}
+          </Typography>)}
+          {!reconciledConfiguration.sections.length && <Typography fontSize={11.5}>No sections saved.</Typography>}
+        </Box>}
+      </Alert>}
     </Box>}
   </FormDialog>
     <TemplatePickerDialog
