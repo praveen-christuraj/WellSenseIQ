@@ -285,16 +285,27 @@ class AfeSowServiceScopeRate(SowLineRecord):
         ),
         CheckConstraint(_in("charge_category", CHARGE_CATEGORIES), name="ck_afe_sow_scope_rates_category"),
         CheckConstraint("unit_rate >= 0", name="ck_afe_sow_scope_rates_rate"),
+        # Index names match the migration that creates the table, so an
+        # Alembic-built schema and the mapped metadata agree exactly (F02).
+        Index("ix_afe_sow_service_scope_rates_line_id", "line_id"),
+        Index("ix_afe_sow_service_scope_rates_org", "organization_id"),
+        Index("ix_afe_sow_service_scope_rates_section", "hole_section_id"),
+        Index("ix_afe_sow_service_scope_rates_phase", "phase_id"),
     )
 
+    # Declared again without ``index=True``: the explicit indexes above carry
+    # the migration's names.
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
     line_id: Mapped[str] = mapped_column(
-        ForeignKey("afe_sow_service_lines.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("afe_sow_service_lines.id", ondelete="CASCADE"), nullable=False
     )
     hole_section_id: Mapped[str] = mapped_column(
-        ForeignKey("hole_sections.id", ondelete="RESTRICT"), nullable=False, index=True
+        ForeignKey("hole_sections.id", ondelete="RESTRICT"), nullable=False
     )
     phase_id: Mapped[str | None] = mapped_column(
-        ForeignKey("phases.id", ondelete="RESTRICT"), nullable=True, index=True
+        ForeignKey("phases.id", ondelete="RESTRICT"), nullable=True
     )
     charge_category: Mapped[str] = mapped_column(String(40), nullable=False)
     unit_rate: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), default=Decimal("0"), nullable=False)
@@ -310,17 +321,24 @@ class AfeSowServiceScopeDays(SowLineRecord):
         CheckConstraint(_in("charge_category", CHARGE_CATEGORIES), name="ck_afe_sow_scope_days_category"),
         CheckConstraint(_in("quantity_unit", ("days", "hours")), name="ck_afe_sow_scope_days_unit"),
         CheckConstraint("quantity >= 0", name="ck_afe_sow_scope_days_qty"),
+        Index("ix_afe_sow_service_scope_days_line_id", "line_id"),
+        Index("ix_afe_sow_service_scope_days_org", "organization_id"),
+        Index("ix_afe_sow_service_scope_days_section", "hole_section_id"),
+        Index("ix_afe_sow_service_scope_days_phase", "phase_id"),
     )
 
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
     line_id: Mapped[str] = mapped_column(
-        ForeignKey("afe_sow_service_lines.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("afe_sow_service_lines.id", ondelete="CASCADE"), nullable=False
     )
     charge_category: Mapped[str] = mapped_column(String(40), nullable=False)
     hole_section_id: Mapped[str] = mapped_column(
-        ForeignKey("hole_sections.id", ondelete="RESTRICT"), nullable=False, index=True
+        ForeignKey("hole_sections.id", ondelete="RESTRICT"), nullable=False
     )
     phase_id: Mapped[str | None] = mapped_column(
-        ForeignKey("phases.id", ondelete="RESTRICT"), nullable=True, index=True
+        ForeignKey("phases.id", ondelete="RESTRICT"), nullable=True
     )
     quantity: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), default=Decimal("0"), nullable=False)
     quantity_unit: Mapped[str] = mapped_column(String(10), default="days", server_default="days", nullable=False)
@@ -461,6 +479,11 @@ class WellPlanAdjustment(Base):
     revision_number: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft", nullable=False)
     reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    # A revision that adds a drilling path says which one (F09/F11). An
+    # approved revision with ``adds_path_type == 'MH'`` is the only authority
+    # that can activate a late Main Hole; the field is never inferred from a
+    # free-text reference.
+    adds_path_type: Mapped[str | None] = mapped_column(String(5), nullable=True)
     sow_summary: Mapped[str] = mapped_column(String(2000), default="", server_default="", nullable=False)
     planned_days_before: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), default=Decimal("0"), nullable=False)
     planned_days_after: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), default=Decimal("0"), nullable=False)
@@ -504,6 +527,17 @@ class WellPlanAdjustmentSection(SowLineRecord):
     hole_section_id: Mapped[str] = mapped_column(
         ForeignKey("hole_sections.id", ondelete="RESTRICT"), nullable=False, index=True
     )
+    # Occurrence-aware revision rows (F14): the path that owns the row, the
+    # permanent occurrence it refers to and the work kind that decides whether
+    # the range is new hole, enlargement or non-drilling work. Nullable so
+    # every historical revision keeps its exact original meaning.
+    path_id: Mapped[str | None] = mapped_column(
+        ForeignKey("well_drilling_paths.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    section_instance_id: Mapped[str | None] = mapped_column(
+        ForeignKey("well_section_instances.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    work_kind: Mapped[str | None] = mapped_column(String(20), nullable=True)
     from_depth: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=False)
     to_depth: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=False)
     remarks: Mapped[str] = mapped_column(String(1000), default="", server_default="", nullable=False)

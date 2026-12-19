@@ -531,7 +531,10 @@ def upgrade() -> None:
     wells = bind.execute(
         sa.text(
             "SELECT w.id, w.organization_id FROM wells w "
-            "WHERE w.drilling_is_deleted = 0 AND w.drilling_purged = 0 "
+            # Typed Boolean predicates: ``= 0`` raises "operator does not
+            # exist: boolean = integer" on PostgreSQL (F01). ``IS NOT TRUE``
+            # reads identically on PostgreSQL and SQLite, including NULL.
+            "WHERE w.drilling_is_deleted IS NOT TRUE AND w.drilling_purged IS NOT TRUE "
             "AND EXISTS (SELECT 1 FROM well_sections s WHERE s.well_id = w.id AND s.scope = 'drilling')"
         )
     ).fetchall()
