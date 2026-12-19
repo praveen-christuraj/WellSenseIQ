@@ -123,10 +123,10 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
     try {
       const [nextTree, nextIntervals, nextAssignments, nextPolicies, nextRollout] = await Promise.all([
         getPathTree(well.id),
-        listIntervals(well.id).catch(() => [] as DrilledInterval[]),
-        listRigAssignments(well.id).catch(() => ({ assignments: [] as RigAssignment[], resolved_at: null })),
-        listPolicyHistory(well.id).catch(() => ({ policy_history: [] as PathPolicyRow[], well_policy_id: null, resolved_at: null })),
-        getRollout().catch(() => null),
+        listIntervals(well.id),
+        listRigAssignments(well.id),
+        listPolicyHistory(well.id),
+        getRollout(),
       ])
       setTree(nextTree)
       setIntervals(nextIntervals)

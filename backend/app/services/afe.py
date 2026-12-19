@@ -2378,7 +2378,7 @@ def _path_assignment_out(row: Any) -> AfePathAssignmentOut:
 
 def list_path_assignments(db: Session, organization_id: str, afe_id: str) -> list[AfePathAssignmentOut]:
     """Active path coverage recorded for this AFE (empty when never assigned)."""
-    from app.models import AfePathAssignment
+    from app.models import AfePathAssignment, WellSectionInstance
 
     afe_or_404(db, afe_id, organization_id)
     rows = (
@@ -2398,16 +2398,21 @@ def list_path_assignments(db: Session, organization_id: str, afe_id: str) -> lis
         out = grouped.get(row.path_id)
         if out is None:
             grouped[row.path_id] = out = _path_assignment_out(row)
-        elif row.section_instance_id:
+        if row.section_instance_id and row.section_instance_id not in out.section_instance_ids:
             out.section_instance_ids.append(row.section_instance_id)
-        out.hole_section_ids = [
-            section.hole_section_id
-            for section in db.scalars(
-                select(WellSectionInstance.hole_section_id)
-                .where(WellSectionInstance.id.in_(out.section_instance_ids))
-                .distinct()
-            ).all()
-        ] if out.section_instance_ids else []
+    instance_ids = {instance_id for out in grouped.values() for instance_id in out.section_instance_ids}
+    section_rows = db.execute(
+        select(WellSectionInstance.id, WellSectionInstance.hole_section_id).where(
+            WellSectionInstance.id.in_(instance_ids),
+            WellSectionInstance.well_id == afe_or_404(db, afe_id, organization_id).well_id,
+        )
+    ).all() if instance_ids else []
+    sections_by_instance = {instance_id: section_id for instance_id, section_id in section_rows}
+    for out in grouped.values():
+        out.hole_section_ids = list(dict.fromkeys(
+            sections_by_instance[instance_id] for instance_id in out.section_instance_ids
+            if instance_id in sections_by_instance
+        ))
     return list(grouped.values())
 
 
@@ -2419,13 +2424,13 @@ def set_path_assignment(
     user: User,
     request: Request | None,
 ) -> list[AfePathAssignmentOut]:
-    """Attach (or replace) this AFE's funding on one approved path.
+    """Attach this AFE's approved funding to one path and its selected scope.
 
-    One path per AFE: any previous active coverage on another path is
-    deactivated in the same transaction, so the AFE's approved funding always
-    names exactly one path. When ``section_instance_ids`` is given, only those
-    wellbore occurrences are funded — the pilot drilled before the sidetrack
-    stays with the original AFE. Every write is audited with both IDs.
+    An AFE may cover several paths, and one path may have distinct AFE
+    assignments. Replacing scope only deactivates stale coverage on this path;
+    assignments to other paths are preserved. When ``section_instance_ids`` is
+    supplied, funding is limited to those wellbore occurrences. Every write is
+    audited with the AFE and path identities.
     """
     from app.models import AfePathAssignment, WellDrillingPath, WellSectionInstance
 
@@ -2434,6 +2439,7 @@ def set_path_assignment(
         select(WellDrillingPath).where(
             WellDrillingPath.id == data.path_id,
             WellDrillingPath.well_id == afe.well_id,
+            WellDrillingPath.organization_id == organization_id,
         )
     )
     if path is None:
@@ -2478,27 +2484,20 @@ def set_path_assignment(
             ).with_for_update()
         ).all()
     )
-    if any(row.path_id != path.id for row in existing):
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "This AFE already funds another path. Detach it first (or confirm "
-                "replacement) before assigning a new one — one AFE, one path."
-            ),
-        )
-
     wanted = (
         [(row.id, row.hole_section_id) for row in instance_rows]
         if data.section_instance_ids
         else [(None, None)]
     )
-    have = {(row.section_instance_id, row.path_id) for row in existing}
+    path_existing = [row for row in existing if row.path_id == path.id]
+    have = {(row.section_instance_id, row.path_id) for row in path_existing}
+    wanted_ids = {key[0] for key in wanted}
     stale = {
         row.section_instance_id
-        for row in existing
-        if row.section_instance_id not in {key[0] for key in wanted}
+        for row in path_existing
+        if row.section_instance_id not in wanted_ids
     }
-    for row in existing:
+    for row in path_existing:
         if row.section_instance_id in stale:
             row.is_active = False
     added: list[str] = []
