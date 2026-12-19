@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AddRounded, AltRouteRounded, HistoryRounded, PlayArrowRounded, SwapHorizRounded, TuneRounded,
 } from '@mui/icons-material'
@@ -10,10 +10,10 @@ import { ErrorMessage, FormDialog, PanelDialog, Tag } from './Common'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../lib/api'
 import {
-  createPath, createRigAssignment, closeRigAssignment, getRollout, getPathTree, initiateSidetrack,
+  createRigAssignment, closeRigAssignment, getRollout, getPathTree, initiateSidetrack,
   isRolloutGate, listIntervals, listPolicyHistory, listRigAssignments, recordAdvance,
-  setPathPolicy, transitionPath, type DrilledInterval, type PathPolicyRow,
-  type PathTree, type RigAssignment, type SectionInstance, type WellPath,
+  setPathPolicy, transitionPath, wellboreMode, type DrilledInterval, type PathPolicyRow,
+  type PathTree, type RigAssignment, type RolloutSetting, type SectionInstance, type WellPath,
 } from '../lib/drillingPaths'
 import type { MasterDataRecord } from '../lib/masterData'
 import type { Rig } from '../lib/rigWell'
@@ -21,13 +21,16 @@ import { formatWatDateTime } from '../lib/time'
 
 type Props = {
   open: boolean
-  well: { id: string; code: string; name: string } | null
+  well: { id: string; code: string; name: string; scopeEligible?: boolean } | null
   onClose: () => void
   onChanged?: () => void
+  onOpenSettings?: (tab: number) => void
+  onAddMainHoleRevision?: () => void
+  onConfigureInitialPaths?: () => void
+  initialTab?: number
 }
 
 type Action =
-  | { kind: 'add-path' }
   | { kind: 'sidetrack'; parent: WellPath }
   | { kind: 'advance'; path: WellPath }
   | { kind: 'transition'; path: WellPath }
@@ -41,6 +44,10 @@ const PATH_TONE: Record<string, 'info' | 'success' | 'warning' | 'neutral'> = {
   completed: 'info', abandoned: 'warning', cancelled: 'neutral',
 }
 
+const TRANSITIONS: Record<string, string[]> = {
+  planned: ['active', 'cancelled'], field_decision: ['active', 'cancelled'],
+  active: ['suspended', 'completed', 'abandoned'], suspended: ['active', 'completed', 'abandoned'],
+}
 const TRANSITION_TARGETS = ['active', 'suspended', 'completed', 'abandoned', 'cancelled'] as const
 
 function num(value: string): number | null {
@@ -49,12 +56,14 @@ function num(value: string): number | null {
 }
 
 /** One wellbore register dialog: paths, advances, rig handovers, policy history. */
-export default function WellPathsDialog({ open, well, onClose, onChanged }: Props) {
-  const { can } = useAuth()
+export default function WellPathsDialog({ open, well, onClose, onChanged, onOpenSettings, onAddMainHoleRevision, onConfigureInitialPaths, initialTab = 0 }: Props) {
+  const { can, user } = useAuth()
   const canPaths = can('rig-well:paths')
+  const canUpdateWell = can('rig-well:update')
+  const canVerify = can('rig-well:verify')
+  const canPlanAdjust = can('rig-well:plan-adjust')
   const canRead = can('rig-well:read')
-
-  const [tab, setTab] = useState(0)
+  const [tab, setTab] = useState(initialTab)
   const [tree, setTree] = useState<PathTree | null>(null)
   const [intervals, setIntervals] = useState<DrilledInterval[]>([])
   const [assignments, setAssignments] = useState<RigAssignment[]>([])
@@ -64,14 +73,24 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [gateMessage, setGateMessage] = useState('')
+  const [rollout, setRollout] = useState<RolloutSetting | null>(null)
+  const [settingsSyncBlocked, setSettingsSyncBlocked] = useState(false)
+  const currentTree = Boolean(tree && tree.well_id === well?.id)
+  const managementAvailable = !settingsSyncBlocked && Boolean(rollout?.enhanced_reporting && rollout.enhanced_writes && currentTree && well?.scopeEligible !== false)
+  const canManage = managementAvailable && canPaths
+  const canChangePaths = managementAvailable && canUpdateWell && currentTree
+  const activeTree = currentTree ? tree : null
   const [action, setAction] = useState<Action>(null)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
+  const generation = useRef(0)
+  const inFlightPanels = useRef(new Map<string, Promise<unknown>>())
+  const loadedPanels = useRef(new Set<string>())
+  const [outcomeNeedsReview, setOutcomeNeedsReview] = useState(false)
+  const [outcomeReviewed, setOutcomeReviewed] = useState(false)
+  const [reconcileReady, setReconcileReady] = useState(false)
 
   // Add Main Hole / Add Pilot Hole form
-  const [mhType, setMhType] = useState<'MH' | 'PH'>('MH')
-  const [mhTd, setMhTd] = useState('')
-  const [mhRemarks, setMhRemarks] = useState('')
   // Sidetrack form
   const [stAt, setStAt] = useState('')
   const [stReason, setStReason] = useState('')
@@ -104,7 +123,6 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
   const [polReason, setPolReason] = useState('')
 
   const resetForms = () => {
-    setMhType('MH'); setMhTd(''); setMhRemarks('')
     setStAt(''); setStReason(''); setStEvidence(''); setStKickoff(''); setStKickoffUnit('m')
     setStParentInstance(''); setStProposedTd(''); setStIncident('')
     setAdvFrom(''); setAdvTo(''); setAdvUnit('m'); setAdvKind('new_hole'); setAdvEvidence('')
@@ -115,93 +133,168 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
     setActionError('')
   }
 
-  const load = useCallback(async () => {
-    if (!well) return
+  const load = useCallback(async (requestedTab = tab, refreshSettings = false) => {
+    if (!well || !canRead) return false
+    if (refreshSettings) generation.current += 1
+    const currentGeneration = generation.current
     setLoading(true)
     setError('')
-    setGateMessage('')
-    try {
-      const [nextTree, nextIntervals, nextAssignments, nextPolicies, nextRollout] = await Promise.all([
-        getPathTree(well.id),
-        listIntervals(well.id),
-        listRigAssignments(well.id),
-        listPolicyHistory(well.id),
-        getRollout(),
-      ])
-      setTree(nextTree)
-      setIntervals(nextIntervals)
-      setAssignments(nextAssignments.assignments)
-      setPolicies(nextPolicies.policy_history)
-      if (nextRollout && !nextRollout.enhanced_reporting) {
-        setGateMessage('Enhanced wellbore reporting is disabled for this workspace. Enable it from Workspace settings to review the register.')
-      }
-      if (canPaths && (!nextRollout || !nextRollout.enhanced_writes)) {
-        setGateMessage(previous => previous ||
-          'Enhanced wellbore writes are disabled for this workspace. Enable them from Workspace settings to record paths, advances and handovers.')
-      }
-    } catch (caught) {
-      if (isRolloutGate(caught)) setGateMessage(caught instanceof Error ? caught.message : String(caught))
-      else setError(caught instanceof Error ? caught.message : 'The wellbore register could not be loaded')
-    } finally {
-      setLoading(false)
+    if (refreshSettings) {
+      loadedPanels.current.clear()
+      setTree(null); setIntervals([]); setAssignments([]); setPolicies([])
+      setRollout(null)
+      setSettingsSyncBlocked(true)
     }
-  }, [well, canPaths])
+    try {
+      let currentSettings = rollout
+      if (refreshSettings || !currentSettings) {
+        currentSettings = await getRollout(user?.organization_slug ?? 'current')
+        if (generation.current !== currentGeneration) return false
+        setRollout(currentSettings)
+        setSettingsSyncBlocked(false)
+      }
+      if (!currentSettings.enhanced_reporting) {
+        setTree(null); setIntervals([]); setAssignments([]); setPolicies([])
+        setGateMessage('Wellbore reporting is off for this workspace. A workspace owner can enable it under Rig & Well Management → Wellbore Settings.')
+        setError('')
+        return true
+      }
+      setGateMessage(currentSettings.enhanced_writes ? '' : 'You can view wellbore records. Management is off for this workspace.')
+      const requestPanel = async <T,>(key: string, operation: () => Promise<T>, apply: (value: T) => void) => {
+        const resourceKey = `${user?.organization_slug ?? 'current'}:${well.id}:${key}`
+        const requestKey = `${currentGeneration}:${resourceKey}`
+        if (loadedPanels.current.has(requestKey)) return
+        let request = inFlightPanels.current.get(resourceKey) as Promise<T> | undefined
+        if (!request) {
+          request = operation()
+          inFlightPanels.current.set(resourceKey, request)
+        }
+        try {
+          const value = await request
+          if (generation.current === currentGeneration) {
+            apply(value)
+            loadedPanels.current.add(requestKey)
+          }
+        } finally {
+          if (inFlightPanels.current.get(resourceKey) === request) inFlightPanels.current.delete(resourceKey)
+        }
+      }
+      if (requestedTab === 0) {
+        if (!tree || refreshSettings) {
+          await requestPanel('tree', () => getPathTree(well.id), value => setTree(value))
+        }
+        const treeKey = `${currentGeneration}:${user?.organization_slug ?? 'current'}:${well.id}:tree`
+        if (generation.current === currentGeneration && (tree || loadedPanels.current.has(treeKey))) {
+          await requestPanel('intervals', () => listIntervals(well.id), value => setIntervals(value))
+        }
+      } else if (requestedTab === 1) {
+        await requestPanel('rig-history', () => listRigAssignments(well.id), value => setAssignments(value.assignments))
+      } else if (requestedTab === 2) {
+        await requestPanel('policy-history', () => listPolicyHistory(well.id), value => setPolicies(value.policy_history))
+      }
+      return true
+    } catch (caught) {
+      if (generation.current !== currentGeneration) return false
+      if (isRolloutGate(caught)) {
+        setTree(null); setIntervals([]); setAssignments([]); setPolicies([])
+        setGateMessage(caught instanceof Error ? caught.message : 'Wellbore reporting is no longer available.')
+      } else {
+        if (refreshSettings) setSettingsSyncBlocked(true)
+        setError(caught instanceof Error ? caught.message : 'Wellbore information could not be loaded. Try again.')
+      }
+      return false
+    } finally {
+      if (generation.current === currentGeneration) setLoading(false)
+    }
+  }, [well?.id, canRead, rollout, tab, user?.organization_slug])
 
   useEffect(() => {
+    generation.current += 1
+    loadedPanels.current.clear()
+    setTree(null); setIntervals([]); setAssignments([]); setPolicies([])
+    setRollout(null); setSettingsSyncBlocked(false); setError(''); setGateMessage(''); setLoading(false)
+    setAction(null); setOutcomeNeedsReview(false); setOutcomeReviewed(false); setReconcileReady(false)
     if (open && well) {
-      setTab(0)
+      setTab(initialTab)
       resetForms()
-      void load()
-      // Reference lists for the action forms; a missing list only disables its form.
-      void api<Rig[]>('/rig-well/rigs').then(setRigs).catch(() => setRigs([]))
-      void api<MasterDataRecord[]>('/master-data/casing-policies')
-        .then(rows => setPoliciesOptionsGuard(rows))
-        .catch(() => setPolicyOptions([]))
+      void load(initialTab, true)
     }
+    return () => { generation.current += 1 }
+    // Initial settings are intentionally fetched once per dialog/well open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, well?.id])
+  }, [open, well?.id, user?.organization_slug])
 
-  const setPoliciesOptionsGuard = (rows: MasterDataRecord[]) =>
-    setPolicyOptions(rows.filter(row => !row.is_deleted && row.policy_scope === 'Drilling'))
+  useEffect(() => {
+    if (!open || !well || !canManage || !action) return
+    const currentGeneration = generation.current
+    if (action.kind === 'rig-open') {
+      void api<Rig[]>('/rig-well/rigs', { silent: true })
+        .then(rows => { if (generation.current === currentGeneration) setRigs(rows) })
+        .catch(caught => {
+          if (generation.current === currentGeneration) {
+            setRigs([])
+            setActionError(caught instanceof Error ? caught.message : 'Rig choices could not be loaded.')
+          }
+        })
+    }
+    if (action.kind === 'policy-set') {
+      void api<MasterDataRecord[]>('/master-data/casing-policies', { silent: true })
+        .then(rows => { if (generation.current === currentGeneration) setPolicyOptions(rows.filter(row => !row.is_deleted && row.policy_scope === 'Drilling')) })
+        .catch(caught => {
+          if (generation.current === currentGeneration) {
+            setPolicyOptions([])
+            setActionError(caught instanceof Error ? caught.message : 'Drilling policy choices could not be loaded.')
+          }
+        })
+    }
+  }, [open, well?.id, canManage, action?.kind])
 
   const parentInstances = useMemo(() => {
-    if (!tree) return [] as SectionInstance[]
+    if (!activeTree) return [] as SectionInstance[]
     if (action?.kind !== 'sidetrack') return []
-    return tree.sections.filter(section => section.path_id === action.parent.id)
-  }, [tree, action])
+    return activeTree.sections.filter(section => section.path_id === action.parent.id)
+  }, [activeTree, action])
 
   const closeAction = () => { setAction(null); resetForms() }
 
-  const runAction = async (operation: () => Promise<unknown>) => {
+  const runAction = async (operation: () => Promise<unknown>, permitted: boolean = canPaths) => {
+    const reconcileTab = action?.kind === 'rig-open' || action?.kind === 'rig-close' ? 1
+      : action?.kind === 'policy-set' ? 2 : 0
+    if (!managementAvailable || !currentTree || !permitted) {
+      setActionError('Management is unavailable until current workspace settings and this well’s tree are confirmed.')
+      return
+    }
     setBusy(true)
     setActionError('')
+    setOutcomeNeedsReview(false)
+    setOutcomeReviewed(false)
+    setReconcileReady(false)
     try {
       await operation()
       closeAction()
-      await load()
+      await load(reconcileTab, true)
       onChanged?.()
     } catch (caught) {
       if (isRolloutGate(caught)) {
-        setGateMessage(caught instanceof Error ? caught.message : String(caught))
-        closeAction()
+        setActionError(caught instanceof Error ? caught.message : 'The workspace setting changed. Review it before submitting again.')
+        await load(reconcileTab, true)
       } else {
-        setActionError(caught instanceof Error ? caught.message : 'The change could not be saved')
+        const apiError = caught as Error & { code?: string }
+        setActionError(apiError.message || 'The change could not be saved')
+        if (apiError.code === 'write-outcome-unknown') {
+          setOutcomeNeedsReview(true)
+          setOutcomeReviewed(false)
+          const reconciled = await load(reconcileTab, true)
+          setReconcileReady(Boolean(reconciled))
+        } else if (['PATH_ALREADY_EXISTS', 'PATH_CONCURRENT_CHANGE', 'PATH_REVISION_CONFLICT', 'PATH_STATE_CONFLICT', 'INVALID_SCOPE'].includes(apiError.code ?? '')) {
+          await load(reconcileTab, true)
+        }
       }
     } finally {
       setBusy(false)
     }
   }
 
-  const submitAddPath = () => runAction(async () => {
-    if (!well) return
-    const td = num(mhTd)
-    await createPath(well.id, {
-      path_type: mhType,
-      planned_td: td,
-      planned_td_unit: 'm',
-      remarks: mhRemarks.trim(),
-    })
-  })
 
   const submitSidetrack = () => {
     if (!well || action?.kind !== 'sidetrack') return
@@ -232,7 +325,7 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
       input_unit: advUnit,
       work_kind: advKind,
       evidence: advEvidence.trim(),
-    }))
+    }), canVerify)
   }
 
   const submitTransition = () => {
@@ -287,17 +380,20 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
 
   const pathsByParent = useMemo(() => {
     const map = new Map<string | null, WellPath[]>()
-    for (const path of tree?.paths ?? []) {
+    for (const path of activeTree?.paths ?? []) {
       const list = map.get(path.parent_path_id) ?? []
       list.push(path)
       map.set(path.parent_path_id, list)
     }
     return map
-  }, [tree])
+  }, [activeTree])
 
   const renderPath = (path: WellPath, depth: number) => {
-    const sections = (tree?.sections ?? []).filter(section => section.path_id === path.id)
+    const sections = (activeTree?.sections ?? []).filter(section => section.path_id === path.id)
     const pathIntervals = intervals.filter(interval => interval.path_id === path.id)
+    const sidetrackEligible = ['active', 'suspended'].includes(path.status)
+      && (pathIntervals.some(interval => interval.verification_state === 'verified' && interval.work_kind === 'new_hole' && !interval.superseded_at && !interval.withdrawn_at)
+        || sections.some(section => ['started', 'completed', 'abandoned'].includes(section.execution_state) && Boolean(section.verified_start_at)))
     return <Box key={path.id} ml={depth ? 3 : 0} mb={1.25}>
       <Card variant="outlined" sx={{ borderRadius: 2 }}>
         <CardContent sx={{ py: 1.4, '&:last-child': { pb: 1.4 } }}>
@@ -314,22 +410,22 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
             {path.origin === 'unplanned_field_decision' && <Tag tone="warning">Field decision</Tag>}
             {path.plan_adjustment_id && <Tag tone="info">Revision-linked</Tag>}
             <Box flex={1}/>
-            {canPaths && path.path_type !== 'ST' && path.status !== 'cancelled' &&
+            {canVerify && ['active', 'suspended'].includes(path.status) &&
               <Button size="small" variant="outlined" startIcon={<PlayArrowRounded sx={{ fontSize: 15 }}/>}
-                onClick={() => { resetForms(); setAction({ kind: 'advance', path }) }} disabled={gateMessage.includes('writes')}>
+                onClick={() => { resetForms(); setAction({ kind: 'advance', path }) }} disabled={!managementAvailable || (outcomeNeedsReview && !outcomeReviewed)}>
                 Record advance
               </Button>}
-            {canPaths && path.path_type !== 'ST' && path.status !== 'cancelled' &&
+            {canPaths && sidetrackEligible &&
               <Button size="small" variant="outlined" startIcon={<AltRouteRounded sx={{ fontSize: 15 }}/>}
-                onClick={() => { resetForms(); setAction({ kind: 'sidetrack', parent: path }) }} disabled={gateMessage.includes('writes')}>
+                onClick={() => { resetForms(); setAction({ kind: 'sidetrack', parent: path }) }} disabled={!canManage || (outcomeNeedsReview && !outcomeReviewed)}>
                 Initiate sidetrack
               </Button>}
-            {canPaths &&
-              <IconButton size="small" title="Change status" onClick={() => { resetForms(); setAction({ kind: 'transition', path }) }}>
+            {canPaths && (TRANSITIONS[path.status] ?? []).length > 0 &&
+              <IconButton size="small" title="Change status" onClick={() => { resetForms(); setAction({ kind: 'transition', path }) }} disabled={!canManage}>
                 <SwapHorizRounded fontSize="small"/>
               </IconButton>}
-            {canPaths &&
-              <IconButton size="small" title="Casing policy for this path" onClick={() => { resetForms(); setAction({ kind: 'policy-set', path }) }}>
+            {canPaths && !['completed', 'abandoned', 'cancelled'].includes(path.status) &&
+              <IconButton size="small" title="Casing policy for this path" onClick={() => { resetForms(); setAction({ kind: 'policy-set', path }) }} disabled={!canManage}>
                 <TuneRounded fontSize="small"/>
               </IconButton>}
           </Box>
@@ -372,10 +468,24 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
     </Box>
   }
 
+  const actionFeedback = <>
+    <ErrorMessage message={actionError}/>
+    {outcomeNeedsReview && <Alert severity="warning" sx={{ fontSize: 12 }}>
+      The previous save may have reached the server. Review the refreshed record before any new submission.{' '}
+      {!reconcileReady
+        ? <Button size="small" onClick={async () => setReconcileReady(await load(tab, true))} disabled={loading}>Refresh and reconcile</Button>
+        : <Button size="small" onClick={() => setOutcomeReviewed(true)} disabled={outcomeReviewed}>I reviewed the current records; allow one new submission</Button>}
+    </Alert>}
+  </>
+
   const roots = (pathsByParent.get(null) ?? []).length
     ? pathsByParent.get(null)!
-    : (tree?.paths ?? []).filter(path => !path.parent_path_id || !tree?.paths.some(item => item.id === path.parent_path_id))
+    : (activeTree?.paths ?? []).filter(path => !path.parent_path_id || !activeTree?.paths.some(item => item.id === path.parent_path_id))
 
+  const reportingAvailable = Boolean(rollout?.enhanced_reporting && currentTree)
+  const hasPilotHole = Boolean(activeTree?.paths.some(path => path.path_type === 'PH'))
+  const hasMainHole = Boolean(activeTree?.paths.some(path => path.path_type === 'MH'))
+  const initialPathEligible = reportingAvailable && canChangePaths && activeTree?.paths.length === 0 && Boolean(onConfigureInitialPaths)
   const footer = <Button color="inherit" onClick={onClose}>Close</Button>
 
   return <PanelDialog
@@ -387,30 +497,33 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
     maxWidth="lg"
   >
     <ErrorMessage message={error}/>
-    {gateMessage && <Alert severity="info" sx={{ mb: 1.5, fontSize: 12.5 }}>{gateMessage}</Alert>}
+    {error && !rollout && <Button size="small" onClick={() => void load(tab, true)} disabled={loading}>Retry settings</Button>}
+    {gateMessage && <Alert severity={rollout?.enhanced_reporting ? 'info' : 'warning'} sx={{ mb: 1.5, fontSize: 12.5 }}
+      action={rollout?.can_manage_rollout && (!rollout.enhanced_reporting || !rollout.enhanced_writes) && onOpenSettings
+        ? <Button color="inherit" size="small" onClick={() => onOpenSettings(tab)}>Open Wellbore Settings</Button>
+        : undefined}>{gateMessage}</Alert>}
 
-    <Tabs value={tab} onChange={(_event, value) => setTab(value)} sx={{ mb: 1.5, minHeight: 36, '& .MuiTab-root': { minHeight: 36, fontSize: 12.5 } }}>
+    {rollout?.enhanced_reporting && <Tabs value={tab} onChange={(_event, value) => { setTab(value); void load(value, false) }} sx={{ mb: 1.5, minHeight: 36, '& .MuiTab-root': { minHeight: 36, fontSize: 12.5 } }}>
       <Tab label="Paths & advances"/>
       <Tab label="Rig history"/>
       <Tab label="Policy history"/>
-    </Tabs>
+    </Tabs>}
 
-    {loading && !tree
+    {loading || (Boolean(rollout?.enhanced_reporting) && !currentTree && !error)
       ? <Box display="flex" justifyContent="center" py={5}><CircularProgress size={28}/></Box>
+      : !rollout?.enhanced_reporting ? null
+      : error ? <Button size="small" onClick={() => void load(tab, true)} disabled={loading}>Retry current panel</Button>
       : tab === 0 && <Box>
         <Box display="flex" gap={1} mb={1.5} flexWrap="wrap" alignItems="center">
-          <Button size="small" variant="contained" startIcon={<AddRounded sx={{ fontSize: 16 }}/>}
-            disabled={!canPaths || !!gateMessage.includes('writes')}
-            onClick={() => { resetForms(); setMhType('MH'); setAction({ kind: 'add-path' }) }}>
-            Add Main Hole
-          </Button>
-          <Button size="small" variant="outlined" startIcon={<AddRounded sx={{ fontSize: 16 }}/>}
-            disabled={!canPaths || !!gateMessage.includes('writes')}
-            onClick={() => { resetForms(); setMhType('PH'); setAction({ kind: 'add-path' }) }}>
-            Add Pilot Hole
-          </Button>
+          {initialPathEligible && <Button size="small" variant="contained" startIcon={<AddRounded sx={{ fontSize: 16 }}/>} onClick={onConfigureInitialPaths}>
+            Configure original paths
+          </Button>}
+          {reportingAvailable && canManage && hasPilotHole && !hasMainHole && canPlanAdjust && onAddMainHoleRevision &&
+            <Button size="small" variant="contained" startIcon={<AddRounded sx={{ fontSize: 16 }}/>} onClick={onAddMainHoleRevision}>
+              Propose Main Hole — Plan Adjustment
+            </Button>}
           <Box flex={1}/>
-          <Button size="small" startIcon={<HistoryRounded sx={{ fontSize: 15 }}/>} onClick={() => void load()}>
+          <Button size="small" startIcon={<HistoryRounded sx={{ fontSize: 15 }}/>} onClick={() => void load(tab, true)}>
             Refresh
           </Button>
         </Box>
@@ -428,7 +541,7 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
             Effective-dated rig windows: one open assignment per scope, closed at the next handover with its reason kept forever.
           </Typography>
           <Button size="small" variant="contained" startIcon={<SwapHorizRounded sx={{ fontSize: 15 }}/>}
-            disabled={!canPaths || gateMessage.includes('writes')}
+            disabled={!canPaths || !canManage}
             onClick={() => { resetForms(); setAction({ kind: 'rig-open' }) }}>
             Assign rig
           </Button>
@@ -445,7 +558,7 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
                   from {formatWatDateTime(row.effective_from)}{row.effective_to ? ` to ${formatWatDateTime(row.effective_to)}` : ''}
                 </Typography>
                 <Box flex={1}/>
-                {!row.effective_to && canPaths && !gateMessage.includes('writes') &&
+                {!row.effective_to && canPaths && canManage &&
                   <Button size="small" onClick={() => { resetForms(); setAction({ kind: 'rig-close', assignment: row }) }}>
                     Close at handover
                   </Button>}
@@ -476,7 +589,7 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
                 </Typography>
               </Box>
               <Typography color="text.secondary" fontSize={11.5} mt={0.4}>
-                {(tree?.paths ?? []).find(path => path.id === row.path_id)?.path_code ?? row.path_id}
+                {(activeTree?.paths ?? []).find(path => path.id === row.path_id)?.path_code ?? row.path_id}
                 {row.reason ? ` · ${row.reason}` : ''} · rev {row.revision}
               </Typography>
             </Box>)}
@@ -487,29 +600,6 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
     {/* Action dialogs                                                       */}
     {/* ------------------------------------------------------------------ */}
 
-    {action?.kind === 'add-path' && <FormDialog
-      open
-      title={mhType === 'MH' ? 'Add Main Hole' : 'Add Pilot Hole'}
-      subtitle={mhType === 'MH'
-        ? 'Adds the main-hole path to this physical well while preserving the pilot, spud and history.'
-        : 'Adds a pilot-hole path. A pilot is never a placeholder for the main hole.'}
-      onClose={closeAction}
-      onSubmit={submitAddPath}
-      busy={busy}
-      submitLabel="Add path"
-      submitDisabled={!!gateMessage.includes('writes')}
-    >
-      <Box display="grid" gap={1.5}>
-        <ErrorMessage message={actionError}/>
-        <TextField label="Planned TD (m)" value={mhTd} onChange={event => setMhTd(event.target.value)}
-          inputMode="decimal" helperText="Optional planned total depth in metres for this path."/>
-        <TextField label="Remarks" value={mhRemarks} onChange={event => setMhRemarks(event.target.value)}
-          inputProps={{ maxLength: 1000 }} multiline minRows={2}/>
-        {mhType === 'MH' && <Alert severity="info" sx={{ fontSize: 12 }}>
-          A Main Hole added after drilling began must be authorized by an approved plan revision first (Plan adjustment with “adds a Main Hole path”).
-        </Alert>}
-      </Box>
-    </FormDialog>}
 
     {action?.kind === 'sidetrack' && <FormDialog
       open
@@ -519,10 +609,10 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
       onSubmit={submitSidetrack}
       busy={busy}
       submitLabel="Record field decision"
-      submitDisabled={!!gateMessage.includes('writes')}
+      submitDisabled={!canManage || (outcomeNeedsReview && !outcomeReviewed)}
     >
       <Box display="grid" gap={1.5}>
-        <ErrorMessage message={actionError}/>
+        {actionFeedback}
         <TextField label="Decision date & time" type="datetime-local" required value={stAt}
           onChange={event => setStAt(event.target.value)} InputLabelProps={{ shrink: true }}
           helperText="When the decision was actually made in the field."/>
@@ -567,10 +657,10 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
       onSubmit={submitAdvance}
       busy={busy}
       submitLabel="Record advance"
-      submitDisabled={!!gateMessage.includes('writes')}
+      submitDisabled={!canManage || (outcomeNeedsReview && !outcomeReviewed)}
     >
       <Box display="grid" gap={1.5}>
-        <ErrorMessage message={actionError}/>
+        {actionFeedback}
         <Box display="grid" gridTemplateColumns={{ xs: '1fr 1fr', sm: '1fr 1fr auto' }} gap={1.5} alignItems="end">
           <TextField label="From MD" required value={advFrom} onChange={event => setAdvFrom(event.target.value)} inputMode="decimal"/>
           <TextField label="To MD" required value={advTo} onChange={event => setAdvTo(event.target.value)} inputMode="decimal"/>
@@ -609,14 +699,14 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
       onSubmit={submitTransition}
       busy={busy}
       submitLabel="Apply status"
-      submitDisabled={!!gateMessage.includes('writes')}
+      submitDisabled={!canManage || (outcomeNeedsReview && !outcomeReviewed)}
     >
       <Box display="grid" gap={1.5}>
-        <ErrorMessage message={actionError}/>
+        {actionFeedback}
         <FormControl size="small">
           <InputLabel>New status</InputLabel>
           <Select label="New status" value={trStatus} onChange={event => setTrStatus(event.target.value)}>
-            {TRANSITION_TARGETS.map(status => <MenuItem key={status} value={status}>{status}</MenuItem>)}
+            {(TRANSITIONS[action.path.status] ?? []).filter(status => (TRANSITION_TARGETS as readonly string[]).includes(status)).map(status => <MenuItem key={status} value={status}>{status}</MenuItem>)}
           </Select>
         </FormControl>
         <TextField label="Reason" required={trStatus !== 'cancelled'} value={trReason}
@@ -635,10 +725,10 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
       onSubmit={submitRigOpen}
       busy={busy}
       submitLabel="Assign"
-      submitDisabled={!!gateMessage.includes('writes')}
+      submitDisabled={!canManage || (outcomeNeedsReview && !outcomeReviewed)}
     >
       <Box display="grid" gap={1.5}>
-        <ErrorMessage message={actionError}/>
+        {actionFeedback}
         <FormControl size="small">
           <InputLabel>Rig</InputLabel>
           <Select label="Rig" value={rigId} onChange={event => setRigId(event.target.value)}>
@@ -671,10 +761,10 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
       onSubmit={submitRigClose}
       busy={busy}
       submitLabel="Close window"
-      submitDisabled={!!gateMessage.includes('writes')}
+      submitDisabled={!canManage || (outcomeNeedsReview && !outcomeReviewed)}
     >
       <Box display="grid" gap={1.5}>
-        <ErrorMessage message={actionError}/>
+        {actionFeedback}
         <TextField label="Effective to" type="datetime-local" required value={rigCloseAt}
           onChange={event => setRigCloseAt(event.target.value)} InputLabelProps={{ shrink: true }}/>
         <TextField label="Reason" required value={rigCloseReason} onChange={event => setRigCloseReason(event.target.value)}
@@ -697,10 +787,10 @@ export default function WellPathsDialog({ open, well, onClose, onChanged }: Prop
       onSubmit={submitPolicy}
       busy={busy}
       submitLabel="Set policy"
-      submitDisabled={!!gateMessage.includes('writes')}
+      submitDisabled={!canManage || (outcomeNeedsReview && !outcomeReviewed)}
     >
       <Box display="grid" gap={1.5}>
-        <ErrorMessage message={actionError}/>
+        {actionFeedback}
         <FormControl size="small">
           <InputLabel>Drilling policy</InputLabel>
           <Select label="Drilling policy" value={polId} onChange={event => setPolId(event.target.value)}>

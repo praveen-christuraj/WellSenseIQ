@@ -248,23 +248,23 @@ export function voidAfeAdjustment(adjustmentId: string, remarks: string): Promis
 
 export function listWellPlanAdjustments(wellId: string, scope?: AdjustmentScope): Promise<WellPlanAdjustment[]> {
   const query = scope ? `?scope=${scope}` : ''
-  return api<WellPlanAdjustment[]>(`/rig-well/wells/${wellId}/plan-adjustments${query}`)
+  return api<WellPlanAdjustment[]>(`/rig-well/wells/${wellId}/plan-adjustments${query}`, { silent: true })
 }
 
 export function createWellPlanAdjustment(wellId: string, data: WellPlanAdjustmentInput): Promise<WellPlanAdjustment> {
-  return api<WellPlanAdjustment>(`/rig-well/wells/${wellId}/plan-adjustments`, { method: 'POST', body: body(data) })
+  return api<WellPlanAdjustment>(`/rig-well/wells/${wellId}/plan-adjustments`, { method: 'POST', body: body(data), silent: true })
 }
 
 export function updateWellPlanAdjustment(adjustmentId: string, data: Partial<WellPlanAdjustmentInput>): Promise<WellPlanAdjustment> {
-  return api<WellPlanAdjustment>(`/rig-well/plan-adjustments/${adjustmentId}`, { method: 'PATCH', body: body(data) })
+  return api<WellPlanAdjustment>(`/rig-well/plan-adjustments/${adjustmentId}`, { method: 'PATCH', body: body(data), silent: true })
 }
 
 export function approveWellPlanAdjustment(adjustmentId: string, remarks: string): Promise<WellPlanAdjustment> {
-  return api<WellPlanAdjustment>(`/rig-well/plan-adjustments/${adjustmentId}/approve`, { method: 'POST', body: body({ remarks }) })
+  return api<WellPlanAdjustment>(`/rig-well/plan-adjustments/${adjustmentId}/approve`, { method: 'POST', body: body({ remarks }), silent: true })
 }
 
 export function voidWellPlanAdjustment(adjustmentId: string, remarks: string): Promise<WellPlanAdjustment> {
-  return api<WellPlanAdjustment>(`/rig-well/plan-adjustments/${adjustmentId}/void`, { method: 'POST', body: body({ remarks }) })
+  return api<WellPlanAdjustment>(`/rig-well/plan-adjustments/${adjustmentId}/void`, { method: 'POST', body: body({ remarks }), silent: true })
 }
 
 export function listEntryAmendments(entryId: string): Promise<DailyCostAmendment[]> {

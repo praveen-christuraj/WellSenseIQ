@@ -865,6 +865,20 @@ def _set_well_plan_status(
     well = db.get(Well, row.well_id)
     label = f"{well.well_code if well else row.well_id} {row.configuration_scope} Rev {row.revision_number}"
     if status == "approved":
+        # Serialize approval activation with path creation and other approvals
+        # on this well. Re-read the revision after acquiring the well lock so
+        # concurrent approvers cannot each observe a draft and mint identities.
+        if well is not None:
+            db.scalar(select(Well.id).where(Well.id == well.id, Well.organization_id == organization_id).with_for_update())
+            row = db.scalar(
+                select(WellPlanAdjustment)
+                .where(WellPlanAdjustment.id == adjustment_id, WellPlanAdjustment.organization_id == organization_id)
+                .execution_options(populate_existing=True)
+                .with_for_update()
+            )
+            if row is None:
+                raise HTTPException(status_code=404, detail="Plan adjustment not found in this workspace")
+            well = db.get(Well, row.well_id)
         is_owner = any(role.is_owner for role in user.roles)
         creator_id = row.created_by_user_id
         is_creator = creator_id == user.id if creator_id else row.created_by == _actor_name(user)

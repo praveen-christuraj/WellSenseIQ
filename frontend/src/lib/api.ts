@@ -130,12 +130,19 @@ export async function api<T>(path: string, options: ApiOptions = {}, retry = tru
   let response: Response
   try {
     response = await fetch(`${ROOT}${path}`, { ...request, headers, credentials: 'include' })
-  } catch {
-    const error = new ApiError('Unable to connect to WellSenseIQ. Check your network connection and try again.', 0, [], action)
+  } catch (caught) {
+    if (caught instanceof DOMException && caught.name === 'AbortError') throw caught
+    const method = String(request.method ?? 'GET').toUpperCase()
+    const uncertainWrite = !['GET', 'HEAD', 'OPTIONS'].includes(method)
+    const message = uncertainWrite
+      ? 'The connection ended before the server response was received. The save outcome is unknown; refresh the affected record or register and reconcile it before submitting again.'
+      : 'Unable to connect to WellSenseIQ. Check your network connection and use Retry to reload this information.'
+    const error = new ApiError(message, 0, [message], action, uncertainWrite ? 'write-outcome-unknown' : 'connection-error')
     if (!silent) notifyError(error)
     throw error
   }
-  if (response.status === 401 && retry && !path.startsWith('/auth/')) {
+  const method = String(request.method ?? 'GET').toUpperCase()
+  if (response.status === 401 && retry && !path.startsWith('/auth/') && ['GET', 'HEAD', 'OPTIONS'].includes(method)) {
     if (await renew()) return api<T>(path, options, false)
     accessToken = null
     window.dispatchEvent(new Event('session-expired'))
@@ -144,6 +151,7 @@ export async function api<T>(path: string, options: ApiOptions = {}, retry = tru
     const payload = await response.json().catch(() => ({}))
     const detail = await deploymentAwareDetail(payload.detail, response.status)
     const error = apiError(detail, response.status, action)
+    error.code = response.headers.get('X-Error-Code') ?? error.code
     // A security action (or an aged-out password) can close the workspace mid-session.
     // Re-read the account so the password gate appears instead of a wall of 403s.
     if (response.status === 403 && /requires a new password/i.test(error.message)) {
@@ -154,7 +162,22 @@ export async function api<T>(path: string, options: ApiOptions = {}, retry = tru
     throw error
   }
   if (response.status === 204) return undefined as T
-  return response.json()
+  try {
+    return await response.json()
+  } catch (caught) {
+    if (caught instanceof DOMException && caught.name === 'AbortError') throw caught
+    const isJsonSyntax = caught instanceof SyntaxError
+    const writeMayHaveCommitted = !['GET', 'HEAD', 'OPTIONS'].includes(method)
+    const message = writeMayHaveCommitted
+      ? 'The save response was incomplete or unreadable. The outcome is unknown; refresh and reconcile the current record before submitting again.'
+      : isJsonSyntax
+        ? 'The server response was incomplete or unreadable. Refresh the current record before deciding what it contains.'
+        : 'The connection ended while loading this information. Use Retry to reload it; no empty result was assumed.'
+    const code = writeMayHaveCommitted ? 'write-outcome-unknown' : isJsonSyntax ? 'invalid-server-response' : 'connection-error'
+    const error = new ApiError(message, response.status, [message], action, code)
+    if (!silent) notifyError(error)
+    throw error
+  }
 }
 
 // Error raised for failed JSON requests. `details` carries every message the server

@@ -37,6 +37,7 @@ const RigWellOverview = lazy(() => import('./pages/RigWellOverview'))
 const Blocks = lazy(() => import('./pages/Blocks'))
 const Rigs = lazy(() => import('./pages/Rigs'))
 const Wells = lazy(() => import('./pages/Wells'))
+const WellboreSettings = lazy(() => import('./pages/WellboreSettings'))
 const WellSubActivities = lazy(() => import('./pages/WellSubActivities'))
 const RigWellDeleted = lazy(() => import('./pages/RigWellDeleted'))
 const AfeOverview = lazy(() => import('./pages/AfeOverview'))
@@ -193,6 +194,7 @@ export default function App() {
           <Route path="rig-well/blocks" element={<Guard permission="rig-well:read"><Blocks/></Guard>}/>
           <Route path="rig-well/rigs" element={<Guard permission="rig-well:read"><Rigs/></Guard>}/>
           <Route path="rig-well/wells" element={<Guard permission="rig-well:read"><Wells/></Guard>}/>
+          <Route path="rig-well/wellbore-settings" element={<Guard permission="rig-well:read"><WellboreSettings/></Guard>}/>
           <Route path="rig-well/sub-activities" element={<Guard permission="rig-well:read"><WellSubActivities/></Guard>}/>
           <Route path="rig-well/deleted" element={<Guard permission="rig-well:read"><RigWellDeleted/></Guard>}/>
           <Route path="costing-sets" element={<Guard permission="costing-sets:read"><CostingSets/></Guard>}/>

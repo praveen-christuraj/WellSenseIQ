@@ -112,6 +112,10 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
   const [remarks, setRemarks] = useState('')
   const [decisionError, setDecisionError] = useState('')
   const [deciding, setDeciding] = useState(false)
+  const [uncertainWrite, setUncertainWrite] = useState<'form' | 'decision' | null>(null)
+  const [uncertainReconciled, setUncertainReconciled] = useState(false)
+  const [uncertainAcknowledged, setUncertainAcknowledged] = useState(false)
+  const [notice, setNotice] = useState('')
   const [expanded, setExpanded] = useState<string | null>(null)
 
   const openDraft = adjustments.find(item => item.configuration_scope === scope && item.status === 'draft' && item.id !== editingId) ?? null
@@ -193,21 +197,23 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
     setConfiguredSections(adjustment.section_count_before)
   }
 
-  const load = async (activeScope: AdjustmentScope) => {
+  const load = async (activeScope: AdjustmentScope, preserveCurrentForm = false): Promise<WellPlanAdjustment[] | null> => {
     setLoading(true)
     setError('')
     try {
       const [referenceOptions, config, rows] = await Promise.all([
-        api<RigWellConfigurationOptions>('/rig-well/configuration-options'),
-        api<WellConfiguration>(`/rig-well/wells/${well.id}/configuration?scope=${activeScope}`),
+        api<RigWellConfigurationOptions>('/rig-well/configuration-options', { silent: true }),
+        api<WellConfiguration>(`/rig-well/wells/${well.id}/configuration?scope=${activeScope}`, { silent: true }),
         listWellPlanAdjustments(well.id),
       ])
       setOptions(referenceOptions)
       setConfiguration(config)
       setAdjustments(rows)
-      if (!editingId) seedFromConfiguration(config)
+      if (!editingId && !preserveCurrentForm) seedFromConfiguration(config)
+      return rows
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Plan adjustments could not be loaded')
+      return null
     } finally {
       setLoading(false)
     }
@@ -220,6 +226,10 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
     setEditingId(null)
     setFormError('')
     setExpanded(null)
+    setUncertainWrite(null)
+    setUncertainReconciled(false)
+    setUncertainAcknowledged(false)
+    setNotice('')
     void load(scope)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, well.id])
@@ -290,8 +300,12 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
   }))
 
   const submitForm = async () => {
+    if (uncertainWrite === 'form' && !uncertainAcknowledged) return
     setSaving(true)
     setFormError('')
+    setUncertainWrite(null)
+    setUncertainReconciled(false)
+    setUncertainAcknowledged(false)
     try {
       const addsPathType = addsMainHole && scope === 'drilling' ? 'MH' as const : null
       if (editingId) {
@@ -309,16 +323,27 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
       await load(scope)
       onChanged()
     } catch (caught) {
-      setFormError(caught instanceof Error ? caught.message : 'The plan adjustment could not be saved')
+      const apiError = caught as Error & { code?: string }
+      setFormError(apiError.message || 'The plan adjustment could not be saved')
+      if (apiError.code === 'write-outcome-unknown') {
+        setUncertainWrite('form')
+        setUncertainReconciled(false)
+        const latest = await load(scope, true)
+        setUncertainReconciled(Boolean(latest))
+        setFormError(`${apiError.message} The current revision list was refreshed; inspect it before allowing another submission.`)
+      }
     } finally {
       setSaving(false)
     }
   }
 
   const submitDecision = async () => {
-    if (!decision) return
+    if (!decision || (uncertainWrite === 'decision' && !uncertainAcknowledged)) return
     setDeciding(true)
     setDecisionError('')
+    setUncertainWrite(null)
+    setUncertainReconciled(false)
+    setUncertainAcknowledged(false)
     try {
       if (decision.action === 'approve') await approveWellPlanAdjustment(decision.adjustment.id, remarks.trim())
       else await voidWellPlanAdjustment(decision.adjustment.id, remarks.trim())
@@ -327,7 +352,28 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
       await load(scope)
       onChanged()
     } catch (caught) {
-      setDecisionError(caught instanceof Error ? caught.message : 'The decision could not be recorded')
+      const apiError = caught as Error & { code?: string }
+      setDecisionError(apiError.message || 'The decision could not be recorded')
+      if (apiError.code === 'write-outcome-unknown' && decision) {
+        const action = decision.action
+        const adjustmentId = decision.adjustment.id
+        setUncertainWrite('decision')
+        setUncertainReconciled(false)
+        setUncertainAcknowledged(false)
+        const latest = await load(scope, true)
+        const current = latest?.find(item => item.id === adjustmentId)
+        const targetStatus = action === 'approve' ? 'approved' : 'void'
+        if (current?.status === targetStatus) {
+          setDecision(null)
+          setRemarks('')
+          setUncertainWrite(null)
+          setNotice(`Revision ${current.revision_number} is ${targetStatus}. The refreshed record confirms the outcome; no second decision was sent.`)
+          onChanged()
+        } else {
+          setUncertainReconciled(Boolean(latest))
+          setDecisionError(`${apiError.message} The current revision status is ${current?.status ?? 'not confirmed'}. Review it before allowing another decision.`)
+        }
+      }
     } finally {
       setDeciding(false)
     }
@@ -365,6 +411,7 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
       footer={<Button variant="outlined" onClick={onClose}>Close</Button>}
     >
       <Box display="grid" gap={2}>
+        {notice && <Alert severity="success">{notice}</Alert>}
         <TextField select label="Configuration scope" fullWidth value={scope} onChange={event => changeScope(event.target.value as AdjustmentScope)}>
           <MenuItem value="drilling" disabled={Boolean(well.drilling_is_deleted)}>Drilling{well.drilling_is_deleted ? ' (deleted)' : ''}</MenuItem>
           <MenuItem value="completion" disabled={Boolean(well.completion_is_deleted)}>Completion{well.completion_is_deleted ? ' (deleted)' : ''}</MenuItem>
@@ -503,8 +550,14 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
                   </Card>
                 })}
                 <ErrorMessage message={formError}/>
+                {uncertainWrite === 'form' && <Alert severity="warning">
+                  The previous save may have created or updated a draft. Review the refreshed revision list before any second submission.{' '}
+                  {!uncertainReconciled
+                    ? <Button size="small" onClick={async () => setUncertainReconciled(Boolean(await load(scope, true)))} disabled={loading}>Refresh revisions</Button>
+                    : <Button size="small" onClick={() => setUncertainAcknowledged(true)} disabled={uncertainAcknowledged}>I reviewed the list; allow one new submission</Button>}
+                </Alert>}
                 <Box display="flex" gap={1} flexWrap="wrap">
-                  <Button variant="contained" disabled={saving || reason.trim().length < 3 || !sections.length || (openDraft != null && editingId == null)} onClick={() => void submitForm()}>
+                  <Button variant="contained" disabled={saving || reason.trim().length < 3 || !sections.length || (openDraft != null && editingId == null) || (uncertainWrite === 'form' && !uncertainAcknowledged)} onClick={() => void submitForm()}>
                     {saving ? 'Saving…' : editingId ? 'Save draft' : 'Save draft revision'}
                   </Button>
                   {editingId && <Button color="inherit" disabled={saving} onClick={cancelEdit}>Cancel edit</Button>}
@@ -588,13 +641,19 @@ export function PlanAdjustmentDialog({ open, well, initialScope, onClose, onChan
       onClose={() => { if (!deciding) setDecision(null) }}
       onSubmit={() => void submitDecision()}
       busy={deciding}
-      submitDisabled={remarks.trim().length < 3}
+      submitDisabled={remarks.trim().length < 3 || (uncertainWrite === 'decision' && !uncertainAcknowledged)}
       submitLabel={decision?.action === 'approve' ? 'Approve revision' : 'Void revision'}
       danger={decision?.action === 'void'}
     >
       <Box display="grid" gap={1.7} pt={.5}>
         <TextField label="Approval remarks" required fullWidth multiline minRows={3} value={remarks} onChange={event => setRemarks(event.target.value)} inputProps={{ maxLength: 1000 }} helperText="At least 3 characters. Recorded permanently with the revision."/>
         <ErrorMessage message={decisionError}/>
+        {uncertainWrite === 'decision' && <Alert severity="warning">
+          The decision may have committed. The latest revision status was refreshed; do not repeat it until you review the current row.{' '}
+          {!uncertainReconciled
+            ? <Button size="small" onClick={async () => setUncertainReconciled(Boolean(await load(scope, true)))} disabled={loading}>Refresh revision status</Button>
+            : <Button size="small" onClick={() => setUncertainAcknowledged(true)} disabled={uncertainAcknowledged}>I reviewed the latest status; allow one decision</Button>}
+        </Alert>}
       </Box>
     </FormDialog>
   </>

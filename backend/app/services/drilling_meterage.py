@@ -102,6 +102,16 @@ def record_interval(
     if not path_id:
         raise HTTPException(status_code=422, detail="path_id is required")
     path = path_or_404(db, organization_id, well.id, path_id)
+    if path.status not in ("active", "suspended"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"{path.path_code} is {path.status}; record new physical advances only while a path is active or suspended.",
+            headers={"X-Error-Code": "PATH_STATE_CONFLICT"},
+        )
+    from app.services import well_lifecycle
+    blocker = well_lifecycle.planning_blocker(well, "drilling", "recording a drilling advance")
+    if blocker:
+        raise HTTPException(status_code=409, detail=blocker, headers={"X-Error-Code": "INVALID_SCOPE"})
 
     work_kind = str(payload.get("work_kind") or "new_hole")
     if work_kind not in WORK_KINDS:
