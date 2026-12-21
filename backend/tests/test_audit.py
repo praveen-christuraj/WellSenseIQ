@@ -84,3 +84,43 @@ def test_login_failures_are_audited_and_list_is_permission_gated():
             db.commit()
         viewer_headers = {"Authorization": f"Bearer {client.post('/api/v1/auth/login', json={'organization': 'north', 'email': 'viewer@example.com', 'password': 'viewer-secret-123'}).json()['access_token']}"}
         assert client.get("/api/v1/audit", headers=viewer_headers).status_code == 403
+
+
+def test_audit_csv_uses_pre_event_snapshot_and_records_receipt():
+    with TestClient(app) as client:
+        headers = login(client)
+        before = actions()
+        response = client.get("/api/v1/audit/export.csv", headers=headers)
+        assert response.status_code == 200, response.text
+        # The export receipt is written after selecting the CSV row set, so it is
+        # visible in subsequent audit reads but never recursively included here.
+        assert "Requested filtered audit CSV export" not in response.text
+        after = actions()
+        receipts = [row for row in after if row.action == "export" and row.entity_type == "audit"]
+        assert len(receipts) == 1
+        assert f"({len(before):,} rows)" in receipts[0].summary
+
+
+def test_audit_export_allows_exact_limit_and_rejects_one_over(monkeypatch):
+    from app.api import audit as audit_api
+
+    with TestClient(app) as client:
+        headers = login(client)
+        monkeypatch.setattr(audit_api, "AUDIT_EXPORT_CAP", 2)
+        with SessionLocal() as db:
+            org_id = db.scalar(select(Organization.id).where(Organization.slug == "north"))
+            db.add_all([
+                AuditLog(organization_id=org_id, actor_name="Test", actor_email="owner@example.com",
+                        action="test", entity_type="test", entity_label="Boundary", summary="boundary"),
+                AuditLog(organization_id=org_id, actor_name="Test", actor_email="owner@example.com",
+                        action="test", entity_type="test", entity_label="Boundary 2", summary="boundary"),
+            ])
+            db.commit()
+        exact = client.get("/api/v1/audit/export.csv?action=test", headers=headers)
+        assert exact.status_code == 200
+        with SessionLocal() as db:
+            db.add(AuditLog(organization_id=org_id, actor_name="Test", actor_email="owner@example.com",
+                            action="test", entity_type="test", entity_label="Boundary 3", summary="boundary"))
+            db.commit()
+        over = client.get("/api/v1/audit/export.csv?action=test", headers=headers)
+        assert over.status_code == 422
