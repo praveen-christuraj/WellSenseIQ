@@ -1,0 +1,6 @@
+check_id,scenario,fresh_verdict,evidence
+OPS-FRESH-01,Multi-path activity block create/edit/resave preserves path and section occurrence identity,NOT RUN,No isolated workflow run
+OPS-FRESH-02,Path and occurrence filtered summaries reconcile to whole-well totals,NOT RUN,No isolated workflow run
+OPS-FRESH-03,Equal measured depth stations on separate branches remain independent,NOT RUN,No isolated workflow run
+OPS-FRESH-04,History/revisions retain path identity; event-time rig assignment honored,NOT RUN,No isolated workflow run
+OPS-FRESH-05,Parser/import/print/export and RBAC/tenant behavior,NOT RUN,No isolated workflow run
