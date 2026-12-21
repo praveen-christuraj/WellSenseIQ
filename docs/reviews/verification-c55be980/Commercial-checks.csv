@@ -1,0 +1,6 @@
+check_id,scenario,fresh_verdict,evidence
+FIN-FRESH-01,Original versus replacement and supplementary funding reconciliation,NOT RUN,No fresh commercial workflow
+FIN-FRESH-02,Repeated section and PH/MH occurrence-specific AFE pricing,NOT RUN,No fresh commercial workflow
+FIN-FRESH-03,Common/path worksheet attribution and printed/export reconciliation,NOT RUN,No fresh commercial workflow
+FIN-FRESH-04,Late catalogue price and bulk/import paths,NOT RUN,No fresh commercial workflow
+FIN-FRESH-05,Unestimated Planned service preview-save-submit-approval,NOT RUN,No fresh commercial workflow

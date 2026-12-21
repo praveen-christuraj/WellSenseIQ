@@ -1,0 +1,7 @@
+control_area,fresh_verdict,evidence
+IT controls (27 historical mappings),NOT RUN,No fresh isolated control run
+Security test suite,PARTIAL,Backend nodes were included in full suite; no standalone fresh security result; aggregate suite failed
+Frontend security script,BLOCKED,Node below engine requirement; npm ci refused; TypeScript dependency unavailable
+Audit export exact-cap/cap+1 and WAT boundaries,NOT RUN,No boundary runtime test
+Authenticated roles/tenant isolation,NOT RUN,No fresh browser/API matrix
+Backup/restore and authorization,NOT RUN,No fresh isolated execution
