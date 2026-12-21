@@ -59,14 +59,21 @@ def export_audit_csv(
 ):
     """Export all matching rows, bounded to avoid an unbounded audit-table read."""
     where = _where(user, action, entity_type, actor, date_from, date_to)
-    count = db.scalar(select(func.count(AuditLog.id)).where(*where)) or 0
-    if count > AUDIT_EXPORT_CAP:
+    # Select the export's immutable row set before writing the export audit event.
+    # A count followed by a second query can include the newly-created export event,
+    # omit concurrent inserts, or otherwise make the CSV disagree with its receipt.
+    # Fetch one sentinel row so exactly AUDIT_EXPORT_CAP rows remain exportable.
+    rows = db.scalars(
+        select(AuditLog).where(*where)
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(AUDIT_EXPORT_CAP + 1)
+    ).all()
+    if len(rows) > AUDIT_EXPORT_CAP:
         raise HTTPException(422, f"This audit export exceeds the {AUDIT_EXPORT_CAP:,}-row safety limit. Narrow the filters.")
+    count = len(rows)
     audit.record(db, organization_id=user.organization_id, actor=user, action="export", entity_type="audit",
                  entity_label="Audit log", summary=f"Requested filtered audit CSV export ({count:,} rows)", request=request)
     db.commit()
-    rows = db.scalars(select(AuditLog).where(*where).order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
-                      .limit(AUDIT_EXPORT_CAP).execution_options(yield_per=1000))
     columns = ("created_at", "actor_name", "actor_email", "action", "entity_type", "entity_label", "summary", "ip_address")
     def stream():
         output = io.StringIO(newline="")
