@@ -1,0 +1,16 @@
+Control,Check on c64d530,Expected,Observed,Result
+F24,"Different paths, equal MD",Independent station groups,"422 {""detail"":""Station 2 (400 m MD): The stations do not move down the hole; there is no interval.""}",Fail
+F21,Overlapping 25 h,HTTP 409,"409 {""detail"":""Block 3 overlaps Block 2.""}",Pass
+F20,Logged hours all,24,24.0,Pass
+F21,total_reports,1,1,Pass
+F21,total_logged_days,1,1.0,Pass
+F21,planned_hours,8,8.0,Pass
+F21,upa_hours,10,10.0,Pass
+F21,npt_hours,6,6.0,Pass
+F21,planned_days_logged,0.333,0.333,Pass
+F21,upa_days_logged,0.417,0.417,Pass
+F21,npt_days_logged,0.25,0.25,Pass
+F20,Logged hours MH,10,24.0,Fail
+F20,Logged hours ST,14,24.0,Fail
+F20,Non-null path_id after resave,4,0,Fail
+F20,Non-null section_instance_id after resave,4,0,Fail

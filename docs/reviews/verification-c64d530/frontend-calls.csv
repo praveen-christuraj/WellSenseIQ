@@ -1,0 +1,851 @@
+frontend/src locator,Method,Inferred relative path,Match heuristic,OpenAPI candidate
+components/CasingPolicyAssignDialog.tsx:56,POST,/rig-well/wells/casing-policy-assignments,Pattern,/api/v1/rig-well/wells/casing-policy-assignments
+components/Layout.tsx:189,POST,/auth/change-password,Pattern,/api/v1/auth/change-password
+components/NotificationBell.tsx:26,GET,/notifications,Pattern,/api/v1/notifications
+components/NotificationBell.tsx:36,POST,/notifications/{}/read,Pattern,/api/v1/notifications/{notification_id}/read
+components/NotificationBell.tsx:46,POST,/notifications/read-all,Pattern,/api/v1/notifications/read-all
+components/OrderDocumentsDialog.tsx:65,GET,/master-data/po-so-orders/{}/documents,Pattern,/api/v1/master-data/po-so-orders/{order_id}/documents
+components/OrderDocumentsDialog.tsx:66,GET,/master-data/po-so-orders/{}/revisions,Pattern,/api/v1/master-data/po-so-orders/{order_id}/revisions
+components/OrderDocumentsDialog.tsx:100,POST,/master-data/po-so-orders/{}/documents,Pattern,/api/v1/master-data/po-so-orders/{order_id}/documents
+components/OrderDocumentsDialog.tsx:122,POST,/master-data/po-so-orders/documents/bulk,Pattern,/api/v1/master-data/po-so-orders/documents/bulk
+components/OrderDocumentsDialog.tsx:135,GET,/master-data/po-so-orders/documents/{},Pattern,/api/v1/master-data/po-so-orders/documents/{document_id}
+components/OrderDocumentsDialog.tsx:155,PATCH,/master-data/po-so-orders/documents/{},Pattern,/api/v1/master-data/po-so-orders/documents/{document_id}
+components/OrderDocumentsDialog.tsx:171,DELETE,/master-data/po-so-orders/documents/{},Pattern,/api/v1/master-data/po-so-orders/documents/{document_id}
+components/OrderDocumentsDialog.tsx:183,POST,/master-data/po-so-orders/documents/{}/restore,Pattern,/api/v1/master-data/po-so-orders/documents/{document_id}/restore
+components/OrderDocumentsDialog.tsx:193,DELETE,/master-data/po-so-orders/documents/{}/permanent,Pattern,/api/v1/master-data/po-so-orders/documents/{document_id}/permanent
+components/OrderLineItemsDialog.tsx:111,GET,,Dynamic or indirect,
+components/OrderLineItemsDialog.tsx:154,POST,,Dynamic or indirect,
+components/OrderLineItemsDialog.tsx:335,GET,/master-data/po-so-orders/{}/line-items,Pattern,/api/v1/master-data/po-so-orders/{order_id}/line-items
+components/OrderLineItemsDialog.tsx:338,GET,/master-data/currencies,Parameter match,/api/v1/master-data/{module}
+components/OrderLineItemsDialog.tsx:415,POST,/master-data/po-so-orders/{}/line-items,Pattern,/api/v1/master-data/po-so-orders/{order_id}/line-items
+components/OrderLineItemsDialog.tsx:429,PATCH,/master-data/po-so-orders/line-items/{},Pattern,/api/v1/master-data/po-so-orders/line-items/{line_item_id}
+components/OrderLineItemsDialog.tsx:440,POST,/master-data/po-so-orders/line-items/{}/amend,Pattern,/api/v1/master-data/po-so-orders/line-items/{line_item_id}/amend
+components/OrderLineItemsDialog.tsx:468,GET,/master-data/po-so-orders/line-items/{}/revisions,Pattern,/api/v1/master-data/po-so-orders/line-items/{line_item_id}/revisions
+components/OrderLineItemsDialog.tsx:479,DELETE,/master-data/po-so-orders/line-items/{},Pattern,/api/v1/master-data/po-so-orders/line-items/{line_item_id}
+components/OrderLineItemsDialog.tsx:491,POST,/master-data/po-so-orders/line-items/{}/restore,Pattern,/api/v1/master-data/po-so-orders/line-items/{line_item_id}/restore
+components/OrderLineItemsDialog.tsx:505,DELETE,/master-data/po-so-orders/line-items/{}/permanent,Pattern,/api/v1/master-data/po-so-orders/line-items/{line_item_id}/permanent
+components/OrderLineItemsDialog.tsx:519,POST,/master-data/po-so-orders/{}/line-items/import,Pattern,/api/v1/master-data/po-so-orders/{order_id}/line-items/import
+components/OrderLineItemsDialog.tsx:545,POST,/master-data/export-audit,Pattern,/api/v1/master-data/export-audit
+components/PasswordChangeGate.tsx:30,POST,/auth/change-password,Pattern,/api/v1/auth/change-password
+components/PlanAdjustmentDialog.tsx:205,GET,/rig-well/configuration-options,Pattern,/api/v1/rig-well/configuration-options
+components/PlanAdjustmentDialog.tsx:206,GET,/rig-well/wells/{}/configuration,Pattern,/api/v1/rig-well/wells/{well_id}/configuration
+components/VendorPoKpis.tsx:14,GET,/master-data/vendor-po/overview,Pattern,/api/v1/master-data/vendor-po/overview
+components/WellConfigurationDialog.tsx:116,POST,/record-templates/{}/apply,Pattern,/api/v1/record-templates/{template_id}/apply
+components/WellConfigurationDialog.tsx:136,GET,/rig-well/configuration-options,Pattern,/api/v1/rig-well/configuration-options
+components/WellConfigurationDialog.tsx:137,GET,/rig-well/wells/{}/configuration,Pattern,/api/v1/rig-well/wells/{well_id}/configuration
+components/WellConfigurationDialog.tsx:247,GET,/rig-well/wells/{}/configuration,Pattern,/api/v1/rig-well/wells/{well_id}/configuration
+components/WellConfigurationDialog.tsx:273,PUT,/rig-well/wells/{}/configuration,Pattern,/api/v1/rig-well/wells/{well_id}/configuration
+components/WellLifecycle.tsx:81,POST,/rig-well/wells/{}/transition,Pattern,/api/v1/rig-well/wells/{well_id}/transition
+components/WellPathsDialog.tsx:231,GET,/rig-well/rigs,Pattern,/api/v1/rig-well/rigs
+components/WellPathsDialog.tsx:241,GET,/master-data/casing-policies,Parameter match,/api/v1/master-data/{module}
+context/AuthContext.tsx:22,GET,/auth/me,Pattern,/api/v1/auth/me
+context/AuthContext.tsx:27,GET,/auth/me,Pattern,/api/v1/auth/me
+lib/advisory.ts:87,GET,/assistant/advice,Pattern,/api/v1/assistant/advice
+lib/advisory.ts:96,POST,/assistant/advice/refresh,Pattern,/api/v1/assistant/advice/refresh
+lib/advisory.ts:104,POST,/assistant/advice/{}/dismiss{},Likely query suffix,/api/v1/assistant/advice/{advice_id}/dismiss
+lib/advisory.ts:111,POST,/assistant/advice/{}/explain,Pattern,/api/v1/assistant/advice/{advice_id}/explain
+lib/advisory.ts:117,GET,/assistant/page-guidance,Pattern,/api/v1/assistant/page-guidance
+lib/api.ts:54,POST,/auth/logout,Pattern,/api/v1/auth/logout
+lib/api.ts:79,POST,/auth/login,Pattern,/api/v1/auth/login
+lib/api.ts:146,?,,Dynamic or indirect,
+lib/assistant.ts:144,GET,/assistant/overview,Pattern,/api/v1/assistant/overview
+lib/assistant.ts:147,GET,/assistant/ai-status,Pattern,/api/v1/assistant/ai-status
+lib/assistant.ts:157,POST,/assistant/ask,Pattern,/api/v1/assistant/ask
+lib/assistant.ts:168,GET,/assistant/memory,Pattern,/api/v1/assistant/memory
+lib/assistant.ts:171,POST,/assistant/memory,Pattern,/api/v1/assistant/memory
+lib/assistant.ts:174,PATCH,/assistant/memory/{},Pattern,/api/v1/assistant/memory/{memory_id}
+lib/assistant.ts:177,DELETE,/assistant/memory/{},Pattern,/api/v1/assistant/memory/{memory_id}
+lib/assistant.ts:179,GET,/assistant/history,Pattern,/api/v1/assistant/history
+lib/casingPolicyReport.ts:83,GET,/reports/casing-policy-comparison,Pattern,/api/v1/reports/casing-policy-comparison
+lib/casingPolicyReport.ts:92,POST,/reports/casing-policy-comparison/export-audit,Pattern,/api/v1/reports/casing-policy-comparison/export-audit
+lib/costIntelligence.ts:237,GET,/cost-intelligence/ai-status,Pattern,/api/v1/cost-intelligence/ai-status
+lib/costIntelligence.ts:243,POST,/cost-intelligence/ai-review,Pattern,/api/v1/cost-intelligence/ai-review
+lib/costReconciliation.ts:649,GET,/cost-reconciliation/reference,Pattern,/api/v1/cost-reconciliation/reference
+lib/costReconciliation.ts:660,GET,/cost-reconciliation/workspace,Pattern,/api/v1/cost-reconciliation/workspace
+lib/costReconciliation.ts:685,GET,/cost-reconciliation/item-dates,Pattern,/api/v1/cost-reconciliation/item-dates
+lib/costReconciliation.ts:704,GET,/cost-reconciliation/invoices{},Likely query suffix,/api/v1/cost-reconciliation/invoices
+lib/costReconciliation.ts:715,GET,/cost-reconciliation/overview{},Likely query suffix,/api/v1/cost-reconciliation/overview
+lib/costReconciliation.ts:733,GET,/cost-reconciliation/entries{},Likely query suffix,/api/v1/cost-reconciliation/entries
+lib/costReconciliation.ts:739,GET,/cost-reconciliation/entries/deleted{},Likely query suffix,/api/v1/cost-reconciliation/entries/deleted
+lib/costReconciliation.ts:751,GET,/cost-reconciliation/ledger{},Likely query suffix,/api/v1/cost-reconciliation/ledger
+lib/costReconciliation.ts:757,GET,/cost-reconciliation/entries/{},Pattern,/api/v1/cost-reconciliation/entries/{entry_id}
+lib/costReconciliation.ts:765,POST,/cost-reconciliation/entries/preview,Pattern,/api/v1/cost-reconciliation/entries/preview
+lib/costReconciliation.ts:773,POST,/cost-reconciliation/entries,Pattern,/api/v1/cost-reconciliation/entries
+lib/costReconciliation.ts:780,PUT,/cost-reconciliation/entries/{},Pattern,/api/v1/cost-reconciliation/entries/{entry_id}
+lib/costReconciliation.ts:787,POST,/cost-reconciliation/entries/{}/finalize,Pattern,/api/v1/cost-reconciliation/entries/{entry_id}/finalize
+lib/costReconciliation.ts:794,POST,/cost-reconciliation/entries/{}/reopen,Pattern,/api/v1/cost-reconciliation/entries/{entry_id}/reopen
+lib/costReconciliation.ts:801,DELETE,/cost-reconciliation/entries/{},Pattern,/api/v1/cost-reconciliation/entries/{entry_id}
+lib/costReconciliation.ts:807,POST,/cost-reconciliation/entries/{}/restore,Pattern,/api/v1/cost-reconciliation/entries/{entry_id}/restore
+lib/costReconciliation.ts:813,DELETE,/cost-reconciliation/entries/{}/permanent,Pattern,/api/v1/cost-reconciliation/entries/{entry_id}/permanent
+lib/costReconciliation.ts:819,POST,/cost-reconciliation/entries/bulk-finalize,Pattern,/api/v1/cost-reconciliation/entries/bulk-finalize
+lib/costReconciliation.ts:826,POST,/cost-reconciliation/entries/bulk-delete,Pattern,/api/v1/cost-reconciliation/entries/bulk-delete
+lib/costReconciliation.ts:833,POST,/cost-reconciliation/entries/bulk-restore,Pattern,/api/v1/cost-reconciliation/entries/bulk-restore
+lib/costReconciliation.ts:840,POST,/cost-reconciliation/entries/bulk-permanent-delete,Pattern,/api/v1/cost-reconciliation/entries/bulk-permanent-delete
+lib/costReconciliation.ts:847,POST,/cost-reconciliation/import,Pattern,/api/v1/cost-reconciliation/import
+lib/costReconciliation.ts:861,POST,/cost-reconciliation/export-audit,Pattern,/api/v1/cost-reconciliation/export-audit
+lib/customData.ts:309,GET,{}/datasets,Dynamic or indirect,
+lib/customData.ts:311,GET,{}/datasets/{},Dynamic or indirect,
+lib/customData.ts:313,GET,{}/overview,Dynamic or indirect,
+lib/customData.ts:316,PUT,{}/datasets/{},Dynamic or indirect,
+lib/customData.ts:319,PUT,{}/datasets/{}/schema,Dynamic or indirect,
+lib/customData.ts:321,GET,{}/datasets/deleted,Dynamic or indirect,
+lib/customData.ts:323,GET,{}/starter-templates,Dynamic or indirect,
+lib/customData.ts:326,POST,{}/datasets/{}/rows/query,Dynamic or indirect,
+lib/customData.ts:352,POST,{}/datasets/{}/imports/preview,Dynamic or indirect,
+lib/customData.ts:363,POST,{}/datasets/{}/imports/commit,Dynamic or indirect,
+lib/customData.ts:372,GET,{}/datasets/{}/imports,Dynamic or indirect,
+lib/customData.ts:375,GET,{}/datasets/{}/entities,Dynamic or indirect,
+lib/customData.ts:378,PUT,{}/datasets/{}/rows/{}/target,Dynamic or indirect,
+lib/customData.ts:381,POST,{}/datasets/{}/match,Dynamic or indirect,
+lib/customData.ts:386,DELETE,{}/datasets/{}/rows/{},Dynamic or indirect,
+lib/customData.ts:389,POST,{}/datasets/{}/rows/{}/restore,Dynamic or indirect,
+lib/customData.ts:395,GET,{},Dynamic or indirect,
+lib/dailyCost.ts:885,GET,/daily-cost/elapsed-hours,Pattern,/api/v1/daily-cost/elapsed-hours
+lib/dailyCost.ts:889,POST,/daily-cost/export-audit,Pattern,/api/v1/daily-cost/export-audit
+lib/drillingPaths.ts:216,GET,/rig-well/rollout,Pattern,/api/v1/rig-well/rollout
+lib/drillingPaths.ts:226,PUT,/rig-well/rollout,Pattern,/api/v1/rig-well/rollout
+lib/drillingPaths.ts:236,GET,/rig-well/wells/{}/paths,Pattern,/api/v1/rig-well/wells/{well_id}/paths
+lib/drillingPaths.ts:243,GET,/rig-well/wells/{}/meterage,Pattern,/api/v1/rig-well/wells/{well_id}/meterage
+lib/drillingPaths.ts:247,GET,/rig-well/wells/{}/intervals,Pattern,/api/v1/rig-well/wells/{well_id}/intervals
+lib/drillingPaths.ts:251,GET,/rig-well/wellbore-annual,Pattern,/api/v1/rig-well/wellbore-annual
+lib/drillingPaths.ts:259,POST,/rig-well/wells/{}/paths,Pattern,/api/v1/rig-well/wells/{well_id}/paths
+lib/drillingPaths.ts:263,POST,/rig-well/wells/{}/paths/{}/sidetracks,Pattern,/api/v1/rig-well/wells/{well_id}/paths/{path_id}/sidetracks
+lib/drillingPaths.ts:271,POST,/rig-well/wells/{}/paths/{}/transition,Pattern,/api/v1/rig-well/wells/{well_id}/paths/{path_id}/transition
+lib/drillingPaths.ts:275,POST,/rig-well/wells/{}/intervals,Pattern,/api/v1/rig-well/wells/{well_id}/intervals
+lib/drillingPaths.ts:283,POST,/rig-well/wells/{}/intervals/{}/verify,Pattern,/api/v1/rig-well/wells/{well_id}/intervals/{interval_id}/verify
+lib/drillingPaths.ts:287,POST,/rig-well/wells/{}/intervals/{}/withdraw,Pattern,/api/v1/rig-well/wells/{well_id}/intervals/{interval_id}/withdraw
+lib/drillingPaths.ts:296,GET,/rig-well/wells/{}/rig-assignments,Pattern,/api/v1/rig-well/wells/{well_id}/rig-assignments
+lib/drillingPaths.ts:303,POST,/rig-well/wells/{}/rig-assignments,Pattern,/api/v1/rig-well/wells/{well_id}/rig-assignments
+lib/drillingPaths.ts:311,POST,/rig-well/wells/{}/rig-assignments/{}/close,Pattern,/api/v1/rig-well/wells/{well_id}/rig-assignments/{assignment_id}/close
+lib/drillingPaths.ts:321,GET,/rig-well/wells/{}/policy-history,Pattern,/api/v1/rig-well/wells/{well_id}/policy-history
+lib/drillingPaths.ts:331,POST,/rig-well/wells/{}/paths/{}/policy,Pattern,/api/v1/rig-well/wells/{well_id}/paths/{path_id}/policy
+lib/drillingPaths.ts:335,GET,/rig-well/wells/{}/paths/{}/policy-at,Pattern,/api/v1/rig-well/wells/{well_id}/paths/{path_id}/policy-at
+lib/entryChecks.ts:205,GET,/daily-cost/entries/{}/checks,Pattern,/api/v1/daily-cost/entries/{entry_id}/checks
+lib/entryChecks.ts:212,POST,/daily-cost/entries/{}/checks/review,Pattern,/api/v1/daily-cost/entries/{entry_id}/checks/review
+lib/entryChecks.ts:220,POST,/daily-cost/entries/{}/checks/reopen,Pattern,/api/v1/daily-cost/entries/{entry_id}/checks/reopen
+lib/entryChecks.ts:227,GET,/daily-cost/wells/{}/checks,Pattern,/api/v1/daily-cost/wells/{well_id}/checks
+lib/operations.ts:635,PUT,/operations/reports/{}/milestone,Pattern,/api/v1/operations/reports/{report_id}/milestone
+lib/operations.ts:1503,GET,/operations/scope-reference,Pattern,/api/v1/operations/scope-reference
+lib/operations.ts:1506,GET,/operations/reference,Pattern,/api/v1/operations/reference
+lib/operations.ts:1515,GET,/operations/dashboard{},Likely query suffix,/api/v1/operations/dashboard
+lib/operations.ts:1519,GET,/operations/analytics/time-depth,Pattern,/api/v1/operations/analytics/time-depth
+lib/operations.ts:1529,GET,/operations/well-path,Pattern,/api/v1/operations/well-path
+lib/operations.ts:1539,GET,/operations/well-diagram{},Likely query suffix,/api/v1/operations/well-diagram
+lib/operations.ts:1544,POST,/operations/reports/bulk-assign/preview,Pattern,/api/v1/operations/reports/bulk-assign/preview
+lib/operations.ts:1552,POST,/operations/reports/bulk-assign,Pattern,/api/v1/operations/reports/bulk-assign
+lib/operations.ts:1587,POST,/operations/reports/{}/timeline-review,Pattern,/api/v1/operations/reports/{report_id}/timeline-review
+lib/operations.ts:1599,GET,/operations/correlations{},Likely query suffix,/api/v1/operations/correlations
+lib/operations.ts:1603,GET,/operations/correlations/reference,Pattern,/api/v1/operations/correlations/reference
+lib/operations.ts:1609,POST,/operations/correlations,Pattern,/api/v1/operations/correlations
+lib/operations.ts:1617,POST,/operations/correlations/batch,Pattern,/api/v1/operations/correlations/batch
+lib/operations.ts:1625,PUT,/operations/correlations/{},Pattern,/api/v1/operations/correlations/{correlation_id}
+lib/operations.ts:1633,POST,/operations/correlations/bulk-delete,Pattern,/api/v1/operations/correlations/bulk-delete
+lib/operations.ts:1641,POST,/operations/correlations/bulk-restore,Pattern,/api/v1/operations/correlations/bulk-restore
+lib/operations.ts:1649,POST,/operations/correlations/bulk-permanent-delete,Pattern,/api/v1/operations/correlations/bulk-permanent-delete
+lib/operations.ts:1661,GET,/operations/code-links{},Likely query suffix,/api/v1/operations/code-links
+lib/operations.ts:1665,POST,/operations/code-links,Pattern,/api/v1/operations/code-links
+lib/operations.ts:1673,POST,/operations/code-links/batch,Pattern,/api/v1/operations/code-links/batch
+lib/operations.ts:1681,PUT,/operations/code-links/{},Pattern,/api/v1/operations/code-links/{link_id}
+lib/operations.ts:1689,POST,/operations/code-links/bulk-delete,Pattern,/api/v1/operations/code-links/bulk-delete
+lib/operations.ts:1697,POST,/operations/code-links/bulk-restore,Pattern,/api/v1/operations/code-links/bulk-restore
+lib/operations.ts:1705,POST,/operations/code-links/bulk-permanent-delete,Pattern,/api/v1/operations/code-links/bulk-permanent-delete
+lib/operations.ts:1713,POST,/operations/masters/{}/bulk-permanent-delete,Pattern,/api/v1/operations/masters/{kind}/bulk-permanent-delete
+lib/operations.ts:1927,GET,/operations/settings,Pattern,/api/v1/operations/settings
+lib/operations.ts:1931,PUT,/operations/settings,Pattern,/api/v1/operations/settings
+lib/operations.ts:1940,GET,/operations/documents{},Likely query suffix,/api/v1/operations/documents
+lib/operations.ts:1944,GET,/operations/documents/deleted,Pattern,/api/v1/operations/documents/deleted
+lib/operations.ts:1948,POST,/operations/documents/upload,Pattern,/api/v1/operations/documents/upload
+lib/operations.ts:1952,POST,/operations/reports/{}/surveys/preview,Pattern,/api/v1/operations/reports/{report_id}/surveys/preview
+lib/operations.ts:1956,POST,/operations/plans/{}/surveys/preview,Pattern,/api/v1/operations/plans/{plan_id}/surveys/preview
+lib/operations.ts:1960,GET,/operations/plans/{}/surveys,Pattern,/api/v1/operations/plans/{plan_id}/surveys
+lib/operations.ts:1964,PUT,/operations/plans/{}/surveys,Pattern,/api/v1/operations/plans/{plan_id}/surveys
+lib/operations.ts:1972,GET,/operations/plans/{}/trajectory,Pattern,/api/v1/operations/plans/{plan_id}/trajectory
+lib/operations.ts:1976,POST,,Dynamic or indirect,
+lib/operations.ts:1989,GET,/operations/reports{},Likely query suffix,/api/v1/operations/reports
+lib/operations.ts:1993,GET,/operations/reports/{},Pattern,/api/v1/operations/reports/{report_id}
+lib/operations.ts:1997,POST,/operations/reports,Pattern,/api/v1/operations/reports
+lib/operations.ts:2010,PUT,/operations/reports/{},Pattern,/api/v1/operations/reports/{report_id}
+lib/operations.ts:2017,POST,/operations/reports/{}/submit,Pattern,/api/v1/operations/reports/{report_id}/submit
+lib/operations.ts:2021,GET,/operations/reports/{}/revisions,Pattern,/api/v1/operations/reports/{report_id}/revisions
+lib/operations.ts:2034,GET,/operations/reports/{}/submit-readiness,Pattern,/api/v1/operations/reports/{report_id}/submit-readiness
+lib/operations.ts:2043,POST,/operations/reports/{}/approve,Pattern,/api/v1/operations/reports/{report_id}/approve
+lib/operations.ts:2047,POST,/operations/reports/{}/reject,Pattern,/api/v1/operations/reports/{report_id}/reject
+lib/operations.ts:2055,POST,/operations/reports/{}/reopen,Pattern,/api/v1/operations/reports/{report_id}/reopen
+lib/operations.ts:2063,GET,/operations/reports/{}/brief,Pattern,/api/v1/operations/reports/{report_id}/brief
+lib/operations.ts:2073,POST,/operations/reports/bulk-delete,Pattern,/api/v1/operations/reports/bulk-delete
+lib/operations.ts:2081,POST,/operations/reports/bulk-restore,Pattern,/api/v1/operations/reports/bulk-restore
+lib/operations.ts:2094,GET,/operations/plans{},Likely query suffix,/api/v1/operations/plans
+lib/operations.ts:2098,POST,/operations/plans,Pattern,/api/v1/operations/plans
+lib/operations.ts:2102,POST,/operations/plans/{}/items,Pattern,/api/v1/operations/plans/{plan_id}/items
+lib/operations.ts:2106,POST,/operations/plans/{}/activate,Pattern,/api/v1/operations/plans/{plan_id}/activate
+lib/operations.ts:2110,PUT,/operations/plans/{},Pattern,/api/v1/operations/plans/{plan_id}
+lib/operations.ts:2114,POST,/operations/plans/{}/reopen,Pattern,/api/v1/operations/plans/{plan_id}/reopen
+lib/operations.ts:2123,POST,/operations/{}/export-audit,Dynamic or indirect,
+lib/operations.ts:2140,POST,/operations/plans/{}/import-preview,Pattern,/api/v1/operations/plans/{plan_id}/import-preview
+lib/operations.ts:2166,PUT,/operations/plans/{}/items,Pattern,/api/v1/operations/plans/{plan_id}/items
+lib/operations.ts:2178,GET,/operations/default-codes,Pattern,/api/v1/operations/default-codes
+lib/operations.ts:2222,GET,/operations/reports/sequence-summary,Pattern,/api/v1/operations/reports/sequence-summary
+lib/operations.ts:2229,GET,/operations/reports/{}/timeline-codes,Pattern,/api/v1/operations/reports/{report_id}/timeline-codes
+lib/operations.ts:2237,POST,/operations/reports/timeline-codes/preview,Pattern,/api/v1/operations/reports/timeline-codes/preview
+lib/operations.ts:2243,POST,/operations/reports/timeline-codes/apply,Pattern,/api/v1/operations/reports/timeline-codes/apply
+lib/operations.ts:2250,POST,/operations/reports/timeline-codes/split,Pattern,/api/v1/operations/reports/timeline-codes/split
+lib/operations.ts:2257,POST,/operations/reports/timeline-codes/clear,Pattern,/api/v1/operations/reports/timeline-codes/clear
+lib/operations.ts:2300,POST,/operations/plans/{}/items/{}/state,Pattern,/api/v1/operations/plans/{plan_id}/items/{item_id}/state
+lib/operations.ts:2328,POST,/operations/plans/{}/items/{}/close,Pattern,/api/v1/operations/plans/{plan_id}/items/{item_id}/close
+lib/operations.ts:2336,POST,/operations/plans/{}/items/{}/reopen,Pattern,/api/v1/operations/plans/{plan_id}/items/{item_id}/reopen
+lib/operations.ts:2353,GET,/operations/plans/{}/sequence-export,Pattern,/api/v1/operations/plans/{plan_id}/sequence-export
+lib/operations.ts:2390,GET,/operations/ledger,Pattern,/api/v1/operations/ledger
+lib/operations.ts:2394,GET,/operations/plans/{}/timeline-rollup,Pattern,/api/v1/operations/plans/{plan_id}/timeline-rollup
+lib/operations.ts:2408,GET,/operations/directory/{},Pattern,/api/v1/operations/directory/{resource}
+lib/operations.ts:2410,GET,/operations/directory/{}/records,Pattern,/api/v1/operations/directory/{resource}/records
+lib/operations.ts:2411,GET,/operations/plans/{},Pattern,/api/v1/operations/plans/{plan_id}
+lib/operations.ts:2414,GET,/operations/guide,Pattern,/api/v1/operations/guide
+lib/operations.ts:2437,GET,/operations/guide/study,Pattern,/api/v1/operations/guide/study
+lib/operations.ts:2447,GET,/operations/ai-status,Pattern,/api/v1/operations/ai-status
+lib/operations.ts:2448,POST,/operations/reports/{}/brief,Pattern,/api/v1/operations/reports/{report_id}/brief
+lib/operations.ts:2451,POST,/operations/plans/{}/study,Pattern,/api/v1/operations/plans/{plan_id}/study
+lib/operations.ts:2468,POST,/operations/reports/{}/narratives,Pattern,/api/v1/operations/reports/{report_id}/narratives
+lib/operations.ts:2486,POST,/operations/reports/{}/ai-prefill,Pattern,/api/v1/operations/reports/{report_id}/ai-prefill
+lib/operations.ts:2526,POST,/operations/ai-review,Pattern,/api/v1/operations/ai-review
+lib/operations.ts:2848,GET,/operations/summary,Pattern,/api/v1/operations/summary
+lib/operations.ts:2852,POST,/operations/summary/export-audit,Pattern,/api/v1/operations/summary/export-audit
+lib/operations.ts:2959,GET,/operations/elapsed-days,Pattern,/api/v1/operations/elapsed-days
+lib/operations.ts:2963,POST,/operations/elapsed-days/export-audit,Pattern,/api/v1/operations/elapsed-days/export-audit
+lib/operationsPdf.ts:30,POST,/operations/reports/{}/print-audit,Pattern,/api/v1/operations/reports/{report_id}/print-audit
+lib/sowAdjustment.ts:226,GET,/afe/afes/{}/sow-adjustments,Pattern,/api/v1/afe/afes/{afe_id}/sow-adjustments
+lib/sowAdjustment.ts:230,POST,/afe/afes/{}/sow-adjustments/preview,Pattern,/api/v1/afe/afes/{afe_id}/sow-adjustments/preview
+lib/sowAdjustment.ts:234,POST,/afe/afes/{}/sow-adjustments,Pattern,/api/v1/afe/afes/{afe_id}/sow-adjustments
+lib/sowAdjustment.ts:238,PATCH,/afe/sow-adjustments/{},Pattern,/api/v1/afe/sow-adjustments/{adjustment_id}
+lib/sowAdjustment.ts:242,POST,/afe/sow-adjustments/{}/approve,Pattern,/api/v1/afe/sow-adjustments/{adjustment_id}/approve
+lib/sowAdjustment.ts:246,POST,/afe/sow-adjustments/{}/void,Pattern,/api/v1/afe/sow-adjustments/{adjustment_id}/void
+lib/sowAdjustment.ts:251,GET,/rig-well/wells/{}/plan-adjustments,Pattern,/api/v1/rig-well/wells/{well_id}/plan-adjustments
+lib/sowAdjustment.ts:255,POST,/rig-well/wells/{}/plan-adjustments,Pattern,/api/v1/rig-well/wells/{well_id}/plan-adjustments
+lib/sowAdjustment.ts:259,PATCH,/rig-well/plan-adjustments/{},Pattern,/api/v1/rig-well/plan-adjustments/{adjustment_id}
+lib/sowAdjustment.ts:263,POST,/rig-well/plan-adjustments/{}/approve,Pattern,/api/v1/rig-well/plan-adjustments/{adjustment_id}/approve
+lib/sowAdjustment.ts:267,POST,/rig-well/plan-adjustments/{}/void,Pattern,/api/v1/rig-well/plan-adjustments/{adjustment_id}/void
+lib/sowAdjustment.ts:271,GET,/daily-cost/entries/{}/amendments,Pattern,/api/v1/daily-cost/entries/{entry_id}/amendments
+lib/usageReports.ts:302,GET,/usage-reports/reference,Pattern,/api/v1/usage-reports/reference
+lib/usageReports.ts:306,GET,/usage-reports/matrix/{},Pattern,/api/v1/usage-reports/matrix/{report}
+lib/usageReports.ts:310,GET,/usage-reports/npt-upa,Pattern,/api/v1/usage-reports/npt-upa
+lib/usageReports.ts:314,POST,/usage-reports/export-audit,Pattern,/api/v1/usage-reports/export-audit
+lib/wellBundlePdf.ts:220,GET,/afe/afes,Pattern,/api/v1/afe/afes
+lib/wellBundlePdf.ts:223,GET,/daily-cost/wells/{}/cost-summary,Pattern,/api/v1/daily-cost/wells/{well_id}/cost-summary
+lib/wellBundlePdf.ts:226,GET,/daily-cost/wells/{}/cost-report,Pattern,/api/v1/daily-cost/wells/{well_id}/cost-report
+lib/wellBundlePdf.ts:229,GET,/dashboard/business/wells/{},Pattern,/api/v1/dashboard/business/wells/{well_id}
+lib/wellBundlePdf.ts:232,GET,/lih-cost/wells/{}/report,Pattern,/api/v1/lih-cost/wells/{well_id}/report
+lib/wellBundlePdf.ts:235,GET,/ndt-inspections/entries,Pattern,/api/v1/ndt-inspections/entries
+lib/wellBundlePdf.ts:238,GET,/mud-cost/material-balance,Pattern,/api/v1/mud-cost/material-balance
+lib/wellBundlePdf.ts:241,GET,/mud-cost/reconciliation,Pattern,/api/v1/mud-cost/reconciliation
+lib/wellBundlePdf.ts:244,GET,/mud-cost/consumption-losses,Pattern,/api/v1/mud-cost/consumption-losses
+lib/wellBundlePdf.ts:247,GET,/mud-cost/section-settings,Pattern,/api/v1/mud-cost/section-settings
+lib/wellBundlePdf.ts:259,GET,/operations/summary,Pattern,/api/v1/operations/summary
+lib/wellBundlePdf.ts:267,GET,/operations/analytics/time-depth,Pattern,/api/v1/operations/analytics/time-depth
+lib/wellBundlePdf.ts:268,GET,/operations/well-path,Pattern,/api/v1/operations/well-path
+lib/wellBundlePdf.ts:274,GET,/operations/plans,Pattern,/api/v1/operations/plans
+lib/wellBundlePdf.ts:277,GET,/operations/ledger,Pattern,/api/v1/operations/ledger
+lib/wellBundlePdf.ts:292,GET,/afe/afes/{}/estimate,Pattern,/api/v1/afe/afes/{afe_id}/estimate
+lib/wellBundlePdf.ts:1329,POST,/operations/summary/export-audit,Pattern,/api/v1/operations/summary/export-audit
+lib/wellBundlePdf.ts:1338,POST,/daily-cost/export-audit,Pattern,/api/v1/daily-cost/export-audit
+pages/AfeEstimate.tsx:157,GET,/afe/afes/{}/estimate,Pattern,/api/v1/afe/afes/{afe_id}/estimate
+pages/AfeEstimate.tsx:158,GET,/afe/reference,Pattern,/api/v1/afe/reference
+pages/AfeEstimate.tsx:184,GET,/costing-sets,Pattern,/api/v1/costing-sets
+pages/AfeEstimate.tsx:222,POST,/afe/afes/{}/estimate/preview,Pattern,/api/v1/afe/afes/{afe_id}/estimate/preview
+pages/AfeEstimate.tsx:657,POST,/record-templates/{}/apply,Pattern,/api/v1/record-templates/{template_id}/apply
+pages/AfeEstimate.tsx:710,PUT,/afe/afes/{}/estimate,Pattern,/api/v1/afe/afes/{afe_id}/estimate
+pages/AfeEstimate.tsx:744,POST,/afe/afes/{}/print,Pattern,/api/v1/afe/afes/{afe_id}/print
+pages/AfeEstimate.tsx:1096,POST,/afe/export-audit,Pattern,/api/v1/afe/export-audit
+pages/AfeEstimate.tsx:1123,POST,/afe/export-audit,Pattern,/api/v1/afe/export-audit
+pages/AfeEstimate.tsx:1148,POST,/afe/export-audit,Pattern,/api/v1/afe/export-audit
+pages/AfeManagement.tsx:39,GET,/afe/reference,Pattern,/api/v1/afe/reference
+pages/AfeManagement.tsx:48,GET,/afe/afes,Pattern,/api/v1/afe/afes
+pages/AfeOverview.tsx:47,GET,/afe/overview,Pattern,/api/v1/afe/overview
+pages/Assignments.tsx:21,GET,/users,Pattern,/api/v1/users
+pages/Assignments.tsx:21,GET,/roles,Pattern,/api/v1/roles
+pages/Assignments.tsx:21,GET,/permissions,Pattern,/api/v1/permissions
+pages/Assignments.tsx:26,PUT,,Dynamic or indirect,
+pages/AuditLog.tsx:38,GET,/audit,Pattern,/api/v1/audit
+pages/BackupRecovery.tsx:107,GET,/backup/overview,Pattern,/api/v1/backup/overview
+pages/BackupRecovery.tsx:108,GET,/backup/jobs,Pattern,/api/v1/backup/jobs
+pages/BackupRecovery.tsx:109,GET,/backup/restore-requests,Pattern,/api/v1/backup/restore-requests
+pages/BackupRecovery.tsx:126,GET,/backup/settings,Pattern,/api/v1/backup/settings
+pages/BackupRecovery.tsx:142,PUT,/backup/settings,Pattern,/api/v1/backup/settings
+pages/BackupRecovery.tsx:160,POST,/backup/jobs,Pattern,/api/v1/backup/jobs
+pages/BackupRecovery.tsx:181,POST,/backup/jobs/import,Pattern,/api/v1/backup/jobs/import
+pages/BackupRecovery.tsx:197,POST,/backup/jobs/{}/verify,Pattern,/api/v1/backup/jobs/{job_id}/verify
+pages/BackupRecovery.tsx:207,GET,/backup/jobs/{}/tables,Pattern,/api/v1/backup/jobs/{job_id}/tables
+pages/BackupRecovery.tsx:216,DELETE,/backup/jobs/{},Pattern,/api/v1/backup/jobs/{job_id}
+pages/BackupRecovery.tsx:227,POST,/backup/cleanup,Pattern,/api/v1/backup/cleanup
+pages/BackupRecovery.tsx:238,POST,/backup/cleanup,Pattern,/api/v1/backup/cleanup
+pages/BackupRecovery.tsx:256,POST,/backup/restore-requests,Pattern,/api/v1/backup/restore-requests
+pages/BackupRecovery.tsx:276,POST,/backup/restore-requests/{}/,Dynamic or indirect,
+pages/BackupRecovery.tsx:295,POST,/backup/restore-requests/{}/cancel,Pattern,/api/v1/backup/restore-requests/{request_id}/cancel
+pages/BackupRecovery.tsx:313,POST,/backup/restore-requests/{}/validate,Pattern,/api/v1/backup/restore-requests/{request_id}/validate
+pages/BackupRecovery.tsx:328,POST,/backup/restore-requests/{}/execute,Pattern,/api/v1/backup/restore-requests/{request_id}/execute
+pages/BackupRecovery.tsx:346,GET,/backup/restore-requests/{}/validations,Pattern,/api/v1/backup/restore-requests/{request_id}/validations
+pages/BackupRecovery.tsx:393,GET,/backup/jobs/{}/download,Pattern,/api/v1/backup/jobs/{job_id}/download
+pages/Blocks.tsx:45,GET,/rig-well/blocks,Pattern,/api/v1/rig-well/blocks
+pages/Blocks.tsx:80,PATCH,/rig-well/blocks/{},Pattern,/api/v1/rig-well/blocks/{block_id}
+pages/Blocks.tsx:83,POST,/rig-well/blocks,Pattern,/api/v1/rig-well/blocks
+pages/Blocks.tsx:108,DELETE,/rig-well/blocks/{},Pattern,/api/v1/rig-well/blocks/{block_id}
+pages/Blocks.tsx:110,POST,/rig-well/blocks/bulk-delete,Pattern,/api/v1/rig-well/blocks/bulk-delete
+pages/Blocks.tsx:125,POST,/rig-well/blocks/import,Pattern,/api/v1/rig-well/blocks/import
+pages/Blocks.tsx:136,POST,/rig-well/export-audit,Pattern,/api/v1/rig-well/export-audit
+pages/BusinessDashboard.tsx:136,GET,/dashboard/business,Pattern,/api/v1/dashboard/business
+pages/BusinessDashboard.tsx:734,POST,/dashboard/business/export-audit,Pattern,/api/v1/dashboard/business/export-audit
+pages/CatalogueLists.tsx:53,GET,{}/lists,Dynamic or indirect,
+pages/CatalogueLists.tsx:64,GET,{},Dynamic or indirect,
+pages/CatalogueLists.tsx:79,GET,{},Dynamic or indirect,
+pages/CatalogueLists.tsx:113,POST,{}/bulk,Dynamic or indirect,
+pages/CatalogueLists.tsx:133,PATCH,{}/{},Dynamic or indirect,
+pages/CatalogueLists.tsx:147,POST,{}/{}/restore,Dynamic or indirect,
+pages/CatalogueLists.tsx:148,POST,{}/bulk-restore,Dynamic or indirect,
+pages/CatalogueLists.tsx:163,DELETE,{}/{},Dynamic or indirect,
+pages/CatalogueLists.tsx:164,POST,{}/bulk-delete,Dynamic or indirect,
+pages/CatalogueLists.tsx:167,DELETE,{}/{}/permanent,Dynamic or indirect,
+pages/CatalogueLists.tsx:168,POST,{}/bulk-permanent-delete,Dynamic or indirect,
+pages/CatalogueLists.tsx:302,POST,/master-data/export-audit,Pattern,/api/v1/master-data/export-audit
+pages/CombinedDashboard.tsx:76,GET,/dashboard/business,Pattern,/api/v1/dashboard/business
+pages/ConsumptionLossesReport.tsx:52,GET,/mud-cost/reference,Pattern,/api/v1/mud-cost/reference
+pages/ConsumptionLossesReport.tsx:88,GET,/mud-cost/consumption-losses,Pattern,/api/v1/mud-cost/consumption-losses
+pages/ConsumptionLossesReport.tsx:150,POST,/mud-cost/export-audit,Pattern,/api/v1/mud-cost/export-audit
+pages/CostIntelligence.tsx:88,GET,/cost-intelligence/finding-states,Pattern,/api/v1/cost-intelligence/finding-states
+pages/CostIntelligence.tsx:95,PUT,/cost-intelligence/finding-states/{},Pattern,/api/v1/cost-intelligence/finding-states/{finding_id}
+pages/CostIntelligence.tsx:129,GET,/cost-intelligence/overview,Pattern,/api/v1/cost-intelligence/overview
+pages/CostIntelligence.tsx:144,GET,/cost-intelligence/wells/{},Pattern,/api/v1/cost-intelligence/wells/{well_id}
+pages/CostIntelligence.tsx:284,POST,/cost-intelligence/exports,Pattern,/api/v1/cost-intelligence/exports
+pages/CostingSets.tsx:125,GET,/costing-sets,Pattern,/api/v1/costing-sets
+pages/CostingSets.tsx:126,GET,/costing-sets/options,Pattern,/api/v1/costing-sets/options
+pages/CostingSets.tsx:224,PUT,/costing-sets/{},Pattern,/api/v1/costing-sets/{set_id}
+pages/CostingSets.tsx:227,POST,/costing-sets,Pattern,/api/v1/costing-sets
+pages/CostingSets.tsx:246,DELETE,/costing-sets/{},Pattern,/api/v1/costing-sets/{set_id}
+pages/CostingSets.tsx:265,POST,/costing-sets/import,Pattern,/api/v1/costing-sets/import
+pages/CostingSets.tsx:375,POST,/costing-sets/export-audit,Pattern,/api/v1/costing-sets/export-audit
+pages/CustomDataDeleted.tsx:76,DELETE,/custom-data/datasets/{}/rows/{}/permanent,Dynamic or indirect,
+pages/CustomDataDesigner.tsx:163,DELETE,/custom-data/datasets/{},Pattern,/api/v1/custom-data/datasets/{dataset_id}
+pages/CustomDataGrid.tsx:171,GET,,Dynamic or indirect,
+pages/CustomDataImportReview.tsx:167,GET,/custom-data/datasets/{}/imports/{}/errors.csv,Pattern,/api/v1/custom-data/datasets/{dataset_id}/imports/{batch_id}/errors.csv
+pages/CustomDataImports.tsx:122,GET,,Dynamic or indirect,
+pages/CustomDataOverview.tsx:153,DELETE,/custom-data/datasets/{},Pattern,/api/v1/custom-data/datasets/{dataset_id}
+pages/CustomDataOverview.tsx:213,POST,/custom-data/datasets,Pattern,/api/v1/custom-data/datasets
+pages/CustomReportViewer.tsx:51,GET,/report-builder/my-reports/{},Pattern,/api/v1/report-builder/my-reports/{definition_id}
+pages/CustomReportViewer.tsx:69,POST,/report-builder/my-reports/{}/run,Pattern,/api/v1/report-builder/my-reports/{definition_id}/run
+pages/CustomReportViewer.tsx:107,POST,/report-builder/export-audit,Pattern,/api/v1/report-builder/export-audit
+pages/CustomReportViewer.tsx:125,GET,/report-builder/my-reports/{}/export.csv,Pattern,/api/v1/report-builder/my-reports/{definition_id}/export.csv
+pages/CustomReportViewer.tsx:128,POST,/report-builder/export-receipts,Pattern,/api/v1/report-builder/export-receipts
+pages/CustomReportViewer.tsx:145,POST,/report-builder/export-audit,Pattern,/api/v1/report-builder/export-audit
+pages/CustomReports.tsx:28,GET,/report-builder/my-reports,Pattern,/api/v1/report-builder/my-reports
+pages/DailyCostAnalysis.tsx:159,GET,/daily-cost/wells,Pattern,/api/v1/daily-cost/wells
+pages/DailyCostAnalysis.tsx:177,GET,/daily-cost/wells/{}/cost-summary,Pattern,/api/v1/daily-cost/wells/{well_id}/cost-summary
+pages/DailyCostAnalysis.tsx:275,POST,/daily-cost/export-audit,Pattern,/api/v1/daily-cost/export-audit
+pages/DailyCostElapsedHours.tsx:58,GET,/daily-cost/reference,Pattern,/api/v1/daily-cost/reference
+pages/DailyCostManagement.tsx:183,GET,/daily-cost/entries/deleted,Pattern,/api/v1/daily-cost/entries/deleted
+pages/DailyCostManagement.tsx:185,GET,/daily-cost/reference,Pattern,/api/v1/daily-cost/reference
+pages/DailyCostManagement.tsx:192,GET,/daily-cost/entries,Pattern,/api/v1/daily-cost/entries
+pages/DailyCostManagement.tsx:193,GET,/daily-cost/reference,Pattern,/api/v1/daily-cost/reference
+pages/DailyCostManagement.tsx:194,GET,/daily-cost/entries/latest-per-rig,Pattern,/api/v1/daily-cost/entries/latest-per-rig
+pages/DailyCostManagement.tsx:500,POST,/daily-cost/entries,Pattern,/api/v1/daily-cost/entries
+pages/DailyCostManagement.tsx:532,DELETE,/daily-cost/entries/{},Pattern,/api/v1/daily-cost/entries/{entry_id}
+pages/DailyCostManagement.tsx:533,POST,/daily-cost/entries/bulk-delete,Pattern,/api/v1/daily-cost/entries/bulk-delete
+pages/DailyCostManagement.tsx:536,POST,/daily-cost/entries/{}/restore,Pattern,/api/v1/daily-cost/entries/{entry_id}/restore
+pages/DailyCostManagement.tsx:537,POST,/daily-cost/entries/bulk-restore,Pattern,/api/v1/daily-cost/entries/bulk-restore
+pages/DailyCostManagement.tsx:540,DELETE,/daily-cost/entries/{}/permanent,Pattern,/api/v1/daily-cost/entries/{entry_id}/permanent
+pages/DailyCostManagement.tsx:543,POST,/daily-cost/entries/bulk-permanent-delete,Pattern,/api/v1/daily-cost/entries/bulk-permanent-delete
+pages/DailyCostManagement.tsx:556,POST,/daily-cost/export-audit,Pattern,/api/v1/daily-cost/export-audit
+pages/DailyCostSheet.tsx:202,GET,/daily-cost/entries/{},Pattern,/api/v1/daily-cost/entries/{entry_id}
+pages/DailyCostSheet.tsx:203,GET,/daily-cost/entries/{}/baseline,Pattern,/api/v1/daily-cost/entries/{entry_id}/baseline
+pages/DailyCostSheet.tsx:204,GET,/daily-cost/reference,Pattern,/api/v1/daily-cost/reference
+pages/DailyCostSheet.tsx:210,POST,/daily-cost/entries/{}/refresh-service-rates,Pattern,/api/v1/daily-cost/entries/{entry_id}/refresh-service-rates
+pages/DailyCostSheet.tsx:254,GET,/costing-sets,Pattern,/api/v1/costing-sets
+pages/DailyCostSheet.tsx:306,GET,/daily-cost/unplanned-sections,Pattern,/api/v1/daily-cost/unplanned-sections
+pages/DailyCostSheet.tsx:329,PUT,/daily-cost/entries/{}/preview,Pattern,/api/v1/daily-cost/entries/{entry_id}/preview
+pages/DailyCostSheet.tsx:460,PUT,/daily-cost/entries/{},Pattern,/api/v1/daily-cost/entries/{entry_id}
+pages/DailyCostSheet.tsx:501,PATCH,/daily-cost/entries/{}/date,Pattern,/api/v1/daily-cost/entries/{entry_id}/date
+pages/DailyCostSheet.tsx:526,GET,/daily-cost/entries,Pattern,/api/v1/daily-cost/entries
+pages/DailyCostSheet.tsx:537,GET,/daily-cost/entries/{},Pattern,/api/v1/daily-cost/entries/{entry_id}
+pages/DailyCostSheet.tsx:712,POST,/record-templates/{}/apply,Pattern,/api/v1/record-templates/{template_id}/apply
+pages/DailyCostSheet.tsx:724,POST,/daily-cost/entries/{}/{},Dynamic or indirect,
+pages/DailyCostSheet.tsx:762,POST,/daily-cost/entries/{}/import,Pattern,/api/v1/daily-cost/entries/{entry_id}/import
+pages/DailyCostSheet.tsx:782,POST,/daily-cost/export-audit,Pattern,/api/v1/daily-cost/export-audit
+pages/DailyCostSheet.tsx:1414,GET,/daily-cost/entries/{},Pattern,/api/v1/daily-cost/entries/{entry_id}
+pages/DailyCostSheet.tsx:1429,GET,/daily-cost/wells/{}/cost-report,Pattern,/api/v1/daily-cost/wells/{well_id}/cost-report
+pages/DailyCostSheet.tsx:1430,GET,/daily-cost/wells/{}/cost-summary,Pattern,/api/v1/daily-cost/wells/{well_id}/cost-summary
+pages/DailyCostSheet.tsx:1431,GET,/mud-cost/reconciliation,Pattern,/api/v1/mud-cost/reconciliation
+pages/DailyCostSheet.tsx:1432,GET,/mud-cost/material-balance,Pattern,/api/v1/mud-cost/material-balance
+pages/DailyCostSheet.tsx:1435,GET,/lih-cost/wells/{}/report,Pattern,/api/v1/lih-cost/wells/{well_id}/report
+pages/DailyCostSheet.tsx:1436,GET,/ndt-inspections/entries,Pattern,/api/v1/ndt-inspections/entries
+pages/DailyCostSheet.tsx:1438,POST,/daily-cost/export-audit,Pattern,/api/v1/daily-cost/export-audit
+pages/DatabaseBrowser.tsx:37,GET,/database-browser/tables,Pattern,/api/v1/database-browser/tables
+pages/DatabaseBrowser.tsx:104,POST,/database-browser/export-audit,Pattern,/api/v1/database-browser/export-audit
+pages/DatabaseTableView.tsx:81,GET,{}/structure,Dynamic or indirect,
+pages/DatabaseTableView.tsx:82,GET,{}/rows,Dynamic or indirect,
+pages/DatabaseTableView.tsx:118,GET,{}/download.csv,Dynamic or indirect,
+pages/DatabaseTableView.tsx:127,POST,/database-browser/export-audit,Pattern,/api/v1/database-browser/export-audit
+pages/DeletedMasterData.tsx:109,GET,/master-data/{}/deleted,Pattern,/api/v1/master-data/{module}/deleted
+pages/DeletedMasterData.tsx:112,GET,/master-data/services/deleted,Pattern,/api/v1/master-data/services/deleted
+pages/DeletedMasterData.tsx:113,GET,/master-data/vendors/deleted,Pattern,/api/v1/master-data/vendors/deleted
+pages/DeletedMasterData.tsx:114,GET,/master-data/po-so-orders/deleted,Pattern,/api/v1/master-data/po-so-orders/deleted
+pages/DeletedMasterData.tsx:115,GET,/master-data/vendors/options,Pattern,/api/v1/master-data/vendors/options
+pages/DeletedMasterData.tsx:117,GET,/master-data/{}/deleted,Pattern,/api/v1/master-data/{module}/deleted
+pages/DeletedMasterData.tsx:120,GET,/master-data/catalogue-options,Pattern,/api/v1/master-data/catalogue-options
+pages/DeletedMasterData.tsx:185,PATCH,/master-data/vendors/{},Pattern,/api/v1/master-data/vendors/{vendor_id}
+pages/DeletedMasterData.tsx:187,PATCH,/master-data/services/{},Pattern,/api/v1/master-data/services/{service_id}
+pages/DeletedMasterData.tsx:199,PATCH,/master-data/{}/{},Pattern,/api/v1/master-data/{module}/{record_id}
+pages/DeletedMasterData.tsx:214,POST,/master-data/services/{}/restore,Pattern,/api/v1/master-data/services/{service_id}/restore
+pages/DeletedMasterData.tsx:215,POST,/master-data/vendors/{}/restore,Pattern,/api/v1/master-data/vendors/{vendor_id}/restore
+pages/DeletedMasterData.tsx:216,POST,/master-data/po-so-orders/{}/restore,Pattern,/api/v1/master-data/po-so-orders/{order_id}/restore
+pages/DeletedMasterData.tsx:217,POST,/master-data/{}/{}/restore,Pattern,/api/v1/master-data/{module}/{record_id}/restore
+pages/DeletedMasterData.tsx:218,POST,/master-data/{}/{}/restore,Pattern,/api/v1/master-data/{module}/{record_id}/restore
+pages/DeletedMasterData.tsx:238,POST,/master-data/bulk-restore,Pattern,/api/v1/master-data/bulk-restore
+pages/DeletedMasterData.tsx:245,POST,/master-data/vendors/bulk-restore,Pattern,/api/v1/master-data/vendors/bulk-restore
+pages/DeletedMasterData.tsx:248,POST,/master-data/services/bulk-restore,Pattern,/api/v1/master-data/services/bulk-restore
+pages/DeletedMasterData.tsx:251,POST,/master-data/po-so-orders/bulk-restore,Pattern,/api/v1/master-data/po-so-orders/bulk-restore
+pages/DeletedMasterData.tsx:255,POST,/master-data/{}/bulk-restore,Pattern,/api/v1/master-data/{module}/bulk-restore
+pages/DeletedMasterData.tsx:280,DELETE,/master-data/services/{}/permanent,Pattern,/api/v1/master-data/services/{service_id}/permanent
+pages/DeletedMasterData.tsx:281,DELETE,/master-data/vendors/{}/permanent,Pattern,/api/v1/master-data/vendors/{vendor_id}/permanent
+pages/DeletedMasterData.tsx:282,DELETE,/master-data/po-so-orders/{}/permanent,Pattern,/api/v1/master-data/po-so-orders/{order_id}/permanent
+pages/DeletedMasterData.tsx:283,DELETE,/master-data/{}/{}/permanent,Pattern,/api/v1/master-data/{module}/{record_id}/permanent
+pages/DeletedMasterData.tsx:292,POST,/master-data/bulk-permanent-delete,Pattern,/api/v1/master-data/bulk-permanent-delete
+pages/DeletedMasterData.tsx:298,POST,/master-data/services/bulk-permanent-delete,Pattern,/api/v1/master-data/services/bulk-permanent-delete
+pages/DeletedMasterData.tsx:302,POST,/master-data/po-so-orders/bulk-permanent-delete,Pattern,/api/v1/master-data/po-so-orders/bulk-permanent-delete
+pages/DeletedMasterData.tsx:305,POST,/master-data/vendors/bulk-permanent-delete,Pattern,/api/v1/master-data/vendors/bulk-permanent-delete
+pages/DeletedMasterData.tsx:308,POST,/master-data/{}/bulk-permanent-delete,Pattern,/api/v1/master-data/{module}/bulk-permanent-delete
+pages/DeletedMasterData.tsx:324,POST,/master-data/export-audit,Pattern,/api/v1/master-data/export-audit
+pages/FuelCostRegister.tsx:274,GET,/fuel-cost/reference,Pattern,/api/v1/fuel-cost/reference
+pages/FuelCostRegister.tsx:290,GET,/fuel-cost/entries,Pattern,/api/v1/fuel-cost/entries
+pages/FuelCostRegister.tsx:291,GET,/fuel-cost/rigs/{}/summary,Pattern,/api/v1/fuel-cost/rigs/{rig_id}/summary
+pages/FuelCostRegister.tsx:316,GET,/fuel-cost/entries/deleted,Pattern,/api/v1/fuel-cost/entries/deleted
+pages/FuelCostRegister.tsx:322,GET,/fuel-cost/entries,Pattern,/api/v1/fuel-cost/entries
+pages/FuelCostRegister.tsx:326,GET,/fuel-cost/rigs/{}/company-consumption,Pattern,/api/v1/fuel-cost/rigs/{rig_id}/company-consumption
+pages/FuelCostRegister.tsx:347,GET,/fuel-cost/day,Pattern,/api/v1/fuel-cost/day
+pages/FuelCostRegister.tsx:389,GET,/fuel-cost/day,Pattern,/api/v1/fuel-cost/day
+pages/FuelCostRegister.tsx:415,?,,Dynamic or indirect,
+pages/FuelCostRegister.tsx:454,POST,,Dynamic or indirect,
+pages/FuelCostRegister.tsx:466,POST,/fuel-cost/export-audit,Pattern,/api/v1/fuel-cost/export-audit
+pages/FuelCostRegister.tsx:2219,POST,/fuel-cost/import,Pattern,/api/v1/fuel-cost/import
+pages/InvoiceAgeingAnalysis.tsx:38,GET,/invoice-processing/ageing,Pattern,/api/v1/invoice-processing/ageing
+pages/InvoiceApprovals.tsx:42,GET,/invoice-processing/approvals,Pattern,/api/v1/invoice-processing/approvals
+pages/InvoiceConfiguration.tsx:67,GET,/invoice-processing/configuration,Pattern,/api/v1/invoice-processing/configuration
+pages/InvoiceConfiguration.tsx:96,?,,Dynamic or indirect,
+pages/InvoiceConfiguration.tsx:106,POST,/invoice-processing/config/{}/bulk-{},Dynamic or indirect,
+pages/InvoiceConfiguration.tsx:122,PUT,/invoice-processing/config/blocks/{},Pattern,/api/v1/invoice-processing/config/blocks/{block_id}
+pages/InvoiceConfiguration.tsx:135,POST,/invoice-processing/config/{}/import,Pattern,/api/v1/invoice-processing/config/{kind}/import
+pages/InvoiceConfiguration.tsx:166,PUT,/invoice-processing/config/approval-categories/{},Pattern,/api/v1/invoice-processing/config/approval-categories/{role}
+pages/InvoiceConfiguration.tsx:191,POST,/invoice-processing/export-audit,Pattern,/api/v1/invoice-processing/export-audit
+pages/InvoiceDetail.tsx:44,GET,/invoice-processing/invoices/{},Pattern,/api/v1/invoice-processing/invoices/{invoice_id}
+pages/InvoiceDetail.tsx:76,POST,/invoice-processing/invoices/{}/approval,Pattern,/api/v1/invoice-processing/invoices/{invoice_id}/approval
+pages/InvoiceDetail.tsx:87,POST,/invoice-processing/invoices/{}/payment,Pattern,/api/v1/invoice-processing/invoices/{invoice_id}/payment
+pages/InvoiceDetail.tsx:88,POST,/invoice-processing/invoices/{}/workflow,Pattern,/api/v1/invoice-processing/invoices/{invoice_id}/workflow
+pages/InvoiceDetail.tsx:98,POST,/invoice-processing/export-audit,Pattern,/api/v1/invoice-processing/export-audit
+pages/InvoiceDetail.tsx:110,POST,/invoice-processing/invoices/{}/attachments,Pattern,/api/v1/invoice-processing/invoices/{invoice_id}/attachments
+pages/InvoiceDetail.tsx:118,DELETE,/invoice-processing/attachments/{},Pattern,/api/v1/invoice-processing/attachments/{attachment_id}
+pages/InvoiceDetail.tsx:236,GET,/invoice-processing/attachments/{}/content,Pattern,/api/v1/invoice-processing/attachments/{attachment_id}/content
+pages/InvoiceEditor.tsx:97,GET,/invoice-processing/reference,Pattern,/api/v1/invoice-processing/reference
+pages/InvoiceEditor.tsx:101,GET,/invoice-processing/invoices/{},Pattern,/api/v1/invoice-processing/invoices/{invoice_id}
+pages/InvoiceEditor.tsx:200,GET,/invoice-processing/orders/{}/line-items,Pattern,/api/v1/invoice-processing/orders/{order_id}/line-items
+pages/InvoiceEditor.tsx:427,?,,Dynamic or indirect,
+pages/InvoiceEditor.tsx:430,POST,/invoice-processing/invoices/{}/approval,Pattern,/api/v1/invoice-processing/invoices/{invoice_id}/approval
+pages/InvoiceEpicorReconciliation.tsx:74,GET,/invoice-processing/reconciliation/connector-status,Pattern,/api/v1/invoice-processing/reconciliation/connector-status
+pages/InvoiceEpicorReconciliation.tsx:75,GET,/invoice-processing/reconciliation/mappings,Pattern,/api/v1/invoice-processing/reconciliation/mappings
+pages/InvoiceEpicorReconciliation.tsx:76,GET,/invoice-processing/reconciliation/batches,Pattern,/api/v1/invoice-processing/reconciliation/batches
+pages/InvoiceEpicorReconciliation.tsx:91,GET,/invoice-processing/reconciliation/batches/{},Pattern,/api/v1/invoice-processing/reconciliation/batches/{batch_id}
+pages/InvoiceEpicorReconciliation.tsx:107,POST,/invoice-processing/reconciliation/batches/upload,Pattern,/api/v1/invoice-processing/reconciliation/batches/upload
+pages/InvoiceEpicorReconciliation.tsx:122,POST,/invoice-processing/reconciliation/batches/{}/review,Pattern,/api/v1/invoice-processing/reconciliation/batches/{batch_id}/review
+pages/InvoiceEpicorReconciliation.tsx:136,POST,/invoice-processing/reconciliation/batches/{}/commit,Pattern,/api/v1/invoice-processing/reconciliation/batches/{batch_id}/commit
+pages/InvoiceEpicorReconciliation.tsx:165,POST,/invoice-processing/reconciliation/mappings,Pattern,/api/v1/invoice-processing/reconciliation/mappings
+pages/InvoiceEpicorReconciliation.tsx:284,GET,/invoice-processing/reconciliation/batches/{}/export,Pattern,/api/v1/invoice-processing/reconciliation/batches/{batch_id}/export
+pages/InvoiceEpicorReconciliation.tsx:285,GET,/invoice-processing/reconciliation/batches/{}/export,Pattern,/api/v1/invoice-processing/reconciliation/batches/{batch_id}/export
+pages/InvoiceEpicorReconciliation.tsx:327,DELETE,/invoice-processing/reconciliation/mappings/{},Pattern,/api/v1/invoice-processing/reconciliation/mappings/{mapping_id}
+pages/InvoiceExceptions.tsx:37,GET,/invoice-processing/exceptions,Pattern,/api/v1/invoice-processing/exceptions
+pages/InvoiceExceptions.tsx:51,PATCH,/invoice-processing/exceptions/{},Pattern,/api/v1/invoice-processing/exceptions/{exception_id}
+pages/InvoiceInbox.tsx:159,GET,/invoice-processing/reference,Pattern,/api/v1/invoice-processing/reference
+pages/InvoiceInbox.tsx:173,GET,/invoice-processing/inbox/queues,Pattern,/api/v1/invoice-processing/inbox/queues
+pages/InvoiceInbox.tsx:174,GET,/invoice-processing/canonical,Pattern,/api/v1/invoice-processing/canonical
+pages/InvoiceInbox.tsx:205,POST,/invoice-processing/inbox/check-duplicates,Pattern,/api/v1/invoice-processing/inbox/check-duplicates
+pages/InvoiceInbox.tsx:240,POST,/invoice-processing/canonical,Pattern,/api/v1/invoice-processing/canonical
+pages/InvoiceInbox.tsx:292,POST,/invoice-processing/canonical/{}/attachments,Pattern,/api/v1/invoice-processing/canonical/{invoice_id}/attachments
+pages/InvoiceInbox.tsx:329,POST,/invoice-processing/canonical/{}/create-idvs,Pattern,/api/v1/invoice-processing/canonical/{invoice_id}/create-idvs
+pages/InvoiceInbox.tsx:353,POST,/invoice-processing/canonical/bulk-assign,Pattern,/api/v1/invoice-processing/canonical/bulk-assign
+pages/InvoicePaymentRegister.tsx:53,GET,/invoice-processing/payments,Pattern,/api/v1/invoice-processing/payments
+pages/InvoicePaymentRegister.tsx:54,GET,/invoice-processing/obligations,Pattern,/api/v1/invoice-processing/obligations
+pages/InvoicePaymentRegister.tsx:55,GET,/invoice-processing/adjustments,Pattern,/api/v1/invoice-processing/adjustments
+pages/InvoicePaymentRegister.tsx:67,GET,/invoice-processing/reference,Pattern,/api/v1/invoice-processing/reference
+pages/InvoicePaymentRegister.tsx:97,POST,/invoice-processing/payments,Pattern,/api/v1/invoice-processing/payments
+pages/InvoicePaymentRegister.tsx:113,POST,/invoice-processing/payments/{}/verify,Pattern,/api/v1/invoice-processing/payments/{payment_id}/verify
+pages/InvoicePaymentRegister.tsx:125,POST,/invoice-processing/payments/{}/allocate,Pattern,/api/v1/invoice-processing/payments/{payment_id}/allocate
+pages/InvoicePaymentRegister.tsx:144,POST,,Dynamic or indirect,
+pages/InvoicePaymentRegister.tsx:212,POST,/invoice-processing/obligations/{}/confirm,Pattern,/api/v1/invoice-processing/obligations/{obligation_id}/confirm
+pages/InvoicePaymentRegister.tsx:235,POST,/invoice-processing/adjustments/{}/decide,Pattern,/api/v1/invoice-processing/adjustments/{adjustment_id}/decide
+pages/InvoiceProcessingDashboard.tsx:34,GET,/invoice-processing/dashboard,Pattern,/api/v1/invoice-processing/dashboard
+pages/InvoiceProcessingDashboard.tsx:78,POST,/invoice-processing/export-audit,Pattern,/api/v1/invoice-processing/export-audit
+pages/InvoiceRegister.tsx:68,GET,/invoice-processing/invoices,Pattern,/api/v1/invoice-processing/invoices
+pages/InvoiceRegister.tsx:69,GET,/invoice-processing/reference,Pattern,/api/v1/invoice-processing/reference
+pages/InvoiceRegister.tsx:96,POST,/invoice-processing/invoices/{}/payment,Pattern,/api/v1/invoice-processing/invoices/{invoice_id}/payment
+pages/InvoiceRegister.tsx:97,POST,/invoice-processing/invoices/{}/workflow,Pattern,/api/v1/invoice-processing/invoices/{invoice_id}/workflow
+pages/InvoiceRegister.tsx:110,POST,/invoice-processing/invoices/{},Dynamic or indirect,
+pages/InvoiceRegister.tsx:118,POST,/invoice-processing/import,Pattern,/api/v1/invoice-processing/import
+pages/InvoiceRegister.tsx:242,POST,/invoice-processing/export-audit,Pattern,/api/v1/invoice-processing/export-audit
+pages/InvoiceReportsAnalytics.tsx:31,GET,/invoice-processing/reports/analytics,Pattern,/api/v1/invoice-processing/reports/analytics
+pages/InvoiceUnifiedRegister.tsx:98,GET,/invoice-processing/reference,Pattern,/api/v1/invoice-processing/reference
+pages/InvoiceUnifiedRegister.tsx:99,GET,/invoice-processing/saved-views,Pattern,/api/v1/invoice-processing/saved-views
+pages/InvoiceUnifiedRegister.tsx:112,GET,/invoice-processing/canonical{},Likely query suffix,/api/v1/invoice-processing/canonical
+pages/InvoiceUnifiedRegister.tsx:161,POST,/invoice-processing/saved-views,Pattern,/api/v1/invoice-processing/saved-views
+pages/InvoiceUnifiedRegister.tsx:193,DELETE,/invoice-processing/saved-views/{},Pattern,/api/v1/invoice-processing/saved-views/{view_id}
+pages/InvoiceUnifiedRegister.tsx:231,POST,/invoice-processing/export-audit,Pattern,/api/v1/invoice-processing/export-audit
+pages/InvoiceVendorStatements.tsx:32,GET,/invoice-processing/reference,Pattern,/api/v1/invoice-processing/reference
+pages/InvoiceVendorStatements.tsx:42,GET,/invoice-processing/statements/{},Pattern,/api/v1/invoice-processing/statements/{vendor_id}
+pages/InvoiceVendorStatements.tsx:74,POST,/invoice-processing/export-audit,Pattern,/api/v1/invoice-processing/export-audit
+pages/InvoiceWorkflowTracker.tsx:43,GET,/invoice-processing/control-centre,Pattern,/api/v1/invoice-processing/control-centre
+pages/InvoiceWorkflowTracker.tsx:44,GET,/invoice-processing/canonical,Pattern,/api/v1/invoice-processing/canonical
+pages/InvoiceWorkflowTracker.tsx:45,GET,/invoice-processing/followups,Pattern,/api/v1/invoice-processing/followups
+pages/InvoiceWorkflowTracker.tsx:46,GET,/invoice-processing/my-pending-actions,Pattern,/api/v1/invoice-processing/my-pending-actions
+pages/InvoiceWorkflowTracker.tsx:61,POST,/invoice-processing/sla/sweep,Pattern,/api/v1/invoice-processing/sla/sweep
+pages/InvoiceWorkflowTracker.tsx:73,PATCH,/invoice-processing/followups/{},Pattern,/api/v1/invoice-processing/followups/{followup_id}
+pages/InvoiceWorkspace.tsx:107,GET,/invoice-processing/canonical/{},Pattern,/api/v1/invoice-processing/canonical/{invoice_id}
+pages/InvoiceWorkspace.tsx:124,GET,/invoice-processing/reference,Pattern,/api/v1/invoice-processing/reference
+pages/InvoiceWorkspace.tsx:170,PATCH,/invoice-processing/canonical/{},Pattern,/api/v1/invoice-processing/canonical/{invoice_id}
+pages/InvoiceWorkspace.tsx:205,POST,/invoice-processing/canonical/{}/create-idvs,Pattern,/api/v1/invoice-processing/canonical/{invoice_id}/create-idvs
+pages/InvoiceWorkspace.tsx:228,POST,/invoice-processing/canonical/{}/attachments,Pattern,/api/v1/invoice-processing/canonical/{invoice_id}/attachments
+pages/InvoiceWorkspace.tsx:273,POST,/invoice-processing/canonical/{}/release-hold,Pattern,/api/v1/invoice-processing/canonical/{invoice_id}/release-hold
+pages/InvoiceWorkspace.tsx:536,GET,/invoice-processing/attachments/{},Dynamic or indirect,
+pages/InvoiceWorkspace.tsx:539,DELETE,/invoice-processing/attachments/{},Pattern,/api/v1/invoice-processing/attachments/{attachment_id}
+pages/InvoiceWorkspace.tsx:570,PUT,/invoice-processing/canonical/{}/checklist,Pattern,/api/v1/invoice-processing/canonical/{invoice_id}/checklist
+pages/InvoiceWorkspace.tsx:593,PUT,/invoice-processing/canonical/{}/allocations,Pattern,/api/v1/invoice-processing/canonical/{invoice_id}/allocations
+pages/InvoiceWorkspace.tsx:734,POST,/invoice-processing/obligations/{}/confirm,Pattern,/api/v1/invoice-processing/obligations/{obligation_id}/confirm
+pages/InvoiceWorkspace.tsx:774,POST,/invoice-processing/adjustments/{}/decide,Pattern,/api/v1/invoice-processing/adjustments/{adjustment_id}/decide
+pages/InvoiceWorkspace.tsx:805,PATCH,/invoice-processing/exceptions/{},Pattern,/api/v1/invoice-processing/exceptions/{exception_id}
+pages/InvoiceWorkspace.tsx:827,PATCH,/invoice-processing/followups/{},Pattern,/api/v1/invoice-processing/followups/{followup_id}
+pages/InvoiceWorkspace.tsx:859,POST,/invoice-processing/canonical/{}/intake-transition,Pattern,/api/v1/invoice-processing/canonical/{invoice_id}/intake-transition
+pages/InvoiceWorkspace.tsx:922,POST,/invoice-processing/canonical/{}/cancel-idvs-draft,Pattern,/api/v1/invoice-processing/canonical/{invoice_id}/cancel-idvs-draft
+pages/InvoiceWorkspace.tsx:929,POST,/invoice-processing/canonical/{}/hold,Pattern,/api/v1/invoice-processing/canonical/{invoice_id}/hold
+pages/InvoiceWorkspace.tsx:939,POST,/invoice-processing/canonical/{}/close,Pattern,/api/v1/invoice-processing/canonical/{invoice_id}/close
+pages/InvoiceWorkspace.tsx:946,POST,/invoice-processing/canonical/{}/accounts-events,Pattern,/api/v1/invoice-processing/canonical/{invoice_id}/accounts-events
+pages/InvoiceWorkspace.tsx:962,POST,/invoice-processing/canonical/{}/epicor-events,Pattern,/api/v1/invoice-processing/canonical/{invoice_id}/epicor-events
+pages/InvoiceWorkspace.tsx:985,POST,/invoice-processing/obligations,Pattern,/api/v1/invoice-processing/obligations
+pages/InvoiceWorkspace.tsx:1004,POST,/invoice-processing/adjustments,Pattern,/api/v1/invoice-processing/adjustments
+pages/InvoiceWorkspace.tsx:1022,POST,/invoice-processing/exceptions,Pattern,/api/v1/invoice-processing/exceptions
+pages/InvoiceWorkspace.tsx:1042,POST,/invoice-processing/followups,Pattern,/api/v1/invoice-processing/followups
+pages/LihCostRegister.tsx:89,GET,/lih-cost/reference,Pattern,/api/v1/lih-cost/reference
+pages/LihCostRegister.tsx:102,GET,{},Dynamic or indirect,
+pages/LihCostRegister.tsx:115,GET,/lih-cost/day,Pattern,/api/v1/lih-cost/day
+pages/LihCostRegister.tsx:253,PUT,/lih-cost/day,Pattern,/api/v1/lih-cost/day
+pages/LihCostRegister.tsx:324,POST,/lih-cost/import,Pattern,/api/v1/lih-cost/import
+pages/LihCostRegister.tsx:346,DELETE,/lih-cost/entries/{},Pattern,/api/v1/lih-cost/entries/{entry_id}
+pages/LihCostRegister.tsx:347,POST,/lih-cost/entries/bulk-delete,Pattern,/api/v1/lih-cost/entries/bulk-delete
+pages/LihCostRegister.tsx:350,POST,/lih-cost/entries/{}/restore,Pattern,/api/v1/lih-cost/entries/{entry_id}/restore
+pages/LihCostRegister.tsx:351,POST,/lih-cost/entries/bulk-restore,Pattern,/api/v1/lih-cost/entries/bulk-restore
+pages/LihCostRegister.tsx:354,DELETE,/lih-cost/entries/{}/permanent,Pattern,/api/v1/lih-cost/entries/{entry_id}/permanent
+pages/LihCostRegister.tsx:355,POST,/lih-cost/entries/bulk-permanent-delete,Pattern,/api/v1/lih-cost/entries/bulk-permanent-delete
+pages/LihCostRegister.tsx:413,POST,/lih-cost/export-audit,Pattern,/api/v1/lih-cost/export-audit
+pages/Login.tsx:44,POST,/auth/forgot-password,Pattern,/api/v1/auth/forgot-password
+pages/Login.tsx:56,POST,/auth/reset-password,Pattern,/api/v1/auth/reset-password
+pages/MasterDataOverview.tsx:50,GET,/master-data/overview,Pattern,/api/v1/master-data/overview
+pages/MasterDataRecords.tsx:55,GET,/master-data/{},Pattern,/api/v1/master-data/{module}
+pages/MasterDataRecords.tsx:112,POST,/master-data/{},Pattern,/api/v1/master-data/{module}
+pages/MasterDataRecords.tsx:117,PATCH,/master-data/{}/{},Pattern,/api/v1/master-data/{module}/{record_id}
+pages/MasterDataRecords.tsx:151,PATCH,/master-data/{}/{},Pattern,/api/v1/master-data/{module}/{record_id}
+pages/MasterDataRecords.tsx:173,DELETE,/master-data/{}/{},Pattern,/api/v1/master-data/{module}/{record_id}
+pages/MasterDataRecords.tsx:175,POST,/master-data/{}/bulk-delete,Pattern,/api/v1/master-data/{module}/bulk-delete
+pages/MasterDataRecords.tsx:190,POST,/master-data/{}/import,Pattern,/api/v1/master-data/{module}/import
+pages/MasterDataRecords.tsx:203,POST,/master-data/export-audit,Pattern,/api/v1/master-data/export-audit
+pages/MudCostAnalysis.tsx:123,GET,/mud-cost/reference,Pattern,/api/v1/mud-cost/reference
+pages/MudCostAnalysis.tsx:212,GET,/mud-cost/entries/deleted,Pattern,/api/v1/mud-cost/entries/deleted
+pages/MudCostAnalysis.tsx:219,GET,/mud-cost/entries,Pattern,/api/v1/mud-cost/entries
+pages/MudCostAnalysis.tsx:220,GET,/mud-cost/entries/deleted,Pattern,/api/v1/mud-cost/entries/deleted
+pages/MudCostAnalysis.tsx:254,GET,/mud-cost/material-balance,Pattern,/api/v1/mud-cost/material-balance
+pages/MudCostAnalysis.tsx:275,GET,/mud-cost/section-settings,Pattern,/api/v1/mud-cost/section-settings
+pages/MudCostAnalysis.tsx:304,GET,/mud-cost/reconciliation,Pattern,/api/v1/mud-cost/reconciliation
+pages/MudCostAnalysis.tsx:331,GET,/mud-cost/material-balance,Pattern,/api/v1/mud-cost/material-balance
+pages/MudCostAnalysis.tsx:332,GET,/mud-cost/reconciliation,Pattern,/api/v1/mud-cost/reconciliation
+pages/MudCostAnalysis.tsx:378,PUT,/mud-cost/section-settings,Pattern,/api/v1/mud-cost/section-settings
+pages/MudCostAnalysis.tsx:386,POST,/mud-cost/export-audit,Pattern,/api/v1/mud-cost/export-audit
+pages/MudCostAnalysis.tsx:530,PUT,/mud-cost/entries/{},Pattern,/api/v1/mud-cost/entries/{entry_id}
+pages/MudCostAnalysis.tsx:533,POST,/mud-cost/entries,Pattern,/api/v1/mud-cost/entries
+pages/MudCostAnalysis.tsx:556,POST,/mud-cost/entries/import,Pattern,/api/v1/mud-cost/entries/import
+pages/MudCostAnalysis.tsx:574,DELETE,/mud-cost/entries/{},Pattern,/api/v1/mud-cost/entries/{entry_id}
+pages/MudCostAnalysis.tsx:575,POST,/mud-cost/entries/bulk-delete,Pattern,/api/v1/mud-cost/entries/bulk-delete
+pages/MudCostAnalysis.tsx:578,POST,/mud-cost/entries/{}/restore,Pattern,/api/v1/mud-cost/entries/{entry_id}/restore
+pages/MudCostAnalysis.tsx:579,POST,/mud-cost/entries/bulk-restore,Pattern,/api/v1/mud-cost/entries/bulk-restore
+pages/MudCostAnalysis.tsx:582,DELETE,/mud-cost/entries/{}/permanent,Pattern,/api/v1/mud-cost/entries/{entry_id}/permanent
+pages/MudCostAnalysis.tsx:585,POST,/mud-cost/entries/bulk-permanent-delete,Pattern,/api/v1/mud-cost/entries/bulk-permanent-delete
+pages/MudCostAnalysis.tsx:1023,PUT,/mud-cost/entries/{}/opening-stock,Pattern,/api/v1/mud-cost/entries/{entry_id}/opening-stock
+pages/NdtInspectionRegister.tsx:63,GET,/ndt-inspections/entries,Pattern,/api/v1/ndt-inspections/entries
+pages/NdtInspectionRegister.tsx:64,GET,/ndt-inspections/reference,Pattern,/api/v1/ndt-inspections/reference
+pages/NdtInspectionRegister.tsx:129,PUT,/ndt-inspections/entries/{},Pattern,/api/v1/ndt-inspections/entries/{entry_id}
+pages/NdtInspectionRegister.tsx:130,POST,/ndt-inspections/entries/bulk,Pattern,/api/v1/ndt-inspections/entries/bulk
+pages/NdtInspectionRegister.tsx:138,POST,/ndt-inspections/entries/{},Dynamic or indirect,
+pages/NdtInspectionRegister.tsx:142,POST,/ndt-inspections/import,Pattern,/api/v1/ndt-inspections/import
+pages/NdtInspectionRegister.tsx:180,POST,/ndt-inspections/export-audit,Pattern,/api/v1/ndt-inspections/export-audit
+pages/Notifications.tsx:90,GET,/notifications,Pattern,/api/v1/notifications
+pages/Notifications.tsx:91,GET,/notifications/overview,Pattern,/api/v1/notifications/overview
+pages/Notifications.tsx:108,GET,/notifications/announcements,Pattern,/api/v1/notifications/announcements
+pages/Notifications.tsx:129,POST,/notifications/{}/read,Pattern,/api/v1/notifications/{notification_id}/read
+pages/Notifications.tsx:139,POST,/notifications/{}/unread,Pattern,/api/v1/notifications/{notification_id}/unread
+pages/Notifications.tsx:143,POST,/notifications/{}/read,Pattern,/api/v1/notifications/{notification_id}/read
+pages/Notifications.tsx:151,POST,/notifications/read-all,Pattern,/api/v1/notifications/read-all
+pages/Notifications.tsx:158,POST,/notifications/read,Pattern,/api/v1/notifications/read
+pages/Notifications.tsx:166,DELETE,/notifications/{},Pattern,/api/v1/notifications/{notification_id}
+pages/Notifications.tsx:173,DELETE,/notifications/{},Pattern,/api/v1/notifications/{notification_id}
+pages/Notifications.tsx:181,GET,/roles,Pattern,/api/v1/roles
+pages/Notifications.tsx:182,GET,/users,Pattern,/api/v1/users
+pages/Notifications.tsx:189,POST,/notifications,Pattern,/api/v1/notifications
+pages/Notifications.tsx:211,POST,/notifications/announcements/{}/recall,Pattern,/api/v1/notifications/announcements/{announcement_id}/recall
+pages/OtherManagementOverview.tsx:40,GET,/audit,Pattern,/api/v1/audit
+pages/OtherManagementOverview.tsx:41,GET,/audit,Pattern,/api/v1/audit
+pages/OtherManagementOverview.tsx:43,GET,/database-browser/tables,Pattern,/api/v1/database-browser/tables
+pages/OtherManagementOverview.tsx:44,GET,/backup/overview,Pattern,/api/v1/backup/overview
+pages/OtherManagementOverview.tsx:46,GET,/tasks/overview,Pattern,/api/v1/tasks/overview
+pages/Overview.tsx:29,GET,/overview,Pattern,/api/v1/overview
+pages/Permissions.tsx:22,GET,/permissions,Pattern,/api/v1/permissions
+pages/Permissions.tsx:25,POST,/permissions,Pattern,/api/v1/permissions
+pages/Permissions.tsx:25,PATCH,/permissions/{},Pattern,/api/v1/permissions/{item_id}
+pages/Permissions.tsx:25,DELETE,/permissions/{},Pattern,/api/v1/permissions/{item_id}
+pages/PoSoOrders.tsx:86,GET,/master-data/po-so-orders,Pattern,/api/v1/master-data/po-so-orders
+pages/PoSoOrders.tsx:87,GET,/master-data/vendors/options,Pattern,/api/v1/master-data/vendors/options
+pages/PoSoOrders.tsx:136,POST,/master-data/po-so-orders/{}/amendment,Pattern,/api/v1/master-data/po-so-orders/{order_id}/amendment
+pages/PoSoOrders.tsx:146,PATCH,/master-data/po-so-orders/{},Pattern,/api/v1/master-data/po-so-orders/{order_id}
+pages/PoSoOrders.tsx:149,POST,/master-data/po-so-orders,Pattern,/api/v1/master-data/po-so-orders
+pages/PoSoOrders.tsx:173,DELETE,/master-data/po-so-orders/{},Pattern,/api/v1/master-data/po-so-orders/{order_id}
+pages/PoSoOrders.tsx:175,POST,/master-data/po-so-orders/bulk-delete,Pattern,/api/v1/master-data/po-so-orders/bulk-delete
+pages/PoSoOrders.tsx:189,POST,/master-data/po-so-orders/import,Pattern,/api/v1/master-data/po-so-orders/import
+pages/PoSoOrders.tsx:200,POST,/master-data/po-so-orders/line-items/import,Pattern,/api/v1/master-data/po-so-orders/line-items/import
+pages/PoSoOrders.tsx:225,GET,/master-data/po-so-orders/line-items,Pattern,/api/v1/master-data/po-so-orders/line-items
+pages/PoSoOrders.tsx:239,POST,/master-data/export-audit,Pattern,/api/v1/master-data/export-audit
+pages/ReportBuilder.tsx:46,GET,/report-builder/definitions,Pattern,/api/v1/report-builder/definitions
+pages/ReportBuilder.tsx:47,GET,/report-builder/starters,Pattern,/api/v1/report-builder/starters
+pages/ReportBuilder.tsx:64,POST,/report-builder/definitions/from-starter,Pattern,/api/v1/report-builder/definitions/from-starter
+pages/ReportBuilder.tsx:78,POST,/report-builder/definitions/{}/publish,Pattern,/api/v1/report-builder/definitions/{definition_id}/publish
+pages/ReportBuilder.tsx:90,POST,/report-builder/definitions/{}/duplicate,Pattern,/api/v1/report-builder/definitions/{definition_id}/duplicate
+pages/ReportBuilder.tsx:102,DELETE,/report-builder/definitions/{},Pattern,/api/v1/report-builder/definitions/{definition_id}
+pages/ReportBuilder.tsx:115,GET,/report-builder/definitions/{}/versions,Pattern,/api/v1/report-builder/definitions/{definition_id}/versions
+pages/ReportDesigner.tsx:108,POST,/report-builder/definitions,Pattern,/api/v1/report-builder/definitions
+pages/ReportDesigner.tsx:109,PUT,/report-builder/definitions/{},Pattern,/api/v1/report-builder/definitions/{definition_id}
+pages/ReportDesigner.tsx:114,POST,/report-builder/definitions/{}/publish,Pattern,/api/v1/report-builder/definitions/{definition_id}/publish
+pages/ReportDesigner.tsx:142,GET,/report-builder/catalog/{},Pattern,/api/v1/report-builder/catalog/{table_name}
+pages/ReportDesigner.tsx:155,GET,/report-builder/catalog,Pattern,/api/v1/report-builder/catalog
+pages/ReportDesigner.tsx:156,GET,/report-builder/lookups,Pattern,/api/v1/report-builder/lookups
+pages/ReportDesigner.tsx:162,GET,/report-builder/definitions/{},Pattern,/api/v1/report-builder/definitions/{definition_id}
+pages/ReportDesigner.tsx:260,POST,/report-builder/validate,Pattern,/api/v1/report-builder/validate
+pages/ReportDesigner.tsx:275,POST,/report-builder/preview,Pattern,/api/v1/report-builder/preview
+pages/ReportDesigner.tsx:586,GET,/report-builder/formula-help,Pattern,/api/v1/report-builder/formula-help
+pages/Reports.tsx:83,GET,/rig-well/overview,Pattern,/api/v1/rig-well/overview
+pages/Reports.tsx:84,GET,/afe/overview,Pattern,/api/v1/afe/overview
+pages/Reports.tsx:85,GET,/daily-cost/overview,Pattern,/api/v1/daily-cost/overview
+pages/RigWellDeleted.tsx:43,GET,/rig-well/deleted,Pattern,/api/v1/rig-well/deleted
+pages/RigWellDeleted.tsx:60,POST,/rig-well/{}/{}/restore,Dynamic or indirect,
+pages/RigWellDeleted.tsx:62,POST,/rig-well/deleted/bulk-restore,Pattern,/api/v1/rig-well/deleted/bulk-restore
+pages/RigWellDeleted.tsx:88,DELETE,/rig-well/{}/{}/permanent,Dynamic or indirect,
+pages/RigWellDeleted.tsx:90,POST,/rig-well/deleted/bulk-permanent-delete,Pattern,/api/v1/rig-well/deleted/bulk-permanent-delete
+pages/RigWellDeleted.tsx:106,POST,/rig-well/export-audit,Pattern,/api/v1/rig-well/export-audit
+pages/RigWellOverview.tsx:42,GET,/rig-well/overview,Pattern,/api/v1/rig-well/overview
+pages/Rigs.tsx:45,GET,/rig-well/rigs,Pattern,/api/v1/rig-well/rigs
+pages/Rigs.tsx:76,PATCH,/rig-well/rigs/{},Pattern,/api/v1/rig-well/rigs/{rig_id}
+pages/Rigs.tsx:79,POST,/rig-well/rigs,Pattern,/api/v1/rig-well/rigs
+pages/Rigs.tsx:104,DELETE,/rig-well/rigs/{},Pattern,/api/v1/rig-well/rigs/{rig_id}
+pages/Rigs.tsx:106,POST,/rig-well/rigs/bulk-delete,Pattern,/api/v1/rig-well/rigs/bulk-delete
+pages/Rigs.tsx:121,POST,/rig-well/rigs/import,Pattern,/api/v1/rig-well/rigs/import
+pages/Rigs.tsx:132,POST,/rig-well/export-audit,Pattern,/api/v1/rig-well/export-audit
+pages/Roles.tsx:43,GET,/roles,Pattern,/api/v1/roles
+pages/Roles.tsx:44,GET,/permissions,Pattern,/api/v1/permissions
+pages/Roles.tsx:62,GET,/role-templates,Pattern,/api/v1/role-templates
+pages/Roles.tsx:70,POST,/roles,Pattern,/api/v1/roles
+pages/Roles.tsx:71,PATCH,/roles/{},Pattern,/api/v1/roles/{item_id}
+pages/Roles.tsx:72,PUT,/roles/{}/permissions,Pattern,/api/v1/roles/{item_id}/permissions
+pages/Roles.tsx:73,DELETE,/roles/{},Pattern,/api/v1/roles/{item_id}
+pages/Roles.tsx:96,POST,/roles/{}/apply-template,Pattern,/api/v1/roles/{item_id}/apply-template
+pages/Roles.tsx:97,GET,/roles,Pattern,/api/v1/roles
+pages/SecurityCenter.tsx:127,GET,/security/overview,Pattern,/api/v1/security/overview
+pages/SecurityCenter.tsx:129,GET,/security/password-reset-requests,Pattern,/api/v1/security/password-reset-requests
+pages/SecurityCenter.tsx:132,GET,/security/users,Pattern,/api/v1/security/users
+pages/SecurityCenter.tsx:178,POST,/security/password-reset-requests/{}/{},Dynamic or indirect,
+pages/SecurityCenter.tsx:188,POST,/security/password-reset-requests/{}/reject,Pattern,/api/v1/security/password-reset-requests/{row_id}/reject
+pages/SecurityCenter.tsx:202,POST,/security/users/{}/reset-code,Pattern,/api/v1/security/users/{user_id}/reset-code
+pages/SecurityCenter.tsx:209,POST,/security/users/{}/unlock,Pattern,/api/v1/security/users/{user_id}/unlock
+pages/SecurityCenter.tsx:212,POST,/security/users/{}/{},Dynamic or indirect,
+pages/SecurityCenter.tsx:225,POST,/security/users/bulk,Pattern,/api/v1/security/users/bulk
+pages/Services.tsx:66,GET,/master-data/services,Pattern,/api/v1/master-data/services
+pages/Services.tsx:67,GET,/master-data/vendors/options,Pattern,/api/v1/master-data/vendors/options
+pages/Services.tsx:68,GET,/master-data/services/overview,Pattern,/api/v1/master-data/services/overview
+pages/Services.tsx:102,PATCH,/master-data/services/{},Pattern,/api/v1/master-data/services/{service_id}
+pages/Services.tsx:105,POST,/master-data/services,Pattern,/api/v1/master-data/services
+pages/Services.tsx:130,DELETE,/master-data/services/{},Pattern,/api/v1/master-data/services/{service_id}
+pages/Services.tsx:132,POST,/master-data/services/bulk-delete,Pattern,/api/v1/master-data/services/bulk-delete
+pages/Services.tsx:161,POST,/master-data/services/bulk-group,Pattern,/api/v1/master-data/services/bulk-group
+pages/Services.tsx:177,POST,/master-data/services/import,Pattern,/api/v1/master-data/services/import
+pages/Services.tsx:191,POST,/master-data/export-audit,Pattern,/api/v1/master-data/export-audit
+pages/TaskManager.tsx:99,GET,/tasks,Pattern,/api/v1/tasks
+pages/TaskManager.tsx:104,GET,/tasks/overview,Pattern,/api/v1/tasks/overview
+pages/TaskManager.tsx:126,GET,/users,Pattern,/api/v1/users
+pages/TaskManager.tsx:136,PATCH,/tasks/{},Pattern,/api/v1/tasks/{task_id}
+pages/TaskManager.tsx:147,GET,/tasks/{},Pattern,/api/v1/tasks/{task_id}
+pages/TaskManager.tsx:148,GET,/tasks/{}/events,Pattern,/api/v1/tasks/{task_id}/events
+pages/TaskManager.tsx:159,POST,/tasks/{}/comments,Pattern,/api/v1/tasks/{task_id}/comments
+pages/TaskManager.tsx:161,GET,/tasks/{}/events,Pattern,/api/v1/tasks/{task_id}/events
+pages/TaskManager.tsx:169,POST,/tasks,Pattern,/api/v1/tasks
+pages/TaskManager.tsx:189,POST,/tasks/bulk,Pattern,/api/v1/tasks/bulk
+pages/TaskManager.tsx:202,PATCH,/tasks/{},Pattern,/api/v1/tasks/{task_id}
+pages/TaskManager.tsx:205,POST,/tasks/bulk,Pattern,/api/v1/tasks/bulk
+pages/Templates.tsx:51,GET,/record-templates,Pattern,/api/v1/record-templates
+pages/Templates.tsx:67,POST,/record-templates/{}/duplicate,Pattern,/api/v1/record-templates/{template_id}/duplicate
+pages/Templates.tsx:82,POST,/record-templates/{}/restore,Pattern,/api/v1/record-templates/{template_id}/restore
+pages/Templates.tsx:85,DELETE,/record-templates/{}/permanent,Pattern,/api/v1/record-templates/{template_id}/permanent
+pages/Templates.tsx:88,DELETE,/record-templates/{},Pattern,/api/v1/record-templates/{template_id}
+pages/Templates.tsx:109,GET,/record-templates/export,Pattern,/api/v1/record-templates/export
+pages/Templates.tsx:110,POST,/record-templates/export-audit,Pattern,/api/v1/record-templates/export-audit
+pages/Users.tsx:27,GET,/users,Pattern,/api/v1/users
+pages/Users.tsx:27,GET,/roles,Pattern,/api/v1/roles
+pages/Users.tsx:31,POST,/users,Pattern,/api/v1/users
+pages/Users.tsx:32,PATCH,/users/{},Pattern,/api/v1/users/{item_id}
+pages/Users.tsx:33,PUT,/users/{}/roles,Pattern,/api/v1/users/{item_id}/roles
+pages/Users.tsx:34,DELETE,/users/{},Pattern,/api/v1/users/{item_id}
+pages/Users.tsx:48,POST,/users,Pattern,/api/v1/users
+pages/Vendors.tsx:53,GET,/master-data/vendors,Pattern,/api/v1/master-data/vendors
+pages/Vendors.tsx:83,PATCH,/master-data/vendors/{},Pattern,/api/v1/master-data/vendors/{vendor_id}
+pages/Vendors.tsx:86,POST,/master-data/vendors,Pattern,/api/v1/master-data/vendors
+pages/Vendors.tsx:110,DELETE,/master-data/vendors/{},Pattern,/api/v1/master-data/vendors/{vendor_id}
+pages/Vendors.tsx:112,POST,/master-data/vendors/bulk-delete,Pattern,/api/v1/master-data/vendors/bulk-delete
+pages/Vendors.tsx:126,POST,/master-data/vendors/import,Pattern,/api/v1/master-data/vendors/import
+pages/Vendors.tsx:137,POST,/master-data/export-audit,Pattern,/api/v1/master-data/export-audit
+pages/WellCostComparisonReport.tsx:110,GET,/rig-well/wells,Pattern,/api/v1/rig-well/wells
+pages/WellCostComparisonReport.tsx:111,GET,/afe/afes,Pattern,/api/v1/afe/afes
+pages/WellCostComparisonReport.tsx:112,GET,/daily-cost/entries,Pattern,/api/v1/daily-cost/entries
+pages/WellCostComparisonReport.tsx:115,GET,/lih-cost/entries,Pattern,/api/v1/lih-cost/entries
+pages/WellCostComparisonReport.tsx:117,GET,/daily-cost/progress-overview,Pattern,/api/v1/daily-cost/progress-overview
+pages/WellCostComparisonReport.tsx:119,GET,/daily-cost/mud-reconciliation-overview,Pattern,/api/v1/daily-cost/mud-reconciliation-overview
+pages/WellCostComparisonReport.tsx:121,GET,/cost-reconciliation/overview,Pattern,/api/v1/cost-reconciliation/overview
+pages/WellCostComparisonReport.tsx:291,POST,/rig-well/export-audit,Pattern,/api/v1/rig-well/export-audit
+pages/WellCostComparisonReport.tsx:294,POST,/afe/export-audit,Pattern,/api/v1/afe/export-audit
+pages/WellCostComparisonReport.tsx:297,POST,/daily-cost/export-audit,Pattern,/api/v1/daily-cost/export-audit
+pages/WellSubActivities.tsx:85,GET,/rig-well/rigs/dropdown,Pattern,/api/v1/rig-well/rigs/dropdown
+pages/WellSubActivities.tsx:86,GET,/rig-well/wells,Pattern,/api/v1/rig-well/wells
+pages/WellSubActivities.tsx:87,GET,/rig-well/sub-activities/activity-options,Pattern,/api/v1/rig-well/sub-activities/activity-options
+pages/WellSubActivities.tsx:88,GET,/rig-well/sub-activities/vendor-options,Pattern,/api/v1/rig-well/sub-activities/vendor-options
+pages/WellSubActivities.tsx:134,GET,/rig-well/sub-activities,Pattern,/api/v1/rig-well/sub-activities
+pages/WellSubActivities.tsx:257,PATCH,/rig-well/sub-activities/{},Pattern,/api/v1/rig-well/sub-activities/{record_id}
+pages/WellSubActivities.tsx:269,POST,/rig-well/sub-activities,Pattern,/api/v1/rig-well/sub-activities
+pages/WellSubActivities.tsx:294,DELETE,/rig-well/sub-activities/{},Pattern,/api/v1/rig-well/sub-activities/{record_id}
+pages/WellSubActivities.tsx:297,POST,/rig-well/sub-activities/bulk-delete,Pattern,/api/v1/rig-well/sub-activities/bulk-delete
+pages/WellSubActivities.tsx:316,POST,/rig-well/sub-activities/import,Pattern,/api/v1/rig-well/sub-activities/import
+pages/WellSubActivities.tsx:326,POST,/rig-well/export-audit,Pattern,/api/v1/rig-well/export-audit
+pages/Wells.tsx:271,GET,/rig-well/wells,Pattern,/api/v1/rig-well/wells
+pages/Wells.tsx:272,GET,/rig-well/rigs/dropdown,Pattern,/api/v1/rig-well/rigs/dropdown
+pages/Wells.tsx:273,GET,/rig-well/blocks/dropdown,Pattern,/api/v1/rig-well/blocks/dropdown
+pages/Wells.tsx:275,GET,/master-data/casing-policies,Parameter match,/api/v1/master-data/{module}
+pages/Wells.tsx:387,POST,/rig-well/wells/{}/scopes/{}/activate,Pattern,/api/v1/rig-well/wells/{well_id}/scopes/{scope}/activate
+pages/Wells.tsx:418,PATCH,/rig-well/wells/{},Pattern,/api/v1/rig-well/wells/{well_id}
+pages/Wells.tsx:421,POST,/rig-well/wells,Pattern,/api/v1/rig-well/wells
+pages/Wells.tsx:453,DELETE,/rig-well/wells/{},Pattern,/api/v1/rig-well/wells/{well_id}
+pages/Wells.tsx:455,POST,/rig-well/wells/bulk-delete,Pattern,/api/v1/rig-well/wells/bulk-delete
+pages/Wells.tsx:477,POST,/rig-well/wells/import,Pattern,/api/v1/rig-well/wells/import
+pages/Wells.tsx:488,POST,/rig-well/export-audit,Pattern,/api/v1/rig-well/export-audit
+components/afe/AfeDeletedTab.tsx:30,GET,/afe/afes/deleted,Pattern,/api/v1/afe/afes/deleted
+components/afe/AfeDeletedTab.tsx:48,POST,/afe/afes/{}/restore,Pattern,/api/v1/afe/afes/{afe_id}/restore
+components/afe/AfeDeletedTab.tsx:49,POST,/afe/afes/bulk-restore,Pattern,/api/v1/afe/afes/bulk-restore
+components/afe/AfeDeletedTab.tsx:52,DELETE,/afe/afes/{}/permanent,Pattern,/api/v1/afe/afes/{afe_id}/permanent
+components/afe/AfeDeletedTab.tsx:53,POST,/afe/afes/bulk-permanent-delete,Pattern,/api/v1/afe/afes/bulk-permanent-delete
+components/afe/AfeDeletedTab.tsx:116,POST,/afe/export-audit,Pattern,/api/v1/afe/export-audit
+components/afe/AfeEstimationTab.tsx:61,GET,/afe/afes,Pattern,/api/v1/afe/afes
+components/afe/AfeEstimationTab.tsx:142,POST,/afe/export-audit,Pattern,/api/v1/afe/export-audit
+components/afe/AfeFormDialog.tsx:80,PATCH,/afe/afes/{},Pattern,/api/v1/afe/afes/{afe_id}
+components/afe/AfeFormDialog.tsx:81,POST,/afe/afes,Pattern,/api/v1/afe/afes
+components/afe/AfeRegisterTab.tsx:78,GET,/afe/afes,Pattern,/api/v1/afe/afes
+components/afe/AfeRegisterTab.tsx:111,DELETE,/afe/afes/{},Pattern,/api/v1/afe/afes/{afe_id}
+components/afe/AfeRegisterTab.tsx:113,POST,/afe/afes/bulk-delete,Pattern,/api/v1/afe/afes/bulk-delete
+components/afe/AfeRegisterTab.tsx:126,POST,/afe/afes/import,Pattern,/api/v1/afe/afes/import
+components/afe/AfeRegisterTab.tsx:138,POST,/afe/export-audit,Pattern,/api/v1/afe/export-audit
+components/afe/AfeScopeList.tsx:54,DELETE,/afe/afes/{},Pattern,/api/v1/afe/afes/{afe_id}
+components/afe/AfeScopeList.tsx:56,POST,/afe/afes/bulk-delete,Pattern,/api/v1/afe/afes/bulk-delete
+components/afe/AfeScopeList.tsx:68,POST,/afe/export-audit,Pattern,/api/v1/afe/export-audit
+components/afe/AfeShared.tsx:50,POST,/afe/afes/{}/status,Pattern,/api/v1/afe/afes/{afe_id}/status
+components/afe/SowAdjustmentDialog.tsx:179,GET,/afe/afes/{}/estimate,Pattern,/api/v1/afe/afes/{afe_id}/estimate
+components/afe/SowAdjustmentDialog.tsx:180,GET,/afe/reference,Pattern,/api/v1/afe/reference
+components/afe/SowAdjustmentDialog.tsx:232,GET,/afe/afes/{},Pattern,/api/v1/afe/afes/{afe_id}
+components/business-dashboard/DrillThroughPanel.tsx:74,GET,/dashboard/business/wells/{},Pattern,/api/v1/dashboard/business/wells/{well_id}
+components/business-dashboard/DrillThroughPanel.tsx:572,POST,/dashboard/business/export-audit,Pattern,/api/v1/dashboard/business/export-audit
+components/catalogue/BulkPriceRevisionDialog.tsx:107,GET,/master-data/{}/price-revision-template,Dynamic or indirect,
+components/catalogue/BulkPriceRevisionDialog.tsx:147,POST,/master-data/{}/bulk-revise,Dynamic or indirect,
+components/catalogue/CatalogueItemRegister.tsx:72,GET,,Dynamic or indirect,
+components/catalogue/CatalogueItemRegister.tsx:73,GET,{}/overview,Dynamic or indirect,
+components/catalogue/CatalogueItemRegister.tsx:106,PATCH,{}/{},Dynamic or indirect,
+components/catalogue/CatalogueItemRegister.tsx:109,POST,,Dynamic or indirect,
+components/catalogue/CatalogueItemRegister.tsx:127,POST,{}/{}/revise,Dynamic or indirect,
+components/catalogue/CatalogueItemRegister.tsx:149,DELETE,{}/{},Dynamic or indirect,
+components/catalogue/CatalogueItemRegister.tsx:150,POST,{}/bulk-delete,Dynamic or indirect,
+components/catalogue/CatalogueItemRegister.tsx:163,POST,{}/import,Dynamic or indirect,
+components/catalogue/CatalogueItemRegister.tsx:177,POST,/master-data/export-audit,Pattern,/api/v1/master-data/export-audit
+components/catalogue/MasterSelect.tsx:23,GET,/master-data/{},Pattern,/api/v1/master-data/{module}
+components/catalogue/OptionSelect.tsx:37,GET,/master-data/catalogue-options,Pattern,/api/v1/master-data/catalogue-options
+components/catalogue/OptionSelect.tsx:58,POST,/master-data/catalogue-options,Pattern,/api/v1/master-data/catalogue-options
+components/catalogue/PriceHistoryDialog.tsx:14,GET,/master-data/{}/{}/revisions,Dynamic or indirect,
+components/custom-data/DetailRail.tsx:50,GET,/custom-data/datasets/{}/imports,Pattern,/api/v1/custom-data/datasets/{dataset_id}/imports
+components/custom-data/DetailRail.tsx:62,POST,/custom-data/datasets/{}/rows,Pattern,/api/v1/custom-data/datasets/{dataset_id}/rows
+components/custom-data/DetailRail.tsx:63,PUT,/custom-data/datasets/{}/rows/{},Pattern,/api/v1/custom-data/datasets/{dataset_id}/rows/{row_id}
+components/custom-data/DetailRail.tsx:78,DELETE,/custom-data/datasets/{}/rows/{},Pattern,/api/v1/custom-data/datasets/{dataset_id}/rows/{row_id}
+components/custom-data/DetailRail.tsx:92,POST,/custom-data/datasets/{}/rows/{}/restore,Pattern,/api/v1/custom-data/datasets/{dataset_id}/rows/{row_id}/restore
+components/daily-cost/BulkDailyCostPrintDialog.tsx:66,GET,/mud-cost/reconciliation,Pattern,/api/v1/mud-cost/reconciliation
+components/daily-cost/BulkDailyCostPrintDialog.tsx:69,GET,/mud-cost/material-balance,Pattern,/api/v1/mud-cost/material-balance
+components/daily-cost/BulkDailyCostPrintDialog.tsx:73,GET,/lih-cost/wells/{}/report,Pattern,/api/v1/lih-cost/wells/{well_id}/report
+components/daily-cost/BulkDailyCostPrintDialog.tsx:76,GET,/ndt-inspections/entries,Pattern,/api/v1/ndt-inspections/entries
+components/daily-cost/BulkDailyCostPrintDialog.tsx:90,GET,/daily-cost/reference,Pattern,/api/v1/daily-cost/reference
+components/daily-cost/BulkDailyCostPrintDialog.tsx:93,GET,/daily-cost/wells/{}/cost-report,Pattern,/api/v1/daily-cost/wells/{well_id}/cost-report
+components/daily-cost/BulkDailyCostPrintDialog.tsx:136,POST,/daily-cost/export-audit,Pattern,/api/v1/daily-cost/export-audit
+components/daily-cost/CreateWellSubActivity.tsx:24,POST,/rig-well/sub-activities,Pattern,/api/v1/rig-well/sub-activities
+components/daily-cost/DailyCostLineDialog.tsx:568,GET,/master-data/phases,Parameter match,/api/v1/master-data/{module}
+components/daily-cost/UnplannedSectionsDialog.tsx:68,GET,/master-data/hole-sections,Parameter match,/api/v1/master-data/{module}
+components/daily-cost/UnplannedSectionsDialog.tsx:69,GET,/master-data/phases,Parameter match,/api/v1/master-data/{module}
+components/daily-cost/UnplannedSectionsDialog.tsx:81,GET,/daily-cost/unplanned-sections,Pattern,/api/v1/daily-cost/unplanned-sections
+components/daily-cost/UnplannedSectionsDialog.tsx:142,POST,/daily-cost/unplanned-sections,Pattern,/api/v1/daily-cost/unplanned-sections
+components/daily-cost/UnplannedSectionsDialog.tsx:147,PUT,/daily-cost/unplanned-sections/{},Pattern,/api/v1/daily-cost/unplanned-sections/{section_id}
+components/daily-cost/UnplannedSectionsDialog.tsx:162,POST,/daily-cost/unplanned-sections/{}/,Dynamic or indirect,
+components/daily-cost/WellCostPrintDialog.tsx:58,GET,/daily-cost/wells/{}/cost-report,Pattern,/api/v1/daily-cost/wells/{well_id}/cost-report
+components/daily-cost/WellCostPrintDialog.tsx:61,GET,/daily-cost/wells/{}/cost-summary,Pattern,/api/v1/daily-cost/wells/{well_id}/cost-summary
+components/daily-cost/WellCostPrintDialog.tsx:63,GET,/mud-cost/reconciliation,Pattern,/api/v1/mud-cost/reconciliation
+components/daily-cost/WellCostPrintDialog.tsx:66,GET,/mud-cost/material-balance,Pattern,/api/v1/mud-cost/material-balance
+components/daily-cost/WellCostPrintDialog.tsx:70,GET,/lih-cost/wells/{}/report,Pattern,/api/v1/lih-cost/wells/{well_id}/report
+components/daily-cost/WellCostPrintDialog.tsx:71,GET,/ndt-inspections/entries,Pattern,/api/v1/ndt-inspections/entries
+components/daily-cost/WellCostPrintDialog.tsx:72,GET,/daily-cost/reference,Pattern,/api/v1/daily-cost/reference
+components/daily-cost/WellCostPrintDialog.tsx:75,POST,/daily-cost/export-audit,Pattern,/api/v1/daily-cost/export-audit
+components/daily-cost/WellProgressPanel.tsx:123,PUT,/daily-cost/wells/{}/progress,Pattern,/api/v1/daily-cost/wells/{well_id}/progress
+components/fuel-cost/FuelCompanyDialog.tsx:79,GET,/fuel-cost/companies/deleted,Pattern,/api/v1/fuel-cost/companies/deleted
+components/fuel-cost/FuelCompanyDialog.tsx:88,GET,/fuel-cost/companies/deleted,Pattern,/api/v1/fuel-cost/companies/deleted
+components/fuel-cost/FuelCompanyDialog.tsx:109,POST,/fuel-cost/companies,Pattern,/api/v1/fuel-cost/companies
+components/fuel-cost/FuelCompanyDialog.tsx:116,POST,/fuel-cost/companies,Pattern,/api/v1/fuel-cost/companies
+components/fuel-cost/FuelCompanyDialog.tsx:127,POST,/fuel-cost/companies/{}/categories,Pattern,/api/v1/fuel-cost/companies/{company_id}/categories
+components/fuel-cost/FuelCompanyDialog.tsx:332,POST,/fuel-cost/companies/{}/restore,Pattern,/api/v1/fuel-cost/companies/{company_id}/restore
+components/fuel-cost/FuelCompanyDialog.tsx:344,PUT,/fuel-cost/companies/{},Pattern,/api/v1/fuel-cost/companies/{company_id}
+components/fuel-cost/FuelCompanyDialog.tsx:359,DELETE,/fuel-cost/companies/{},Pattern,/api/v1/fuel-cost/companies/{company_id}
+components/fuel-cost/FuelCompanyDialog.tsx:394,DELETE,/fuel-cost/categories/{},Pattern,/api/v1/fuel-cost/categories/{category_id}
+components/fuel-cost/FuelConsumptionDialog.tsx:732,POST,/fuel-cost/companies,Pattern,/api/v1/fuel-cost/companies
+components/fuel-cost/FuelConsumptionDialog.tsx:758,POST,/fuel-cost/companies/{}/categories,Pattern,/api/v1/fuel-cost/companies/{company_id}/categories
+components/fuel-cost/FuelLinesLedger.tsx:98,GET,/fuel-cost/rigs/{}/lines,Pattern,/api/v1/fuel-cost/rigs/{rig_id}/lines
+components/fuel-cost/FuelLinesLedger.tsx:140,GET,/fuel-cost/rigs/{}/lines,Pattern,/api/v1/fuel-cost/rigs/{rig_id}/lines
+components/fuel-cost/FuelLinesLedger.tsx:145,POST,/fuel-cost/export-audit,Pattern,/api/v1/fuel-cost/export-audit
+components/invoice/InvoiceControlCentreBand.tsx:17,GET,/invoice-processing/control-centre,Pattern,/api/v1/invoice-processing/control-centre
+components/invoice/InvoiceGovernanceConfigTabs.tsx:20,GET,/invoice-processing/workspace-settings,Pattern,/api/v1/invoice-processing/workspace-settings
+components/invoice/InvoiceGovernanceConfigTabs.tsx:29,PUT,/invoice-processing/workspace-settings,Pattern,/api/v1/invoice-processing/workspace-settings
+components/invoice/InvoiceGovernanceConfigTabs.tsx:101,GET,/invoice-processing/sla-rules,Pattern,/api/v1/invoice-processing/sla-rules
+components/invoice/InvoiceGovernanceConfigTabs.tsx:112,PUT,/invoice-processing/sla-rules,Pattern,/api/v1/invoice-processing/sla-rules
+components/invoice/InvoiceGovernanceConfigTabs.tsx:190,GET,/invoice-processing/holidays,Pattern,/api/v1/invoice-processing/holidays
+components/invoice/InvoiceGovernanceConfigTabs.tsx:200,POST,/invoice-processing/holidays,Pattern,/api/v1/invoice-processing/holidays
+components/invoice/InvoiceGovernanceConfigTabs.tsx:222,DELETE,/invoice-processing/holidays/{},Pattern,/api/v1/invoice-processing/holidays/{holiday_id}
+components/operations/RegisterActions.tsx:40,POST,/operations/{}/bulk-{},Dynamic or indirect,
+components/reports/WellBundlePdfDialog.tsx:92,GET,/daily-cost/reference,Pattern,/api/v1/daily-cost/reference
+components/templates/TemplateEditorDialog.tsx:59,GET,/afe/reference,Pattern,/api/v1/afe/reference
+components/templates/TemplateEditorDialog.tsx:60,GET,/master-data/hole-sections,Parameter match,/api/v1/master-data/{module}
+components/templates/TemplateEditorDialog.tsx:61,GET,/master-data/phases,Parameter match,/api/v1/master-data/{module}
+components/templates/TemplateEditorDialog.tsx:95,GET,/record-templates/{},Pattern,/api/v1/record-templates/{template_id}
+components/templates/TemplateEditorDialog.tsx:193,PUT,/record-templates/{},Pattern,/api/v1/record-templates/{template_id}
+components/templates/TemplateEditorDialog.tsx:194,POST,/record-templates,Pattern,/api/v1/record-templates
+components/templates/TemplatePickerDialog.tsx:45,GET,/record-templates,Pattern,/api/v1/record-templates
+components/templates/TemplatePickerDialog.tsx:66,GET,/record-templates/{},Pattern,/api/v1/record-templates/{template_id}
+components/templates/TemplatePickerDialog.tsx:67,POST,/record-templates/{}/preview,Pattern,/api/v1/record-templates/{template_id}/preview
+pages/operations/Documents.tsx:106,GET,/operations/documents/{}/download,Pattern,/api/v1/operations/documents/{document_id}/download
+pages/operations/Documents.tsx:154,PUT,/operations/documents/{},Pattern,/api/v1/operations/documents/{document_id}
+pages/operations/Library.tsx:212,GET,/master-data/phases,Parameter match,/api/v1/master-data/{module}
+pages/operations/Library.tsx:225,GET,,Dynamic or indirect,
+pages/operations/Library.tsx:289,POST,{}/bulk-{},Dynamic or indirect,
+pages/operations/Library.tsx:497,?,,Dynamic or indirect,
+pages/operations/Library.tsx:623,POST,,Dynamic or indirect,
+pages/operations/Plans.tsx:434,POST,/operations/plans/bulk-permanent-delete,Pattern,/api/v1/operations/plans/bulk-permanent-delete
+pages/operations/Plans.tsx:439,?,/operations/plans/{},Dynamic or indirect,
+pages/operations/ReportDetail.tsx:1304,GET,/operations/documents/{}/download,Pattern,/api/v1/operations/documents/{document_id}/download
+pages/operations/ReportImportPage.tsx:85,POST,/operations/reports/import,Pattern,/api/v1/operations/reports/import

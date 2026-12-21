@@ -1,0 +1,19 @@
+mh.log:draft 200 1000.00000000 900.00000000
+mh.log:paths [('PH', 'active', 2), ('MH', 'planned', 0)]
+mh.log:original,revised,targets 3000.00000000 3000.00000000 [('PH-01', '3000.00000000', '3000.00000000'), ('MH-01', None, '0E-8')]
+mh.log:replay 201 True
+mh.log:paths [('PH', 'active', 2), ('MH', 'planned', 0)]
+mh.log:original,revised,targets 3000.00000000 3000.00000000 [('PH-01', '3000.00000000', '3000.00000000'), ('MH-01', None, '0E-8')]
+mh.log:replay 201 True
+probe.log:started [(None, 'planned'), (None, 'planned')]
+probe.log:meters 304.80000000
+probe.log:annual 2024 {"year":2024,"wells_spudded":0,"wells_worked":0,"wells_drilling_completed":0,"occurrences_started":0,"occurrences_finished":0,"wb_outcomes":{"completed":0,"abandoned":0,"cancelled":0,"other":0},"path_starts_by_type":{"PH":0,"MH":0,"ST":0},"st_decisions":0,"distinct_wells_in_scope":null}
+probe.log:annual 2025 {"year":2025,"wells_spudded":0,"wells_worked":1,"wells_drilling_completed":0,"occurrences_started":0,"occurrences_finished":0,"wb_outcomes":{"completed":0,"abandoned":0,"cancelled":0,"other":0},"path_starts_by_type":{"PH":0,"MH":0,"ST":0},"st_decisions":0,"distinct_wells_in_scope":null}
+probe.log:annual 2026 {"year":2026,"wells_spudded":0,"wells_worked":1,"wells_drilling_completed":0,"occurrences_started":0,"occurrences_finished":0,"wb_outcomes":{"completed":0,"abandoned":0,"cancelled":0,"other":0},"path_starts_by_type":{"PH":0,"MH":0,"ST":0},"st_decisions":0,"distinct_wells_in_scope":null}
+probe.log:annual 2027 {"year":2027,"wells_spudded":0,"wells_worked":1,"wells_drilling_completed":0,"occurrences_started":0,"occurrences_finished":0,"wb_outcomes":{"completed":0,"abandoned":0,"cancelled":0,"other":0},"path_starts_by_type":{"PH":0,"MH":0,"ST":0},"st_decisions":0,"distinct_wells_in_scope":null}
+period.log:slice 2024 304.80000000 304.80000000 False
+period.log:slice 2025 304.80000000 304.80000000 True
+period.log:slice 2026 304.80000000 0E-8 True
+st.log:ST 500 0 422 outside verified coverage
+st.log:ST 100 0 201 ST-01
+st.log:ST 100 1 201 ST-02

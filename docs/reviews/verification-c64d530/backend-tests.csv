@@ -1,0 +1,616 @@
+Test node,Result,First assertion excerpt,Listed failing at historical b937d91
+tests/test_account_lifecycle.py::test_a_delegated_administrator_cannot_act_on_the_owner_account,pass,,No
+tests/test_account_lifecycle.py::test_a_replayed_refresh_token_revokes_every_session,pass,,No
+tests/test_account_lifecycle.py::test_a_strong_password_is_accepted,pass,,No
+tests/test_account_lifecycle.py::test_an_account_created_by_an_administrator_can_be_forced_to_choose_its_own_password,pass,,No
+tests/test_account_lifecycle.py::test_an_expired_password_forces_a_change_before_the_workspace_reopens,pass,,No
+tests/test_account_lifecycle.py::test_archives_never_carry_credentials_or_access_control,pass,,No
+tests/test_account_lifecycle.py::test_backup_paths_refuse_symlinks_and_escape_attempts,pass,,No
+tests/test_account_lifecycle.py::test_logout_all_invalidates_the_access_token,pass,,No
+tests/test_account_lifecycle.py::test_production_turns_api_documentation_off,pass,,No
+tests/test_account_lifecycle.py::test_proxy_identity_is_only_believed_from_a_configured_proxy,pass,,No
+tests/test_account_lifecycle.py::test_report_csv_neutralises_formula_text_end_to_end,pass,,No
+tests/test_account_lifecycle.py::test_settings_never_render_secrets,pass,,No
+tests/test_account_lifecycle.py::test_the_same_delegated_administrator_can_still_serve_a_normal_account,pass,,No
+tests/test_account_lifecycle.py::test_weak_passwords_are_rejected[=1+1],pass,,No
+tests/test_account_lifecycle.py::test_weak_passwords_are_rejected[Password123!],pass,,No
+tests/test_account_lifecycle.py::test_weak_passwords_are_rejected[Qwerty12345!],pass,,No
+tests/test_account_lifecycle.py::test_weak_passwords_are_rejected[abcdefghijkl],pass,,No
+tests/test_account_lifecycle.py::test_weak_passwords_are_rejected[password],pass,,No
+tests/test_afe.py::test_afe_endpoints_enforce_tenant_isolation_and_rbac,pass,,No
+tests/test_afe.py::test_afe_needs_a_configured_plan_for_create_estimate_save_and_submit,pass,,No
+tests/test_afe.py::test_afe_prices_and_validates_only_the_selected_configuration_scope,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_afe.py::test_afe_register_requires_configured_well_and_matching_rig_and_unique_codes,pass,,No
+tests/test_afe.py::test_bit_override_uses_master_currency_and_lump_sums_round_trip_with_separate_lines,pass,,No
+tests/test_afe.py::test_completion_only_well_supports_scoped_afe_creation_and_import,pass,,No
+tests/test_afe.py::test_day_rate_scope_rows_reject_duplicates_unknown_sections_and_one_time_days,pass,,No
+tests/test_afe.py::test_day_rate_split_is_per_section_and_one_time_charges_stay_well_level,pass,,No
+tests/test_afe.py::test_engine_converts_hours_and_accepts_fractional_days,pass,,No
+tests/test_afe.py::test_engine_converts_lines_and_sections_only_when_every_rate_is_present,pass,,No
+tests/test_afe.py::test_engine_currency_rules_pick_standard_and_report_missing_rates,pass,,No
+tests/test_afe.py::test_engine_day_rate_scope_rates_prices_each_section_once_and_adds_them,pass,,No
+tests/test_afe.py::test_engine_explicit_operation_days_replace_planned_days_and_warn_without_rate,pass,,No
+tests/test_afe.py::test_engine_per_section_and_per_service_rates_are_scoped_and_out_of_config_is_flagged,pass,,No
+tests/test_afe.py::test_engine_scope_rate_for_one_phase_leaves_the_other_phase_unpriced,pass,,No
+tests/test_afe.py::test_engine_section_rate_covers_only_the_phases_without_their_own_rate,pass,,No
+tests/test_afe.py::test_engine_shared_rate_covers_every_remaining_scope_and_scope_days_override_planned_days,pass,,No
+tests/test_afe.py::test_engine_splits_well_wide_day_rates_by_planned_days_and_keeps_one_time_well_level,pass,,No
+tests/test_afe.py::test_engine_warns_when_currencies_are_mixed_and_rounds_half_up,pass,,No
+tests/test_afe.py::test_estimate_carries_the_status_history_the_printed_signoff_block_needs,pass,,No
+tests/test_afe.py::test_import_reports_row_errors_and_export_print_and_overview_are_audited,pass,,No
+tests/test_afe.py::test_invalid_lines_are_reported_together_and_inactive_master_records_are_rejected,pass,,No
+tests/test_afe.py::test_mixed_currency_estimate_needs_standard_currency_and_rates_then_converts_totals,pass,,No
+tests/test_afe.py::test_one_day_rate_service_saves_three_section_rates_and_totals_once_per_scope,pass,,No
+tests/test_afe.py::test_per_section_and_per_service_lines_save_and_price_in_scope,pass,,No
+tests/test_afe.py::test_preview_prices_without_writing_and_save_round_trips_without_duplicates,pass,,No
+tests/test_afe.py::test_provisioning_seeds_afe_capabilities_for_new_tenants,pass,,No
+tests/test_afe.py::test_scoped_plans_keep_rows_units_days_and_lifecycles_independent,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_afe.py::test_service_and_consumable_currency_codes_are_normalised_to_upper_case,pass,,No
+tests/test_afe.py::test_single_currency_estimate_needs_no_rates_and_ignores_a_stored_standard,pass,,No
+tests/test_afe.py::test_soft_delete_restore_permanent_delete_and_bulk_actions_are_audited,pass,,No
+tests/test_afe.py::test_status_moves_are_controlled_from_estimate_and_gated_by_permission,pass,,No
+tests/test_assistant.py::test_data_health_and_status_answers_come_from_the_workspace,pass,,No
+tests/test_assistant.py::test_knowledge_answers_quote_memory_and_give_a_route,pass,,No
+tests/test_assistant.py::test_overview_seeds_the_constant_memory,pass,,No
+tests/test_assistant.py::test_permissions_decide_both_the_figures_and_the_answer,pass,,No
+tests/test_assistant.py::test_the_transcript_is_private_to_the_caller,pass,,No
+tests/test_assistant.py::test_workspace_memory_is_used_and_isolated,pass,,No
+tests/test_audit.py::test_login_failures_are_audited_and_list_is_permission_gated,pass,,No
+tests/test_audit.py::test_mutations_write_column_wise_audit_entries,pass,,No
+tests/test_audit_grant_migration.py::test_audit_grant_migration_preserves_users_passwords_and_audit_rows,failure,AssertionError: INFO  [alembic.runtime.migration] Context impl SQLiteImpl.,Yes
+tests/test_backup.py::test_a_tampered_archive_is_reported_as_a_checksum_mismatch,pass,,No
+tests/test_backup.py::test_cleanup_honours_the_minimum_keep_and_never_touches_a_live_request,pass,,No
+tests/test_backup.py::test_download_and_delete_are_capability_gated_and_tenant_scoped,pass,,No
+tests/test_backup.py::test_expiry_sweep_is_idempotent_and_does_not_retry,pass,,No
+tests/test_backup.py::test_import_rejects_a_file_that_is_not_an_archive,pass,,No
+tests/test_backup.py::test_lease_renewal_is_visible_and_superseded_worker_is_fenced,pass,,No
+tests/test_backup.py::test_only_one_backup_runs_at_a_time_and_full_scope_is_refused_multi_tenant,pass,,No
+tests/test_backup.py::test_quota_backfill_respects_explicit_limits_and_rollback,pass,,No
+tests/test_backup.py::test_readiness_reports_an_unwritable_directory,pass,,No
+tests/test_backup.py::test_rejected_request_cannot_be_validated_or_executed,pass,,No
+tests/test_backup.py::test_restore_rejects_an_archive_from_another_workspace,pass,,No
+tests/test_backup.py::test_restore_request_list_and_validation_history,pass,,No
+tests/test_backup.py::test_restore_requires_two_people_and_one_open_request,pass,,No
+tests/test_backup.py::test_restore_round_trip_brings_back_deleted_rows_and_removes_later_ones,pass,,No
+tests/test_backup.py::test_scheduler_takes_a_due_backup_once_and_advances_the_schedule,pass,,No
+tests/test_backup.py::test_settings_defaults_and_schedule_calculation,pass,,No
+tests/test_backup.py::test_settings_need_the_settings_capability,pass,,No
+tests/test_backup.py::test_settings_reject_a_path_and_an_unknown_field,pass,,No
+tests/test_backup.py::test_uncompressed_backup_and_preserved_ledgers,pass,,No
+tests/test_backup.py::test_workspace_backup_writes_a_readable_archive,pass,,No
+tests/test_bootstrap.py::test_bootstrap_is_disabled_on_request,pass,,No
+tests/test_bootstrap.py::test_check_and_flag_modes_of_the_cli,pass,,No
+tests/test_bootstrap.py::test_declining_the_prompt_changes_nothing,pass,,No
+tests/test_bootstrap.py::test_env_variables_seed_without_a_terminal,pass,,No
+tests/test_bootstrap.py::test_guided_run_without_a_terminal_reports_instead_of_guessing,pass,,No
+tests/test_bootstrap.py::test_interactive_setup_seeds_a_working_administrator,pass,,No
+tests/test_bootstrap.py::test_master_data_migration_backfills_capabilities_for_existing_owners,pass,,No
+tests/test_bootstrap.py::test_missing_admin_is_reported_without_writing,pass,,No
+tests/test_bootstrap.py::test_provisioning_rejects_invalid_input,pass,,No
+tests/test_bootstrap.py::test_startup_on_an_empty_database_never_blocks_or_prompts,pass,,No
+tests/test_bootstrap.py::test_unmigrated_database_is_reported_and_can_be_migrated,pass,,No
+tests/test_bootstrap.py::test_user_delete_capability_backfills_only_owner,pass,,No
+tests/test_business_dashboard.py::test_business_dashboard_aggregates_plan_budget_and_actuals,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_business_dashboard.py::test_business_dashboard_respects_rbac_and_tenant_scope,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_business_dashboard.py::test_business_dashboard_uses_allocated_hours_for_fractional_npt_upa_days,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_business_dashboard.py::test_dashboard_actual_days_are_exact_fractional_elapsed_time,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_catalogue.py::test_bulk_delete_restore_and_purge,pass,,No
+tests/test_catalogue.py::test_bulk_price_revision_is_all_or_nothing_and_rejects_unknown_or_duplicate_codes,pass,,No
+tests/test_catalogue.py::test_bulk_price_revision_reports_rows_unchanged_missing_and_deleted_and_renamed_columns,pass,,No
+tests/test_catalogue.py::test_drill_bit_serial_is_unique_and_priced_like_tangibles,pass,,No
+tests/test_catalogue.py::test_fuel_types_are_a_user_managed_list_with_price_revisions,pass,,No
+tests/test_catalogue.py::test_import_creates_lists_updates_existing_and_reports_row_errors,pass,,No
+tests/test_catalogue.py::test_mud_chemicals_and_cement_additives_enforce_unique_names_and_unit_rates,pass,,No
+tests/test_catalogue.py::test_overview_audit_and_rbac,pass,,No
+tests/test_catalogue.py::test_price_revision_template_carries_the_current_prices_and_bulk_upload_revises_them,pass,,No
+tests/test_catalogue.py::test_rates_change_only_through_revisions_with_reason_and_history,pass,,No
+tests/test_catalogue.py::test_relaxed_duplicate_rule_for_tangibles,pass,,No
+tests/test_catalogue.py::test_removing_values_in_use_keeps_records_and_blocks_purge,pass,,No
+tests/test_catalogue.py::test_soft_delete_restore_and_permanent_delete_removes_history,pass,,No
+tests/test_catalogue.py::test_subcategory_must_belong_to_selected_category,pass,,No
+tests/test_catalogue.py::test_tangible_code_is_manual_and_final_cost_uses_uplift,pass,,No
+tests/test_catalogue.py::test_tangible_code_must_be_supplied_and_is_unique,pass,,No
+tests/test_cost_intelligence.py::test_a_steady_well_on_plan_raises_nothing,pass,,No
+tests/test_cost_intelligence.py::test_a_step_to_a_new_level_and_a_recurring_peak_are_not_spikes,pass,,No
+tests/test_cost_intelligence.py::test_creeping_cost_is_caught_and_dated,pass,,No
+tests/test_cost_intelligence.py::test_every_finding_explains_itself_and_scores_are_bounded,pass,,No
+tests/test_cost_intelligence.py::test_finding_read_states_are_personal_tenant_scoped_audited_and_reversible,pass,,No
+tests/test_cost_intelligence.py::test_forecast_overrun_and_recorded_overrun_are_distinguished,pass,,No
+tests/test_cost_intelligence.py::test_one_day_keyed_ten_times_too_high_is_the_only_spike,pass,,No
+tests/test_cost_intelligence.py::test_overview_matches_the_dashboard_and_respects_access,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_cost_intelligence.py::test_schedule_npt_and_record_gaps,pass,,No
+tests/test_cost_intelligence.py::test_short_records_are_left_alone,pass,,No
+tests/test_cost_intelligence.py::test_the_capabilities_are_provisioned,pass,,No
+tests/test_cost_intelligence.py::test_unknown_figures_skip_checks_instead_of_guessing,pass,,No
+tests/test_costing_sets.py::test_costing_sets_are_private_tenant_scoped_and_keep_stale_item_snapshots,pass,,No
+tests/test_costing_sets.py::test_global_sets_are_workspace_visible_but_only_owner_can_modify,pass,,No
+tests/test_custom_data.py::test_entity_matching_links_and_never_creates_wells,pass,,No
+tests/test_custom_data.py::test_import_preview_commit_update_upsert_and_replace,pass,,No
+tests/test_custom_data.py::test_import_rejects_unknown_modes_and_bad_files,pass,,No
+tests/test_custom_data.py::test_manual_rows_grid_and_soft_delete,pass,,No
+tests/test_custom_data.py::test_permissions_gate_every_surface,pass,,No
+tests/test_custom_data.py::test_report_builder_reads_a_dataset_as_a_virtual_source,pass,,No
+tests/test_custom_data.py::test_schema_is_frozen_once_the_dataset_holds_rows,pass,,No
+tests/test_custom_data.py::test_starter_templates_and_create_from_template,pass,,No
+tests/test_daily_cost.py::test_bulk_deleted_entries_purge_clears_owned_baselines_too,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_classify_activity_derives_planned_upa_and_npt,pass,,No
+tests/test_daily_cost.py::test_cost_report_exposes_the_well_scope_used_by_the_print_title,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_cost_report_groups_services_by_the_configured_service_group,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_current_afe_rates_are_versioned_without_repricing_history,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_daily_cost_classification_is_derived_from_the_master_data_activity,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_daily_cost_flush_database_errors_return_an_actionable_conflict,pass,,No
+tests/test_daily_cost.py::test_daily_cost_import_reports_an_unknown_charging_basis_instead_of_failing,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_daily_cost_is_tenant_scoped_and_rejects_unjustified_upa,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_daily_cost_lines_require_sub_activity_and_split_service_by_sub_activity,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_daily_cost_locks_rates_prices_bulk_actuals_and_tracks_submission,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_daily_cost_reference_and_sheet_survive_an_unusable_afe,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_daily_cost_requires_configured_well_sub_activities,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_daily_reports_follow_the_afe_service_group_configuration,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_daily_sheets_follow_the_well_status_ladder,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_deleted_entries_purge_cascades_locked_baselines_afe_well_and_rig,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_draft_sheet_date_correction_keeps_costs_locks_and_reorders_cumulative_totals,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_every_daily_cost_write_locks_without_a_join,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_itemized_service_costs_roundtrip_preview_and_submit,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_moved_sheet_code_falls_back_when_the_new_day_code_is_already_taken,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_ndt_inspections_bulk_lines_filters_and_deleted_lifecycle,pass,,No
+tests/test_daily_cost.py::test_one_time_day_rate_is_charged_once_even_when_quantity_is_entered,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_other_expense_entry_rules_remarks_scope_and_rate,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_other_expense_remarks_are_enforced_by_the_database_too,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_other_expense_rows_import_with_aliases_and_are_audited,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_other_expenses_are_accounted_separately_and_deducted_from_the_afe,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_other_expenses_flow_into_well_analysis_register_and_print,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_other_expenses_follow_the_sheet_tenant_rbac_and_workflow_rules,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_purge_owns_afe_revisions_and_names_other_modules_instead_of_failing_with_500,pass,,No
+tests/test_daily_cost.py::test_register_shows_only_the_latest_sheet_per_rig_and_drops_inactive_rigs,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_report_lines_follow_the_afe_estimate_order,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_report_settings_and_day_split_live_in_the_register,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_responsible_party_separates_booked_cost_from_npt_upa_liability,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_row_lock_helper_stays_single_table_for_every_daily_cost_model,pass,,No
+tests/test_daily_cost.py::test_scoped_day_rate_allowances_fan_out_once_per_section_and_club_actuals,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_well_analysis_never_sums_mixed_standard_currencies,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_well_cost_report_is_complete_scoped_and_respects_dates_status_and_deletion,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_well_cost_report_requires_read_and_export_and_audits_scope,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_well_cost_summary_reports_daily_and_factor_views,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_daily_cost.py::test_whole_well_time_validation_deduplicates_repeated_service_charges,pass,,No
+tests/test_daily_cost_amendment_migration.py::test_amendment_created_at_is_added_and_backfilled,failure,AssertionError: INFO  [alembic.runtime.migration] Context impl SQLiteImpl.,No
+tests/test_database_browser.py::test_catalogue_lists_workspace_tables_with_tenant_row_counts,pass,,No
+tests/test_database_browser.py::test_child_tables_are_scoped_through_their_foreign_keys,pass,,No
+tests/test_database_browser.py::test_csv_cells_neutralise_formulas_and_format_values,pass,,No
+tests/test_database_browser.py::test_export_audit_records_grid_structure_and_catalogue_exports,failure,"AssertionError: assert 'Exported 1 row of users as XLSX (rows)' in ['[client_generated, client-reported count] Exported 1 row of u",Yes
+tests/test_database_browser.py::test_export_audit_rejects_bad_input_and_unknown_tables,pass,,No
+tests/test_database_browser.py::test_export_limit_is_enforced_before_streaming,pass,,No
+tests/test_database_browser.py::test_full_csv_download_is_scoped_audited_and_safe,pass,,No
+tests/test_database_browser.py::test_hidden_column_rules_and_grouping,pass,,No
+tests/test_database_browser.py::test_migration_backfills_existing_owners,pass,,No
+tests/test_database_browser.py::test_other_tenant_grants_do_not_open_this_workspace,pass,,No
+tests/test_database_browser.py::test_permissions_are_declared_and_owners_receive_them,pass,,No
+tests/test_database_browser.py::test_read_only_grant_cannot_download_or_export,pass,,No
+tests/test_database_browser.py::test_requires_authentication_and_the_read_permission,pass,,No
+tests/test_database_browser.py::test_row_preview_is_capped_and_reports_truncation,pass,,No
+tests/test_database_browser.py::test_rows_never_include_other_tenants_or_credentials,pass,,No
+tests/test_database_browser.py::test_structure_describes_columns_keys_and_indexes_without_secrets,pass,,No
+tests/test_database_browser.py::test_unknown_or_hidden_tables_are_not_found[../users],pass,,No
+tests/test_database_browser.py::test_unknown_or_hidden_tables_are_not_found[alembic_version],pass,,No
+tests/test_database_browser.py::test_unknown_or_hidden_tables_are_not_found[nope],pass,,No
+tests/test_database_browser.py::test_unknown_or_hidden_tables_are_not_found[refresh_sessions],pass,,No
+tests/test_database_browser.py::test_unknown_or_hidden_tables_are_not_found[sqlite_master],pass,,No
+tests/test_database_browser.py::test_unknown_or_hidden_tables_are_not_found[users;DROP TABLE users],pass,,No
+"tests/test_decimal_precision.py::test_afe_editable_decimal_responses_use_plain_notation[ConsumableLineOut-values1-""estimated_amount"":""0.730""]",pass,,No
+"tests/test_decimal_precision.py::test_afe_editable_decimal_responses_use_plain_notation[ExchangeRateOut-values3-""rate"":""1.230""]",pass,,No
+"tests/test_decimal_precision.py::test_afe_editable_decimal_responses_use_plain_notation[ServiceLineOut-values0-""service_amount"":""0.000""]",pass,,No
+"tests/test_decimal_precision.py::test_afe_editable_decimal_responses_use_plain_notation[TangibleLineOut-values2-""quantity"":""100""]",pass,,No
+tests/test_decimal_precision.py::test_all_decimal_database_columns_retain_three_places,failure,assert False,Yes
+tests/test_decimal_precision.py::test_calculation_helpers_do_not_round_before_three_places,pass,,No
+tests/test_decimal_precision.py::test_currency_and_fractional_day_pricing_round_only_the_result,pass,,No
+tests/test_decimal_precision.py::test_float_entry_schemas_share_the_three_decimal_limit[AfeSowServiceLineIn-valid9-service_amount],pass,,No
+tests/test_decimal_precision.py::test_float_entry_schemas_share_the_three_decimal_limit[ConfigurationPhaseIn-valid0-days],pass,,No
+tests/test_decimal_precision.py::test_float_entry_schemas_share_the_three_decimal_limit[ConfigurationSectionIn-valid1-from_depth],pass,,No
+tests/test_decimal_precision.py::test_float_entry_schemas_share_the_three_decimal_limit[DailyCostEntryCreate-valid8-usd_exchange_rate],pass,,No
+tests/test_decimal_precision.py::test_float_entry_schemas_share_the_three_decimal_limit[ExchangeRateIn-valid6-rate],pass,,No
+tests/test_decimal_precision.py::test_float_entry_schemas_share_the_three_decimal_limit[MudCostLineIn-valid7-amount],pass,,No
+tests/test_decimal_precision.py::test_float_entry_schemas_share_the_three_decimal_limit[PlanPhaseIn-valid10-days],pass,,No
+tests/test_decimal_precision.py::test_float_entry_schemas_share_the_three_decimal_limit[RateIn-valid3-unit_rate],pass,,No
+tests/test_decimal_precision.py::test_float_entry_schemas_share_the_three_decimal_limit[ScopeDaysIn-valid5-quantity],pass,,No
+tests/test_decimal_precision.py::test_float_entry_schemas_share_the_three_decimal_limit[ScopeRateIn-valid4-unit_rate],pass,,No
+tests/test_decimal_precision.py::test_float_entry_schemas_share_the_three_decimal_limit[UnitRevise-valid2-unit_rate],pass,,No
+tests/test_decimal_precision.py::test_shared_decimal_contract_accepts_three_places_and_rejects_four,pass,,No
+tests/test_depth_and_usd_standardization.py::test_depth_to_meters_uses_exact_international_foot,pass,,No
+tests/test_depth_and_usd_standardization.py::test_mixed_ft_and_m_wells_last_entered_depth_and_usd_conversion_end_to_end,pass,,No
+tests/test_drilling_paths.py::test_a05_nested_sidetrack_and_invalid_links_are_refused,failure,"AssertionError: {""detail"":""Management requires wellbore reporting. Enable reporting before management, or explicitly turn both off",No
+tests/test_drilling_paths.py::test_a23_ph_only_configuration_has_no_mh_placeholder_and_defaults_unchanged,failure,"AssertionError: {""detail"":""Enhanced wellbore writes are disabled for this workspace. A workspace owner can enable management under",No
+tests/test_drilling_paths.py::test_a24_late_mh_is_added_once_and_never_extends_the_original_plan,failure,"AssertionError: {""detail"":""Management requires wellbore reporting. Enable reporting before management, or explicitly turn both off",No
+tests/test_drilling_paths.py::test_a25_sidetrack_gates_and_unplanned_origin_for_life,failure,"AssertionError: {""detail"":""Management requires wellbore reporting. Enable reporting before management, or explicitly turn both off",No
+tests/test_drilling_paths.py::test_a27_a28_exact_conversion_and_union_arithmetic,failure,"AssertionError: {""detail"":""Management requires wellbore reporting. Enable reporting before management, or explicitly turn both off",No
+tests/test_drilling_paths.py::test_a30_a32_planned_remaining_out_of_plan_enlargement_and_period_split,failure,"AssertionError: {""detail"":""Management requires wellbore reporting. Enable reporting before management, or explicitly turn both off",No
+tests/test_drilling_paths.py::test_a31_corrections_supersede_and_pending_evidence_is_excluded,failure,"AssertionError: {""detail"":""Management requires wellbore reporting. Enable reporting before management, or explicitly turn both off",No
+tests/test_drilling_paths.py::test_rollout_gate_blocks_enhanced_writes_until_enabled_and_reads_stay_open,failure,"AssertionError: {""detail"":""Enhanced wellbore writes are disabled for this workspace. A workspace owner can enable management under",No
+tests/test_drilling_paths.py::test_well_purge_removes_paths_instances_and_intervals,failure,"AssertionError: {""detail"":""Management requires wellbore reporting. Enable reporting before management, or explicitly turn both off",No
+tests/test_entry_checks.py::test_a_clean_day_has_no_findings,pass,,No
+tests/test_entry_checks.py::test_a_failure_inside_the_checks_never_breaks_the_sheet,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_entry_checks.py::test_a_new_afe_is_judged_by_its_own_workspace_and_no_other,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_entry_checks.py::test_a_repeated_line_a_missing_usual_line_and_an_unusual_day,pass,,No
+tests/test_entry_checks.py::test_a_slip_in_one_of_several_lines_is_found_in_the_right_line,pass,,No
+tests/test_entry_checks.py::test_a_slip_on_one_of_two_lines_names_that_line,pass,,No
+tests/test_entry_checks.py::test_a_well_drilled_deeper_than_planned_is_progress_not_a_slip,pass,,No
+tests/test_entry_checks.py::test_an_exchange_rate_entered_the_other_way_round_is_recognised_once,pass,,No
+tests/test_entry_checks.py::test_an_exchange_rate_that_agrees_with_the_estimate_or_the_other_sheets_is_silent,pass,,No
+tests/test_entry_checks.py::test_an_extra_zero_on_a_quantity_is_a_warning_with_the_corrected_value,pass,,No
+tests/test_entry_checks.py::test_an_override_is_compared_with_the_locked_rate_in_the_same_money,pass,,No
+tests/test_entry_checks.py::test_completion_work_may_visit_depths_in_any_order,pass,,No
+tests/test_entry_checks.py::test_depth_in_the_wrong_unit_backwards_or_outside_the_plan,pass,,No
+tests/test_entry_checks.py::test_entry_checks_follow_tenant_permission_and_draft_rules,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_entry_checks.py::test_exchange_rate_and_depth_checks_on_saved_sheets,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_entry_checks.py::test_findings_are_stable_and_ordered_warnings_first,pass,,No
+tests/test_entry_checks.py::test_hours_booked_as_days_offers_the_unit_not_a_new_figure,pass,,No
+tests/test_entry_checks.py::test_keeping_a_value_as_entered_is_audited_and_lapses_when_the_value_changes,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_entry_checks.py::test_keying_slips_are_recognised_and_the_correction_is_offered,pass,,No
+tests/test_entry_checks.py::test_more_than_a_day_is_remarked_even_before_there_is_any_history,pass,,No
+tests/test_entry_checks.py::test_ordinary_variation_stays_silent_and_a_short_history_is_trusted_less,pass,,No
+tests/test_entry_checks.py::test_preview_points_out_slips_and_a_finding_never_blocks_the_save,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_entry_checks.py::test_profile_is_a_median_and_a_spread_and_needs_no_history_to_exist,pass,,No
+tests/test_entry_checks.py::test_ratios_and_figures_read_like_a_sentence,pass,,No
+tests/test_entry_checks.py::test_reviews_are_removed_with_their_sheet,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_entry_checks.py::test_the_early_dismissal_never_disagrees_with_the_full_measurement,pass,,No
+tests/test_entry_checks.py::test_the_entry_check_tables_are_added_and_removed_by_their_own_revision,pass,,No
+tests/test_entry_checks.py::test_the_well_review_lists_the_sheets_that_need_a_look,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_fuel_cost.py::test_fuel_first_day_removal_keeps_the_carry_forward_and_import_revives_companies,pass,,No
+tests/test_fuel_cost.py::test_fuel_import_groups_rows_updates_idempotently_and_reports_errors,pass,,No
+tests/test_fuel_cost.py::test_fuel_ledger_wording_is_configured_not_hardcoded,pass,,No
+tests/test_fuel_cost.py::test_fuel_opening_stock_override_permission_and_carry_forward,pass,,No
+tests/test_fuel_cost.py::test_fuel_recent_five_days_rig_saving_summary_rollups_and_large_ledger,pass,,No
+tests/test_fuel_cost.py::test_fuel_register_lifecycle_tenant_isolation_and_audit,pass,,No
+tests/test_fuel_cost.py::test_fuel_register_material_balance_and_company_classification,pass,,No
+tests/test_fuel_cost.py::test_register_company_from_master_vendor_without_name,pass,,No
+tests/test_intelligence_and_reporting_enhancements.py::test_assistant_price_lookup_cost_search_and_rbac,pass,,No
+tests/test_intelligence_and_reporting_enhancements.py::test_end_of_scope_tangible_booking_does_not_trigger_spike_drift_or_at_risk,pass,,No
+tests/test_intelligence_and_reporting_enhancements.py::test_smarter_domain_checks_upa_and_depth_mismatch,pass,,No
+tests/test_intelligence_and_reporting_enhancements.py::test_tangible_only_closeout_sheet_does_not_fire_cost_dip,pass,,No
+tests/test_invoice_configuration_migration.py::test_invoice_configuration_migration_preserves_existing_rows,failure,AssertionError: INFO  [alembic.runtime.migration] Context impl SQLiteImpl.,No
+tests/test_invoice_management.py::test_domain_lifecycle_invariants,pass,,No
+tests/test_invoice_management.py::test_end_to_end_inbox_idvs_reconciliation_payments_and_closure,pass,,No
+tests/test_invoice_processing.py::test_bulk_configuration_is_atomic_and_tenant_scoped,pass,,No
+tests/test_invoice_processing.py::test_digital_approval_roles_access_reassignment_and_return,failure,sqlalchemy.exc.MultipleResultsFound: Multiple rows were found when exactly one was required,Yes
+tests/test_invoice_processing.py::test_idvs_calculations_workflow_documents_dashboard_and_tenant_isolation,failure,TypeError: 'Response' object is not subscriptable,Yes
+tests/test_invoice_processing.py::test_idvs_day_count_digital_approval_categories_and_shared_signers,failure,sqlalchemy.exc.MultipleResultsFound: Multiple rows were found when exactly one was required,Yes
+tests/test_invoice_processing.py::test_import_day_columns_and_approval_refresh_keep_selections,pass,,No
+tests/test_invoice_processing.py::test_inverse_payment_split_rate_that_would_round_to_zero_is_rejected,pass,,No
+tests/test_invoice_processing.py::test_invoice_capabilities_are_independently_enforced,pass,,No
+tests/test_invoice_processing.py::test_invoice_classification_filters_and_digital_assignment_snapshots,failure,AssertionError: assert 'Cost Engineer' == 'Senior Engineer',Yes
+tests/test_invoice_processing.py::test_master_data_uom_and_currency_are_visible_in_register_and_idvs_reference,pass,,No
+tests/test_invoice_processing.py::test_multiline_import_lifecycle_and_row_errors,pass,,No
+tests/test_invoice_processing.py::test_register_only_taxes_and_net_payable_amount,pass,,No
+tests/test_invoice_processing.py::test_signature_space_is_saved_and_validated,pass,,No
+tests/test_lih_cost.py::test_lih_cost_is_added_to_actual_and_deducted_from_the_afe_everywhere,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_lih_cost.py::test_lih_import_saves_rows_per_date_and_reports_row_errors_beside_the_row,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_lih_cost.py::test_lih_register_reference_items_totals_and_deletion_lifecycle,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_lih_cost.py::test_worksheet_save_posts_many_items_at_once_and_only_touches_changed_rows,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_master_data.py::test_all_five_reference_master_data_types_use_the_common_contract_and_tenant_scope,pass,,No
+tests/test_master_data.py::test_bulk_selection_actions_validate_all_ids_and_never_permanently_delete_active_rows,pass,,No
+tests/test_master_data.py::test_crud_soft_delete_restore_and_permanent_delete_are_audited,pass,,No
+tests/test_master_data.py::test_currency_default_flag_is_workspace_unique_preloaded_and_audited,pass,,No
+tests/test_master_data.py::test_currency_default_is_rejected_for_other_modules_and_imports_auto_assign,pass,,No
+tests/test_master_data.py::test_deleted_entries_bulk_actions_span_modules_without_partial_purges,pass,,No
+tests/test_master_data.py::test_import_is_upsert_compatible_row_aware_and_tenant_scoped,pass,,No
+tests/test_master_data.py::test_overview_and_read_permissions_are_workspace_scoped,failure,assert 14 == 13,Yes
+tests/test_mud_cost.py::test_all_remarks_optional_and_legacy_closing_never_drives_balance,pass,,No
+tests/test_mud_cost.py::test_bulk_import_delete_restore_and_export_audit_keep_balances_consistent,pass,,No
+tests/test_mud_cost.py::test_daily_cost_permission_set_covers_mud_cost_workflow,pass,,No
+tests/test_mud_cost.py::test_daily_lines_persist_and_balances_carry_forward_inside_each_section,pass,,No
+tests/test_mud_cost.py::test_initial_opening_stock_correction_recalculates_every_following_balance,pass,,No
+tests/test_mud_cost.py::test_loss_report_counts_consumption_other_but_excludes_separate_others_section,pass,,No
+tests/test_mud_cost.py::test_one_well_date_and_tenant_boundaries_are_enforced,pass,,No
+tests/test_mud_cost.py::test_skipped_days_locked_openings_and_recalculation_after_changes,pass,,No
+tests/test_mud_cost_migration.py::test_calculated_stock_migration_preserves_measurements_and_rebuilds_openings,pass,,No
+tests/test_mud_cost_migration.py::test_opening_stock_permission_migration_grants_only_owners,failure,Subprocess error. Inspect migration traceback.,No
+tests/test_mud_cost_reconciliation.py::test_consumption_loss_report_groups_totals_drills_and_exports,pass,,No
+tests/test_mud_cost_reconciliation.py::test_opening_stock_correction_permission_recalculates_balances_and_well_cost,failure,sqlalchemy.exc.IntegrityError: (sqlite3.IntegrityError) NOT NULL constraint failed: daily_cost_baseline_sections.scope_key,No
+tests/test_mud_cost_reconciliation.py::test_opening_stock_is_valued_once_and_zero_total_mud_has_no_rate[OBM],pass,,No
+tests/test_mud_cost_reconciliation.py::test_opening_stock_is_valued_once_and_zero_total_mud_has_no_rate[OTHERS],pass,,No
+tests/test_mud_cost_reconciliation.py::test_opening_stock_is_valued_once_and_zero_total_mud_has_no_rate[SOBM],pass,,No
+tests/test_mud_cost_reconciliation.py::test_planned_mud_cost_is_the_sections_own_afe_mud_allowance,failure,sqlalchemy.exc.IntegrityError: (sqlite3.IntegrityError) NOT NULL constraint failed: daily_cost_baseline_sections.scope_key,No
+tests/test_mud_cost_reconciliation.py::test_reconciliation_uses_actual_daily_cost_and_latest_cost_per_bbl,failure,sqlalchemy.exc.IntegrityError: (sqlite3.IntegrityError) NOT NULL constraint failed: daily_cost_baseline_sections.scope_key,No
+tests/test_mud_cost_reconciliation.py::test_section_mud_type_defaults_and_validation,pass,,No
+tests/test_mud_cost_reconciliation.py::test_wbm_cost_per_bbl_is_actual_mud_cost_divided_by_additions,pass,,No
+tests/test_mud_cost_reconciliation.py::test_well_wide_kpi_sources_use_inception_balances_and_latest_saved_rates,failure,sqlalchemy.exc.IntegrityError: (sqlite3.IntegrityError) NOT NULL constraint failed: daily_cost_baseline_sections.scope_key,No
+tests/test_ollama_ai.py::test_assistant_ai_studies_afes_catalogue_registers_invoices_and_workspace_memory,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_ollama_ai.py::test_assistant_well_comparison_ai_grounding_tenant_rbac_and_comm_alert,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_ollama_ai.py::test_cost_intelligence_ai_review_opt_in_anomalies_mistakes_rbac_and_alerts,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_ollama_ai.py::test_ollama_client_protocols_probe_and_think_fallback,failure,pydantic_core._pydantic_core.ValidationError: 1 validation error for Settings,Yes
+tests/test_ollama_ai.py::test_ollama_client_reports_every_communication_failure_clearly,pass,,No
+tests/test_ollama_ai.py::test_ollama_settings_defaults_lan_urls_normalization_and_secret_masking,failure,pydantic_core._pydantic_core.ValidationError: 1 validation error for Settings,Yes
+tests/test_operations_codes.py::test_batch_code_links_are_atomic_across_duplicates_and_bad_rows,pass,,No
+tests/test_operations_codes.py::test_batch_correlations_are_atomic_and_reference_counts_are_live,pass,,No
+tests/test_operations_codes.py::test_bulk_assign_refuses_a_cause_on_planned_work,pass,,No
+tests/test_operations_codes.py::test_bulk_assign_respects_the_activity_type_matrix,pass,,No
+tests/test_operations_codes.py::test_completion_reports_never_report_a_rate_of_penetration,pass,,No
+tests/test_operations_codes.py::test_completion_scope_is_recognised_from_the_summary_and_never_carries_a_rate,pass,,No
+tests/test_operations_codes.py::test_correlation_controls_which_criteria_extraction_preselects,pass,,No
+tests/test_operations_codes.py::test_correlations_accept_companion_criteria_and_free_text_agency_tokens,pass,,No
+tests/test_operations_codes.py::test_guide_explains_correlations_and_the_deletion_rule,pass,,No
+tests/test_operations_codes.py::test_multi_criteria_code_links_require_two_criteria_and_guard_code_deletion,pass,,No
+tests/test_operations_codes.py::test_plan_permanent_delete_requires_a_deleted_unreferenced_version,pass,,No
+tests/test_operations_codes.py::test_reference_context_names_the_asked_abbreviation,pass,,No
+tests/test_operations_codes.py::test_report_and_extra_blocks_are_not_faked_by_correlations,pass,,No
+tests/test_operations_codes.py::test_requirement_matrix_is_the_single_source_of_truth[NPT-missing1],pass,,No
+tests/test_operations_codes.py::test_requirement_matrix_is_the_single_source_of_truth[Planned-missing0],pass,,No
+tests/test_operations_codes.py::test_requirement_matrix_is_the_single_source_of_truth[UPA-missing2],pass,,No
+tests/test_operations_codes.py::test_timeline_comparison_is_visible_reviewable_and_editable,pass,,No
+tests/test_operations_codes.py::test_upa_requires_a_cause_but_never_an_operations_code,pass,,No
+tests/test_operations_dashboard.py::test_recent_reports_have_public_block_lists,pass,,No
+tests/test_operations_enhancements.py::test_offline_ai_qwen3_1_7b_narratives_prefill_review_and_guides,pass,,No
+tests/test_operations_enhancements.py::test_real_openwells_pdf_and_summary_xlsx_prefill_all_depths_and_wat,pass,,No
+tests/test_operations_enhancements.py::test_reopen_active_and_superseded_operation_plans_with_audit,pass,,No
+tests/test_operations_enhancements.py::test_reopen_submitted_and_approved_reports_30day_guard_and_summary,pass,,No
+tests/test_operations_enhancements.py::test_wat_timezone_helpers_and_default_ops_settings,pass,,No
+tests/test_operations_schedule.py::test_elapsed_basis_ladder_names_each_source,pass,,No
+tests/test_operations_schedule.py::test_positive_lead_and_negative_lag_are_checkpoint_less_elapsed,pass,,No
+tests/test_operations_schedule.py::test_report_checkpoint_then_deeper_closed_code_then_depth_then_unknown,pass,,No
+tests/test_operations_schedule.py::test_skip_shifts_effective_curve_once_without_changing_saved_baseline,pass,,No
+tests/test_operations_sequence_codes.py::test_a_partial_code_reports_progress_and_later_days_carry_it_forward,pass,,No
+tests/test_operations_sequence_codes.py::test_a_skipped_activity_releases_its_hours_and_shifts_the_curve,pass,,No
+tests/test_operations_sequence_codes.py::test_an_optimistic_stamp_protects_a_skip_from_a_stale_screen,pass,,No
+tests/test_operations_sequence_codes.py::test_clearing_a_code_is_an_explicit_move_to_unplanned,pass,,No
+tests/test_operations_sequence_codes.py::test_closing_without_hours_or_logged_lines_is_refused,pass,,No
+tests/test_operations_sequence_codes.py::test_editing_a_draft_keeps_every_code_pointing_at_the_same_activity,pass,,No
+tests/test_operations_sequence_codes.py::test_hours_coded_to_a_skipped_activity_are_refused_and_named,pass,,No
+tests/test_operations_sequence_codes.py::test_one_line_can_be_split_between_two_codes_without_losing_an_hour,pass,,No
+tests/test_operations_sequence_codes.py::test_removing_an_activity_that_has_hours_is_refused_and_names_the_report,pass,,No
+tests/test_operations_sequence_codes.py::test_the_export_carries_the_buckets_and_the_arithmetic_note,pass,,No
+tests/test_operations_sequence_codes.py::test_unplanned_hours_are_a_bucket_and_reduce_a_realised_lead,pass,,No
+tests/test_operations_studies.py::test_a_question_sharing_only_domain_vocabulary_is_not_answered_from_a_study_entry,pass,,No
+tests/test_operations_studies.py::test_a_study_entry_does_not_shadow_a_stronger_dnc_answer,pass,,No
+tests/test_operations_studies.py::test_folder_counts_and_scoped_records,pass,,No
+tests/test_operations_studies.py::test_legacy_evidence_retains_code_and_its_meaning,pass,,No
+tests/test_operations_studies.py::test_review_studies_and_guide_permissions,pass,,No
+tests/test_operations_studies.py::test_timeline_csv_units_round_after_conversion,failure,AssertionError: assert Decimal('400.002') == Decimal('399.982'),Yes
+tests/test_operations_timeline_hours.py::test_a_blank_optional_cell_keeps_the_default_and_a_bad_boolean_is_reported,pass,,No
+tests/test_operations_timeline_hours.py::test_a_correction_for_a_block_outside_the_report_is_refused_not_dropped,pass,,No
+tests/test_operations_timeline_hours.py::test_a_line_with_no_matching_activity_is_unplanned_and_can_only_lag,pass,,No
+tests/test_operations_timeline_hours.py::test_a_report_without_an_active_programme_says_so,pass,,No
+tests/test_operations_timeline_hours.py::test_accepting_and_clearing_a_correction_restores_the_logged_duration,pass,,No
+tests/test_operations_timeline_hours.py::test_an_engineer_can_state_the_comparison_when_the_hours_say_otherwise,pass,,No
+tests/test_operations_timeline_hours.py::test_an_engineer_correction_recomputes_the_variance_and_survives_a_resuggest,pass,,No
+tests/test_operations_timeline_hours.py::test_an_open_activity_reports_progress_not_a_lead,pass,,No
+tests/test_operations_timeline_hours.py::test_operation_import_accepts_every_published_column_and_reads_booleans,pass,,No
+tests/test_operations_timeline_hours.py::test_rejecting_removes_the_comparison_instead_of_zeroing_it,pass,,No
+tests/test_operations_timeline_hours.py::test_sub_phase_import_accepts_the_phase_column_the_page_shows,pass,,No
+tests/test_operations_timeline_hours.py::test_sub_phase_import_names_the_available_phases_when_one_is_unknown,pass,,No
+tests/test_operations_timeline_hours.py::test_the_system_compares_the_matched_activity_in_hours_not_calendar_days,pass,,No
+tests/test_operations_well_path.py::test_a_printed_tvd_that_contradicts_the_integration_is_reported_not_overwritten,pass,,No
+tests/test_operations_well_path.py::test_casing_seats_build_the_schematic_in_order,pass,,No
+tests/test_operations_well_path.py::test_diagram_endpoint_lists_configured_wells_of_the_scope,pass,,No
+tests/test_operations_well_path.py::test_latest_verified_report_wins_over_a_newer_draft,pass,,No
+tests/test_operations_well_path.py::test_minimum_curvature_curve_and_current_depth_follow_the_surveys,pass,,No
+tests/test_operations_well_path.py::test_vertical_well_with_no_surveys_is_not_invented,pass,,No
+tests/test_operations_well_path.py::test_well_path_is_tenant_scoped_and_dashboard_carries_the_visual,pass,,No
+tests/test_operations_workflow.py::test_custom_rules_and_tabular_workbook,failure,AssertionError: assert (120 == 120 and Decimal('1000.049') == 1000),Yes
+tests/test_operations_workflow.py::test_dated_checkpoint_without_depth_and_closed_day_gaps,pass,,No
+tests/test_operations_workflow.py::test_document_page_endpoint_reports_page_count_and_exposes_header,pass,,No
+tests/test_operations_workflow.py::test_measurement_only_mud_report_and_draft_restore,pass,,No
+tests/test_operations_workflow.py::test_no_cross_module_foreign_keys,pass,,No
+tests/test_operations_workflow.py::test_parser_edge_cases_and_ambiguous_depth,failure,AssertionError: assert (None is None and Decimal('944.880') == Decimal('944.834')),Yes
+tests/test_operations_workflow.py::test_real_programme_to_reviewed_daily_kpis,pass,,No
+tests/test_operations_workflow.py::test_register_lifecycle_permissions_and_exports,pass,,No
+tests/test_operations_workflow.py::test_report_header_period_is_bound_to_its_operating_date,pass,,No
+tests/test_operations_workflow.py::test_rop_uses_matched_measurements,pass,,No
+tests/test_operations_workflow.py::test_simple_pdf_log_keeps_normalized_multirow_source_boxes,pass,,No
+tests/test_rbac.py::test_crud_assignments_permissions_and_tenant_isolation,pass,,No
+tests/test_rbac.py::test_delete_user_cascades_private_data_revokes_sessions_and_preserves_audit,pass,,No
+tests/test_rbac.py::test_delete_user_requires_permission_and_protects_owners,pass,,No
+tests/test_rbac.py::test_lockout_owner_protection_and_bad_payloads,pass,,No
+tests/test_rbac.py::test_login_refresh_logout_and_password_change,pass,,No
+tests/test_rbac.py::test_nonowner_cannot_escalate_or_read_other_resources,pass,,No
+tests/test_record_templates.py::test_afe_estimate_template_saves_the_structure_and_is_readable_afterwards,pass,,No
+tests/test_record_templates.py::test_apply_is_audited_counts_one_use_and_never_writes_a_record,pass,,No
+tests/test_record_templates.py::test_deleted_templates_are_listed_restored_and_only_then_purged,pass,,No
+tests/test_record_templates.py::test_shared_templates_are_read_only_and_can_be_copied,pass,,No
+tests/test_record_templates.py::test_template_rules_reject_mixed_kinds_duplicates_and_missing_lines,pass,,No
+tests/test_record_templates.py::test_templates_are_tenant_scoped_soft_deleted_and_exported,pass,,No
+tests/test_record_templates.py::test_well_plan_template_saves_sections_and_previews_against_a_well,pass,,No
+tests/test_remediation_r311.py::test_f03_identity_is_never_duplicated_borrowed_or_moved,failure,"AssertionError: {""detail"":""Management requires wellbore reporting. Enable reporting before management, or explicitly turn both off",No
+tests/test_remediation_r311.py::test_f06_partial_correction_converts_once_and_keeps_raw_input,failure,"AssertionError: {""detail"":""Management requires wellbore reporting. Enable reporting before management, or explicitly turn both off",No
+tests/test_remediation_r311.py::test_f07_pending_rejected_and_withdrawn_proposals_preserve_approved_metres,failure,"AssertionError: {""detail"":""Management requires wellbore reporting. Enable reporting before management, or explicitly turn both off",No
+tests/test_remediation_r311.py::test_f08_range_maths_survives_empty_trips_and_nesting,pass,,No
+tests/test_remediation_r311.py::test_f08_zero_length_trip_does_not_crash_the_rollup,failure,"AssertionError: {""detail"":""Management requires wellbore reporting. Enable reporting before management, or explicitly turn both off",No
+tests/test_remediation_r311.py::test_f09_late_mh_requires_a_real_approved_revision,failure,"AssertionError: {""detail"":""Management requires wellbore reporting. Enable reporting before management, or explicitly turn both off",No
+tests/test_remediation_r311.py::test_f13_pending_proposal_is_reported_as_a_separate_delta,failure,"AssertionError: {""detail"":""Management requires wellbore reporting. Enable reporting before management, or explicitly turn both off",No
+tests/test_remediation_r311.py::test_f14_plan_revision_validates_each_path_independently,failure,"AssertionError: {""detail"":""Management requires wellbore reporting. Enable reporting before management, or explicitly turn both off",No
+tests/test_report_builder.py::test_a_published_private_report_is_only_visible_to_its_creator,pass,,No
+tests/test_report_builder.py::test_calculated_column_and_notes,pass,,No
+tests/test_report_builder.py::test_catalog_endpoints_are_tenant_scoped_and_permissioned,pass,,No
+tests/test_report_builder.py::test_catalog_never_exposes_secrets_and_lists_related_links,pass,,No
+tests/test_report_builder.py::test_comparison_conditions_blank_only_the_matching_measure,pass,,No
+tests/test_report_builder.py::test_create_update_and_version_history,pass,,No
+tests/test_report_builder.py::test_date_range_and_grouped_time_buckets,pass,,No
+tests/test_report_builder.py::test_detail_report_scopes_to_the_workspace_and_hides_the_other_tenant,pass,,No
+tests/test_report_builder.py::test_duplicate_requires_create_and_produces_an_independent_copy,pass,,No
+tests/test_report_builder.py::test_filters_runtime_questions_and_search,pass,,No
+tests/test_report_builder.py::test_formula_blanks_division_and_iferror,pass,,No
+tests/test_report_builder.py::test_formula_conditions_and_text,pass,,No
+tests/test_report_builder.py::test_formula_precedence_percent_and_decimals,pass,,No
+tests/test_report_builder.py::test_formula_validation_rejects_unknown_and_injection,pass,,No
+tests/test_report_builder.py::test_grouped_report_with_related_column_and_sums,pass,,No
+tests/test_report_builder.py::test_live_edits_preserve_status_but_never_lend_creator_rights,pass,,No
+tests/test_report_builder.py::test_matrix_with_totals_and_other_bucket,pass,,No
+tests/test_report_builder.py::test_only_the_creator_with_delete_capability_may_delete,pass,,No
+tests/test_report_builder.py::test_pagination_and_csv_export_are_audited,pass,,No
+tests/test_report_builder.py::test_publish_grants_and_published_menu_visibility,pass,,No
+tests/test_report_builder.py::test_receipt_bound_to_filtered_rows_actor_format_and_expiry,pass,,No
+tests/test_report_builder.py::test_report_grants_do_not_authorize_related_module_or_full_download,pass,,No
+tests/test_report_builder.py::test_report_is_limited_to_the_workspace_even_with_a_handmade_source,pass,,No
+tests/test_report_builder.py::test_role_grant_opens_a_report_for_a_viewer_and_edit_grant_allows_redesign,pass,,No
+tests/test_report_builder.py::test_run_reports_when_the_source_table_disappears,pass,,No
+tests/test_report_builder.py::test_save_rejects_a_design_that_references_a_secret_column,pass,,No
+tests/test_report_builder.py::test_second_workspace_cannot_read_or_delete_a_report,pass,,No
+tests/test_report_builder.py::test_starters_create_a_working_report,pass,,No
+tests/test_report_builder.py::test_validation_rejects_unknown_columns_and_bad_matrix,pass,,No
+tests/test_rig_well.py::test_blocks_are_a_workspace_register_and_wells_are_segregated_by_block,pass,,No
+tests/test_rig_well.py::test_blocks_support_import_update_and_audited_export,pass,,No
+tests/test_rig_well.py::test_configuration_uses_workspace_master_data_and_enforces_lifecycle_and_depth_order,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_rig_well.py::test_deletion_dependencies_block_rig_children_and_preserve_master_data_references,pass,,No
+tests/test_rig_well.py::test_import_deleted_entries_bulk_restore_and_permanent_purge_are_atomic,pass,,No
+tests/test_rig_well.py::test_rig_well_read_capability_does_not_grant_mutation,pass,,No
+tests/test_rig_well.py::test_rigs_and_rig_scoped_wells_are_tenant_scoped_and_audited,pass,,No
+tests/test_rig_well.py::test_sub_activities_are_well_scoped_activity_categorized_and_hierarchical,pass,,No
+tests/test_rig_well.py::test_sub_activity_party_follows_the_effective_activity_classification,pass,,No
+tests/test_rig_well.py::test_sub_activity_responsible_party_is_tracked_through_the_vendor_register,pass,,No
+tests/test_rig_well.py::test_upcoming_wells_are_planned_started_and_can_return_to_planning,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-PLAN first: open Rig & Well Management, Edit well, and choose the Drillin",Yes
+tests/test_schema_migration_r311.py::test_f01_boolean_predicates_are_used_by_the_backfill,pass,,No
+tests/test_schema_migration_r311.py::test_f01_mapping_is_recorded_and_creates_one_default_path,pass,,No
+tests/test_schema_migration_r311.py::test_f01_upgrade_reaches_one_head_and_is_idempotent,pass,,No
+tests/test_schema_migration_r311.py::test_f02_sow_scope_tables_match_the_model_and_round_trip,pass,,No
+tests/test_scoped_configuration_migration.py::test_scoped_configuration_migration_preserves_legacy_plans_and_afes,failure,Subprocess error. Inspect migration traceback.,No
+tests/test_scoped_sub_activities_and_well_deletion.py::test_daily_cost_creation_uses_the_completion_plan_selected_by_the_afe,failure,"AssertionError: {""detail"":""Set the completion policy of WELL-COMP-ONLY first: open Rig & Well Management, Edit well, and choose th",Yes
+tests/test_scoped_sub_activities_and_well_deletion.py::test_sub_activities_and_well_deletion_are_strictly_scope_specific,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-DRL-ONLY first: open Rig & Well Management, Edit well, and choose the Dri",Yes
+tests/test_security_followup.py::test_archive_reader_rejects_non_regular_entries,pass,,No
+tests/test_security_followup.py::test_limits_on_sparse_objects_and_wide_data,pass,,No
+tests/test_security_followup.py::test_no_macro_workbooks_in_operations_or_shared_uploads,pass,,No
+tests/test_security_followup.py::test_self_issue_refused_before_code_or_task_changes,pass,,No
+tests/test_security_hardening.py::test_cors_origins_are_stored_in_the_form_a_browser_sends[HTTPS://App.Example.COM-expected1],pass,,No
+tests/test_security_hardening.py::test_cors_origins_are_stored_in_the_form_a_browser_sends[http://localhost:5173/-expected3],pass,,No
+"tests/test_security_hardening.py::test_cors_origins_are_stored_in_the_form_a_browser_sends[https://app.example.com/, HTTPS://APP.EXAMPLE.COM:443-expected5]",pass,,No
+tests/test_security_hardening.py::test_cors_origins_are_stored_in_the_form_a_browser_sends[https://app.example.com:443/-expected2],pass,,No
+tests/test_security_hardening.py::test_cors_origins_are_stored_in_the_form_a_browser_sends[https://app.example.com:8443/-expected4],pass,,No
+tests/test_security_hardening.py::test_cors_origins_are_stored_in_the_form_a_browser_sends[https://well-costing-pro.vercel.app/-expected0],pass,,No
+tests/test_security_hardening.py::test_cors_rejects_non_origins[*],pass,,No
+tests/test_security_hardening.py::test_cors_rejects_non_origins[app.example.com],pass,,No
+tests/test_security_hardening.py::test_cors_rejects_non_origins[ftp://example.com],pass,,No
+tests/test_security_hardening.py::test_cors_rejects_non_origins[http://example.com:0],pass,,No
+tests/test_security_hardening.py::test_cors_rejects_non_origins[https://*.example.com],pass,,No
+tests/test_security_hardening.py::test_cors_rejects_non_origins[https://example.com/#frag],pass,,No
+tests/test_security_hardening.py::test_cors_rejects_non_origins[https://example.com/?q=1],pass,,No
+tests/test_security_hardening.py::test_cors_rejects_non_origins[https://example.com/path],pass,,No
+tests/test_security_hardening.py::test_cors_rejects_non_origins[https://example.com:99999],pass,,No
+tests/test_security_hardening.py::test_cors_rejects_non_origins[https://user@example.com],pass,,No
+tests/test_security_hardening.py::test_cors_rejects_non_origins[null],pass,,No
+tests/test_security_hardening.py::test_csv_formula_neutralization[  =cmd],pass,,No
+tests/test_security_hardening.py::test_csv_formula_neutralization[+cmd],pass,,No
+tests/test_security_hardening.py::test_csv_formula_neutralization[-cmd],pass,,No
+tests/test_security_hardening.py::test_csv_formula_neutralization[=1+1],pass,,No
+tests/test_security_hardening.py::test_csv_formula_neutralization[@SUM(A1)],pass,,No
+tests/test_security_hardening.py::test_csv_formula_neutralization[\ntext],pass,,No
+tests/test_security_hardening.py::test_csv_formula_neutralization[\rtest],pass,,No
+tests/test_security_hardening.py::test_csv_formula_neutralization[\t=cmd],pass,,No
+tests/test_security_hardening.py::test_csv_keeps_typed_numbers,pass,,No
+tests/test_security_hardening.py::test_database_integrity_errors_are_generic_conflicts,pass,,No
+tests/test_security_hardening.py::test_host_allowlist_protects_health_and_every_api_route,pass,,No
+tests/test_security_hardening.py::test_host_allowlist_rejects_non_hostnames[*.example.com],pass,,No
+tests/test_security_hardening.py::test_host_allowlist_rejects_non_hostnames[*],pass,,No
+tests/test_security_hardening.py::test_host_allowlist_rejects_non_hostnames[api.example.com/path],pass,,No
+tests/test_security_hardening.py::test_host_allowlist_rejects_non_hostnames[api.example.com:443],pass,,No
+tests/test_security_hardening.py::test_host_allowlist_rejects_non_hostnames[https://api.example.com],pass,,No
+tests/test_security_hardening.py::test_hosted_postgresql_accepts_explicit_secure_tls[require],pass,,No
+tests/test_security_hardening.py::test_hosted_postgresql_accepts_explicit_secure_tls[verify-ca],pass,,No
+tests/test_security_hardening.py::test_hosted_postgresql_accepts_explicit_secure_tls[verify-full],pass,,No
+tests/test_security_hardening.py::test_hosted_postgresql_requires_secure_tls[-production],pass,,No
+tests/test_security_hardening.py::test_hosted_postgresql_requires_secure_tls[-staging],pass,,No
+tests/test_security_hardening.py::test_hosted_postgresql_requires_secure_tls[?sslmode=disable-production],pass,,No
+tests/test_security_hardening.py::test_hosted_postgresql_requires_secure_tls[?sslmode=disable-staging],pass,,No
+tests/test_security_hardening.py::test_hosted_postgresql_requires_secure_tls[?sslmode=require&sslmode=disable-production],pass,,No
+tests/test_security_hardening.py::test_hosted_postgresql_requires_secure_tls[?sslmode=require&sslmode=disable-staging],pass,,No
+tests/test_security_hardening.py::test_jwt_requires_expiry_and_access_type,pass,,No
+tests/test_security_hardening.py::test_login_budget_rejects_excess_attempts,pass,,No
+tests/test_security_hardening.py::test_origin_guard_and_no_store,pass,,No
+tests/test_security_hardening.py::test_origin_guard_matches_a_normalized_origin_and_a_referer_url,pass,,No
+tests/test_security_hardening.py::test_production_fails_closed,pass,,No
+tests/test_security_hardening.py::test_public_throttle_cannot_be_bypassed_with_forwarding_headers,pass,,No
+tests/test_security_hardening.py::test_reset_verification_is_throttled,pass,,No
+tests/test_security_hardening.py::test_validation_does_not_echo_secrets,pass,,No
+tests/test_security_remediation_20261121.py::test_actual_bytes_with_missing_or_understated_length,pass,,No
+tests/test_security_remediation_20261121.py::test_archive_budgets,pass,,No
+tests/test_security_remediation_20261121.py::test_invalid_length[ 2],pass,,No
+tests/test_security_remediation_20261121.py::test_invalid_length[+2],pass,,No
+tests/test_security_remediation_20261121.py::test_invalid_length[-1],pass,,No
+tests/test_security_remediation_20261121.py::test_invalid_length[wrong],pass,,No
+tests/test_security_remediation_20261121.py::test_malformed_archives[counts],pass,,No
+tests/test_security_remediation_20261121.py::test_malformed_archives[duplicate_table],pass,,No
+tests/test_security_remediation_20261121.py::test_malformed_archives[nonobject],pass,,No
+tests/test_security_remediation_20261121.py::test_malformed_archives[row_shape],pass,,No
+tests/test_security_remediation_20261121.py::test_malformed_archives[trailing],pass,,No
+tests/test_security_remediation_20261121.py::test_malformed_archives[unknown_column],pass,,No
+tests/test_security_remediation_20261121.py::test_malformed_archives[version],pass,,No
+tests/test_security_remediation_20261121.py::test_mounted_routes_have_explicit_authentication_policy,pass,,No
+tests/test_security_remediation_20261121.py::test_multipart_has_bounded_distinct_allowances,pass,,No
+tests/test_security_remediation_20261121.py::test_valid_archive,pass,,No
+tests/test_security_workflows.py::test_a_delegated_reviewer_cannot_approve_a_reset_for_an_owner,pass,,No
+tests/test_security_workflows.py::test_a_lost_code_is_replaced_and_only_the_newest_code_works,pass,,No
+tests/test_security_workflows.py::test_a_pending_reset_always_has_open_work_for_reviewers,pass,,No
+tests/test_security_workflows.py::test_admin_approved_password_recovery_is_one_time_and_revokes_sessions,pass,,No
+tests/test_security_workflows.py::test_administrator_issues_reset_codes_without_a_user_request,pass,,No
+tests/test_security_workflows.py::test_both_activation_transitions_revoke_once,pass,,No
+tests/test_security_workflows.py::test_forced_password_change_closes_the_workspace_until_completed,pass,,No
+tests/test_security_workflows.py::test_lock_unlock_bulk_and_capability_boundaries,pass,,No
+tests/test_security_workflows.py::test_not_found_answers_explain_themselves,pass,,No
+tests/test_security_workflows.py::test_notification_centre_filters_announcements_and_recall,pass,,No
+tests/test_security_workflows.py::test_notifications_tasks_and_tenant_boundaries,pass,,No
+tests/test_security_workflows.py::test_password_reuse_is_refused,pass,,No
+tests/test_security_workflows.py::test_recovery_forms_tolerate_how_people_type_and_paste,pass,,No
+tests/test_security_workflows.py::test_reset_reviewer_reaches_the_queue_without_the_account_register,pass,,No
+tests/test_security_workflows.py::test_reviewer_cannot_issue_approve_or_reissue_own_reset,pass,,No
+tests/test_security_workflows.py::test_task_manager_filters_comments_and_bulk_actions,pass,,No
+tests/test_service_groups_migration.py::test_service_group_migration_backfills_legacy_master_data_and_daily_snapshots,failure,AssertionError: INFO  [alembic.runtime.migration] Context impl SQLiteImpl.,No
+tests/test_service_groups_migration.py::test_service_group_taxonomy_is_the_reported_order,pass,,No
+tests/test_service_master.py::test_import_uses_manual_codes_and_reports_invalid_rows_without_partial_updates,pass,,No
+tests/test_service_master.py::test_manual_codes_and_vendor_assignment_are_required_and_unique[In House Services],pass,,No
+tests/test_service_master.py::test_manual_codes_and_vendor_assignment_are_required_and_unique[Third Party Services],pass,,No
+tests/test_service_master.py::test_service_endpoints_enforce_master_data_rbac,pass,,No
+tests/test_service_master.py::test_service_groups_drive_register_order_bulk_assignment_and_imports,pass,,No
+tests/test_service_master.py::test_service_import_accepts_legacy_provider_labels_and_restores_by_code,pass,,No
+tests/test_service_master.py::test_services_are_tenant_scoped_and_validate_category_provider_and_vendor,pass,,No
+tests/test_service_master.py::test_services_soft_delete_restore_bulk_actions_and_audit_are_scoped,failure,assert 14 == 13,Yes
+tests/test_service_master.py::test_vendor_lifecycle_protects_service_assignments_and_completion_category,pass,,No
+tests/test_service_master.py::test_vendor_type_round_trips_and_import_preserves_legacy_classification,pass,,No
+tests/test_sow_adjustment.py::test_draft_afe_rejects_sow_adjustment,pass,,No
+tests/test_sow_adjustment.py::test_late_reopen_is_logged_as_an_amendment,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_sow_adjustment.py::test_plan_adjustment_adds_sections_and_phases_like_the_configuration,pass,,No
+tests/test_sow_adjustment.py::test_plan_adjustment_revises_planned_days_without_touching_the_plan,pass,,No
+tests/test_sow_adjustment.py::test_recent_reopen_needs_no_amendment_right,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_sow_adjustment.py::test_sow_adjustment_add_and_remove_estimate_lines,pass,,Yes
+tests/test_sow_adjustment.py::test_sow_adjustment_lifecycle_and_effective_totals,pass,,Yes
+tests/test_sow_adjustment.py::test_sow_adjustment_preview_prices_without_saving,pass,,No
+tests/test_supplemental_rates.py::test_a36_a41_new_master_item_prices_from_its_history_and_is_never_restated,failure,"AssertionError: {""detail"":""Enhanced wellbore writes are disabled for this workspace. A workspace owner can enable management under",No
+tests/test_supplemental_rates.py::test_a37_cement_additive_created_after_the_lock_prices_from_master,failure,"AssertionError: {""detail"":""Enhanced wellbore writes are disabled for this workspace. A workspace owner can enable management under",No
+tests/test_supplemental_rates.py::test_a56_sheets_split_across_ph_mh_and_st_carry_their_own_path,failure,"AssertionError: {""detail"":""Enhanced wellbore writes are disabled for this workspace. A workspace owner can enable management under",Yes
+tests/test_three_place_migration.py::test_legacy_rounding_positive_preflight_and_downgrade,failure,AssertionError: INFO  [alembic.runtime.migration] Context impl SQLiteImpl.,No
+tests/test_usage_reports.py::test_drill_bits_report_carries_make_model_size_and_iadc_details,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_usage_reports.py::test_eur_currency_report_excludes_usd_and_marks_excluded_sheets,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_usage_reports.py::test_filters_block_scope_lifecycle_date_range_and_explicit_wells,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_usage_reports.py::test_mud_chemicals_matrix_quantities_costs_sections_and_well_totals,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_usage_reports.py::test_npt_upa_report_separates_allocated_duration_affected_dates_and_costs,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_usage_reports.py::test_reference_lists_blocks_wells_scopes_and_currencies,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_usage_reports.py::test_service_and_vendor_reports_are_cost_only_and_vendor_spans_groups,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_usage_reports.py::test_tangibles_report_groups_rows_by_category_and_subcategory,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_usage_reports.py::test_usage_reports_are_tenant_scoped_rbac_gated_and_audited,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_vendor_master.py::test_a_partially_rejected_upload_reports_every_file,pass,,No
+tests/test_vendor_master.py::test_amendments_form_a_revision_chain_and_carry_files_forward,pass,,No
+tests/test_vendor_master.py::test_audit_entries_are_recorded_for_every_vendor_and_order_action,pass,,No
+tests/test_vendor_master.py::test_bulk_document_upload_matches_file_names_to_orders,pass,,No
+tests/test_vendor_master.py::test_deleting_an_order_keeps_its_files_until_the_order_is_purged,pass,,No
+tests/test_vendor_master.py::test_document_upload_download_guard_and_recover,pass,,No
+tests/test_vendor_master.py::test_imports_accept_aliases_report_row_errors_and_stay_in_the_workspace,pass,,No
+tests/test_vendor_master.py::test_module_dashboard_counts_vendors_orders_and_documents,pass,,No
+tests/test_vendor_master.py::test_permissions_gate_vendor_order_and_document_actions,pass,,No
+tests/test_vendor_master.py::test_vendor_lifecycle_protects_orders_and_deleted_entries,pass,,No
+tests/test_vendor_master.py::test_vendors_are_tenant_scoped_validate_business_fields_and_carry_counts,pass,,No
+tests/test_vendor_service_migration.py::test_vendor_service_migration_preserves_records_and_constraints,pass,,No
+tests/test_well_lifecycle.py::test_a_closed_scope_takes_no_plan_edit_budget_or_adjustment_until_rolled_back,failure,AssertionError: assert 409 == 200,Yes
+tests/test_well_lifecycle.py::test_a_plan_cannot_be_configured_or_started_without_saved_sections,pass,,No
+tests/test_well_lifecycle.py::test_a_re_added_scope_starts_at_the_first_rung_of_both_ladders,pass,,No
+tests/test_well_lifecycle.py::test_every_step_forward_has_one_step_back_to_the_previous_status,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_well_lifecycle.py::test_forward_moves_need_update_and_rollbacks_need_the_rollback_permission,failure,AssertionError: assert 409 == 200,Yes
+tests/test_well_lifecycle.py::test_migration_moves_final_review_to_the_well_ladder_and_grants_rollback,failure,Subprocess error. Inspect migration traceback.,No
+tests/test_well_lifecycle.py::test_moves_cannot_skip_a_step_or_run_from_the_wrong_status,failure,AssertionError: assert 409 == 200,Yes
+tests/test_well_lifecycle.py::test_roll_up_rules_are_the_same_in_python_and_in_the_register_filter,failure,AssertionError: assert 409 == 200,Yes
+tests/test_well_lifecycle.py::test_rollback_is_a_provisioned_capability_owners_always_hold,pass,,No
+tests/test_well_lifecycle.py::test_the_database_refuses_a_scope_whose_two_statuses_disagree,pass,,No
+tests/test_well_lifecycle.py::test_the_register_offers_exactly_the_moves_the_api_accepts,failure,"AssertionError: assert {'draft'} == {'draft', 'start'}",Yes
+tests/test_well_lifecycle.py::test_transitions_stay_inside_the_callers_workspace,pass,,No
+tests/test_well_progress.py::test_browser_utc_instants_are_normalized_to_wat_for_progress,failure,TypeError: setup_well() missing 1 required positional argument: 'headers',Yes
+tests/test_well_progress.py::test_day_sheet_summary_and_plan_adjustment_report_progress,failure,AssertionError: assert 409 == 200,Yes
+tests/test_well_progress.py::test_milestone_label_is_saved_once_with_the_register,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_well_progress.py::test_milestone_order_and_future_dates_are_rejected,failure,AssertionError: assert 409 == 200,Yes
+tests/test_well_progress.py::test_permissions_and_tenant_scope_guard_the_milestones,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_well_progress.py::test_progress_completed_stops_the_count_and_freezes_the_variance,failure,AssertionError: assert 409 == 200,Yes
+tests/test_well_progress.py::test_progress_overview_returns_exact_days_for_every_tracked_well,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes
+tests/test_well_progress.py::test_spud_cannot_be_cleared_only_edited_and_days_recalculate,failure,AssertionError: assert 409 == 200,Yes
+tests/test_well_progress.py::test_spud_sets_fractional_actual_days_from_the_spud_instant,failure,"AssertionError: {""detail"":""Set the casing policy of WELL-01 first: open Rig & Well Management, Edit well, and choose the Drilling ",Yes

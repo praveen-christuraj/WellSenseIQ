@@ -1,0 +1,7 @@
+# Agent instruction
+
+Unpack the WellSenseIQ verification handoff. Read Summary.md, Verification-plan.md, Verification.xlsx, settings-reference.md and the six domain reports. Execute the entire remaining audit under Verification-plan.md, sections 1–6. This is a verification-only task. Do not change application code, tracked tests, database versions, Compose or production data. Do not commit, push or deploy.
+
+Start from c64d530fffbf308f0201765d08ff391c876d472c. If main has advanced, keep baseline and candidate evidence separate. Use clean local fixtures, PostgreSQL 18.6, browser checks, the unchanged backend suite and Keploy HTTP replay. Preserve the accepted live draft behaviour. Track all 27 IT controls, 84 F/A/G rows and W01–W18. Regenerate the API inventory. Prioritize the 271 rows without a recorded 2xx result. Check data persistence and business outcomes even where requests succeeded. Never count a signed-out rejection as successful functional coverage.
+
+First reproduce the Operations resave loss, late MH with missing sections, ST wrong-parent acceptance, annual and period overcount, funding and worksheet gaps, and audit export displacement. Run the remaining scenarios even when individual cases fail. Separate stale fixtures, product defects, test expectation errors and missing operator evidence. Include exact retest instructions for every open item. Deliver updated evidence and release decisions without editing the baseline package. If interrupted, save completed results and a precise resume list.

@@ -1,0 +1,833 @@
+Method,OpenAPI path,Keploy signed out,Keploy owner GET,Follow-up replay,Wellbore four-state replay,Repository tests HTTP statuses,2xx observed in listed tests or replay,Static UI candidates,Last targeted retry,Next action
+GET,/api/health,200 PASSED,200 PASSED,,disabled passed. read-only passed. management passed. configured passed. ,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/afe/afes,401 PASSED,200 PASSED,,,200,Yes,"lib/wellBundlePdf.ts:220, pages/AfeManagement.tsx:48, pages/WellCostComparisonReport.tsx:111, components/afe/AfeEstimationTab.tsx:61, components/afe/AfeRegisterTab.tsx:78",,Verify semantics and role coverage
+POST,/api/v1/afe/afes,401 PASSED,,,,"200, 403, 409, 422",Yes,components/afe/AfeFormDialog.tsx:81,,Verify semantics and role coverage
+POST,/api/v1/afe/afes/bulk-delete,401 PASSED,,,,200,Yes,"components/afe/AfeRegisterTab.tsx:113, components/afe/AfeScopeList.tsx:56",,Verify semantics and role coverage
+POST,/api/v1/afe/afes/bulk-permanent-delete,401 PASSED,,,,,Unverified,components/afe/AfeDeletedTab.tsx:53,,First authorized success needed
+POST,/api/v1/afe/afes/bulk-restore,401 PASSED,,,,200,Yes,components/afe/AfeDeletedTab.tsx:49,,Verify semantics and role coverage
+GET,/api/v1/afe/afes/deleted,401 PASSED,200 PASSED,,,200,Yes,components/afe/AfeDeletedTab.tsx:30,,Verify semantics and role coverage
+POST,/api/v1/afe/afes/import,401 PASSED,,,,200,Yes,components/afe/AfeRegisterTab.tsx:126,,Verify semantics and role coverage
+GET,/api/v1/afe/afes/{afe_id},401 PASSED,,,,404,Unverified,components/afe/SowAdjustmentDialog.tsx:232,,First authorized success needed
+PATCH,/api/v1/afe/afes/{afe_id},401 PASSED,,,,409,Unverified,components/afe/AfeFormDialog.tsx:80,,First authorized success needed
+DELETE,/api/v1/afe/afes/{afe_id},401 PASSED,,,,"200, 409",Yes,"components/afe/AfeRegisterTab.tsx:111, components/afe/AfeScopeList.tsx:54",,Verify semantics and role coverage
+GET,/api/v1/afe/afes/{afe_id}/estimate,401 PASSED,,,,"200, 404",Yes,"lib/wellBundlePdf.ts:292, pages/AfeEstimate.tsx:157, components/afe/SowAdjustmentDialog.tsx:179",,Verify semantics and role coverage
+PUT,/api/v1/afe/afes/{afe_id}/estimate,401 PASSED,,,,"200, 403, 409, 422",Yes,pages/AfeEstimate.tsx:710,,Verify semantics and role coverage
+POST,/api/v1/afe/afes/{afe_id}/estimate/preview,401 PASSED,,,,"200, 422",Yes,pages/AfeEstimate.tsx:222,,Verify semantics and role coverage
+GET,/api/v1/afe/afes/{afe_id}/path-assignments,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/afe/afes/{afe_id}/path-assignments,401 PASSED,,,,,Unverified,,,First authorized success needed
+DELETE,/api/v1/afe/afes/{afe_id}/permanent,401 PASSED,,,,"204, 409",Yes,components/afe/AfeDeletedTab.tsx:52,,Verify semantics and role coverage
+POST,/api/v1/afe/afes/{afe_id}/print,401 PASSED,,,,204,Yes,pages/AfeEstimate.tsx:744,,Verify semantics and role coverage
+POST,/api/v1/afe/afes/{afe_id}/restore,401 PASSED,,,,200,Yes,components/afe/AfeDeletedTab.tsx:48,,Verify semantics and role coverage
+GET,/api/v1/afe/afes/{afe_id}/sow-adjustments,401 PASSED,,,,200,Yes,lib/sowAdjustment.ts:226,,Verify semantics and role coverage
+POST,/api/v1/afe/afes/{afe_id}/sow-adjustments,401 PASSED,,,,"201, 409",Yes,lib/sowAdjustment.ts:234,,Verify semantics and role coverage
+POST,/api/v1/afe/afes/{afe_id}/sow-adjustments/preview,401 PASSED,,,,200,Yes,lib/sowAdjustment.ts:230,,Verify semantics and role coverage
+POST,/api/v1/afe/afes/{afe_id}/status,401 PASSED,,,,"200, 403, 409, 422",Yes,components/afe/AfeShared.tsx:50,,Verify semantics and role coverage
+POST,/api/v1/afe/export-audit,401 PASSED,,,,204,Yes,"pages/AfeEstimate.tsx:1096, pages/AfeEstimate.tsx:1123, pages/AfeEstimate.tsx:1148, pages/WellCostComparisonReport.tsx:294, components/afe/AfeDeletedTab.tsx:116, components/afe/AfeEstimationTab.tsx:142, components/afe/AfeRegisterTab.tsx:138, components/afe/AfeScopeList.tsx:68",,Verify semantics and role coverage
+GET,/api/v1/afe/overview,401 PASSED,200 PASSED,,,200,Yes,"pages/AfeOverview.tsx:47, pages/Reports.tsx:84",,Verify semantics and role coverage
+GET,/api/v1/afe/reference,401 PASSED,200 PASSED,,,200,Yes,"pages/AfeEstimate.tsx:158, pages/AfeManagement.tsx:39, components/afe/SowAdjustmentDialog.tsx:180, components/templates/TemplateEditorDialog.tsx:59",,Verify semantics and role coverage
+PATCH,/api/v1/afe/sow-adjustments/{adjustment_id},401 PASSED,,,,"200, 422",Yes,lib/sowAdjustment.ts:238,,Verify semantics and role coverage
+POST,/api/v1/afe/sow-adjustments/{adjustment_id}/approve,401 PASSED,,,,200,Yes,lib/sowAdjustment.ts:242,,Verify semantics and role coverage
+POST,/api/v1/afe/sow-adjustments/{adjustment_id}/void,401 PASSED,,,,200,Yes,lib/sowAdjustment.ts:246,,Verify semantics and role coverage
+GET,/api/v1/assistant/advice,401 PASSED,,,,,Unverified,lib/advisory.ts:87,,First authorized success needed
+POST,/api/v1/assistant/advice/refresh,401 PASSED,,,,,Unverified,lib/advisory.ts:96,,First authorized success needed
+GET,/api/v1/assistant/advice/{advice_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/assistant/advice/{advice_id}/dismiss,401 PASSED,,,,,Unverified,lib/advisory.ts:104,,First authorized success needed
+POST,/api/v1/assistant/advice/{advice_id}/explain,401 PASSED,,,,,Unverified,lib/advisory.ts:111,,First authorized success needed
+GET,/api/v1/assistant/ai-status,401 PASSED,,,,,Unverified,lib/assistant.ts:147,,First authorized success needed
+POST,/api/v1/assistant/ask,401 PASSED,,,,200,Yes,lib/assistant.ts:157,,Verify semantics and role coverage
+GET,/api/v1/assistant/history,401 PASSED,,,,200,Yes,lib/assistant.ts:179,,Verify semantics and role coverage
+GET,/api/v1/assistant/memory,401 PASSED,,,,200,Yes,lib/assistant.ts:168,,Verify semantics and role coverage
+POST,/api/v1/assistant/memory,401 PASSED,,,,"201, 403",Yes,lib/assistant.ts:171,,Verify semantics and role coverage
+PATCH,/api/v1/assistant/memory/{memory_id},401 PASSED,,,,"200, 409",Yes,lib/assistant.ts:174,,Verify semantics and role coverage
+DELETE,/api/v1/assistant/memory/{memory_id},401 PASSED,,,,"204, 409",Yes,lib/assistant.ts:177,,Verify semantics and role coverage
+GET,/api/v1/assistant/overview,401 PASSED,,,,200,Yes,lib/assistant.ts:144,,Verify semantics and role coverage
+GET,/api/v1/assistant/page-guidance,401 PASSED,,,,,Unverified,lib/advisory.ts:117,,First authorized success needed
+GET,/api/v1/audit,401 PASSED,200 PASSED,,,"200, 403",Yes,"pages/AuditLog.tsx:38, pages/OtherManagementOverview.tsx:40, pages/OtherManagementOverview.tsx:41",,Verify semantics and role coverage
+GET,/api/v1/audit/export.csv,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/auth/change-password,401 PASSED,,,,"204, 400, 422",Yes,"components/Layout.tsx:189, components/PasswordChangeGate.tsx:30",,Verify semantics and role coverage
+POST,/api/v1/auth/forgot-password,422 PASSED,,,,"202, 429",Yes,pages/Login.tsx:44,,Verify semantics and role coverage
+POST,/api/v1/auth/login,422 PASSED,,,,"200, 401, 422, 429",Yes,lib/api.ts:79,,Verify semantics and role coverage
+POST,/api/v1/auth/logout,204 FAILED,,204 FAILED,,204,Yes,lib/api.ts:54,204 PASSED,Verify semantics and role coverage
+POST,/api/v1/auth/logout-all,401 PASSED,,,,204,Yes,,,Verify semantics and role coverage
+GET,/api/v1/auth/me,401 PASSED,200 PASSED,,,"200, 401",Yes,"context/AuthContext.tsx:22, context/AuthContext.tsx:27",,Verify semantics and role coverage
+POST,/api/v1/auth/refresh,401 PASSED,,,,"200, 401",Yes,,,Verify semantics and role coverage
+POST,/api/v1/auth/reset-password,422 PASSED,,,,"204, 400, 429",Yes,pages/Login.tsx:56,,Verify semantics and role coverage
+POST,/api/v1/backup/cleanup,401 PASSED,,,,200,Yes,"pages/BackupRecovery.tsx:227, pages/BackupRecovery.tsx:238",,Verify semantics and role coverage
+GET,/api/v1/backup/jobs,401 PASSED,,,,200,Yes,pages/BackupRecovery.tsx:108,,Verify semantics and role coverage
+POST,/api/v1/backup/jobs,401 PASSED,,,,"200, 403, 409",Yes,pages/BackupRecovery.tsx:160,,Verify semantics and role coverage
+POST,/api/v1/backup/jobs/import,401 PASSED,,,,"200, 403, 422",Yes,pages/BackupRecovery.tsx:181,,Verify semantics and role coverage
+DELETE,/api/v1/backup/jobs/{job_id},401 PASSED,,,,"204, 404, 409",Yes,pages/BackupRecovery.tsx:216,,Verify semantics and role coverage
+GET,/api/v1/backup/jobs/{job_id}/download,401 PASSED,,,,"200, 404",Yes,pages/BackupRecovery.tsx:393,,Verify semantics and role coverage
+GET,/api/v1/backup/jobs/{job_id}/tables,401 PASSED,,,,"200, 404",Yes,pages/BackupRecovery.tsx:207,,Verify semantics and role coverage
+POST,/api/v1/backup/jobs/{job_id}/verify,401 PASSED,,,,200,Yes,pages/BackupRecovery.tsx:197,,Verify semantics and role coverage
+GET,/api/v1/backup/overview,401 PASSED,,,,200,Yes,"pages/BackupRecovery.tsx:107, pages/OtherManagementOverview.tsx:44",,Verify semantics and role coverage
+GET,/api/v1/backup/readiness,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/backup/restore-requests,401 PASSED,,,,200,Yes,pages/BackupRecovery.tsx:109,,Verify semantics and role coverage
+POST,/api/v1/backup/restore-requests,401 PASSED,,,,"201, 409",Yes,pages/BackupRecovery.tsx:256,,Verify semantics and role coverage
+POST,/api/v1/backup/restore-requests/{request_id}/approve,401 PASSED,,,,"200, 403, 409",Yes,,,Verify semantics and role coverage
+POST,/api/v1/backup/restore-requests/{request_id}/cancel,401 PASSED,,,,200,Yes,pages/BackupRecovery.tsx:295,,Verify semantics and role coverage
+POST,/api/v1/backup/restore-requests/{request_id}/execute,401 PASSED,,,,"200, 409, 422",Yes,pages/BackupRecovery.tsx:328,,Verify semantics and role coverage
+POST,/api/v1/backup/restore-requests/{request_id}/reject,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/backup/restore-requests/{request_id}/validate,401 PASSED,,,,"200, 409",Yes,pages/BackupRecovery.tsx:313,,Verify semantics and role coverage
+GET,/api/v1/backup/restore-requests/{request_id}/validations,401 PASSED,,,,200,Yes,pages/BackupRecovery.tsx:346,,Verify semantics and role coverage
+GET,/api/v1/backup/settings,401 PASSED,,,,200,Yes,pages/BackupRecovery.tsx:126,,Verify semantics and role coverage
+PUT,/api/v1/backup/settings,401 PASSED,,,,"200, 403, 422",Yes,pages/BackupRecovery.tsx:142,,Verify semantics and role coverage
+POST,/api/v1/cost-intelligence/ai-review,401 PASSED,,,,,Unverified,lib/costIntelligence.ts:243,,First authorized success needed
+GET,/api/v1/cost-intelligence/ai-status,401 PASSED,200 PASSED,,,,Yes,lib/costIntelligence.ts:237,,Verify semantics and role coverage
+POST,/api/v1/cost-intelligence/exports,401 PASSED,,,,,Unverified,pages/CostIntelligence.tsx:284,,First authorized success needed
+GET,/api/v1/cost-intelligence/finding-states,401 PASSED,200 PASSED,,,"200, 403",Yes,pages/CostIntelligence.tsx:88,,Verify semantics and role coverage
+PUT,/api/v1/cost-intelligence/finding-states/{finding_id},401 PASSED,,,,"204, 403, 422",Yes,pages/CostIntelligence.tsx:95,,Verify semantics and role coverage
+GET,/api/v1/cost-intelligence/overview,401 PASSED,200 FAILED,200 FAILED,,,Unverified,pages/CostIntelligence.tsx:129,200 FAILED,First authorized success needed
+GET,/api/v1/cost-intelligence/wells/{well_id},401 PASSED,200 PASSED,,,,Yes,pages/CostIntelligence.tsx:144,,Verify semantics and role coverage
+GET,/api/v1/cost-reconciliation/entries,401 PASSED,200 PASSED,,,,Yes,lib/costReconciliation.ts:733,,Verify semantics and role coverage
+POST,/api/v1/cost-reconciliation/entries,401 PASSED,,,,,Unverified,lib/costReconciliation.ts:773,,First authorized success needed
+POST,/api/v1/cost-reconciliation/entries/bulk-delete,401 PASSED,,,,,Unverified,lib/costReconciliation.ts:826,,First authorized success needed
+POST,/api/v1/cost-reconciliation/entries/bulk-finalize,401 PASSED,,,,,Unverified,lib/costReconciliation.ts:819,,First authorized success needed
+POST,/api/v1/cost-reconciliation/entries/bulk-permanent-delete,401 PASSED,,,,,Unverified,lib/costReconciliation.ts:840,,First authorized success needed
+POST,/api/v1/cost-reconciliation/entries/bulk-restore,401 PASSED,,,,,Unverified,lib/costReconciliation.ts:833,,First authorized success needed
+GET,/api/v1/cost-reconciliation/entries/deleted,401 PASSED,200 PASSED,,,,Yes,lib/costReconciliation.ts:739,,Verify semantics and role coverage
+POST,/api/v1/cost-reconciliation/entries/preview,401 PASSED,,,,,Unverified,lib/costReconciliation.ts:765,,First authorized success needed
+GET,/api/v1/cost-reconciliation/entries/{entry_id},401 PASSED,,,,,Unverified,lib/costReconciliation.ts:757,,First authorized success needed
+PUT,/api/v1/cost-reconciliation/entries/{entry_id},401 PASSED,,,,,Unverified,lib/costReconciliation.ts:780,,First authorized success needed
+DELETE,/api/v1/cost-reconciliation/entries/{entry_id},401 PASSED,,,,,Unverified,lib/costReconciliation.ts:801,,First authorized success needed
+POST,/api/v1/cost-reconciliation/entries/{entry_id}/finalize,401 PASSED,,,,,Unverified,lib/costReconciliation.ts:787,,First authorized success needed
+DELETE,/api/v1/cost-reconciliation/entries/{entry_id}/permanent,401 PASSED,,,,,Unverified,lib/costReconciliation.ts:813,,First authorized success needed
+POST,/api/v1/cost-reconciliation/entries/{entry_id}/reopen,401 PASSED,,,,,Unverified,lib/costReconciliation.ts:794,,First authorized success needed
+POST,/api/v1/cost-reconciliation/entries/{entry_id}/restore,401 PASSED,,,,,Unverified,lib/costReconciliation.ts:807,,First authorized success needed
+POST,/api/v1/cost-reconciliation/export-audit,401 PASSED,,,,,Unverified,lib/costReconciliation.ts:861,,First authorized success needed
+POST,/api/v1/cost-reconciliation/import,401 PASSED,,,,,Unverified,lib/costReconciliation.ts:847,,First authorized success needed
+GET,/api/v1/cost-reconciliation/import-template,401 PASSED,200 Skipped,,,,Unverified,,,First authorized success needed
+GET,/api/v1/cost-reconciliation/invoices,401 PASSED,422 PASSED,200 PASSED,,,Yes,lib/costReconciliation.ts:704,,Verify semantics and role coverage
+GET,/api/v1/cost-reconciliation/item-dates,401 PASSED,422 PASSED,,,,Unverified,lib/costReconciliation.ts:685,,First authorized success needed
+GET,/api/v1/cost-reconciliation/ledger,401 PASSED,200 PASSED,,,,Yes,lib/costReconciliation.ts:751,,Verify semantics and role coverage
+GET,/api/v1/cost-reconciliation/overview,401 PASSED,200 PASSED,,,,Yes,"lib/costReconciliation.ts:715, pages/WellCostComparisonReport.tsx:121",,Verify semantics and role coverage
+GET,/api/v1/cost-reconciliation/reference,401 PASSED,200 PASSED,,,,Yes,lib/costReconciliation.ts:649,,Verify semantics and role coverage
+GET,/api/v1/cost-reconciliation/workspace,401 PASSED,422 PASSED,200 PASSED,,,Yes,lib/costReconciliation.ts:660,,Verify semantics and role coverage
+GET,/api/v1/costing-sets,401 PASSED,200 PASSED,,,200,Yes,"pages/AfeEstimate.tsx:184, pages/CostingSets.tsx:125, pages/DailyCostSheet.tsx:254",,Verify semantics and role coverage
+POST,/api/v1/costing-sets,401 PASSED,,,,"201, 409, 422",Yes,pages/CostingSets.tsx:227,,Verify semantics and role coverage
+POST,/api/v1/costing-sets/export-audit,401 PASSED,,,,,Unverified,pages/CostingSets.tsx:375,,First authorized success needed
+POST,/api/v1/costing-sets/import,401 PASSED,,,,,Unverified,pages/CostingSets.tsx:265,,First authorized success needed
+GET,/api/v1/costing-sets/options,401 PASSED,200 PASSED,,,200,Yes,pages/CostingSets.tsx:126,,Verify semantics and role coverage
+PUT,/api/v1/costing-sets/{set_id},401 PASSED,,,,"200, 404",Yes,pages/CostingSets.tsx:224,,Verify semantics and role coverage
+DELETE,/api/v1/costing-sets/{set_id},401 PASSED,,,,"204, 404",Yes,pages/CostingSets.tsx:246,,Verify semantics and role coverage
+GET,/api/v1/custom-data/datasets,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+POST,/api/v1/custom-data/datasets,401 PASSED,,,,"201, 403, 409",Yes,pages/CustomDataOverview.tsx:213,,Verify semantics and role coverage
+GET,/api/v1/custom-data/datasets/deleted,401 PASSED,200 PASSED,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/custom-data/datasets/{dataset_id},401 PASSED,,,,"200, 404",Yes,,,Verify semantics and role coverage
+PUT,/api/v1/custom-data/datasets/{dataset_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+DELETE,/api/v1/custom-data/datasets/{dataset_id},401 PASSED,,,,"204, 403",Yes,"pages/CustomDataDesigner.tsx:163, pages/CustomDataOverview.tsx:153",,Verify semantics and role coverage
+GET,/api/v1/custom-data/datasets/{dataset_id}/entities,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/custom-data/datasets/{dataset_id}/export/{fmt},401 PASSED,,,,"200, 403",Yes,,,Verify semantics and role coverage
+GET,/api/v1/custom-data/datasets/{dataset_id}/imports,401 PASSED,,,,200,Yes,components/custom-data/DetailRail.tsx:50,,Verify semantics and role coverage
+POST,/api/v1/custom-data/datasets/{dataset_id}/imports/commit,401 PASSED,,,,"200, 409",Yes,,,Verify semantics and role coverage
+POST,/api/v1/custom-data/datasets/{dataset_id}/imports/preview,401 PASSED,,,,"200, 409",Yes,,,Verify semantics and role coverage
+GET,/api/v1/custom-data/datasets/{dataset_id}/imports/{batch_id}/errors.csv,401 PASSED,,,,,Unverified,pages/CustomDataImportReview.tsx:167,,First authorized success needed
+POST,/api/v1/custom-data/datasets/{dataset_id}/match,401 PASSED,,,,,Unverified,,,First authorized success needed
+DELETE,/api/v1/custom-data/datasets/{dataset_id}/permanent,401 PASSED,,,,"204, 403, 409",Yes,,,Verify semantics and role coverage
+POST,/api/v1/custom-data/datasets/{dataset_id}/restore,401 PASSED,,,,"200, 403",Yes,,,Verify semantics and role coverage
+POST,/api/v1/custom-data/datasets/{dataset_id}/rows,401 PASSED,,,,"201, 403, 409",Yes,components/custom-data/DetailRail.tsx:62,,Verify semantics and role coverage
+POST,/api/v1/custom-data/datasets/{dataset_id}/rows/query,401 PASSED,,,,"200, 403",Yes,,,Verify semantics and role coverage
+GET,/api/v1/custom-data/datasets/{dataset_id}/rows/{row_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+PUT,/api/v1/custom-data/datasets/{dataset_id}/rows/{row_id},401 PASSED,,,,200,Yes,components/custom-data/DetailRail.tsx:63,,Verify semantics and role coverage
+DELETE,/api/v1/custom-data/datasets/{dataset_id}/rows/{row_id},401 PASSED,,,,204,Yes,components/custom-data/DetailRail.tsx:78,,Verify semantics and role coverage
+POST,/api/v1/custom-data/datasets/{dataset_id}/rows/{row_id}/restore,401 PASSED,,,,200,Yes,components/custom-data/DetailRail.tsx:92,,Verify semantics and role coverage
+PUT,/api/v1/custom-data/datasets/{dataset_id}/rows/{row_id}/target,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+PUT,/api/v1/custom-data/datasets/{dataset_id}/schema,401 PASSED,,,,"200, 409",Yes,,,Verify semantics and role coverage
+GET,/api/v1/custom-data/overview,401 PASSED,200 PASSED,,,403,Yes,,,Verify semantics and role coverage
+GET,/api/v1/custom-data/starter-templates,401 PASSED,200 PASSED,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/daily-cost/elapsed-hours,401 PASSED,422 PASSED,200 FAILED,,,Unverified,lib/dailyCost.ts:885,200 FAILED,First authorized success needed
+GET,/api/v1/daily-cost/entries,401 PASSED,200 PASSED,,,"200, 403",Yes,"pages/DailyCostManagement.tsx:192, pages/DailyCostSheet.tsx:526, pages/WellCostComparisonReport.tsx:112",,Verify semantics and role coverage
+POST,/api/v1/daily-cost/entries,401 PASSED,,,,"201, 409, 422",Yes,pages/DailyCostManagement.tsx:500,,Verify semantics and role coverage
+POST,/api/v1/daily-cost/entries/bulk-delete,401 PASSED,,,,,Unverified,pages/DailyCostManagement.tsx:533,,First authorized success needed
+POST,/api/v1/daily-cost/entries/bulk-permanent-delete,401 PASSED,,,,,Unverified,pages/DailyCostManagement.tsx:543,,First authorized success needed
+POST,/api/v1/daily-cost/entries/bulk-restore,401 PASSED,,,,,Unverified,pages/DailyCostManagement.tsx:537,,First authorized success needed
+GET,/api/v1/daily-cost/entries/deleted,401 PASSED,200 PASSED,,,,Yes,pages/DailyCostManagement.tsx:183,,Verify semantics and role coverage
+GET,/api/v1/daily-cost/entries/latest-per-rig,401 PASSED,200 PASSED,,,,Yes,pages/DailyCostManagement.tsx:194,,Verify semantics and role coverage
+GET,/api/v1/daily-cost/entries/{entry_id},401 PASSED,,,,200,Yes,"pages/DailyCostSheet.tsx:202, pages/DailyCostSheet.tsx:537, pages/DailyCostSheet.tsx:1414",,Verify semantics and role coverage
+PUT,/api/v1/daily-cost/entries/{entry_id},401 PASSED,,,,"200, 422",Yes,pages/DailyCostSheet.tsx:460,,Verify semantics and role coverage
+DELETE,/api/v1/daily-cost/entries/{entry_id},401 PASSED,,,,,Unverified,pages/DailyCostManagement.tsx:532,,First authorized success needed
+GET,/api/v1/daily-cost/entries/{entry_id}/amendments,401 PASSED,,,,,Unverified,lib/sowAdjustment.ts:271,,First authorized success needed
+GET,/api/v1/daily-cost/entries/{entry_id}/baseline,401 PASSED,,,,200,Yes,pages/DailyCostSheet.tsx:203,,Verify semantics and role coverage
+GET,/api/v1/daily-cost/entries/{entry_id}/checks,401 PASSED,,,,,Unverified,lib/entryChecks.ts:205,,First authorized success needed
+POST,/api/v1/daily-cost/entries/{entry_id}/checks/reopen,401 PASSED,,,,,Unverified,lib/entryChecks.ts:220,,First authorized success needed
+POST,/api/v1/daily-cost/entries/{entry_id}/checks/review,401 PASSED,,,,,Unverified,lib/entryChecks.ts:212,,First authorized success needed
+PATCH,/api/v1/daily-cost/entries/{entry_id}/date,401 PASSED,,,,,Unverified,pages/DailyCostSheet.tsx:501,,First authorized success needed
+POST,/api/v1/daily-cost/entries/{entry_id}/import,401 PASSED,,,,200,Yes,pages/DailyCostSheet.tsx:762,,Verify semantics and role coverage
+DELETE,/api/v1/daily-cost/entries/{entry_id}/permanent,401 PASSED,,,,,Unverified,pages/DailyCostManagement.tsx:540,,First authorized success needed
+PUT,/api/v1/daily-cost/entries/{entry_id}/preview,401 PASSED,,,,,Unverified,pages/DailyCostSheet.tsx:329,,First authorized success needed
+POST,/api/v1/daily-cost/entries/{entry_id}/refresh-service-rates,401 PASSED,,,,,Unverified,pages/DailyCostSheet.tsx:210,,First authorized success needed
+POST,/api/v1/daily-cost/entries/{entry_id}/reopen,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/daily-cost/entries/{entry_id}/restore,401 PASSED,,,,,Unverified,pages/DailyCostManagement.tsx:536,,First authorized success needed
+POST,/api/v1/daily-cost/entries/{entry_id}/submit,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/daily-cost/entries/{entry_id}/worksheets,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/daily-cost/entries/{entry_id}/worksheets,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/daily-cost/export-audit,401 PASSED,,,,,Unverified,"lib/dailyCost.ts:889, lib/wellBundlePdf.ts:1338, pages/DailyCostAnalysis.tsx:275, pages/DailyCostManagement.tsx:556, pages/DailyCostSheet.tsx:782, pages/DailyCostSheet.tsx:1438, pages/WellCostComparisonReport.tsx:297, components/daily-cost/BulkDailyCostPrintDialog.tsx:136, components/daily-cost/WellCostPrintDialog.tsx:75",,First authorized success needed
+GET,/api/v1/daily-cost/mud-reconciliation-overview,401 PASSED,200 PASSED,,,,Yes,pages/WellCostComparisonReport.tsx:119,,Verify semantics and role coverage
+GET,/api/v1/daily-cost/overview,401 PASSED,200 PASSED,,,,Yes,pages/Reports.tsx:85,,Verify semantics and role coverage
+GET,/api/v1/daily-cost/progress-overview,401 PASSED,200 PASSED,,,,Yes,pages/WellCostComparisonReport.tsx:117,,Verify semantics and role coverage
+GET,/api/v1/daily-cost/reference,401 PASSED,200 PASSED,,,,Yes,"pages/DailyCostElapsedHours.tsx:58, pages/DailyCostManagement.tsx:185, pages/DailyCostManagement.tsx:193, pages/DailyCostSheet.tsx:204, components/daily-cost/BulkDailyCostPrintDialog.tsx:90, components/daily-cost/WellCostPrintDialog.tsx:72, components/reports/WellBundlePdfDialog.tsx:92",,Verify semantics and role coverage
+GET,/api/v1/daily-cost/unplanned-sections,401 PASSED,422 PASSED,200 PASSED,,,Yes,"pages/DailyCostSheet.tsx:306, components/daily-cost/UnplannedSectionsDialog.tsx:81",,Verify semantics and role coverage
+POST,/api/v1/daily-cost/unplanned-sections,401 PASSED,,,,,Unverified,components/daily-cost/UnplannedSectionsDialog.tsx:142,,First authorized success needed
+PUT,/api/v1/daily-cost/unplanned-sections/{section_id},401 PASSED,,,,,Unverified,components/daily-cost/UnplannedSectionsDialog.tsx:147,,First authorized success needed
+POST,/api/v1/daily-cost/unplanned-sections/{section_id}/delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/daily-cost/unplanned-sections/{section_id}/restore,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/daily-cost/wells,401 PASSED,200 PASSED,,,,Yes,pages/DailyCostAnalysis.tsx:159,,Verify semantics and role coverage
+GET,/api/v1/daily-cost/wells/{well_id}/checks,401 PASSED,200 PASSED,,,,Yes,lib/entryChecks.ts:227,,Verify semantics and role coverage
+GET,/api/v1/daily-cost/wells/{well_id}/cost-report,401 PASSED,200 PASSED,,,,Yes,"lib/wellBundlePdf.ts:226, pages/DailyCostSheet.tsx:1429, components/daily-cost/BulkDailyCostPrintDialog.tsx:93, components/daily-cost/WellCostPrintDialog.tsx:58",,Verify semantics and role coverage
+GET,/api/v1/daily-cost/wells/{well_id}/cost-summary,401 PASSED,200 PASSED,,,,Yes,"lib/wellBundlePdf.ts:223, pages/DailyCostAnalysis.tsx:177, pages/DailyCostSheet.tsx:1430, components/daily-cost/WellCostPrintDialog.tsx:61",,Verify semantics and role coverage
+GET,/api/v1/daily-cost/wells/{well_id}/progress,401 PASSED,200 PASSED,,,"200, 404",Yes,,,Verify semantics and role coverage
+PUT,/api/v1/daily-cost/wells/{well_id}/progress,401 PASSED,,,,"200, 403, 404, 409, 422",Yes,components/daily-cost/WellProgressPanel.tsx:123,,Verify semantics and role coverage
+GET,/api/v1/dashboard/business,401 PASSED,200 PASSED,,,200,Yes,"pages/BusinessDashboard.tsx:136, pages/CombinedDashboard.tsx:76",,Verify semantics and role coverage
+POST,/api/v1/dashboard/business/export-audit,401 PASSED,,,,,Unverified,"pages/BusinessDashboard.tsx:734, components/business-dashboard/DrillThroughPanel.tsx:572",,First authorized success needed
+GET,/api/v1/dashboard/business/wells/{well_id},401 PASSED,200 PASSED,,,,Yes,"lib/wellBundlePdf.ts:229, components/business-dashboard/DrillThroughPanel.tsx:74",,Verify semantics and role coverage
+POST,/api/v1/database-browser/export-audit,401 PASSED,,,,"204, 403, 404, 422",Yes,"pages/DatabaseBrowser.tsx:104, pages/DatabaseTableView.tsx:127",,Verify semantics and role coverage
+GET,/api/v1/database-browser/tables,401 PASSED,,,,"200, 401, 403",Yes,"pages/DatabaseBrowser.tsx:37, pages/OtherManagementOverview.tsx:43",,Verify semantics and role coverage
+GET,/api/v1/database-browser/tables/{table_name}/download.csv,401 PASSED,,,,"200, 403, 404, 422",Yes,,,Verify semantics and role coverage
+GET,/api/v1/database-browser/tables/{table_name}/rows,401 PASSED,,,,"200, 403, 404, 422",Yes,,,Verify semantics and role coverage
+GET,/api/v1/database-browser/tables/{table_name}/structure,401 PASSED,,,,"200, 404",Yes,,,Verify semantics and role coverage
+PUT,/api/v1/fuel-cost/categories/{category_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+DELETE,/api/v1/fuel-cost/categories/{category_id},401 PASSED,,,,200,Yes,components/fuel-cost/FuelCompanyDialog.tsx:394,,Verify semantics and role coverage
+POST,/api/v1/fuel-cost/categories/{category_id}/restore,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/fuel-cost/companies,401 PASSED,200 PASSED,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/fuel-cost/companies,401 PASSED,,,,"201, 409, 422",Yes,"components/fuel-cost/FuelCompanyDialog.tsx:109, components/fuel-cost/FuelCompanyDialog.tsx:116, components/fuel-cost/FuelConsumptionDialog.tsx:732",,Verify semantics and role coverage
+GET,/api/v1/fuel-cost/companies/deleted,401 PASSED,200 PASSED,,,200,Yes,"components/fuel-cost/FuelCompanyDialog.tsx:79, components/fuel-cost/FuelCompanyDialog.tsx:88",,Verify semantics and role coverage
+PUT,/api/v1/fuel-cost/companies/{company_id},401 PASSED,,,,,Unverified,components/fuel-cost/FuelCompanyDialog.tsx:344,,First authorized success needed
+DELETE,/api/v1/fuel-cost/companies/{company_id},401 PASSED,,,,200,Yes,components/fuel-cost/FuelCompanyDialog.tsx:359,,Verify semantics and role coverage
+POST,/api/v1/fuel-cost/companies/{company_id}/categories,401 PASSED,,,,"201, 409",Yes,"components/fuel-cost/FuelCompanyDialog.tsx:127, components/fuel-cost/FuelConsumptionDialog.tsx:758",,Verify semantics and role coverage
+POST,/api/v1/fuel-cost/companies/{company_id}/restore,401 PASSED,,,,200,Yes,components/fuel-cost/FuelCompanyDialog.tsx:332,,Verify semantics and role coverage
+GET,/api/v1/fuel-cost/day,401 PASSED,422 PASSED,200 PASSED,,"200, 404",Yes,"pages/FuelCostRegister.tsx:347, pages/FuelCostRegister.tsx:389",,Verify semantics and role coverage
+GET,/api/v1/fuel-cost/entries,401 PASSED,200 PASSED,,,200,Yes,"pages/FuelCostRegister.tsx:290, pages/FuelCostRegister.tsx:322",,Verify semantics and role coverage
+POST,/api/v1/fuel-cost/entries,401 PASSED,,,,"201, 404, 409, 422",Yes,,,Verify semantics and role coverage
+POST,/api/v1/fuel-cost/entries/bulk-delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/fuel-cost/entries/bulk-permanent-delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/fuel-cost/entries/bulk-restore,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/fuel-cost/entries/deleted,401 PASSED,200 PASSED,,,200,Yes,pages/FuelCostRegister.tsx:316,,Verify semantics and role coverage
+PUT,/api/v1/fuel-cost/entries/{entry_id},401 PASSED,,,,"200, 403, 422",Yes,,,Verify semantics and role coverage
+DELETE,/api/v1/fuel-cost/entries/{entry_id},401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/fuel-cost/entries/{entry_id}/opening-stock,401 PASSED,,,,"200, 403, 422",Yes,,,Verify semantics and role coverage
+DELETE,/api/v1/fuel-cost/entries/{entry_id}/permanent,401 PASSED,,,,204,Yes,,,Verify semantics and role coverage
+POST,/api/v1/fuel-cost/entries/{entry_id}/restore,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/fuel-cost/export-audit,401 PASSED,,,,204,Yes,"pages/FuelCostRegister.tsx:466, components/fuel-cost/FuelLinesLedger.tsx:145",,Verify semantics and role coverage
+POST,/api/v1/fuel-cost/import,401 PASSED,,,,200,Yes,pages/FuelCostRegister.tsx:2219,,Verify semantics and role coverage
+GET,/api/v1/fuel-cost/reference,401 PASSED,200 PASSED,,,200,Yes,pages/FuelCostRegister.tsx:274,,Verify semantics and role coverage
+GET,/api/v1/fuel-cost/rigs/{rig_id}/company-consumption,401 PASSED,200 PASSED,,,200,Yes,pages/FuelCostRegister.tsx:326,,Verify semantics and role coverage
+GET,/api/v1/fuel-cost/rigs/{rig_id}/lines,401 PASSED,200 PASSED,,,200,Yes,"components/fuel-cost/FuelLinesLedger.tsx:98, components/fuel-cost/FuelLinesLedger.tsx:140",,Verify semantics and role coverage
+GET,/api/v1/fuel-cost/rigs/{rig_id}/summary,401 PASSED,200 PASSED,,,200,Yes,pages/FuelCostRegister.tsx:291,,Verify semantics and role coverage
+GET,/api/v1/fuel-cost/settings,401 PASSED,200 PASSED,,,200,Yes,,,Verify semantics and role coverage
+PUT,/api/v1/fuel-cost/settings,401 PASSED,,,,"200, 422",Yes,,,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/adjustments,401 PASSED,200 PASSED,,,,Yes,pages/InvoicePaymentRegister.tsx:55,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/adjustments,401 PASSED,,,,201,Yes,pages/InvoiceWorkspace.tsx:1004,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/adjustments/{adjustment_id}/decide,401 PASSED,,,,200,Yes,"pages/InvoicePaymentRegister.tsx:235, pages/InvoiceWorkspace.tsx:774",,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/adjustments/{adjustment_id}/reverse,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/invoice-processing/ageing,401 PASSED,200 PASSED,,,200,Yes,pages/InvoiceAgeingAnalysis.tsx:38,,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/approvals,401 PASSED,200 PASSED,,,,Yes,pages/InvoiceApprovals.tsx:42,,Verify semantics and role coverage
+DELETE,/api/v1/invoice-processing/attachments/{attachment_id},401 PASSED,,,,,Unverified,"pages/InvoiceDetail.tsx:118, pages/InvoiceWorkspace.tsx:539",,First authorized success needed
+GET,/api/v1/invoice-processing/attachments/{attachment_id}/content,401 PASSED,,,,200,Yes,pages/InvoiceDetail.tsx:236,,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/canonical,401 PASSED,200 PASSED,,,,Yes,"pages/InvoiceInbox.tsx:174, pages/InvoiceUnifiedRegister.tsx:112, pages/InvoiceWorkflowTracker.tsx:44",,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/canonical,401 PASSED,,,,"201, 403, 409",Yes,pages/InvoiceInbox.tsx:240,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/canonical/bulk-assign,401 PASSED,,,,,Unverified,pages/InvoiceInbox.tsx:353,,First authorized success needed
+GET,/api/v1/invoice-processing/canonical/{invoice_id},401 PASSED,,,,"200, 404",Yes,pages/InvoiceWorkspace.tsx:107,,Verify semantics and role coverage
+PATCH,/api/v1/invoice-processing/canonical/{invoice_id},401 PASSED,,,,,Unverified,pages/InvoiceWorkspace.tsx:170,,First authorized success needed
+POST,/api/v1/invoice-processing/canonical/{invoice_id}/accounts-events,401 PASSED,,,,,Unverified,pages/InvoiceWorkspace.tsx:946,,First authorized success needed
+PUT,/api/v1/invoice-processing/canonical/{invoice_id}/allocations,401 PASSED,,,,,Unverified,pages/InvoiceWorkspace.tsx:593,,First authorized success needed
+POST,/api/v1/invoice-processing/canonical/{invoice_id}/assign,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/invoice-processing/canonical/{invoice_id}/attachments,401 PASSED,,,,201,Yes,"pages/InvoiceInbox.tsx:292, pages/InvoiceWorkspace.tsx:228",,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/canonical/{invoice_id}/cancel-idvs-draft,401 PASSED,,,,,Unverified,pages/InvoiceWorkspace.tsx:922,,First authorized success needed
+PUT,/api/v1/invoice-processing/canonical/{invoice_id}/checklist,401 PASSED,,,,,Unverified,pages/InvoiceWorkspace.tsx:570,,First authorized success needed
+POST,/api/v1/invoice-processing/canonical/{invoice_id}/close,401 PASSED,,,,,Unverified,pages/InvoiceWorkspace.tsx:939,,First authorized success needed
+POST,/api/v1/invoice-processing/canonical/{invoice_id}/create-idvs,401 PASSED,,,,200,Yes,"pages/InvoiceInbox.tsx:329, pages/InvoiceWorkspace.tsx:205",,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/canonical/{invoice_id}/epicor-events,401 PASSED,,,,,Unverified,pages/InvoiceWorkspace.tsx:962,,First authorized success needed
+POST,/api/v1/invoice-processing/canonical/{invoice_id}/flag-duplicate,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/invoice-processing/canonical/{invoice_id}/hold,401 PASSED,,,,,Unverified,pages/InvoiceWorkspace.tsx:929,,First authorized success needed
+POST,/api/v1/invoice-processing/canonical/{invoice_id}/idvs-exempt,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/invoice-processing/canonical/{invoice_id}/intake-transition,401 PASSED,,,,200,Yes,pages/InvoiceWorkspace.tsx:859,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/canonical/{invoice_id}/release-hold,401 PASSED,,,,,Unverified,pages/InvoiceWorkspace.tsx:273,,First authorized success needed
+PUT,/api/v1/invoice-processing/config/approval-categories/{role},401 PASSED,,,,"200, 422",Yes,pages/InvoiceConfiguration.tsx:166,,Verify semantics and role coverage
+PUT,/api/v1/invoice-processing/config/blocks/{block_id},401 PASSED,,,,200,Yes,pages/InvoiceConfiguration.tsx:122,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/config/exchange-rates,401 PASSED,,,,201,Yes,,,Verify semantics and role coverage
+PATCH,/api/v1/invoice-processing/config/exchange-rates/{record_id},401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/config/payment-terms,401 PASSED,,,,201,Yes,,,Verify semantics and role coverage
+PATCH,/api/v1/invoice-processing/config/payment-terms/{record_id},401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/config/taxes,401 PASSED,,,,201,Yes,,,Verify semantics and role coverage
+PATCH,/api/v1/invoice-processing/config/taxes/{record_id},401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/config/{kind},401 PASSED,,,,201,Yes,,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/config/{kind}/bulk-delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/invoice-processing/config/{kind}/bulk-permanent-delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/invoice-processing/config/{kind}/bulk-restore,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/invoice-processing/config/{kind}/import,401 PASSED,,,,"200, 401, 403, 409",Yes,pages/InvoiceConfiguration.tsx:135,,Verify semantics and role coverage
+PATCH,/api/v1/invoice-processing/config/{kind}/{record_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/invoice-processing/configuration,401 PASSED,200 PASSED,,,"200, 403",Yes,pages/InvoiceConfiguration.tsx:67,,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/control-centre,401 PASSED,200 PASSED,,,,Yes,"pages/InvoiceWorkflowTracker.tsx:43, components/invoice/InvoiceControlCentreBand.tsx:17",,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/dashboard,401 PASSED,200 PASSED,,,200,Yes,pages/InvoiceProcessingDashboard.tsx:34,,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/exceptions,401 PASSED,200 PASSED,,,,Yes,pages/InvoiceExceptions.tsx:37,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/exceptions,401 PASSED,,,,,Unverified,pages/InvoiceWorkspace.tsx:1022,,First authorized success needed
+PATCH,/api/v1/invoice-processing/exceptions/{exception_id},401 PASSED,,,,,Unverified,"pages/InvoiceExceptions.tsx:51, pages/InvoiceWorkspace.tsx:805",,First authorized success needed
+POST,/api/v1/invoice-processing/export-audit,401 PASSED,,,,403,Unverified,"pages/InvoiceConfiguration.tsx:191, pages/InvoiceDetail.tsx:98, pages/InvoiceProcessingDashboard.tsx:78, pages/InvoiceRegister.tsx:242, pages/InvoiceUnifiedRegister.tsx:231, pages/InvoiceVendorStatements.tsx:74",,First authorized success needed
+GET,/api/v1/invoice-processing/followups,401 PASSED,200 PASSED,,,,Yes,pages/InvoiceWorkflowTracker.tsx:45,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/followups,401 PASSED,,,,,Unverified,pages/InvoiceWorkspace.tsx:1042,,First authorized success needed
+PATCH,/api/v1/invoice-processing/followups/{followup_id},401 PASSED,,,,,Unverified,"pages/InvoiceWorkflowTracker.tsx:73, pages/InvoiceWorkspace.tsx:827",,First authorized success needed
+GET,/api/v1/invoice-processing/holidays,401 PASSED,200 PASSED,,,,Yes,components/invoice/InvoiceGovernanceConfigTabs.tsx:190,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/holidays,401 PASSED,,,,,Unverified,components/invoice/InvoiceGovernanceConfigTabs.tsx:200,,First authorized success needed
+DELETE,/api/v1/invoice-processing/holidays/{holiday_id},401 PASSED,,,,,Unverified,components/invoice/InvoiceGovernanceConfigTabs.tsx:222,,First authorized success needed
+POST,/api/v1/invoice-processing/import,401 PASSED,,,,200,Yes,pages/InvoiceRegister.tsx:118,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/inbox/check-duplicates,401 PASSED,,,,,Unverified,pages/InvoiceInbox.tsx:205,,First authorized success needed
+GET,/api/v1/invoice-processing/inbox/queues,401 PASSED,200 PASSED,,,,Yes,pages/InvoiceInbox.tsx:173,,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/invoices,401 PASSED,200 PASSED,,,"200, 422",Yes,pages/InvoiceRegister.tsx:68,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/invoices,401 PASSED,,,,"201, 403, 422",Yes,,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/invoices/bulk-delete,401 PASSED,,,,"200, 403",Yes,,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/invoices/bulk-permanent-delete,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/invoices/bulk-restore,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/invoices/deleted,401 PASSED,200 PASSED,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/invoices/{invoice_id},401 PASSED,,,,200,Yes,"pages/InvoiceDetail.tsx:44, pages/InvoiceEditor.tsx:101",,Verify semantics and role coverage
+PUT,/api/v1/invoice-processing/invoices/{invoice_id},401 PASSED,,,,"200, 422",Yes,,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/invoices/{invoice_id}/approval,401 PASSED,,,,200,Yes,"pages/InvoiceDetail.tsx:76, pages/InvoiceEditor.tsx:430",,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/invoices/{invoice_id}/attachments,401 PASSED,,,,,Unverified,pages/InvoiceDetail.tsx:110,,First authorized success needed
+POST,/api/v1/invoice-processing/invoices/{invoice_id}/payment,401 PASSED,,,,,Unverified,"pages/InvoiceDetail.tsx:87, pages/InvoiceRegister.tsx:96",,First authorized success needed
+POST,/api/v1/invoice-processing/invoices/{invoice_id}/workflow,401 PASSED,,,,"403, 409",Unverified,"pages/InvoiceDetail.tsx:88, pages/InvoiceRegister.tsx:97",,First authorized success needed
+GET,/api/v1/invoice-processing/my-pending-actions,401 PASSED,200 PASSED,,,,Yes,pages/InvoiceWorkflowTracker.tsx:46,,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/obligations,401 PASSED,200 PASSED,,,,Yes,pages/InvoicePaymentRegister.tsx:54,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/obligations,401 PASSED,,,,201,Yes,pages/InvoiceWorkspace.tsx:985,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/obligations/{obligation_id}/confirm,401 PASSED,,,,,Unverified,"pages/InvoicePaymentRegister.tsx:212, pages/InvoiceWorkspace.tsx:734",,First authorized success needed
+GET,/api/v1/invoice-processing/orders/{order_id}/line-items,401 PASSED,,,,,Unverified,pages/InvoiceEditor.tsx:200,,First authorized success needed
+POST,/api/v1/invoice-processing/payment-allocations/{allocation_id}/reverse,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/invoice-processing/payments,401 PASSED,200 PASSED,,,,Yes,pages/InvoicePaymentRegister.tsx:53,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/payments,401 PASSED,,,,201,Yes,pages/InvoicePaymentRegister.tsx:97,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/payments/{payment_id}/allocate,401 PASSED,,,,,Unverified,pages/InvoicePaymentRegister.tsx:125,,First authorized success needed
+POST,/api/v1/invoice-processing/payments/{payment_id}/reverse,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/invoice-processing/payments/{payment_id}/verify,401 PASSED,,,,200,Yes,pages/InvoicePaymentRegister.tsx:113,,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/reconciliation/batches,401 PASSED,200 PASSED,,,,Yes,pages/InvoiceEpicorReconciliation.tsx:76,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/reconciliation/batches/upload,401 PASSED,,,,201,Yes,pages/InvoiceEpicorReconciliation.tsx:107,,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/reconciliation/batches/{batch_id},401 PASSED,,,,,Unverified,pages/InvoiceEpicorReconciliation.tsx:91,,First authorized success needed
+POST,/api/v1/invoice-processing/reconciliation/batches/{batch_id}/commit,401 PASSED,,,,200,Yes,pages/InvoiceEpicorReconciliation.tsx:136,,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/reconciliation/batches/{batch_id}/export,401 PASSED,,,,,Unverified,"pages/InvoiceEpicorReconciliation.tsx:284, pages/InvoiceEpicorReconciliation.tsx:285",,First authorized success needed
+POST,/api/v1/invoice-processing/reconciliation/batches/{batch_id}/review,401 PASSED,,,,,Unverified,pages/InvoiceEpicorReconciliation.tsx:122,,First authorized success needed
+GET,/api/v1/invoice-processing/reconciliation/connector-status,401 PASSED,200 PASSED,,,,Yes,pages/InvoiceEpicorReconciliation.tsx:74,,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/reconciliation/mappings,401 PASSED,200 PASSED,,,,Yes,pages/InvoiceEpicorReconciliation.tsx:75,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/reconciliation/mappings,401 PASSED,,,,,Unverified,pages/InvoiceEpicorReconciliation.tsx:165,,First authorized success needed
+PUT,/api/v1/invoice-processing/reconciliation/mappings/{mapping_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+DELETE,/api/v1/invoice-processing/reconciliation/mappings/{mapping_id},401 PASSED,,,,,Unverified,pages/InvoiceEpicorReconciliation.tsx:327,,First authorized success needed
+GET,/api/v1/invoice-processing/reference,401 PASSED,200 PASSED,,,200,Yes,"pages/InvoiceEditor.tsx:97, pages/InvoiceInbox.tsx:159, pages/InvoicePaymentRegister.tsx:67, pages/InvoiceRegister.tsx:69, pages/InvoiceUnifiedRegister.tsx:98, pages/InvoiceVendorStatements.tsx:32, pages/InvoiceWorkspace.tsx:124",,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/reports/analytics,401 PASSED,200 PASSED,,,,Yes,pages/InvoiceReportsAnalytics.tsx:31,,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/saved-views,401 PASSED,200 PASSED,,,,Yes,pages/InvoiceUnifiedRegister.tsx:99,,Verify semantics and role coverage
+POST,/api/v1/invoice-processing/saved-views,401 PASSED,,,,,Unverified,pages/InvoiceUnifiedRegister.tsx:161,,First authorized success needed
+DELETE,/api/v1/invoice-processing/saved-views/{view_id},401 PASSED,,,,,Unverified,pages/InvoiceUnifiedRegister.tsx:193,,First authorized success needed
+GET,/api/v1/invoice-processing/sla-rules,401 PASSED,200 FAILED,200 FAILED,,200,Yes,components/invoice/InvoiceGovernanceConfigTabs.tsx:101,200 FAILED,Verify semantics and role coverage
+PUT,/api/v1/invoice-processing/sla-rules,401 PASSED,,,,,Unverified,components/invoice/InvoiceGovernanceConfigTabs.tsx:112,,First authorized success needed
+POST,/api/v1/invoice-processing/sla/sweep,401 PASSED,,,,200,Yes,pages/InvoiceWorkflowTracker.tsx:61,,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/statements/{vendor_id},401 PASSED,,,,"200, 404",Yes,pages/InvoiceVendorStatements.tsx:42,,Verify semantics and role coverage
+GET,/api/v1/invoice-processing/workspace-settings,401 PASSED,200 FAILED,200 FAILED,,,Unverified,components/invoice/InvoiceGovernanceConfigTabs.tsx:20,200 FAILED,First authorized success needed
+PUT,/api/v1/invoice-processing/workspace-settings,401 PASSED,,,,,Unverified,components/invoice/InvoiceGovernanceConfigTabs.tsx:29,,First authorized success needed
+GET,/api/v1/lih-cost/day,401 PASSED,422 PASSED,200 PASSED,,,Yes,pages/LihCostRegister.tsx:115,,Verify semantics and role coverage
+PUT,/api/v1/lih-cost/day,401 PASSED,,,,,Unverified,pages/LihCostRegister.tsx:253,,First authorized success needed
+GET,/api/v1/lih-cost/entries,401 PASSED,200 PASSED,,,,Yes,pages/WellCostComparisonReport.tsx:115,,Verify semantics and role coverage
+POST,/api/v1/lih-cost/entries,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/lih-cost/entries/bulk-delete,401 PASSED,,,,,Unverified,pages/LihCostRegister.tsx:347,,First authorized success needed
+POST,/api/v1/lih-cost/entries/bulk-permanent-delete,401 PASSED,,,,,Unverified,pages/LihCostRegister.tsx:355,,First authorized success needed
+POST,/api/v1/lih-cost/entries/bulk-restore,401 PASSED,,,,,Unverified,pages/LihCostRegister.tsx:351,,First authorized success needed
+GET,/api/v1/lih-cost/entries/deleted,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+GET,/api/v1/lih-cost/entries/{entry_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+PUT,/api/v1/lih-cost/entries/{entry_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+DELETE,/api/v1/lih-cost/entries/{entry_id},401 PASSED,,,,,Unverified,pages/LihCostRegister.tsx:346,,First authorized success needed
+POST,/api/v1/lih-cost/entries/{entry_id}/lines,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/lih-cost/entries/{entry_id}/lines/bulk-delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+PUT,/api/v1/lih-cost/entries/{entry_id}/lines/{line_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+DELETE,/api/v1/lih-cost/entries/{entry_id}/lines/{line_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+DELETE,/api/v1/lih-cost/entries/{entry_id}/permanent,401 PASSED,,,,,Unverified,pages/LihCostRegister.tsx:354,,First authorized success needed
+POST,/api/v1/lih-cost/entries/{entry_id}/restore,401 PASSED,,,,,Unverified,pages/LihCostRegister.tsx:350,,First authorized success needed
+POST,/api/v1/lih-cost/export-audit,401 PASSED,,,,,Unverified,pages/LihCostRegister.tsx:413,,First authorized success needed
+POST,/api/v1/lih-cost/import,401 PASSED,,,,,Unverified,pages/LihCostRegister.tsx:324,,First authorized success needed
+GET,/api/v1/lih-cost/reference,401 PASSED,200 PASSED,,,,Yes,pages/LihCostRegister.tsx:89,,Verify semantics and role coverage
+GET,/api/v1/lih-cost/wells/{well_id}/report,401 PASSED,200 PASSED,,,,Yes,"lib/wellBundlePdf.ts:232, pages/DailyCostSheet.tsx:1435, components/daily-cost/BulkDailyCostPrintDialog.tsx:73, components/daily-cost/WellCostPrintDialog.tsx:70",,Verify semantics and role coverage
+POST,/api/v1/master-data/bulk-permanent-delete,401 PASSED,,,,"200, 409",Yes,pages/DeletedMasterData.tsx:292,,Verify semantics and role coverage
+POST,/api/v1/master-data/bulk-restore,401 PASSED,,,,200,Yes,pages/DeletedMasterData.tsx:238,,Verify semantics and role coverage
+GET,/api/v1/master-data/catalogue-options,401 PASSED,200 PASSED,,,,Yes,"pages/DeletedMasterData.tsx:120, components/catalogue/OptionSelect.tsx:37",,Verify semantics and role coverage
+POST,/api/v1/master-data/catalogue-options,401 PASSED,,,,201,Yes,components/catalogue/OptionSelect.tsx:58,,Verify semantics and role coverage
+POST,/api/v1/master-data/catalogue-options/bulk,401 PASSED,,,,201,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/catalogue-options/bulk-delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/catalogue-options/bulk-permanent-delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/catalogue-options/bulk-restore,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/master-data/catalogue-options/lists,401 PASSED,200 PASSED,,,200,Yes,,,Verify semantics and role coverage
+PATCH,/api/v1/master-data/catalogue-options/{option_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+DELETE,/api/v1/master-data/catalogue-options/{option_id},401 PASSED,,,,"200, 422",Yes,,,Verify semantics and role coverage
+DELETE,/api/v1/master-data/catalogue-options/{option_id}/permanent,401 PASSED,,,,422,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/catalogue-options/{option_id}/restore,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/cement-additives,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/cement-additives,401 PASSED,,,,201,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/cement-additives/bulk-delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/cement-additives/bulk-permanent-delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/cement-additives/bulk-restore,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/cement-additives/bulk-revise,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/master-data/cement-additives/deleted,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/cement-additives/import,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/master-data/cement-additives/overview,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/cement-additives/price-revision-template,401 PASSED,200 Skipped,,,,Unverified,,,First authorized success needed
+GET,/api/v1/master-data/cement-additives/revisions,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/cement-additives/{item_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+PATCH,/api/v1/master-data/cement-additives/{item_id},401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+DELETE,/api/v1/master-data/cement-additives/{item_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+DELETE,/api/v1/master-data/cement-additives/{item_id}/permanent,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/cement-additives/{item_id}/restore,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/cement-additives/{item_id}/revise,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/cement-additives/{item_id}/revisions,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/master-data/drill-bits,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/drill-bits,401 PASSED,,,,"201, 409",Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/drill-bits/bulk-delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/drill-bits/bulk-permanent-delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/drill-bits/bulk-restore,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/drill-bits/bulk-revise,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/master-data/drill-bits/deleted,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/drill-bits/import,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/master-data/drill-bits/overview,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/drill-bits/price-revision-template,401 PASSED,200 Skipped,,,,Unverified,,,First authorized success needed
+GET,/api/v1/master-data/drill-bits/revisions,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/drill-bits/{item_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+PATCH,/api/v1/master-data/drill-bits/{item_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+DELETE,/api/v1/master-data/drill-bits/{item_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+DELETE,/api/v1/master-data/drill-bits/{item_id}/permanent,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/drill-bits/{item_id}/restore,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/drill-bits/{item_id}/revise,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/drill-bits/{item_id}/revisions,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/export-audit,401 PASSED,,,,"204, 404",Yes,"components/OrderLineItemsDialog.tsx:545, pages/CatalogueLists.tsx:302, pages/DeletedMasterData.tsx:324, pages/MasterDataRecords.tsx:203, pages/PoSoOrders.tsx:239, pages/Services.tsx:191, pages/Vendors.tsx:137, components/catalogue/CatalogueItemRegister.tsx:177",,Verify semantics and role coverage
+GET,/api/v1/master-data/fuel-types,401 PASSED,200 PASSED,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/fuel-types,401 PASSED,,,,"201, 409",Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/fuel-types/bulk-delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/fuel-types/bulk-permanent-delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/fuel-types/bulk-restore,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/fuel-types/bulk-revise,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/master-data/fuel-types/deleted,401 PASSED,200 PASSED,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/fuel-types/import,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/fuel-types/overview,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/fuel-types/price-revision-template,401 PASSED,200 Skipped,,,,Unverified,,,First authorized success needed
+GET,/api/v1/master-data/fuel-types/revisions,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/fuel-types/{item_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+PATCH,/api/v1/master-data/fuel-types/{item_id},401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+DELETE,/api/v1/master-data/fuel-types/{item_id},401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+DELETE,/api/v1/master-data/fuel-types/{item_id}/permanent,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/fuel-types/{item_id}/restore,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/fuel-types/{item_id}/revise,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/fuel-types/{item_id}/revisions,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/mud-chemicals,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/mud-chemicals,401 PASSED,,,,"201, 409",Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/mud-chemicals/bulk-delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/mud-chemicals/bulk-permanent-delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/mud-chemicals/bulk-restore,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/mud-chemicals/bulk-revise,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/master-data/mud-chemicals/deleted,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/mud-chemicals/import,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/master-data/mud-chemicals/overview,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/mud-chemicals/price-revision-template,401 PASSED,200 Skipped,,,,Unverified,,,First authorized success needed
+GET,/api/v1/master-data/mud-chemicals/revisions,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/mud-chemicals/{item_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+PATCH,/api/v1/master-data/mud-chemicals/{item_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+DELETE,/api/v1/master-data/mud-chemicals/{item_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+DELETE,/api/v1/master-data/mud-chemicals/{item_id}/permanent,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/mud-chemicals/{item_id}/restore,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/mud-chemicals/{item_id}/revise,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/master-data/mud-chemicals/{item_id}/revisions,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/master-data/overview,401 PASSED,200 PASSED,,,200,Yes,pages/MasterDataOverview.tsx:50,,Verify semantics and role coverage
+GET,/api/v1/master-data/po-so-orders,401 PASSED,200 PASSED,,,200,Yes,pages/PoSoOrders.tsx:86,,Verify semantics and role coverage
+POST,/api/v1/master-data/po-so-orders,401 PASSED,,,,"201, 409",Yes,pages/PoSoOrders.tsx:149,,Verify semantics and role coverage
+POST,/api/v1/master-data/po-so-orders/bulk-delete,401 PASSED,,,,,Unverified,pages/PoSoOrders.tsx:175,,First authorized success needed
+POST,/api/v1/master-data/po-so-orders/bulk-permanent-delete,401 PASSED,,,,,Unverified,pages/DeletedMasterData.tsx:302,,First authorized success needed
+POST,/api/v1/master-data/po-so-orders/bulk-restore,401 PASSED,,,,,Unverified,pages/DeletedMasterData.tsx:251,,First authorized success needed
+GET,/api/v1/master-data/po-so-orders/deleted,401 PASSED,200 PASSED,,,200,Yes,pages/DeletedMasterData.tsx:114,,Verify semantics and role coverage
+POST,/api/v1/master-data/po-so-orders/documents/bulk,401 PASSED,,,,200,Yes,components/OrderDocumentsDialog.tsx:122,,Verify semantics and role coverage
+GET,/api/v1/master-data/po-so-orders/documents/{document_id},401 PASSED,,,,"200, 404",Yes,components/OrderDocumentsDialog.tsx:135,,Verify semantics and role coverage
+PATCH,/api/v1/master-data/po-so-orders/documents/{document_id},401 PASSED,,,,200,Yes,components/OrderDocumentsDialog.tsx:155,,Verify semantics and role coverage
+DELETE,/api/v1/master-data/po-so-orders/documents/{document_id},401 PASSED,,,,200,Yes,components/OrderDocumentsDialog.tsx:171,,Verify semantics and role coverage
+DELETE,/api/v1/master-data/po-so-orders/documents/{document_id}/permanent,401 PASSED,,,,204,Yes,components/OrderDocumentsDialog.tsx:193,,Verify semantics and role coverage
+POST,/api/v1/master-data/po-so-orders/documents/{document_id}/restore,401 PASSED,,,,200,Yes,components/OrderDocumentsDialog.tsx:183,,Verify semantics and role coverage
+POST,/api/v1/master-data/po-so-orders/import,401 PASSED,,,,200,Yes,pages/PoSoOrders.tsx:189,,Verify semantics and role coverage
+GET,/api/v1/master-data/po-so-orders/line-items,401 PASSED,200 PASSED,,,,Yes,pages/PoSoOrders.tsx:225,,Verify semantics and role coverage
+POST,/api/v1/master-data/po-so-orders/line-items/bulk-revise,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/po-so-orders/line-items/import,401 PASSED,,,,,Unverified,pages/PoSoOrders.tsx:200,,First authorized success needed
+GET,/api/v1/master-data/po-so-orders/line-items/price-revision-template,401 PASSED,200 Skipped,,,,Unverified,,,First authorized success needed
+PATCH,/api/v1/master-data/po-so-orders/line-items/{line_item_id},401 PASSED,,,,,Unverified,components/OrderLineItemsDialog.tsx:429,,First authorized success needed
+DELETE,/api/v1/master-data/po-so-orders/line-items/{line_item_id},401 PASSED,,,,,Unverified,components/OrderLineItemsDialog.tsx:479,,First authorized success needed
+POST,/api/v1/master-data/po-so-orders/line-items/{line_item_id}/amend,401 PASSED,,,,,Unverified,components/OrderLineItemsDialog.tsx:440,,First authorized success needed
+DELETE,/api/v1/master-data/po-so-orders/line-items/{line_item_id}/permanent,401 PASSED,,,,,Unverified,components/OrderLineItemsDialog.tsx:505,,First authorized success needed
+POST,/api/v1/master-data/po-so-orders/line-items/{line_item_id}/restore,401 PASSED,,,,,Unverified,components/OrderLineItemsDialog.tsx:491,,First authorized success needed
+GET,/api/v1/master-data/po-so-orders/line-items/{line_item_id}/revisions,401 PASSED,,,,,Unverified,components/OrderLineItemsDialog.tsx:468,,First authorized success needed
+PATCH,/api/v1/master-data/po-so-orders/{order_id},401 PASSED,,,,"200, 409",Yes,pages/PoSoOrders.tsx:146,,Verify semantics and role coverage
+DELETE,/api/v1/master-data/po-so-orders/{order_id},401 PASSED,,,,"200, 403",Yes,pages/PoSoOrders.tsx:173,,Verify semantics and role coverage
+POST,/api/v1/master-data/po-so-orders/{order_id}/amendment,401 PASSED,,,,"201, 422",Yes,pages/PoSoOrders.tsx:136,,Verify semantics and role coverage
+GET,/api/v1/master-data/po-so-orders/{order_id}/documents,401 PASSED,,,,200,Yes,components/OrderDocumentsDialog.tsx:65,,Verify semantics and role coverage
+POST,/api/v1/master-data/po-so-orders/{order_id}/documents,401 PASSED,,,,"201, 403, 422",Yes,components/OrderDocumentsDialog.tsx:100,,Verify semantics and role coverage
+GET,/api/v1/master-data/po-so-orders/{order_id}/line-items,401 PASSED,,,,,Unverified,components/OrderLineItemsDialog.tsx:335,,First authorized success needed
+POST,/api/v1/master-data/po-so-orders/{order_id}/line-items,401 PASSED,,,,,Unverified,components/OrderLineItemsDialog.tsx:415,,First authorized success needed
+POST,/api/v1/master-data/po-so-orders/{order_id}/line-items/bulk-revise,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/master-data/po-so-orders/{order_id}/line-items/import,401 PASSED,,,,,Unverified,components/OrderLineItemsDialog.tsx:519,,First authorized success needed
+DELETE,/api/v1/master-data/po-so-orders/{order_id}/permanent,401 PASSED,,,,204,Yes,pages/DeletedMasterData.tsx:282,,Verify semantics and role coverage
+POST,/api/v1/master-data/po-so-orders/{order_id}/restore,401 PASSED,,,,200,Yes,pages/DeletedMasterData.tsx:216,,Verify semantics and role coverage
+GET,/api/v1/master-data/po-so-orders/{order_id}/revisions,401 PASSED,,,,200,Yes,components/OrderDocumentsDialog.tsx:66,,Verify semantics and role coverage
+GET,/api/v1/master-data/services,401 PASSED,200 PASSED,,,200,Yes,pages/Services.tsx:66,,Verify semantics and role coverage
+POST,/api/v1/master-data/services,401 PASSED,,,,"201, 403, 409, 422",Yes,pages/Services.tsx:105,,Verify semantics and role coverage
+POST,/api/v1/master-data/services/bulk-delete,401 PASSED,,,,"200, 422",Yes,pages/Services.tsx:132,,Verify semantics and role coverage
+POST,/api/v1/master-data/services/bulk-group,401 PASSED,,,,"200, 422",Yes,pages/Services.tsx:161,,Verify semantics and role coverage
+POST,/api/v1/master-data/services/bulk-permanent-delete,401 PASSED,,,,409,Unverified,pages/DeletedMasterData.tsx:298,,First authorized success needed
+POST,/api/v1/master-data/services/bulk-restore,401 PASSED,,,,"200, 409",Yes,pages/DeletedMasterData.tsx:248,,Verify semantics and role coverage
+GET,/api/v1/master-data/services/deleted,401 PASSED,200 PASSED,,,200,Yes,pages/DeletedMasterData.tsx:112,,Verify semantics and role coverage
+POST,/api/v1/master-data/services/import,401 PASSED,,,,"200, 403",Yes,pages/Services.tsx:177,,Verify semantics and role coverage
+GET,/api/v1/master-data/services/overview,401 PASSED,200 PASSED,,,200,Yes,pages/Services.tsx:68,,Verify semantics and role coverage
+GET,/api/v1/master-data/services/{service_id},401 PASSED,,,,"200, 404",Yes,,,Verify semantics and role coverage
+PATCH,/api/v1/master-data/services/{service_id},401 PASSED,,,,"200, 403, 409, 422",Yes,"pages/DeletedMasterData.tsx:187, pages/Services.tsx:102",,Verify semantics and role coverage
+DELETE,/api/v1/master-data/services/{service_id},401 PASSED,,,,"200, 403",Yes,pages/Services.tsx:130,,Verify semantics and role coverage
+DELETE,/api/v1/master-data/services/{service_id}/permanent,401 PASSED,,,,"204, 409",Yes,pages/DeletedMasterData.tsx:280,,Verify semantics and role coverage
+POST,/api/v1/master-data/services/{service_id}/restore,401 PASSED,,,,"200, 409",Yes,pages/DeletedMasterData.tsx:214,,Verify semantics and role coverage
+GET,/api/v1/master-data/tangibles,401 PASSED,200 PASSED,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/tangibles,401 PASSED,,,,"201, 403, 409, 422",Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/tangibles/bulk-delete,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/tangibles/bulk-permanent-delete,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/tangibles/bulk-restore,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/tangibles/bulk-revise,401 PASSED,,,,"200, 422",Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/tangibles/deleted,401 PASSED,200 PASSED,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/tangibles/import,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/tangibles/overview,401 PASSED,200 PASSED,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/tangibles/price-revision-template,401 PASSED,200 Skipped,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/tangibles/revisions,401 PASSED,200 PASSED,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/tangibles/{item_id},401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+PATCH,/api/v1/master-data/tangibles/{item_id},401 PASSED,,,,422,Unverified,,,First authorized success needed
+DELETE,/api/v1/master-data/tangibles/{item_id},401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+DELETE,/api/v1/master-data/tangibles/{item_id}/permanent,401 PASSED,,,,204,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/tangibles/{item_id}/restore,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/master-data/tangibles/{item_id}/revise,401 PASSED,,,,"200, 422",Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/tangibles/{item_id}/revisions,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/vendor-po/activity,401 PASSED,200 PASSED,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/master-data/vendor-po/overview,401 PASSED,200 PASSED,,,200,Yes,components/VendorPoKpis.tsx:14,,Verify semantics and role coverage
+GET,/api/v1/master-data/vendors,401 PASSED,200 PASSED,,,200,Yes,pages/Vendors.tsx:53,,Verify semantics and role coverage
+POST,/api/v1/master-data/vendors,401 PASSED,,,,"201, 403, 409, 422",Yes,pages/Vendors.tsx:86,,Verify semantics and role coverage
+POST,/api/v1/master-data/vendors/bulk-delete,401 PASSED,,,,409,Unverified,pages/Vendors.tsx:112,,First authorized success needed
+POST,/api/v1/master-data/vendors/bulk-permanent-delete,401 PASSED,,,,,Unverified,pages/DeletedMasterData.tsx:305,,First authorized success needed
+POST,/api/v1/master-data/vendors/bulk-restore,401 PASSED,,,,,Unverified,pages/DeletedMasterData.tsx:245,,First authorized success needed
+GET,/api/v1/master-data/vendors/deleted,401 PASSED,200 PASSED,,,,Yes,pages/DeletedMasterData.tsx:113,,Verify semantics and role coverage
+POST,/api/v1/master-data/vendors/import,401 PASSED,,,,200,Yes,pages/Vendors.tsx:126,,Verify semantics and role coverage
+GET,/api/v1/master-data/vendors/options,401 PASSED,200 PASSED,,,200,Yes,"pages/DeletedMasterData.tsx:115, pages/PoSoOrders.tsx:87, pages/Services.tsx:67",,Verify semantics and role coverage
+GET,/api/v1/master-data/vendors/{vendor_id},401 PASSED,,,,"200, 404",Yes,,,Verify semantics and role coverage
+PATCH,/api/v1/master-data/vendors/{vendor_id},401 PASSED,,,,"200, 404, 422",Yes,"pages/DeletedMasterData.tsx:185, pages/Vendors.tsx:83",,Verify semantics and role coverage
+DELETE,/api/v1/master-data/vendors/{vendor_id},401 PASSED,,,,"200, 409",Yes,pages/Vendors.tsx:110,,Verify semantics and role coverage
+DELETE,/api/v1/master-data/vendors/{vendor_id}/permanent,401 PASSED,,,,"204, 409",Yes,pages/DeletedMasterData.tsx:281,,Verify semantics and role coverage
+POST,/api/v1/master-data/vendors/{vendor_id}/restore,401 PASSED,,,,200,Yes,pages/DeletedMasterData.tsx:215,,Verify semantics and role coverage
+GET,/api/v1/master-data/{module},401 PASSED,,,,200,Yes,"components/OrderLineItemsDialog.tsx:338, components/WellPathsDialog.tsx:241, pages/MasterDataRecords.tsx:55, pages/Wells.tsx:275, components/catalogue/MasterSelect.tsx:23, components/daily-cost/DailyCostLineDialog.tsx:568, components/daily-cost/UnplannedSectionsDialog.tsx:68, components/daily-cost/UnplannedSectionsDialog.tsx:69, components/templates/TemplateEditorDialog.tsx:60, components/templates/TemplateEditorDialog.tsx:61, pages/operations/Library.tsx:212",,Verify semantics and role coverage
+POST,/api/v1/master-data/{module},401 PASSED,,,,"201, 409, 422",Yes,pages/MasterDataRecords.tsx:112,,Verify semantics and role coverage
+POST,/api/v1/master-data/{module}/bulk-delete,401 PASSED,,,,"200, 422",Yes,pages/MasterDataRecords.tsx:175,,Verify semantics and role coverage
+POST,/api/v1/master-data/{module}/bulk-permanent-delete,401 PASSED,,,,"200, 409",Yes,pages/DeletedMasterData.tsx:308,,Verify semantics and role coverage
+POST,/api/v1/master-data/{module}/bulk-restore,401 PASSED,,,,200,Yes,pages/DeletedMasterData.tsx:255,,Verify semantics and role coverage
+GET,/api/v1/master-data/{module}/deleted,401 PASSED,,,,200,Yes,"pages/DeletedMasterData.tsx:109, pages/DeletedMasterData.tsx:117",,Verify semantics and role coverage
+POST,/api/v1/master-data/{module}/import,401 PASSED,,,,200,Yes,pages/MasterDataRecords.tsx:190,,Verify semantics and role coverage
+PATCH,/api/v1/master-data/{module}/{record_id},401 PASSED,,,,200,Yes,"pages/DeletedMasterData.tsx:199, pages/MasterDataRecords.tsx:117, pages/MasterDataRecords.tsx:151",,Verify semantics and role coverage
+DELETE,/api/v1/master-data/{module}/{record_id},401 PASSED,,,,"200, 404",Yes,pages/MasterDataRecords.tsx:173,,Verify semantics and role coverage
+DELETE,/api/v1/master-data/{module}/{record_id}/permanent,401 PASSED,,,,"204, 409",Yes,pages/DeletedMasterData.tsx:283,,Verify semantics and role coverage
+POST,/api/v1/master-data/{module}/{record_id}/restore,401 PASSED,,,,200,Yes,"pages/DeletedMasterData.tsx:217, pages/DeletedMasterData.tsx:218",,Verify semantics and role coverage
+GET,/api/v1/mud-cost/consumption-losses,401 PASSED,422 PASSED,200 PASSED,,"200, 404",Yes,"lib/wellBundlePdf.ts:244, pages/ConsumptionLossesReport.tsx:88",,Verify semantics and role coverage
+GET,/api/v1/mud-cost/entries,401 PASSED,200 PASSED,,,"200, 404",Yes,pages/MudCostAnalysis.tsx:219,,Verify semantics and role coverage
+POST,/api/v1/mud-cost/entries,401 PASSED,,,,"201, 409, 422",Yes,pages/MudCostAnalysis.tsx:533,,Verify semantics and role coverage
+POST,/api/v1/mud-cost/entries/bulk-delete,401 PASSED,,,,200,Yes,pages/MudCostAnalysis.tsx:575,,Verify semantics and role coverage
+POST,/api/v1/mud-cost/entries/bulk-permanent-delete,401 PASSED,,,,,Unverified,pages/MudCostAnalysis.tsx:585,,First authorized success needed
+POST,/api/v1/mud-cost/entries/bulk-restore,401 PASSED,,,,200,Yes,pages/MudCostAnalysis.tsx:579,,Verify semantics and role coverage
+GET,/api/v1/mud-cost/entries/deleted,401 PASSED,200 PASSED,,,200,Yes,"pages/MudCostAnalysis.tsx:212, pages/MudCostAnalysis.tsx:220",,Verify semantics and role coverage
+POST,/api/v1/mud-cost/entries/import,401 PASSED,,,,200,Yes,pages/MudCostAnalysis.tsx:556,,Verify semantics and role coverage
+PUT,/api/v1/mud-cost/entries/{entry_id},401 PASSED,,,,"200, 409",Yes,pages/MudCostAnalysis.tsx:530,,Verify semantics and role coverage
+GET,/api/v1/mud-cost/entries/{entry_id},401 PASSED,,,,"200, 404",Yes,,,Verify semantics and role coverage
+DELETE,/api/v1/mud-cost/entries/{entry_id},401 PASSED,,,,,Unverified,pages/MudCostAnalysis.tsx:574,,First authorized success needed
+PUT,/api/v1/mud-cost/entries/{entry_id}/opening-stock,401 PASSED,,,,200,Yes,pages/MudCostAnalysis.tsx:1023,,Verify semantics and role coverage
+DELETE,/api/v1/mud-cost/entries/{entry_id}/permanent,401 PASSED,,,,,Unverified,pages/MudCostAnalysis.tsx:582,,First authorized success needed
+POST,/api/v1/mud-cost/entries/{entry_id}/restore,401 PASSED,,,,,Unverified,pages/MudCostAnalysis.tsx:578,,First authorized success needed
+POST,/api/v1/mud-cost/export-audit,401 PASSED,,,,204,Yes,"pages/ConsumptionLossesReport.tsx:150, pages/MudCostAnalysis.tsx:386",,Verify semantics and role coverage
+GET,/api/v1/mud-cost/material-balance,401 PASSED,422 PASSED,200 PASSED,,200,Yes,"lib/wellBundlePdf.ts:238, pages/DailyCostSheet.tsx:1432, pages/MudCostAnalysis.tsx:254, pages/MudCostAnalysis.tsx:331, components/daily-cost/BulkDailyCostPrintDialog.tsx:69, components/daily-cost/WellCostPrintDialog.tsx:66",,Verify semantics and role coverage
+GET,/api/v1/mud-cost/reconciliation,401 PASSED,422 PASSED,200 PASSED,,200,Yes,"lib/wellBundlePdf.ts:241, pages/DailyCostSheet.tsx:1431, pages/MudCostAnalysis.tsx:304, pages/MudCostAnalysis.tsx:332, components/daily-cost/BulkDailyCostPrintDialog.tsx:66, components/daily-cost/WellCostPrintDialog.tsx:63",,Verify semantics and role coverage
+GET,/api/v1/mud-cost/reference,401 PASSED,200 PASSED,,,200,Yes,"pages/ConsumptionLossesReport.tsx:52, pages/MudCostAnalysis.tsx:123",,Verify semantics and role coverage
+GET,/api/v1/mud-cost/section-settings,401 PASSED,422 PASSED,200 PASSED,,"200, 404",Yes,"lib/wellBundlePdf.ts:247, pages/MudCostAnalysis.tsx:275",,Verify semantics and role coverage
+PUT,/api/v1/mud-cost/section-settings,401 PASSED,,,,"200, 422",Yes,pages/MudCostAnalysis.tsx:378,,Verify semantics and role coverage
+GET,/api/v1/ndt-inspections/entries,401 PASSED,200 PASSED,,,200,Yes,"lib/wellBundlePdf.ts:235, pages/DailyCostSheet.tsx:1436, pages/NdtInspectionRegister.tsx:63, components/daily-cost/BulkDailyCostPrintDialog.tsx:76, components/daily-cost/WellCostPrintDialog.tsx:71",,Verify semantics and role coverage
+POST,/api/v1/ndt-inspections/entries/bulk,401 PASSED,,,,201,Yes,pages/NdtInspectionRegister.tsx:130,,Verify semantics and role coverage
+POST,/api/v1/ndt-inspections/entries/bulk-delete,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/ndt-inspections/entries/bulk-permanent-delete,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/ndt-inspections/entries/bulk-restore,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/ndt-inspections/entries/deleted,401 PASSED,200 PASSED,,,200,Yes,,,Verify semantics and role coverage
+PUT,/api/v1/ndt-inspections/entries/{entry_id},401 PASSED,,,,,Unverified,pages/NdtInspectionRegister.tsx:129,,First authorized success needed
+POST,/api/v1/ndt-inspections/export-audit,401 PASSED,,,,,Unverified,pages/NdtInspectionRegister.tsx:180,,First authorized success needed
+POST,/api/v1/ndt-inspections/import,401 PASSED,,,,,Unverified,pages/NdtInspectionRegister.tsx:142,,First authorized success needed
+GET,/api/v1/ndt-inspections/reference,401 PASSED,200 PASSED,,,,Yes,pages/NdtInspectionRegister.tsx:64,,Verify semantics and role coverage
+GET,/api/v1/notifications,401 PASSED,200 PASSED,,,"200, 401, 403",Yes,"components/NotificationBell.tsx:26, pages/Notifications.tsx:90",,Verify semantics and role coverage
+POST,/api/v1/notifications,401 PASSED,,,,201,Yes,pages/Notifications.tsx:189,,Verify semantics and role coverage
+GET,/api/v1/notifications/announcements,401 PASSED,200 PASSED,,,200,Yes,pages/Notifications.tsx:108,,Verify semantics and role coverage
+POST,/api/v1/notifications/announcements/{announcement_id}/recall,401 PASSED,,,,"200, 409",Yes,pages/Notifications.tsx:211,,Verify semantics and role coverage
+GET,/api/v1/notifications/overview,401 PASSED,200 PASSED,,,200,Yes,pages/Notifications.tsx:91,,Verify semantics and role coverage
+POST,/api/v1/notifications/read,401 PASSED,,,,,Unverified,pages/Notifications.tsx:158,,First authorized success needed
+POST,/api/v1/notifications/read-all,401 PASSED,,,,204,Yes,"components/NotificationBell.tsx:46, pages/Notifications.tsx:151",,Verify semantics and role coverage
+GET,/api/v1/notifications/{notification_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+DELETE,/api/v1/notifications/{notification_id},401 PASSED,,,,,Unverified,"pages/Notifications.tsx:166, pages/Notifications.tsx:173",,First authorized success needed
+POST,/api/v1/notifications/{notification_id}/read,401 PASSED,,,,"204, 404",Yes,"components/NotificationBell.tsx:36, pages/Notifications.tsx:129, pages/Notifications.tsx:143",,Verify semantics and role coverage
+POST,/api/v1/notifications/{notification_id}/unread,401 PASSED,,,,204,Yes,pages/Notifications.tsx:139,,Verify semantics and role coverage
+POST,/api/v1/operations/ai-review,401 PASSED,,,,200,Yes,lib/operations.ts:2526,,Verify semantics and role coverage
+GET,/api/v1/operations/ai-status,401 PASSED,200 PASSED,,,,Yes,lib/operations.ts:2447,,Verify semantics and role coverage
+POST,/api/v1/operations/analytics/export-audit,401 PASSED,,,,204,Yes,,,Verify semantics and role coverage
+GET,/api/v1/operations/analytics/time-depth,401 PASSED,422 PASSED,200 PASSED,,200,Yes,"lib/operations.ts:1519, lib/wellBundlePdf.ts:267",,Verify semantics and role coverage
+GET,/api/v1/operations/code-links,401 PASSED,200 PASSED,,,200,Yes,lib/operations.ts:1661,,Verify semantics and role coverage
+POST,/api/v1/operations/code-links,401 PASSED,,,,"200, 409, 422",Yes,lib/operations.ts:1665,,Verify semantics and role coverage
+POST,/api/v1/operations/code-links/batch,401 PASSED,,,,"200, 409, 422",Yes,lib/operations.ts:1673,,Verify semantics and role coverage
+POST,/api/v1/operations/code-links/bulk-delete,401 PASSED,,,,200,Yes,lib/operations.ts:1689,,Verify semantics and role coverage
+POST,/api/v1/operations/code-links/bulk-permanent-delete,401 PASSED,,,,"200, 409",Yes,lib/operations.ts:1705,,Verify semantics and role coverage
+POST,/api/v1/operations/code-links/bulk-restore,401 PASSED,,,,"200, 409",Yes,lib/operations.ts:1697,,Verify semantics and role coverage
+PUT,/api/v1/operations/code-links/{link_id},401 PASSED,,,,,Unverified,lib/operations.ts:1681,,First authorized success needed
+DELETE,/api/v1/operations/code-links/{link_id}/permanent,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/operations/correlations,401 PASSED,200 PASSED,,,200,Yes,lib/operations.ts:1599,,Verify semantics and role coverage
+POST,/api/v1/operations/correlations,401 PASSED,,,,"200, 409, 422",Yes,lib/operations.ts:1609,,Verify semantics and role coverage
+POST,/api/v1/operations/correlations/batch,401 PASSED,,,,"200, 409",Yes,lib/operations.ts:1617,,Verify semantics and role coverage
+POST,/api/v1/operations/correlations/bulk-delete,401 PASSED,,,,200,Yes,lib/operations.ts:1633,,Verify semantics and role coverage
+POST,/api/v1/operations/correlations/bulk-permanent-delete,401 PASSED,,,,,Unverified,lib/operations.ts:1649,,First authorized success needed
+POST,/api/v1/operations/correlations/bulk-restore,401 PASSED,,,,200,Yes,lib/operations.ts:1641,,Verify semantics and role coverage
+GET,/api/v1/operations/correlations/reference,401 PASSED,200 PASSED,,,200,Yes,lib/operations.ts:1603,,Verify semantics and role coverage
+PUT,/api/v1/operations/correlations/{correlation_id},401 PASSED,,,,,Unverified,lib/operations.ts:1625,,First authorized success needed
+DELETE,/api/v1/operations/correlations/{correlation_id}/permanent,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/operations/dashboard,401 PASSED,200 PASSED,,,"200, 403",Yes,lib/operations.ts:1515,,Verify semantics and role coverage
+GET,/api/v1/operations/default-codes,401 PASSED,200 PASSED,,,"200, 403",Yes,lib/operations.ts:2178,,Verify semantics and role coverage
+GET,/api/v1/operations/directory/{resource},401 PASSED,,,,200,Yes,lib/operations.ts:2408,,Verify semantics and role coverage
+GET,/api/v1/operations/directory/{resource}/records,401 PASSED,,,,"200, 403, 422",Yes,lib/operations.ts:2410,,Verify semantics and role coverage
+GET,/api/v1/operations/documents,401 PASSED,200 PASSED,,,"200, 403",Yes,lib/operations.ts:1940,,Verify semantics and role coverage
+POST,/api/v1/operations/documents/bulk-delete,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/operations/documents/bulk-permanent-delete,401 PASSED,,,,409,Unverified,,,First authorized success needed
+POST,/api/v1/operations/documents/bulk-restore,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/operations/documents/deleted,401 PASSED,200 PASSED,,,,Yes,lib/operations.ts:1944,,Verify semantics and role coverage
+POST,/api/v1/operations/documents/export-audit,401 PASSED,,,,"204, 403",Yes,,,Verify semantics and role coverage
+POST,/api/v1/operations/documents/upload,401 PASSED,,,,200,Yes,lib/operations.ts:1948,,Verify semantics and role coverage
+GET,/api/v1/operations/documents/{document_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+PUT,/api/v1/operations/documents/{document_id},401 PASSED,,,,,Unverified,pages/operations/Documents.tsx:154,,First authorized success needed
+GET,/api/v1/operations/documents/{document_id}/download,401 PASSED,,,,"200, 401, 404",Yes,"pages/operations/Documents.tsx:106, pages/operations/ReportDetail.tsx:1304",,Verify semantics and role coverage
+GET,/api/v1/operations/documents/{document_id}/extractions,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/operations/documents/{document_id}/page/{page_no},401 PASSED,,,,"404, 422, 501",Unverified,,,First authorized success needed
+GET,/api/v1/operations/elapsed-days,401 PASSED,422 PASSED,200 FAILED,,,Unverified,lib/operations.ts:2959,200 FAILED,First authorized success needed
+POST,/api/v1/operations/elapsed-days/export-audit,401 PASSED,,,,,Unverified,lib/operations.ts:2963,,First authorized success needed
+GET,/api/v1/operations/guide,401 PASSED,200 PASSED,,,200,Yes,lib/operations.ts:2414,,Verify semantics and role coverage
+GET,/api/v1/operations/guide/study,401 PASSED,200 PASSED,,,,Yes,lib/operations.ts:2437,,Verify semantics and role coverage
+GET,/api/v1/operations/ledger,401 PASSED,422 PASSED,,,,Unverified,"lib/operations.ts:2390, lib/wellBundlePdf.ts:277",,First authorized success needed
+POST,/api/v1/operations/library/export-audit,401 PASSED,,,,204,Yes,,,Verify semantics and role coverage
+GET,/api/v1/operations/masters/{kind},401 PASSED,,,,"200, 403",Yes,,,Verify semantics and role coverage
+POST,/api/v1/operations/masters/{kind},401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/operations/masters/{kind}/bulk-delete,401 PASSED,,,,"200, 409",Yes,,,Verify semantics and role coverage
+POST,/api/v1/operations/masters/{kind}/bulk-permanent-delete,401 PASSED,,,,409,Unverified,lib/operations.ts:1713,,First authorized success needed
+POST,/api/v1/operations/masters/{kind}/bulk-restore,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/operations/masters/{kind}/import,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/operations/masters/{kind}/import-template,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+PUT,/api/v1/operations/masters/{kind}/{record_id},401 PASSED,,,,,Unverified,,,First authorized success needed
+DELETE,/api/v1/operations/masters/{kind}/{record_id}/permanent,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/operations/plans,401 PASSED,200 PASSED,,,"200, 403",Yes,"lib/operations.ts:2094, lib/wellBundlePdf.ts:274",,Verify semantics and role coverage
+POST,/api/v1/operations/plans,401 PASSED,,,,"200, 422",Yes,lib/operations.ts:2098,,Verify semantics and role coverage
+POST,/api/v1/operations/plans/bulk-permanent-delete,401 PASSED,,,,"200, 409",Yes,pages/operations/Plans.tsx:434,,Verify semantics and role coverage
+POST,/api/v1/operations/plans/export-audit,401 PASSED,,,,204,Yes,,,Verify semantics and role coverage
+GET,/api/v1/operations/plans/{plan_id},401 PASSED,,,,200,Yes,lib/operations.ts:2411,,Verify semantics and role coverage
+PUT,/api/v1/operations/plans/{plan_id},401 PASSED,,,,200,Yes,lib/operations.ts:2110,,Verify semantics and role coverage
+DELETE,/api/v1/operations/plans/{plan_id},401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/operations/plans/{plan_id}/activate,401 PASSED,,,,200,Yes,lib/operations.ts:2106,,Verify semantics and role coverage
+POST,/api/v1/operations/plans/{plan_id}/import-preview,401 PASSED,,,,200,Yes,lib/operations.ts:2140,,Verify semantics and role coverage
+PUT,/api/v1/operations/plans/{plan_id}/items,401 PASSED,,,,"200, 409",Yes,lib/operations.ts:2166,,Verify semantics and role coverage
+POST,/api/v1/operations/plans/{plan_id}/items,401 PASSED,,,,,Unverified,lib/operations.ts:2102,,First authorized success needed
+POST,/api/v1/operations/plans/{plan_id}/items/{item_id}/close,401 PASSED,,,,"200, 422",Yes,lib/operations.ts:2328,,Verify semantics and role coverage
+POST,/api/v1/operations/plans/{plan_id}/items/{item_id}/reopen,401 PASSED,,,,200,Yes,lib/operations.ts:2336,,Verify semantics and role coverage
+POST,/api/v1/operations/plans/{plan_id}/items/{item_id}/state,401 PASSED,,,,"200, 409, 422",Yes,lib/operations.ts:2300,,Verify semantics and role coverage
+POST,/api/v1/operations/plans/{plan_id}/reopen,401 PASSED,,,,"200, 403, 409, 422",Yes,lib/operations.ts:2114,,Verify semantics and role coverage
+POST,/api/v1/operations/plans/{plan_id}/restore,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/operations/plans/{plan_id}/sequence-export,401 PASSED,,,,200,Yes,lib/operations.ts:2353,,Verify semantics and role coverage
+POST,/api/v1/operations/plans/{plan_id}/study,401 PASSED,,,,"200, 403",Yes,lib/operations.ts:2451,,Verify semantics and role coverage
+GET,/api/v1/operations/plans/{plan_id}/surveys,401 PASSED,,,,,Unverified,lib/operations.ts:1960,,First authorized success needed
+PUT,/api/v1/operations/plans/{plan_id}/surveys,401 PASSED,,,,,Unverified,lib/operations.ts:1964,,First authorized success needed
+POST,/api/v1/operations/plans/{plan_id}/surveys/preview,401 PASSED,,,,,Unverified,lib/operations.ts:1956,,First authorized success needed
+GET,/api/v1/operations/plans/{plan_id}/timeline-rollup,401 PASSED,,,,200,Yes,lib/operations.ts:2394,,Verify semantics and role coverage
+GET,/api/v1/operations/plans/{plan_id}/trajectory,401 PASSED,,,,,Unverified,lib/operations.ts:1972,,First authorized success needed
+GET,/api/v1/operations/reference,401 PASSED,200 PASSED,,,"200, 403",Yes,lib/operations.ts:1506,,Verify semantics and role coverage
+GET,/api/v1/operations/reports,401 PASSED,200 PASSED,,,"200, 403",Yes,lib/operations.ts:1989,,Verify semantics and role coverage
+POST,/api/v1/operations/reports,401 PASSED,,,,"200, 409, 422",Yes,lib/operations.ts:1997,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/bulk-assign,401 PASSED,,,,"200, 409",Yes,lib/operations.ts:1552,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/bulk-assign/preview,401 PASSED,,,,200,Yes,lib/operations.ts:1544,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/bulk-delete,401 PASSED,,,,"200, 409",Yes,lib/operations.ts:2073,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/bulk-edit,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/bulk-permanent-delete,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/bulk-restore,401 PASSED,,,,200,Yes,lib/operations.ts:2081,,Verify semantics and role coverage
+GET,/api/v1/operations/reports/deleted,401 PASSED,200 PASSED,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/export-audit,401 PASSED,,,,204,Yes,,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/from-document,401 PASSED,,,,"200, 403, 404",Yes,,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/import,401 PASSED,,,,200,Yes,pages/operations/ReportImportPage.tsx:85,,Verify semantics and role coverage
+GET,/api/v1/operations/reports/sequence-summary,401 PASSED,422 PASSED,200 PASSED,,200,Yes,lib/operations.ts:2222,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/timeline-codes/apply,401 PASSED,,,,,Unverified,lib/operations.ts:2243,,First authorized success needed
+POST,/api/v1/operations/reports/timeline-codes/clear,401 PASSED,,,,200,Yes,lib/operations.ts:2257,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/timeline-codes/preview,401 PASSED,,,,,Unverified,lib/operations.ts:2237,,First authorized success needed
+POST,/api/v1/operations/reports/timeline-codes/split,401 PASSED,,,,"200, 422",Yes,lib/operations.ts:2250,,Verify semantics and role coverage
+GET,/api/v1/operations/reports/{report_id},401 PASSED,,,,"200, 404",Yes,lib/operations.ts:1993,,Verify semantics and role coverage
+PUT,/api/v1/operations/reports/{report_id},401 PASSED,,,,"200, 403, 409, 422",Yes,lib/operations.ts:2010,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/{report_id}/ai-prefill,401 PASSED,,,,200,Yes,lib/operations.ts:2486,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/{report_id}/approve,401 PASSED,,,,200,Yes,lib/operations.ts:2043,,Verify semantics and role coverage
+GET,/api/v1/operations/reports/{report_id}/brief,401 PASSED,,,,200,Yes,lib/operations.ts:2063,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/{report_id}/brief,401 PASSED,,,,200,Yes,lib/operations.ts:2448,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/{report_id}/extract,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+PUT,/api/v1/operations/reports/{report_id}/milestone,401 PASSED,,,,,Unverified,lib/operations.ts:635,,First authorized success needed
+POST,/api/v1/operations/reports/{report_id}/narratives,401 PASSED,,,,200,Yes,lib/operations.ts:2468,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/{report_id}/print-audit,401 PASSED,,,,204,Yes,lib/operationsPdf.ts:30,,Verify semantics and role coverage
+POST,/api/v1/operations/reports/{report_id}/reject,401 PASSED,,,,,Unverified,lib/operations.ts:2047,,First authorized success needed
+POST,/api/v1/operations/reports/{report_id}/reopen,401 PASSED,,,,"200, 403",Yes,lib/operations.ts:2055,,Verify semantics and role coverage
+GET,/api/v1/operations/reports/{report_id}/revisions,401 PASSED,,,,,Unverified,lib/operations.ts:2021,,First authorized success needed
+POST,/api/v1/operations/reports/{report_id}/submit,401 PASSED,,,,"200, 404, 422",Yes,lib/operations.ts:2017,,Verify semantics and role coverage
+GET,/api/v1/operations/reports/{report_id}/submit-readiness,401 PASSED,,,,,Unverified,lib/operations.ts:2034,,First authorized success needed
+POST,/api/v1/operations/reports/{report_id}/surveys/preview,401 PASSED,,,,,Unverified,lib/operations.ts:1952,,First authorized success needed
+GET,/api/v1/operations/reports/{report_id}/timeline-codes,401 PASSED,,,,,Unverified,lib/operations.ts:2229,,First authorized success needed
+POST,/api/v1/operations/reports/{report_id}/timeline-review,401 PASSED,,,,"200, 422",Yes,lib/operations.ts:1587,,Verify semantics and role coverage
+GET,/api/v1/operations/scope-reference,401 PASSED,200 PASSED,,,"200, 403",Yes,lib/operations.ts:1503,,Verify semantics and role coverage
+GET,/api/v1/operations/settings,401 PASSED,200 FAILED,200 FAILED,,"200, 403",Yes,lib/operations.ts:1927,200 FAILED,Verify semantics and role coverage
+PUT,/api/v1/operations/settings,401 PASSED,,,,200,Yes,lib/operations.ts:1931,,Verify semantics and role coverage
+GET,/api/v1/operations/summary,401 PASSED,422 PASSED,200 FAILED,,200,Yes,"lib/operations.ts:2848, lib/wellBundlePdf.ts:259",200 FAILED,Verify semantics and role coverage
+POST,/api/v1/operations/summary/export-audit,401 PASSED,,,,204,Yes,"lib/operations.ts:2852, lib/wellBundlePdf.ts:1329",,Verify semantics and role coverage
+GET,/api/v1/operations/well-diagram,401 PASSED,200 PASSED,,,200,Yes,lib/operations.ts:1539,,Verify semantics and role coverage
+GET,/api/v1/operations/well-path,401 PASSED,422 PASSED,200 PASSED,,"200, 404",Yes,"lib/operations.ts:1529, lib/wellBundlePdf.ts:268",,Verify semantics and role coverage
+GET,/api/v1/overview,401 PASSED,200 PASSED,,,,Yes,pages/Overview.tsx:29,,Verify semantics and role coverage
+GET,/api/v1/permissions,401 PASSED,200 PASSED,,,200,Yes,"pages/Assignments.tsx:21, pages/Permissions.tsx:22, pages/Roles.tsx:44",,Verify semantics and role coverage
+POST,/api/v1/permissions,401 PASSED,,,,"201, 403, 422",Yes,pages/Permissions.tsx:25,,Verify semantics and role coverage
+PATCH,/api/v1/permissions/{item_id},401 PASSED,,,,,Unverified,pages/Permissions.tsx:25,,First authorized success needed
+DELETE,/api/v1/permissions/{item_id},401 PASSED,,,,204,Yes,pages/Permissions.tsx:25,,Verify semantics and role coverage
+GET,/api/v1/record-templates,401 PASSED,200 PASSED,,,200,Yes,"pages/Templates.tsx:51, components/templates/TemplatePickerDialog.tsx:45",,Verify semantics and role coverage
+POST,/api/v1/record-templates,401 PASSED,,,,"201, 409, 422",Yes,components/templates/TemplateEditorDialog.tsx:194,,Verify semantics and role coverage
+GET,/api/v1/record-templates/export,401 PASSED,,,,200,Yes,pages/Templates.tsx:109,,Verify semantics and role coverage
+POST,/api/v1/record-templates/export-audit,401 PASSED,,,,204,Yes,pages/Templates.tsx:110,,Verify semantics and role coverage
+GET,/api/v1/record-templates/{template_id},401 PASSED,,,,"200, 404",Yes,"components/templates/TemplateEditorDialog.tsx:95, components/templates/TemplatePickerDialog.tsx:66",,Verify semantics and role coverage
+PUT,/api/v1/record-templates/{template_id},401 PASSED,,,,"200, 403, 422",Yes,components/templates/TemplateEditorDialog.tsx:193,,Verify semantics and role coverage
+DELETE,/api/v1/record-templates/{template_id},401 PASSED,,,,"204, 403",Yes,pages/Templates.tsx:88,,Verify semantics and role coverage
+POST,/api/v1/record-templates/{template_id}/apply,401 PASSED,,,,200,Yes,"components/WellConfigurationDialog.tsx:116, pages/AfeEstimate.tsx:657, pages/DailyCostSheet.tsx:712",,Verify semantics and role coverage
+POST,/api/v1/record-templates/{template_id}/duplicate,401 PASSED,,,,201,Yes,pages/Templates.tsx:67,,Verify semantics and role coverage
+DELETE,/api/v1/record-templates/{template_id}/permanent,401 PASSED,,,,"204, 409",Yes,pages/Templates.tsx:85,,Verify semantics and role coverage
+POST,/api/v1/record-templates/{template_id}/preview,401 PASSED,,,,200,Yes,components/templates/TemplatePickerDialog.tsx:67,,Verify semantics and role coverage
+POST,/api/v1/record-templates/{template_id}/restore,401 PASSED,,,,"200, 404",Yes,pages/Templates.tsx:82,,Verify semantics and role coverage
+GET,/api/v1/report-builder/catalog,401 PASSED,200 FAILED,200 PASSED,,"200, 403",Yes,pages/ReportDesigner.tsx:155,,Verify semantics and role coverage
+GET,/api/v1/report-builder/catalog/{table_name},401 PASSED,,,,"200, 404",Yes,pages/ReportDesigner.tsx:142,,Verify semantics and role coverage
+GET,/api/v1/report-builder/definitions,401 PASSED,200 PASSED,,,200,Yes,pages/ReportBuilder.tsx:46,,Verify semantics and role coverage
+POST,/api/v1/report-builder/definitions,401 PASSED,,,,"201, 422",Yes,pages/ReportDesigner.tsx:108,,Verify semantics and role coverage
+POST,/api/v1/report-builder/definitions/from-starter,401 PASSED,,,,201,Yes,pages/ReportBuilder.tsx:64,,Verify semantics and role coverage
+GET,/api/v1/report-builder/definitions/{definition_id},401 PASSED,,,,"200, 404",Yes,pages/ReportDesigner.tsx:162,,Verify semantics and role coverage
+PUT,/api/v1/report-builder/definitions/{definition_id},401 PASSED,,,,"200, 403",Yes,pages/ReportDesigner.tsx:109,,Verify semantics and role coverage
+DELETE,/api/v1/report-builder/definitions/{definition_id},401 PASSED,,,,"204, 403, 404",Yes,pages/ReportBuilder.tsx:102,,Verify semantics and role coverage
+POST,/api/v1/report-builder/definitions/{definition_id}/duplicate,401 PASSED,,,,201,Yes,pages/ReportBuilder.tsx:90,,Verify semantics and role coverage
+POST,/api/v1/report-builder/definitions/{definition_id}/publish,401 PASSED,,,,200,Yes,"pages/ReportBuilder.tsx:78, pages/ReportDesigner.tsx:114",,Verify semantics and role coverage
+POST,/api/v1/report-builder/definitions/{definition_id}/run,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/report-builder/definitions/{definition_id}/versions,401 PASSED,,,,200,Yes,pages/ReportBuilder.tsx:115,,Verify semantics and role coverage
+GET,/api/v1/report-builder/definitions/{definition_id}/versions/{version_id},401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+POST,/api/v1/report-builder/export-audit,401 PASSED,,,,"204, 409",Yes,"pages/CustomReportViewer.tsx:107, pages/CustomReportViewer.tsx:145",,Verify semantics and role coverage
+POST,/api/v1/report-builder/export-receipts,401 PASSED,,,,"200, 422",Yes,pages/CustomReportViewer.tsx:128,,Verify semantics and role coverage
+GET,/api/v1/report-builder/formula-help,401 PASSED,200 PASSED,,,,Yes,pages/ReportDesigner.tsx:586,,Verify semantics and role coverage
+GET,/api/v1/report-builder/lookups,401 PASSED,200 PASSED,,,,Yes,pages/ReportDesigner.tsx:156,,Verify semantics and role coverage
+GET,/api/v1/report-builder/my-reports,401 PASSED,200 PASSED,,,200,Yes,pages/CustomReports.tsx:28,,Verify semantics and role coverage
+GET,/api/v1/report-builder/my-reports/{definition_id},401 PASSED,,,,"200, 404",Yes,pages/CustomReportViewer.tsx:51,,Verify semantics and role coverage
+GET,/api/v1/report-builder/my-reports/{definition_id}/export.csv,401 PASSED,,,,"200, 422",Yes,pages/CustomReportViewer.tsx:125,,Verify semantics and role coverage
+POST,/api/v1/report-builder/my-reports/{definition_id}/run,401 PASSED,,,,"200, 422",Yes,pages/CustomReportViewer.tsx:69,,Verify semantics and role coverage
+POST,/api/v1/report-builder/preview,401 PASSED,,,,"200, 422",Yes,pages/ReportDesigner.tsx:275,,Verify semantics and role coverage
+GET,/api/v1/report-builder/starters,401 PASSED,200 PASSED,,,200,Yes,pages/ReportBuilder.tsx:47,,Verify semantics and role coverage
+POST,/api/v1/report-builder/validate,401 PASSED,,,,200,Yes,pages/ReportDesigner.tsx:260,,Verify semantics and role coverage
+GET,/api/v1/reports/casing-policy-comparison,401 PASSED,200 PASSED,,,,Yes,lib/casingPolicyReport.ts:83,,Verify semantics and role coverage
+POST,/api/v1/reports/casing-policy-comparison/export-audit,401 PASSED,,,,,Unverified,lib/casingPolicyReport.ts:92,,First authorized success needed
+GET,/api/v1/rig-well/blocks,401 PASSED,200 PASSED,,,200,Yes,pages/Blocks.tsx:45,,Verify semantics and role coverage
+POST,/api/v1/rig-well/blocks,401 PASSED,,,,"201, 409",Yes,pages/Blocks.tsx:83,,Verify semantics and role coverage
+POST,/api/v1/rig-well/blocks/bulk-delete,401 PASSED,,,,,Unverified,pages/Blocks.tsx:110,,First authorized success needed
+GET,/api/v1/rig-well/blocks/dropdown,401 PASSED,200 PASSED,,,200,Yes,pages/Wells.tsx:273,,Verify semantics and role coverage
+POST,/api/v1/rig-well/blocks/import,401 PASSED,,,,200,Yes,pages/Blocks.tsx:125,,Verify semantics and role coverage
+PATCH,/api/v1/rig-well/blocks/{block_id},401 PASSED,,,,"200, 422",Yes,pages/Blocks.tsx:80,,Verify semantics and role coverage
+DELETE,/api/v1/rig-well/blocks/{block_id},401 PASSED,,,,"200, 404, 409",Yes,pages/Blocks.tsx:108,,Verify semantics and role coverage
+DELETE,/api/v1/rig-well/blocks/{block_id}/permanent,401 PASSED,,,,"204, 409",Yes,,,Verify semantics and role coverage
+POST,/api/v1/rig-well/blocks/{block_id}/restore,401 PASSED,,,,409,Unverified,,,First authorized success needed
+GET,/api/v1/rig-well/configuration-options,401 PASSED,200 PASSED,,,200,Yes,"components/PlanAdjustmentDialog.tsx:205, components/WellConfigurationDialog.tsx:136",,Verify semantics and role coverage
+GET,/api/v1/rig-well/deleted,401 PASSED,200 PASSED,,,200,Yes,pages/RigWellDeleted.tsx:43,,Verify semantics and role coverage
+POST,/api/v1/rig-well/deleted/bulk-permanent-delete,401 PASSED,,,,200,Yes,pages/RigWellDeleted.tsx:90,,Verify semantics and role coverage
+POST,/api/v1/rig-well/deleted/bulk-restore,401 PASSED,,,,200,Yes,pages/RigWellDeleted.tsx:62,,Verify semantics and role coverage
+POST,/api/v1/rig-well/export-audit,401 PASSED,,,,204,Yes,"pages/Blocks.tsx:136, pages/RigWellDeleted.tsx:106, pages/Rigs.tsx:132, pages/WellCostComparisonReport.tsx:291, pages/WellSubActivities.tsx:326, pages/Wells.tsx:488",,Verify semantics and role coverage
+POST,/api/v1/rig-well/mapping/apply,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/rig-well/mapping/preview,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+GET,/api/v1/rig-well/overview,401 PASSED,200 PASSED,,,200,Yes,"pages/Reports.tsx:83, pages/RigWellOverview.tsx:42",,Verify semantics and role coverage
+PATCH,/api/v1/rig-well/plan-adjustments/{adjustment_id},401 PASSED,,,,200,Yes,lib/sowAdjustment.ts:259,,Verify semantics and role coverage
+POST,/api/v1/rig-well/plan-adjustments/{adjustment_id}/approve,401 PASSED,,,,200,Yes,lib/sowAdjustment.ts:263,,Verify semantics and role coverage
+POST,/api/v1/rig-well/plan-adjustments/{adjustment_id}/void,401 PASSED,,,,,Unverified,lib/sowAdjustment.ts:267,,First authorized success needed
+GET,/api/v1/rig-well/rigs,401 PASSED,200 PASSED,,,200,Yes,"components/WellPathsDialog.tsx:231, pages/Rigs.tsx:45",,Verify semantics and role coverage
+POST,/api/v1/rig-well/rigs,401 PASSED,,,,"201, 403, 409",Yes,pages/Rigs.tsx:79,,Verify semantics and role coverage
+POST,/api/v1/rig-well/rigs/bulk-delete,401 PASSED,,,,,Unverified,pages/Rigs.tsx:106,,First authorized success needed
+GET,/api/v1/rig-well/rigs/dropdown,401 PASSED,200 PASSED,,,,Yes,"pages/WellSubActivities.tsx:85, pages/Wells.tsx:272",,Verify semantics and role coverage
+POST,/api/v1/rig-well/rigs/import,401 PASSED,,,,,Unverified,pages/Rigs.tsx:121,,First authorized success needed
+PATCH,/api/v1/rig-well/rigs/{rig_id},401 PASSED,,,,,Unverified,pages/Rigs.tsx:76,,First authorized success needed
+DELETE,/api/v1/rig-well/rigs/{rig_id},401 PASSED,,,,"200, 409",Yes,pages/Rigs.tsx:104,,Verify semantics and role coverage
+DELETE,/api/v1/rig-well/rigs/{rig_id}/permanent,401 PASSED,,,,409,Unverified,,,First authorized success needed
+POST,/api/v1/rig-well/rigs/{rig_id}/restore,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/rig-well/rollout,401 PASSED,200 PASSED,,disabled passed. read-only passed. management passed. configured passed. ,,Yes,lib/drillingPaths.ts:216,,Verify semantics and role coverage
+PUT,/api/v1/rig-well/rollout,401 PASSED,,,,422,Unverified,lib/drillingPaths.ts:226,,First authorized success needed
+GET,/api/v1/rig-well/sub-activities,401 PASSED,422 PASSED,200 PASSED,,200,Yes,pages/WellSubActivities.tsx:134,,Verify semantics and role coverage
+POST,/api/v1/rig-well/sub-activities,401 PASSED,,,,"201, 409, 422",Yes,"pages/WellSubActivities.tsx:269, components/daily-cost/CreateWellSubActivity.tsx:24",,Verify semantics and role coverage
+GET,/api/v1/rig-well/sub-activities/activity-options,401 PASSED,200 PASSED,,,,Yes,pages/WellSubActivities.tsx:87,,Verify semantics and role coverage
+POST,/api/v1/rig-well/sub-activities/bulk-delete,401 PASSED,,,,,Unverified,pages/WellSubActivities.tsx:297,,First authorized success needed
+GET,/api/v1/rig-well/sub-activities/deleted,401 PASSED,200 PASSED,,,,Yes,,,Verify semantics and role coverage
+POST,/api/v1/rig-well/sub-activities/import,401 PASSED,,,,200,Yes,pages/WellSubActivities.tsx:316,,Verify semantics and role coverage
+GET,/api/v1/rig-well/sub-activities/vendor-options,401 PASSED,200 PASSED,,,200,Yes,pages/WellSubActivities.tsx:88,,Verify semantics and role coverage
+PATCH,/api/v1/rig-well/sub-activities/{record_id},401 PASSED,,,,"200, 404, 422",Yes,pages/WellSubActivities.tsx:257,,Verify semantics and role coverage
+DELETE,/api/v1/rig-well/sub-activities/{record_id},401 PASSED,,,,200,Yes,pages/WellSubActivities.tsx:294,,Verify semantics and role coverage
+DELETE,/api/v1/rig-well/sub-activities/{record_id}/permanent,401 PASSED,,,,409,Unverified,,,First authorized success needed
+POST,/api/v1/rig-well/sub-activities/{record_id}/restore,401 PASSED,,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/rig-well/wellbore-annual,401 PASSED,422 PASSED,200 PASSED,,,Yes,lib/drillingPaths.ts:251,,Verify semantics and role coverage
+GET,/api/v1/rig-well/wells,401 PASSED,200 PASSED,,,200,Yes,"pages/WellCostComparisonReport.tsx:110, pages/WellSubActivities.tsx:86, pages/Wells.tsx:271",,Verify semantics and role coverage
+POST,/api/v1/rig-well/wells,401 PASSED,,,,"201, 404",Yes,pages/Wells.tsx:421,,Verify semantics and role coverage
+POST,/api/v1/rig-well/wells/bulk-delete,401 PASSED,,,,,Unverified,pages/Wells.tsx:455,,First authorized success needed
+POST,/api/v1/rig-well/wells/casing-policy-assignments,401 PASSED,,,,,Unverified,components/CasingPolicyAssignDialog.tsx:56,,First authorized success needed
+POST,/api/v1/rig-well/wells/import,401 PASSED,,,,200,Yes,pages/Wells.tsx:477,,Verify semantics and role coverage
+PATCH,/api/v1/rig-well/wells/{well_id},401 PASSED,,,,"200, 404, 409",Yes,pages/Wells.tsx:418,,Verify semantics and role coverage
+DELETE,/api/v1/rig-well/wells/{well_id},401 PASSED,,,,"200, 409",Yes,pages/Wells.tsx:453,,Verify semantics and role coverage
+GET,/api/v1/rig-well/wells/{well_id}/adjusted-summary,401 PASSED,200 PASSED,,,200,Yes,,,Verify semantics and role coverage
+GET,/api/v1/rig-well/wells/{well_id}/configuration,401 PASSED,200 PASSED,,,"200, 404, 422",Yes,"components/PlanAdjustmentDialog.tsx:206, components/WellConfigurationDialog.tsx:137, components/WellConfigurationDialog.tsx:247",,Verify semantics and role coverage
+PUT,/api/v1/rig-well/wells/{well_id}/configuration,401 PASSED,,,,"200, 404, 409, 422",Yes,components/WellConfigurationDialog.tsx:273,,Verify semantics and role coverage
+GET,/api/v1/rig-well/wells/{well_id}/intervals,401 PASSED,200 PASSED,,disabled passed. read-only passed. management passed. configured passed. ,,Yes,lib/drillingPaths.ts:247,,Verify semantics and role coverage
+POST,/api/v1/rig-well/wells/{well_id}/intervals,401 PASSED,,,,,Unverified,lib/drillingPaths.ts:275,,First authorized success needed
+POST,/api/v1/rig-well/wells/{well_id}/intervals/{interval_id}/correct,401 PASSED,,,,,Unverified,,,First authorized success needed
+POST,/api/v1/rig-well/wells/{well_id}/intervals/{interval_id}/verify,401 PASSED,,,,,Unverified,lib/drillingPaths.ts:283,,First authorized success needed
+POST,/api/v1/rig-well/wells/{well_id}/intervals/{interval_id}/withdraw,401 PASSED,,,,,Unverified,lib/drillingPaths.ts:287,,First authorized success needed
+GET,/api/v1/rig-well/wells/{well_id}/meterage,401 PASSED,200 PASSED,,,,Yes,lib/drillingPaths.ts:243,,Verify semantics and role coverage
+GET,/api/v1/rig-well/wells/{well_id}/paths,401 PASSED,200 PASSED,,disabled passed. read-only passed. management passed. configured passed. ,,Yes,lib/drillingPaths.ts:236,,Verify semantics and role coverage
+POST,/api/v1/rig-well/wells/{well_id}/paths,401 PASSED,,201 PASSED,disabled passed. read-only passed. management passed. configured passed. ,,Yes,lib/drillingPaths.ts:259,,Verify semantics and role coverage
+POST,/api/v1/rig-well/wells/{well_id}/paths/{path_id}/policy,401 PASSED,,,,,Unverified,lib/drillingPaths.ts:331,,First authorized success needed
+GET,/api/v1/rig-well/wells/{well_id}/paths/{path_id}/policy-at,401 PASSED,422 PASSED,200 PASSED,,,Yes,lib/drillingPaths.ts:335,,Verify semantics and role coverage
+POST,/api/v1/rig-well/wells/{well_id}/paths/{path_id}/sidetracks,401 PASSED,,,,,Unverified,lib/drillingPaths.ts:263,,First authorized success needed
+POST,/api/v1/rig-well/wells/{well_id}/paths/{path_id}/transition,401 PASSED,,,,,Unverified,lib/drillingPaths.ts:271,,First authorized success needed
+DELETE,/api/v1/rig-well/wells/{well_id}/permanent,401 PASSED,,,,204,Yes,,,Verify semantics and role coverage
+GET,/api/v1/rig-well/wells/{well_id}/plan-adjustments,401 PASSED,200 PASSED,,,,Yes,lib/sowAdjustment.ts:251,,Verify semantics and role coverage
+POST,/api/v1/rig-well/wells/{well_id}/plan-adjustments,401 PASSED,,,,201,Yes,lib/sowAdjustment.ts:255,,Verify semantics and role coverage
+GET,/api/v1/rig-well/wells/{well_id}/policy-history,401 PASSED,200 PASSED,,disabled passed. read-only passed. management passed. configured passed. ,,Yes,lib/drillingPaths.ts:321,,Verify semantics and role coverage
+POST,/api/v1/rig-well/wells/{well_id}/restore,401 PASSED,,,,,Unverified,,,First authorized success needed
+GET,/api/v1/rig-well/wells/{well_id}/rig-assignments,401 PASSED,200 PASSED,,disabled passed. read-only passed. management passed. configured passed. ,,Yes,lib/drillingPaths.ts:296,,Verify semantics and role coverage
+POST,/api/v1/rig-well/wells/{well_id}/rig-assignments,401 PASSED,,,,,Unverified,lib/drillingPaths.ts:303,,First authorized success needed
+POST,/api/v1/rig-well/wells/{well_id}/rig-assignments/{assignment_id}/close,401 PASSED,,,,,Unverified,lib/drillingPaths.ts:311,,First authorized success needed
+POST,/api/v1/rig-well/wells/{well_id}/scopes/{scope}/activate,401 PASSED,,,,200,Yes,pages/Wells.tsx:387,,Verify semantics and role coverage
+POST,/api/v1/rig-well/wells/{well_id}/transition,401 PASSED,,,,"200, 403, 404, 409",Yes,components/WellLifecycle.tsx:81,,Verify semantics and role coverage
+GET,/api/v1/role-templates,401 PASSED,200 PASSED,,,,Yes,pages/Roles.tsx:62,,Verify semantics and role coverage
+GET,/api/v1/roles,401 PASSED,200 PASSED,,,,Yes,"pages/Assignments.tsx:21, pages/Notifications.tsx:181, pages/Roles.tsx:43, pages/Roles.tsx:97, pages/Users.tsx:27",,Verify semantics and role coverage
+POST,/api/v1/roles,401 PASSED,,,,"201, 409",Yes,pages/Roles.tsx:70,,Verify semantics and role coverage
+PATCH,/api/v1/roles/{item_id},401 PASSED,,,,200,Yes,pages/Roles.tsx:71,,Verify semantics and role coverage
+DELETE,/api/v1/roles/{item_id},401 PASSED,,,,"204, 403",Yes,pages/Roles.tsx:73,,Verify semantics and role coverage
+POST,/api/v1/roles/{item_id}/apply-template,401 PASSED,,,,,Unverified,pages/Roles.tsx:96,,First authorized success needed
+PUT,/api/v1/roles/{item_id}/permissions,401 PASSED,,,,"200, 403, 404, 422",Yes,pages/Roles.tsx:72,,Verify semantics and role coverage
+GET,/api/v1/security/overview,401 PASSED,200 PASSED,,,200,Yes,pages/SecurityCenter.tsx:127,,Verify semantics and role coverage
+GET,/api/v1/security/password-reset-requests,401 PASSED,200 PASSED,,,200,Yes,pages/SecurityCenter.tsx:129,,Verify semantics and role coverage
+POST,/api/v1/security/password-reset-requests/{row_id}/approve,401 PASSED,,,,"200, 403",Yes,,,Verify semantics and role coverage
+POST,/api/v1/security/password-reset-requests/{row_id}/reissue,401 PASSED,,,,"200, 403, 409",Yes,,,Verify semantics and role coverage
+POST,/api/v1/security/password-reset-requests/{row_id}/reject,401 PASSED,,,,403,Unverified,pages/SecurityCenter.tsx:188,,First authorized success needed
+GET,/api/v1/security/users,401 PASSED,200 PASSED,,,"200, 403",Yes,pages/SecurityCenter.tsx:132,,Verify semantics and role coverage
+POST,/api/v1/security/users/bulk,401 PASSED,,,,"200, 403",Yes,pages/SecurityCenter.tsx:225,,Verify semantics and role coverage
+POST,/api/v1/security/users/{user_id}/force-password-change,401 PASSED,,,,"200, 403",Yes,,,Verify semantics and role coverage
+POST,/api/v1/security/users/{user_id}/lock,401 PASSED,,,,"200, 403, 404",Yes,,,Verify semantics and role coverage
+POST,/api/v1/security/users/{user_id}/reset-code,401 PASSED,,,,"200, 403",Yes,pages/SecurityCenter.tsx:202,,Verify semantics and role coverage
+POST,/api/v1/security/users/{user_id}/revoke-sessions,401 PASSED,,,,403,Unverified,,,First authorized success needed
+POST,/api/v1/security/users/{user_id}/unlock,401 PASSED,,,,"204, 403, 404",Yes,pages/SecurityCenter.tsx:209,,Verify semantics and role coverage
+GET,/api/v1/tasks,401 PASSED,200 PASSED,,,"200, 403",Yes,pages/TaskManager.tsx:99,,Verify semantics and role coverage
+POST,/api/v1/tasks,401 PASSED,,,,201,Yes,pages/TaskManager.tsx:169,,Verify semantics and role coverage
+POST,/api/v1/tasks/bulk,401 PASSED,,,,200,Yes,"pages/TaskManager.tsx:189, pages/TaskManager.tsx:205",,Verify semantics and role coverage
+GET,/api/v1/tasks/overview,401 PASSED,200 PASSED,,,200,Yes,"pages/OtherManagementOverview.tsx:46, pages/TaskManager.tsx:104",,Verify semantics and role coverage
+PATCH,/api/v1/tasks/{task_id},401 PASSED,,,,"200, 404",Yes,"pages/TaskManager.tsx:136, pages/TaskManager.tsx:202",,Verify semantics and role coverage
+GET,/api/v1/tasks/{task_id},401 PASSED,,,,,Unverified,pages/TaskManager.tsx:147,,First authorized success needed
+POST,/api/v1/tasks/{task_id}/comments,401 PASSED,,,,201,Yes,pages/TaskManager.tsx:159,,Verify semantics and role coverage
+GET,/api/v1/tasks/{task_id}/events,401 PASSED,,,,200,Yes,"pages/TaskManager.tsx:148, pages/TaskManager.tsx:161",,Verify semantics and role coverage
+POST,/api/v1/usage-reports/export-audit,401 PASSED,,,,,Unverified,lib/usageReports.ts:314,,First authorized success needed
+GET,/api/v1/usage-reports/matrix/{report},401 PASSED,,,,,Unverified,lib/usageReports.ts:306,,First authorized success needed
+GET,/api/v1/usage-reports/npt-upa,401 PASSED,200 PASSED,,,,Yes,lib/usageReports.ts:310,,Verify semantics and role coverage
+GET,/api/v1/usage-reports/reference,401 PASSED,200 PASSED,,,,Yes,lib/usageReports.ts:302,,Verify semantics and role coverage
+GET,/api/v1/users,401 PASSED,200 PASSED,,,"200, 403",Yes,"pages/Assignments.tsx:21, pages/Notifications.tsx:182, pages/TaskManager.tsx:126, pages/Users.tsx:27",,Verify semantics and role coverage
+POST,/api/v1/users,401 PASSED,,,,"201, 403, 422",Yes,"pages/Users.tsx:31, pages/Users.tsx:48",,Verify semantics and role coverage
+PATCH,/api/v1/users/{item_id},401 PASSED,,,,"200, 403, 404",Yes,pages/Users.tsx:32,,Verify semantics and role coverage
+DELETE,/api/v1/users/{item_id},401 PASSED,,,,"204, 403, 404",Yes,pages/Users.tsx:34,,Verify semantics and role coverage
+PUT,/api/v1/users/{item_id}/roles,401 PASSED,,,,"200, 403, 404",Yes,pages/Users.tsx:33,,Verify semantics and role coverage

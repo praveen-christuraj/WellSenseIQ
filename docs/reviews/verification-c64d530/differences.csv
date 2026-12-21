@@ -1,0 +1,9 @@
+Method,Path,Case,Status,Replay
+GET,/api/v1/cost-intelligence/overview,owner,200,FAILED
+GET,/api/v1/daily-cost/elapsed-hours,owner,200,FAILED
+GET,/api/v1/invoice-processing/workspace-settings,owner,200,FAILED
+GET,/api/v1/invoice-processing/sla-rules,owner,200,FAILED
+GET,/api/v1/operations/settings,owner,200,FAILED
+GET,/api/v1/operations/summary,owner,200,FAILED
+GET,/api/v1/operations/elapsed-days,owner,200,FAILED
+POST,/api/v1/auth/logout,contract,204,PASSED
