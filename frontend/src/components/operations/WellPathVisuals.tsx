@@ -1,7 +1,8 @@
 import { Box, Chip, Stack, Typography } from '@mui/material'
 import { VisualExpand } from '../ui/VisualExpand'
 import type { OpsWellPath } from '../../lib/operations'
-import { fmtDepth, type DepthWindow } from '../../lib/wellPath'
+import { fmtDepth, hasSeparatedSurveyRuns, type DepthWindow } from '../../lib/wellPath'
+import { WellTrajectoryDiagram } from './WellDiagram'
 import { useColorMode } from '../../context/ThemeContext'
 import { chartPalette, surface } from '../../designSystem'
 
@@ -25,7 +26,8 @@ export function WellConstructionVisual({ path, selectedMd = null, mdWindow }: { 
   }
   const md = path.depth.md_m ?? path.summary.current_md_m
   const bit = path.depth.bit_depth_m ?? path.snapshot.bit_depth_m
-  const last = path.curve.at(-1)?.md_m ?? null
+  const separated = hasSeparatedSurveyRuns(path)
+  const last = separated ? null : path.curve.at(-1)?.md_m ?? null
   const values = [...path.sections.map(s => s.to_depth_m), md ?? 0, bit ?? 0, last ?? 0, path.open_hole?.to_depth_m ?? 0]
   const autoRange = range(values, 100)
   const min = mdWindow?.from ?? autoRange[0]
@@ -85,12 +87,16 @@ export function WellConstructionVisual({ path, selectedMd = null, mdWindow }: { 
       {path.open_hole && <Chip size="small" variant="outlined" label={`Open hole · ${fmtDepth(path.open_hole.from_depth_m, 2)}–${fmtDepth(path.open_hole.to_depth_m, 2)} m MD`} />}
       {!seats.length && <Chip size="small" variant="outlined" label="No casing seats recorded" />}
     </Stack>
-    <Typography variant="caption" color="text.secondary" display="block" mt={1}>{path.assumption || 'Casing and hole extents reflect recorded data only.'}</Typography>
+    <Typography variant="caption" color="text.secondary" display="block" mt={1}>{separated ? 'Casing and operating depths are well/report-level records, not marks on a selected run.' : path.assumption || 'Casing and hole extents reflect recorded data only.'}</Typography>
   </Box>
 }
 
 /** Independent vertical-section plot; all labels and the key sit outside the drawing area. */
-export function WellTrajectoryVisual({ path, selectedMd = null, mdWindow }: { path: OpsWellPath; selectedMd?: number | null; mdWindow?: DepthWindow }) {
+export function WellTrajectoryVisual(props: { path: OpsWellPath; selectedMd?: number | null; mdWindow?: DepthWindow }) {
+  return hasSeparatedSurveyRuns(props.path) ? <WellTrajectoryDiagram {...props} /> : <LegacyTrajectoryVisual {...props} />
+}
+
+function LegacyTrajectoryVisual({ path, selectedMd = null, mdWindow }: { path: OpsWellPath; selectedMd?: number | null; mdWindow?: DepthWindow }) {
   const { mode } = useColorMode()
   const palette = chartPalette(mode)
   const theme = surface(mode)

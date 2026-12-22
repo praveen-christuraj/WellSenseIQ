@@ -24,6 +24,7 @@ from app.domain.operations.accounting import (
     summarise_blocks,
 )
 from app.domain.operations.durations import utc
+from app.services.operations import scope as ops_scope
 from app.services.operations.report_labels import report_labels
 from app.domain.operations.metrics import compute_rop, penetration, period_balance
 from app.models.rig_well import Block, Rig, Well
@@ -44,6 +45,15 @@ def _hrs(minutes: int | float) -> float:
     return hours_float(int(round(minutes)))
 
 
+def _block_endpoint(blocks, field):
+    return next((value for b in blocks if (value := getattr(b, field)) is not None), None)
+
+
+def _block_sum(blocks, field):
+    known = [value for b in blocks if (value := getattr(b, field)) is not None and value >= 0]
+    return sum(known, Decimal(0)) if known else None
+
+
 def well_operation_summary(
     db: Session,
     organization_id: str,
@@ -54,8 +64,14 @@ def well_operation_summary(
     date_to: date | None = None,
     include_drafts: bool = False,
     current_only: bool = True,
+    path_id: str | None = None,
+    section_instance_id: str | None = None,
 ) -> dict:
-    """Compile a complete chronological Well Operation Summary for one well."""
+    """Compile one well history, optionally aggregating only matching activity lines.
+
+    Daily header narratives and signatures describe the original report, not a
+    slice. Whole-day gaps and programme comparisons have no branch attribution.
+    """
     well = db.scalar(
         select(Well).where(
             Well.id == well_id,
@@ -65,6 +81,10 @@ def well_operation_summary(
     )
     if not well:
         raise HTTPException(404, "Well not found in this workspace.")
+    attributed_selection = path_id is not None or section_instance_id is not None
+    if attributed_selection:
+        ops_scope.validate_activity_attribution(db, organization_id, well_id, scope, path_id, section_instance_id)
+        scope = "drilling"
 
     rig = db.get(Rig, well.rig_id) if getattr(well, "rig_id", None) else None
     block_row = db.get(Block, well.block_id) if getattr(well, "block_id", None) else None
@@ -82,6 +102,8 @@ def well_operation_summary(
         base_filters.append(OpsDailyReport.report_date >= date_from)
     if date_to:
         base_filters.append(OpsDailyReport.report_date <= date_to)
+    if attributed_selection:
+        base_filters.append(ops_scope.report_has_attributed_activity(organization_id, path_id, section_instance_id))
 
     # Count rejected reports separately so they never fold into draft totals.
     rejected_by_scope: dict[str, int] = defaultdict(int)
@@ -103,7 +125,8 @@ def well_operation_summary(
     )
     from app.services.operations import analytics, reports as reports_svc
 
-    reports_svc._attach_milestone_context(db, reports, with_lead_lag=False)
+    if not attributed_selection:
+        reports_svc._attach_milestone_context(db, reports, with_lead_lag=False)
     report_ids = [r.id for r in reports]
 
     # Reference maps for clean labels without N+1 queries.
@@ -117,7 +140,8 @@ def well_operation_summary(
     lag_by_report = {}
     lead_lag_by_report = {}
     ledger_contexts: dict[str, dict] = {}
-    for report_scope in sorted({r.scope for r in reports}):
+    comparison_reports = [] if attributed_selection else reports
+    for report_scope in sorted({r.scope for r in comparison_reports}):
         readings, ctxs = analytics.time_depth(
             db, organization_id, well_id, report_scope, _return_contexts=True
         )
@@ -127,7 +151,7 @@ def well_operation_summary(
     # A draft may show its own as-of value as a clearly provisional reading,
     # reusing the preloaded baseline ledger context when available.
     baseline_cache: dict[str, OpsPlanVersion | None] = {}
-    for report in reports:
+    for report in comparison_reports:
         if report.status not in ("submitted", "approved"):
             bkey = report.baseline_plan_id or f"active:{report.scope}"
             if bkey not in baseline_cache:
@@ -165,6 +189,7 @@ def well_operation_summary(
                 OpsActivityBlock.organization_id == organization_id,
                 OpsActivityBlock.report_id.in_(report_ids),
                 OpsActivityBlock.is_deleted.is_(False),
+                *ops_scope.attribution_predicates(OpsActivityBlock, path_id, section_instance_id),
             )
             .order_by(OpsActivityBlock.started_at.asc(), OpsActivityBlock.sequence_no.asc())
         ).all():
@@ -180,6 +205,7 @@ def well_operation_summary(
                     OpsSurvey.well_id == well_id,
                     OpsSurvey.report_id.in_(report_ids),
                     OpsSurvey.is_deleted.is_(False),
+                    *ops_scope.attribution_predicates(OpsSurvey, path_id, section_instance_id),
                 )
             ).all()
         )
@@ -203,7 +229,7 @@ def well_operation_summary(
     )
     if scope:
         plan_q = plan_q.where(OpsPlanVersion.scope == scope)
-    active_plans = list(db.scalars(plan_q).all())
+    active_plans = [] if attributed_selection else list(db.scalars(plan_q).all())
     planned_days_total = (
         round(sum(float(p.planned_days or 0) for p in active_plans), 3)
         if any(p.planned_days is not None for p in active_plans)
@@ -237,7 +263,7 @@ def well_operation_summary(
         )
         latest_scope_report = next((r for r in reversed(reports) if r.scope == milestone_scope), None)
         as_of = latest_scope_report.period_end_at if latest_scope_report else None
-        actual_days = reports_svc.milestone.actual_days(origin, as_of)
+        actual_days = None if attributed_selection else reports_svc.milestone.actual_days(origin, as_of)
         finding = ""
         if origin is None:
             finding = f"Enter the {label} on the first report to calculate Actual Days."
@@ -284,10 +310,11 @@ def well_operation_summary(
     activities: list[dict] = []
     daily_rollup: list[dict] = []
     pt_npt_groups: dict[tuple, dict] = {}
-    phase_groups: dict[tuple[str, str | None, str | None], dict] = {}
+    phase_groups: dict[tuple, dict] = {}
 
     total_tb = TimeBreakdown()
     scope_tb: dict[str, TimeBreakdown] = defaultdict(TimeBreakdown)
+    path_logged_minutes: dict[tuple[str, str | None], int] = defaultdict(int)
     scope_cum_minutes: dict[str, int] = defaultdict(int)
     scope_report_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     total_footage = Decimal(0)
@@ -300,7 +327,8 @@ def well_operation_summary(
     for r in reports:
         r_blocks = blocks_by_report.get(r.id, [])
         r_raw_logged = sum(int(b.duration_minutes or 0) for b in r_blocks)
-        r_unacc = period_balance(r.report_type, r.period_minutes, r_raw_logged)
+        # Activity on another path is not a gap in the selected path.
+        r_unacc = 0 if attributed_selection else period_balance(r.report_type, r.period_minutes, r_raw_logged)
         r_tb = summarise_blocks(r_blocks, unaccounted_minutes=r_unacc)
         total_tb.merge(r_tb)
         scope_tb[r.scope].merge(r_tb)
@@ -310,50 +338,68 @@ def well_operation_summary(
         elif r.status in ("draft", "in_review"):
             scope_report_counts[r.scope]["draft"] += 1
 
-        r_foot, r_rot = penetration(r, r_blocks)
+        if attributed_selection:
+            pairs = [(b.footage_m, b.rotating_hours) for b in r_blocks
+                     if b.footage_m is not None and b.footage_m >= 0 and (b.rotating_hours or 0) > 0]
+            r_foot = sum(foot for foot, _ in pairs) if pairs else None
+            r_rot = sum(rot for _, rot in pairs) if pairs else None
+            day_progress = _block_sum(r_blocks, "footage_m")
+            day_rotation = _block_sum(r_blocks, "rotating_hours")
+        else:
+            r_foot, r_rot = penetration(r, r_blocks)
+            day_progress = r_foot
+            if day_progress is None and r.progress_m is not None and r.progress_m >= 0:
+                day_progress = r.progress_m
+            elif (
+                day_progress is None
+                and r.depth_start_m is not None
+                and r.depth_end_m is not None
+                and r.depth_end_m >= r.depth_start_m
+            ):
+                day_progress = r.depth_end_m - r.depth_start_m
+            day_rotation = r_rot if r_rot is not None and r_rot > 0 else r.rotating_hours
         r_rop = compute_rop(r_foot, r_rot, scope=r.scope)
-        day_progress = r_foot
-        if day_progress is None and r.progress_m is not None and r.progress_m >= 0:
-            day_progress = r.progress_m
-        elif (
-            day_progress is None
-            and r.depth_start_m is not None
-            and r.depth_end_m is not None
-            and r.depth_end_m >= r.depth_start_m
-        ):
-            day_progress = r.depth_end_m - r.depth_start_m
         if day_progress is not None and day_progress > 0:
             total_footage += day_progress
             has_footage = True
         if r.scope != "completion":
-            if r_rot is not None and r_rot > 0:
-                total_rot_hours += r_rot
-            elif r.rotating_hours is not None and r.rotating_hours > 0:
-                total_rot_hours += r.rotating_hours
+            if day_rotation is not None and day_rotation > 0:
+                total_rot_hours += day_rotation
             if r_foot is not None and r_rot is not None and r_rot > 0:
                 rop_footage += r_foot
                 rop_rot_hours += r_rot
+
+        if attributed_selection:
+            day_md_start = _block_endpoint(r_blocks, "depth_from_m")
+            day_md_end = _block_endpoint(reversed(r_blocks), "depth_to_m")
+            day_tvd_start = _block_endpoint(r_blocks, "tvd_from_m")
+            day_tvd_end = _block_endpoint(reversed(r_blocks), "tvd_to_m")
+            day_bit_depth = _block_endpoint(reversed(r_blocks), "bit_depth_m")
+        else:
+            day_md_start, day_md_end = r.depth_start_m, r.depth_end_m
+            day_tvd_start, day_tvd_end, day_bit_depth = r.tvd_start_m, r.tvd_m, r.bit_depth_m
 
         day_position = lag_by_report.get(r.id)
         day_lag = day_position["lag_days"] if day_position else None
         if day_position is not None:
             latest_position = {**day_position, "scope": r.scope}
 
-        # Attribute time to each saved section/phase pair, not the last imported
-        # phase on the day. Daily measurements belong to a group only when the
-        # whole day shares that pair; otherwise use the group's block readings.
+        # A master size can recur on multiple paths (or on the same path).
+        # Whole-day readings belong to a group only on an unsliced, single-group day.
         grouped_blocks = defaultdict(list)
         for block in r_blocks:
-            grouped_blocks[(block.hole_section_id, block.phase_id)].append(block)
+            grouped_blocks[(block.path_id, block.section_instance_id, block.hole_section_id, block.phase_id)].append(block)
         if not grouped_blocks:
-            grouped_blocks[(None, None)] = []
+            grouped_blocks[(None, None, None, None)] = []
         section_key = ", ".join(dict.fromkeys(
-            labels["hole_section"][section_id] for section_id, _ in grouped_blocks
+            labels["hole_section"][section_id] for _, _, section_id, _ in grouped_blocks
             if section_id in labels["hole_section"]
         ))
-        for (section_id, phase_id), members in grouped_blocks.items():
-            pg = phase_groups.setdefault((r.scope, section_id, phase_id), {
+        for group, members in grouped_blocks.items():
+            group_path, instance, section_id, phase_id = group
+            pg = phase_groups.setdefault((r.scope, *group), {
                 "scope": r.scope, "phase": labels["phase"].get(phase_id, ""),
+                "path_id": group_path, "section_instance_id": instance,
                 "hole_section": labels["hole_section"].get(section_id, ""),
                 "reports": 0, "events": 0, "tb": TimeBreakdown(), "start_md_m": None, "end_md_m": None,
                 "end_tvd_m": None, "footage_m": Decimal(0), "rot_hours": Decimal(0),
@@ -363,7 +409,7 @@ def well_operation_summary(
             pg["events"] += len(members)
             for block in members:
                 pg["tb"].add_block(block)
-            if len(grouped_blocks) == 1:
+            if len(grouped_blocks) == 1 and not attributed_selection:
                 start, end, tvd = r.depth_start_m, r.depth_end_m, r.tvd_m
                 footage, rot, paired_foot = day_progress, r_rot, r_foot
             else:
@@ -389,6 +435,7 @@ def well_operation_summary(
         for b in r_blocks:
             scope_cum_minutes[r.scope] += b.duration_minutes
             b_tb = summarise_blocks([b])
+            path_logged_minutes[(r.scope, b.path_id)] += b_tb.logged_minutes
             dur_h = hours_float(b_tb.logged_minutes)
             cum_d = days_float(scope_cum_minutes[r.scope])
 
@@ -445,6 +492,8 @@ def well_operation_summary(
                     "report_status": r.status,
                     "sequence_no": b.sequence_no,
                     "day_number": r.day_number,
+                    "path_id": b.path_id,
+                    "section_instance_id": b.section_instance_id,
                     "hole_section": section_label,
                     "hole_section_label": section_label,
                     "sub_phase": sub_phase_label,
@@ -472,7 +521,7 @@ def well_operation_summary(
                     "depth_from_m": _num(b.depth_from_m),
                     "depth_to_m": _num(b.depth_to_m),
                     "tvd_from_m": _num(b.tvd_from_m),
-                    "tvd_to_m": _num(b.tvd_to_m if b.tvd_to_m is not None else (r.tvd_m if b.depth_to_m == r.depth_end_m and b.depth_to_m is not None else None)),
+                    "tvd_to_m": _num(b.tvd_to_m if attributed_selection or b.tvd_to_m is not None else (r.tvd_m if b.depth_to_m == r.depth_end_m and b.depth_to_m is not None else None)),
                     "bit_depth_m": _num(b.bit_depth_m),
                     "footage_m": _num(b_foot),
                     "duration_hours": dur_h,
@@ -542,8 +591,8 @@ def well_operation_summary(
                 "period_end_at": r.period_end_at.isoformat() if r.period_end_at else None,
                 "report_no": r.report_no_text,
                 "day_number": r.day_number,
-                "actual_days": _num(getattr(r, "_actual_days", None)),
-                "actual_hours": _num(getattr(r, "_actual_hours", None)),
+                "actual_days": None if attributed_selection else _num(getattr(r, "_actual_days", None)),
+                "actual_hours": None if attributed_selection else _num(getattr(r, "_actual_hours", None)),
                 "lead_days": lead_row.get("lead_days"),
                 "lead_hours": lead_row.get("lead_hours"),
                 "planned_considered_hours": lead_row.get("planned_considered_hours"),
@@ -564,18 +613,18 @@ def well_operation_summary(
                 "extraction_status": r.extraction_status,
                 "rig_code": r.rig_code_snapshot or rig_code,
                 "hole_section": section_key,
-                "depth_start_m": _num(r.depth_start_m),
-                "depth_end_m": _num(r.depth_end_m),
-                "tvd_start_m": _num(r.tvd_start_m),
-                "tvd_m": _num(r.tvd_m),
-                "tvd_source": r.tvd_source,
-                "bit_depth_m": _num(r.bit_depth_m),
+                "depth_start_m": _num(day_md_start),
+                "depth_end_m": _num(day_md_end),
+                "tvd_start_m": _num(day_tvd_start),
+                "tvd_m": _num(day_tvd_end),
+                "tvd_source": "" if attributed_selection else r.tvd_source,
+                "bit_depth_m": _num(day_bit_depth),
                 "progress_m": _num(day_progress),
                 "mud_type": r.mud_type,
                 "mud_weight_ppg": _num(r.mud_weight_ppg),
                 "mud_viscosity_sec": _num(r.mud_viscosity_sec),
                 "last_casing": r_casing,
-                "rotating_hours": _num(r_rot if r_rot is not None else r.rotating_hours),
+                "rotating_hours": _num(day_rotation),
                 "rop_m_per_hr": _num(r_rop),
                 "blocks_count": len(r_blocks),
                 "block_count": len(r_blocks),
@@ -607,6 +656,20 @@ def well_operation_summary(
         )
 
     cum_minutes = total_tb.logged_minutes
+    path_keys = sorted(path_logged_minutes, key=lambda key: (key[0], key[1] is None, key[1] or ""))
+    path_minutes = {str(i): path_logged_minutes[key] for i, key in enumerate(path_keys)}
+    _, path_days = reconcile_days(path_minutes, list(path_minutes), total_minutes=cum_minutes)
+    _, path_hours = reconcile_hours(path_minutes, list(path_minutes), total_minutes=cum_minutes)
+    path_breakdown = [
+        {
+            "scope": sc,
+            "path_id": branch,
+            "logged_minutes": path_minutes[str(i)],
+            "logged_hours": float(path_hours[str(i)]),
+            "logged_days": float(path_days[str(i)]),
+        }
+        for i, (sc, branch) in enumerate(path_keys)
+    ]
     total_logged_h_dec, tot_act_h = total_tb.activity_hours_reconciled()
     total_logged_h = float(total_logged_h_dec)
     ordered_ptnpt = sorted(
@@ -687,6 +750,8 @@ def well_operation_summary(
                 "phase": pg["phase"],
                 "hole_section": pg["hole_section"],
                 "scope": pg["scope"],
+                "path_id": pg["path_id"],
+                "section_instance_id": pg["section_instance_id"],
                 "reports": pg["reports"],
                 "events": pg["events"],
                 "start_md_m": _num(pg["start_md_m"]),
@@ -729,6 +794,8 @@ def well_operation_summary(
             "report_date": str(report_date_map.get(s.report_id or "", "")),
             "report_no": report_no_map.get(s.report_id or "", ""),
             "scope": s.scope,
+            "path_id": s.path_id,
+            "section_instance_id": s.section_instance_id,
             "md_m": _num(s.md_m),
             "tvd_m": _num(s.tvd_m),
             "inc_deg": _num(s.inc_deg),
@@ -743,12 +810,20 @@ def well_operation_summary(
         for idx, s in enumerate(surveys_raw, 1)
     ]
 
-    start_mds = [r.depth_start_m for r in reports if r.depth_start_m is not None]
-    end_mds = [r.depth_end_m for r in reports if r.depth_end_m is not None]
-    tvds = [r.tvd_m for r in reports if r.tvd_m is not None]
+    if attributed_selection:
+        selected_blocks = [b for r in reports for b in blocks_by_report.get(r.id, [])]
+        start_mds = [b.depth_from_m for b in selected_blocks if b.depth_from_m is not None]
+        end_mds = [b.depth_to_m for b in selected_blocks if b.depth_to_m is not None]
+        tvds = [b.tvd_to_m for b in selected_blocks if b.tvd_to_m is not None]
+        bits = [b.bit_depth_m for b in selected_blocks if b.bit_depth_m is not None]
+        auth_mds = []
+    else:
+        start_mds = [r.depth_start_m for r in reports if r.depth_start_m is not None]
+        end_mds = [r.depth_end_m for r in reports if r.depth_end_m is not None]
+        tvds = [r.tvd_m for r in reports if r.tvd_m is not None]
+        bits = [r.bit_depth_m for r in reports if r.bit_depth_m is not None]
+        auth_mds = [r.md_auth_m for r in reports if r.md_auth_m is not None]
     survey_tvds = [s.tvd_m for s in surveys_raw if s.tvd_m is not None]
-    auth_mds = [r.md_auth_m for r in reports if r.md_auth_m is not None]
-    bits = [r.bit_depth_m for r in reports if r.bit_depth_m is not None]
     mws = [r.mud_weight_ppg for r in reports if r.mud_weight_ppg is not None]
     incs = [s.inc_deg for s in surveys_raw if s.inc_deg is not None]
     dlss = [s.dls_deg_per_30m for s in surveys_raw if s.dls_deg_per_30m is not None]
@@ -765,13 +840,13 @@ def well_operation_summary(
 
     latest_lag = latest_position["lag_days"] if latest_position else None
     latest_report = max(
-        reports,
+        comparison_reports,
         key=lambda r: (str(r.period_end_at or r.report_date), str(r.report_date), str(r.created_at or "")),
         default=None,
     )
     latest_lead = lead_lag_by_report.get(latest_report.id) if latest_report else None
     latest_verified = max(
-        (r for r in reports if r.status in ("submitted", "approved")),
+        (r for r in comparison_reports if r.status in ("submitted", "approved")),
         key=lambda r: (str(r.period_end_at or r.report_date), str(r.report_date)),
         default=None,
     )
@@ -941,8 +1016,8 @@ def well_operation_summary(
         "scope_lead_scope": latest_verified.scope if latest_verified else "",
         "scope_lead_as_of": scope_total_as_of.isoformat() if scope_total_as_of else None,
         "sequence_variance_days": outcome,
-        "sequence_variance_basis": "Finished codes · planned − confirmed hours ÷ 24 (SP label only)",
-        "lag_basis": "schedule position · effective planned cumulative days at checkpoint − elapsed days",
+        "sequence_variance_basis": "" if attributed_selection else "Finished codes · planned − confirmed hours ÷ 24 (SP label only)",
+        "lag_basis": "" if attributed_selection else "schedule position · effective planned cumulative days at checkpoint − elapsed days",
         "survey_count": len(survey_rows),
         "max_inc_deg": _num(max(incs)) if incs else None,
         "max_dls_deg_per_30m": _num(max(dlss)) if dlss else None,
@@ -966,6 +1041,9 @@ def well_operation_summary(
         "datum": datum,
         "scope": scope or "",
         "scope_label": scope_label,
+        "path_id": path_id,
+        "section_instance_id": section_instance_id,
+        "path_breakdown": path_breakdown,
         "scopes_present": scopes_present,
         "scope_sections": scope_sections,
         "include_drafts": include_drafts,

@@ -716,7 +716,10 @@ def list_reports(
     report_type: str = "",
     date_from: Annotated[date | None, Query(alias="from")] = None,
     date_to: Annotated[date | None, Query(alias="to")] = None,
+    path_id: Annotated[str | None, Query(min_length=1, max_length=36)] = None,
+    section_instance_id: Annotated[str | None, Query(min_length=1, max_length=36)] = None,
 ):
+    """Find whole reports containing a matching line; use /summary for sliced totals."""
     rows = reports_svc.list_reports(
         db,
         user.organization_id,
@@ -727,6 +730,8 @@ def list_reports(
         report_type=report_type or None,
         date_from=date_from,
         date_to=date_to,
+        path_id=path_id,
+        section_instance_id=section_instance_id,
     )
     return [_to_report_out(r, db) for r in rows]
 
@@ -1767,7 +1772,10 @@ def well_summary(
     date_from: Annotated[date | None, Query(alias="from")] = None,
     date_to: Annotated[date | None, Query(alias="to")] = None,
     include_drafts: bool = False,
+    path_id: Annotated[str | None, Query(min_length=1, max_length=36)] = None,
+    section_instance_id: Annotated[str | None, Query(min_length=1, max_length=36)] = None,
 ):
+    """Sum matching saved activity; programme comparisons are whole-scope only."""
     return summary_svc.well_operation_summary(
         db,
         user.organization_id,
@@ -1776,6 +1784,8 @@ def well_summary(
         date_from=date_from,
         date_to=date_to,
         include_drafts=include_drafts,
+        path_id=path_id,
+        section_instance_id=section_instance_id,
     )
 
 

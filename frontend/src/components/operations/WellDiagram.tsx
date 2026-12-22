@@ -1,9 +1,10 @@
-import { useId, useMemo, type ReactNode } from 'react'
-import { Alert, Box, Stack, Typography } from '@mui/material'
+import { useId, useMemo, useState, type ReactNode } from 'react'
+import { Alert, Box, Stack, TextField, Typography } from '@mui/material'
 import { useColorMode } from '../../context/ThemeContext'
 import { chartPalette, surface, type Mode } from '../../designSystem'
 import type { OpsWellPath, OpsWellPathSection } from '../../lib/operations'
-import { fmtDepth, usableTrajectory, type DepthWindow } from '../../lib/wellPath'
+import { fmtDepth, hasSeparatedSurveyRuns, surveyTracks, usableTrajectory, type DepthWindow } from '../../lib/wellPath'
+import type { PathTree } from '../../lib/drillingPaths'
 
 /**
  * The well drawings — construction on measured depth, trajectory on true
@@ -326,7 +327,7 @@ export function WellConstructionDiagram({
   const openHole = path.open_hole
   const holeDepth = snapshot?.hole_depth_m ?? summary.current_md_m
   const bitDepth = snapshot?.bit_depth_m ?? summary.bit_depth_m
-  const curve = path.curve
+  const curve = hasSeparatedSurveyRuns(path) ? [] : path.curve
   const lastStation = curve.length ? curve[curve.length - 1] : null
   const plotHeight = height - TOP - CONSTRUCTION_BOTTOM
 
@@ -697,7 +698,45 @@ export function WellConstructionDiagram({
   )
 }
 
-export function WellTrajectoryDiagram({
+type TrajectoryDiagramProps = {
+  path: OpsWellPath
+  height?: number
+  selectedMd?: number | null
+  mdWindow?: DepthWindow
+  tvdWindow?: DepthWindow
+  annotations?: boolean
+  tree?: PathTree | null
+}
+
+export function WellTrajectoryDiagram(props: TrajectoryDiagramProps) {
+  return hasSeparatedSurveyRuns(props.path) ? <SurveyRunDiagram {...props} /> : <TrajectoryDiagram {...props} />
+}
+
+function SurveyRunDiagram({ path, tree, ...props }: TrajectoryDiagramProps) {
+  const tracks = surveyTracks(path, tree)
+  const [selected, setSelected] = useState('')
+  const track = tracks.find(run => run.id === selected) ?? tracks.find(run => run.curve.length) ?? tracks[0]
+  if (!track) return null
+  const isolated = {
+    ...path,
+    curve: track.kind === 'actual' ? track.curve : [],
+    planned_trajectory: track.kind === 'planned' && path.planned_trajectory ? { ...path.planned_trajectory, curve: track.curve } : null,
+    // The API does not attach these well/report marks to a survey run.
+    summary: { ...path.summary, current_md_m: null, current_tvd_m: null },
+    snapshot: { ...path.snapshot, hole_depth_m: null },
+  }
+  return <Stack spacing={1}>
+    <TextField select size="small" label="Diagram survey run" value={track.id} slotProps={{ select: { native: true } }}
+      sx={{ minWidth: 0 }} onChange={event => setSelected(event.target.value)}>
+      {tracks.map(run => <option key={run.id} value={run.id}>{run.label}</option>)}
+    </TextField>
+    <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{track.label} · {track.anchor_basis}</Typography>
+    {track.curve.length ? <TrajectoryDiagram {...props} path={isolated} selectedMd={null} />
+      : <Typography role="status">No geometry is available for this run.</Typography>}
+  </Stack>
+}
+
+function TrajectoryDiagram({
   path,
   height = 520,
   selectedMd = null,
@@ -759,7 +798,7 @@ export function WellTrajectoryDiagram({
     : curve.find((row) => Math.abs(row.md_m - selectedMd) <= 0.05) ?? null
   const holeDepth = path.snapshot?.hole_depth_m ?? summary.current_md_m
   const holeInsideWindow = mdWindow?.to == null || (holeDepth !== null && holeDepth <= mdWindow.to)
-  const unsurveyedToHole = Boolean(lastStation && holeDepth !== null && holeInsideWindow && holeDepth > lastStation.md_m + 0.5)
+  const unsurveyedToHole = Boolean(path.position?.gap_m !== null && lastStation && holeDepth !== null && holeInsideWindow && holeDepth > lastStation.md_m + 0.5)
   // The "last station" note goes on the side the path did not arrive from, and
   // below the mark when there is no room above it, so it never sits on the line.
   const beforeLast = curve.length > 1 ? curve[curve.length - 2] : null

@@ -262,9 +262,8 @@ class WellSectionInstance(Base):
     evidence_state: Mapped[str] = mapped_column(
         String(10), default="pending", server_default="pending", nullable=False
     )
-    # Frozen first-authorized new-drilling range (metres), captured when the
-    # occurrence first enters the original configuration. A late MH or ST
-    # instance keeps these NULL — zero original contribution, forever.
+    # Frozen new-hole range (metres) from the first authorized original plan.
+    # Draft and revision-added occurrences leave these NULL.
     original_planned_from_m: Mapped[Decimal | None] = mapped_column(Numeric(28, MD_PRECISION), nullable=True)
     original_planned_to_m: Mapped[Decimal | None] = mapped_column(Numeric(28, MD_PRECISION), nullable=True)
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)

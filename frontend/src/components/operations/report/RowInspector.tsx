@@ -28,6 +28,7 @@ import { DISPOSITION_EFFECTS, DISPOSITION_LABELS, hours, signed, STATE_LABELS } 
 import { lineHours } from './ActivityGrid'
 import { formatWatInterval } from '../../../lib/time'
 import { SequenceBudgetGauge } from '../v2'
+import { ActivityAttribution, type OperationsPathLookup } from '../ActivityAttribution'
 
 /**
  * The inspector rail — everything one line is, beside the grid rather than over it.
@@ -78,6 +79,8 @@ export function RowInspector({
   reference,
   codes,
   scope,
+  attribution,
+  savedPlacement,
   onPatch,
   onMode,
   onClose,
@@ -93,6 +96,8 @@ export function RowInspector({
   reference: OpsReference | null
   codes: OpsReportTimelineCodes | null
   scope: string
+  attribution: OperationsPathLookup
+  savedPlacement?: OpsBlock
   onPatch: (patch: Patch) => void
   onMode: (mode: InspectorMode) => void
   onClose: () => void
@@ -253,16 +258,25 @@ export function RowInspector({
           {/* ------------------------------------------ 2. placement */}
           <Box>
             <Typography sx={label}>PLACEMENT</Typography>
+            {scope === 'drilling' && <Box mb={1}>
+              <ActivityAttribution value={block} startedAt={block.started_at} lookup={attribution} editable={editable}
+                saved={savedPlacement ?? { path_id: null, section_instance_id: null, hole_section_id: null }}
+                sectionLabels={new Map(reference?.hole_sections.map(section => [section.id, section.label]))} onChange={onPatch} />
+            </Box>}
             <Pair>
               <TextField
                 select
                 size="small"
                 label="Hole section"
-                disabled={!editable}
+                disabled={!editable || Boolean(block.section_instance_id)}
                 value={block.hole_section_id ?? ''}
+                helperText={block.section_instance_id ? 'Set by the saved or selected occurrence.' : undefined}
                 onChange={(e) => onPatch({ hole_section_id: e.target.value || null } as Patch)}
               >
                 <MenuItem value="">Not assigned</MenuItem>
+                {block.hole_section_id && !reference?.hole_sections.some(s => s.id === block.hole_section_id) && (
+                  <MenuItem value={block.hole_section_id} disabled>{block.hole_section_label || block.hole_section_id}</MenuItem>
+                )}
                 {reference?.hole_sections.map((c) => (
                   <MenuItem key={c.id} value={c.id}>
                     {c.label}

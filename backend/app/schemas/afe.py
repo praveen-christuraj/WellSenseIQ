@@ -1,8 +1,8 @@
 """Typed API contracts for the AFE register and AFE cost estimation."""
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
@@ -755,22 +755,66 @@ AfeOverview.model_rebuild()
 AfeEstimateOut.model_rebuild()
 
 
-class AfePathAssignmentIn(BaseModel):
-    """Assign one approved path to this AFE (F03): separate approved funding.
+AfeFundingKind = Literal["original", "supplementary", "replacement"]
+AfeFundingApproval = Literal["pending", "approved", "revoked", "stale"]
+FundingId = Annotated[str, Field(min_length=1, max_length=36)]
 
-    ``section_instance_ids`` names the exact wellbore occurrences the AFE
-    funds (e.g. only MH 0–3,000 even where the path also carries the pilot).
-    Omitted means every live section currently on the path.
+
+class AfePathAssignmentIn(BaseModel):
+    """Stage a whole path (null/omitted) or a nonempty list of exact occurrences.
+
+    Dates are inclusive WAT cost dates. A predecessor ID identifies the prior
+    award; for a replacement, the server matches the exact predecessor rows
+    for the chosen path and occurrences. Approval is not a writable field.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    path_id: str = Field(min_length=1, max_length=36)
-    section_instance_ids: list[str] | None = Field(default=None, max_length=100)
+    path_id: FundingId
+    section_instance_ids: list[FundingId] | None = Field(default=None, min_length=1, max_length=100)
+    funding_kind: AfeFundingKind = "original"
+    coverage_from: date | None = None
+    coverage_to: date | None = None
+    predecessor_assignment_id: FundingId | None = None
+
+    @field_validator("coverage_from", "coverage_to", mode="before")
+    @classmethod
+    def calendar_date(cls, value: Any) -> date | None:
+        if value is None or type(value) is date:
+            return value
+        if isinstance(value, str):
+            try:
+                parsed = date.fromisoformat(value)
+                if parsed.isoformat() == value:
+                    return parsed
+            except ValueError:
+                pass
+        raise ValueError("Enter a calendar date in YYYY-MM-DD format.")
+
+    @model_validator(mode="after")
+    def check_coverage(self) -> "AfePathAssignmentIn":
+        ids = self.section_instance_ids or []
+        if len(ids) != len(set(ids)):
+            raise ValueError("Select each wellbore occurrence only once.")
+        if self.coverage_from and self.coverage_to and self.coverage_from > self.coverage_to:
+            raise ValueError("Coverage end cannot precede its start.")
+        if self.funding_kind == "original":
+            if self.predecessor_assignment_id:
+                raise ValueError("Original funding cannot have a predecessor.")
+        elif not self.predecessor_assignment_id or self.coverage_from is None:
+            raise ValueError("Supplementary and replacement funding require a predecessor and a coverage start date.")
+        return self
+
+
+class AfeCoverageRef(BaseModel):
+    id: str
+    section_instance_id: str | None
+    predecessor_assignment_id: str | None
 
 
 class AfePathAssignmentOut(BaseModel):
     path_id: str
+    path_code: str
     hole_section_ids: list[str]
     section_instance_ids: list[str]
     scope_id: str | None = None
@@ -778,3 +822,34 @@ class AfePathAssignmentOut(BaseModel):
     created_at: datetime | None = None
     updated_at: datetime | None = None
     created_by: str | None = None
+    funding_kind: AfeFundingKind
+    approval: AfeFundingApproval
+    approved_at: datetime | None
+    approved_by: str
+    coverage_from: date | None
+    coverage_to: date | None
+    assignments: list[AfeCoverageRef]
+
+
+class AfeFundingAward(DecimalResponseModel):
+    afe_id: str
+    afe_code: str
+    funding_kind: AfeFundingKind
+    coverage_mode: Literal["legacy_unassigned", "separate", "shared"]
+    approval_revision: datetime | None
+    estimate_saved_at: datetime | None
+    sow_revision: int | None
+    currency: str
+    amount: Decimal
+    assignments: list[AfePathAssignmentOut]
+
+
+class AfeFundingOut(BaseModel):
+    well_id: str
+    configuration_scope: Literal["drilling", "completion"]
+    cost_date: date
+    awards: list[AfeFundingAward]
+    totals_by_currency: list[CurrencyTotalOut]
+    # Approved headers withheld for stale/conflicting coverage or unusable pricing.
+    # Scheduled, expired, and superseded awards are not data errors.
+    unresolved_afe_ids: list[str]

@@ -73,9 +73,22 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    inspector = sa.inspect(op.get_bind())
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
     for table in _TARGETS:
         columns = {column["name"] for column in inspector.get_columns(table)}
+        if bind.dialect.name == "sqlite":
+            if columns.isdisjoint({"path_id", "section_instance_id"}):
+                continue
+            with op.batch_alter_table(table) as batch:
+                if "path_id" in columns:
+                    batch.drop_index(f"ix_{table}_path_id")
+                    batch.drop_constraint(f"fk_{table}_path_id", type_="foreignkey")
+                    batch.drop_column("path_id")
+                if "section_instance_id" in columns:
+                    batch.drop_constraint(f"fk_{table}_section_instance_id", type_="foreignkey")
+                    batch.drop_column("section_instance_id")
+            continue
         if "path_id" in columns:
             op.drop_index(f"ix_{table}_path_id", table_name=table)
             op.drop_constraint(f"fk_{table}_path_id", table, type_="foreignkey")

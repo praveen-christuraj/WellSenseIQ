@@ -1,5 +1,7 @@
 import type { EChartsOption } from 'echarts'
 import type { OpsTimeDepth, OpsWellPath } from './operations'
+import { hasSeparatedSurveyRuns, type SurveyTrack } from './wellPath'
+import { chartPalette } from '../designSystem'
 
 export type TimeAllocationColors = {
   axis: string
@@ -119,12 +121,31 @@ export function buildTimeDepthOption(
   }
 }
 
+export function buildSurveyRunOption(track: SurveyTrack): EChartsOption | null {
+  if (!track.curve.length) return null
+  const colors = chartPalette('light')
+  return {
+    animation: false,
+    grid: { left: 28, right: 30, top: 16, bottom: 42, containLabel: true },
+    xAxis: { type: 'value', name: 'Vertical section (m)' },
+    yAxis: { type: 'value', name: 'TVD (m)', inverse: true },
+    series: [{ name: track.label, type: 'line', showSymbol: true, smooth: false, connectNulls: false,
+      data: track.curve.map(point => [point.vsec_m, point.tvd_m]),
+      color: track.kind === 'planned' ? colors.planned : colors.actual,
+      lineStyle: { type: track.kind === 'planned' ? 'dashed' : 'solid', width: 2.5 },
+    }],
+  }
+}
+
 export function buildWellTrajectoryOption(data: OpsWellPath): EChartsOption | null {
+  // A whole-well legacy figure is not a valid export for separate runs.
+  // Export callers must render each track with buildSurveyRunOption instead.
+  if (hasSeparatedSurveyRuns(data)) return null
   if (data.curve.length < 2 && !(data.planned_trajectory?.curve.length ?? 0)) return null
   const latest = data.curve.at(-1)
   const currentTvd = data.depth.tvd_m
   const currentMd = data.depth.md_m
-  const current = currentTvd == null || currentMd == null
+  const current = currentTvd == null || currentMd == null || data.position?.gap_m === null
     ? null : data.curve.find(station => Math.abs(station.md_m - currentMd) < 0.001)
   return {
     animation: false,
@@ -146,7 +167,7 @@ export function buildWellTrajectoryOption(data: OpsWellPath): EChartsOption | nu
       }] : []),
     ],
     graphic: latest && !current && currentMd != null ? [{ type: 'text', left: 12, bottom: 10,
-      style: { text: `Current MD ${currentMd} m is not a surveyed station; no trajectory point inferred.`, fill: '#334155', fontSize: 11.5 },
+      style: { text: `Current MD ${currentMd} m has no matching surveyed position; no trajectory point inferred.`, fill: '#334155', fontSize: 11.5 },
     }] : undefined,
   }
 }

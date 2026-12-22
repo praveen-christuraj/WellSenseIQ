@@ -123,6 +123,7 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (path.endsWith('/rig-well/rigs/dropdown')) return json([{ id: 'rig-1', rig_code: 'RIG-1', rig_name: 'Rig one', display_name: 'RIG-1 · Rig one', well_count: 5 }])
   if (path.endsWith('/rig-well/blocks/dropdown')) return json([{ id: 'block-1', block_code: 'B-1', block_name: 'Block one', description: '', display_name: 'B-1 · Block one', well_count: 5 }])
+  if (path.startsWith('/master-data/casing-policies')) return json([])
   if (method === 'POST' && path.endsWith('/transition')) {
     return transitionFailure ? json({ detail: transitionFailure }, 409) : json(wells[0])
   }

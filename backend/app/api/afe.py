@@ -5,11 +5,15 @@ AFE is a draft. Status moves are controlled from the cost estimation workspace a
 move requires its own permission. Every write is audited in the same transaction.
 """
 
+from datetime import date
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Request, Response
 
 from app.api.deps import Current, Db, require
 from app.schemas.afe import (
     AfeBulkActionResponse,
+    AfeFundingOut,
     AfePathAssignmentIn,
     AfePathAssignmentOut,
     AfeCreate,
@@ -38,6 +42,15 @@ def reference(db: Db, user: Current) -> AfeReference:
 @router.get("/overview", response_model=AfeOverview, dependencies=[Depends(require("afe:read"))])
 def overview(db: Db, user: Current) -> AfeOverview:
     return service.overview(db, user.organization_id, user)
+
+
+@router.get("/funding", response_model=AfeFundingOut, dependencies=[Depends(require("afe:read"))])
+def resolve_funding(
+    db: Db, user: Current, well_id: str, configuration_scope: Literal["drilling", "completion"] = "drilling",
+    cost_date: date | None = None,
+) -> AfeFundingOut:
+    """Effective approved funding by AFE and currency, once per award."""
+    return service.resolve_funding(db, user.organization_id, well_id, configuration_scope, cost_date)
 
 
 @router.get("/afes", response_model=list[AfeOut], dependencies=[Depends(require("afe:read"))])
@@ -164,7 +177,7 @@ def export_audit(data: AfeExportAudit, request: Request, db: Db, user: Current) 
     dependencies=[Depends(require("afe:read"))],
 )
 def list_path_assignments(afe_id: str, db: Db, user: Current) -> list[AfePathAssignmentOut]:
-    """Which approved path this AFE funds (F03 — one path per AFE)."""
+    """List recorded paths, occurrence identities and the current approval state."""
     return service.list_path_assignments(db, user.organization_id, afe_id)
 
 
@@ -176,5 +189,17 @@ def list_path_assignments(afe_id: str, db: Db, user: Current) -> list[AfePathAss
 def set_path_assignment(
     afe_id: str, data: AfePathAssignmentIn, request: Request, db: Db, user: Current
 ) -> list[AfePathAssignmentOut]:
-    """Attach this AFE's separate funding to one approved path (audited)."""
+    """Stage funding coverage on a draft AFE (audited, not an approval)."""
     return service.set_path_assignment(db, user.organization_id, afe_id, data, user, request)
+
+
+@router.delete(
+    "/afes/{afe_id}/path-assignments/{path_id}",
+    response_model=list[AfePathAssignmentOut],
+    dependencies=[Depends(require("afe:estimate"))],
+)
+def remove_path_assignment(
+    afe_id: str, path_id: str, request: Request, db: Db, user: Current,
+) -> list[AfePathAssignmentOut]:
+    """Remove staged coverage from a draft AFE without deleting assignment history."""
+    return service.remove_path_assignment(db, user.organization_id, afe_id, path_id, user, request)

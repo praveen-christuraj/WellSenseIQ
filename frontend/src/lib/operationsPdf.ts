@@ -4,6 +4,10 @@ import { detailSheet, writeWorkbook } from './matrixWorkbook'
 import { allocationName, auditSummaryExport, type OpsReport, type OpsWellSummary } from './operations'
 import { formatWatDateTime, formatWatShort, WAT_LABEL, watTodayIso } from './time'
 import type { ReportDocument } from './reportPdf'
+import { ATTRIBUTED_SUMMARY_NOTE, isAttributed, type OpsAttribution } from './operationsAttribution'
+
+const attributionIds = (row: OpsAttribution) => [row.path_id || 'Unassigned path', row.section_instance_id || 'No occurrence'].join(' / ')
+const filterTitle = (summary: OpsWellSummary) => `Path filter: ${summary.path_id || 'All paths'} · Occurrence filter: ${summary.section_instance_id || 'All occurrences'}`
 
 const fmtNum = (v: string | number | null | undefined, suffix = ''): string => {
   if (v === null || v === undefined || v === '') return '—'
@@ -123,6 +127,7 @@ export async function printDailyReport(report: OpsReport, brief: string) {
               'MD (m)',
               'TVD (m)',
               'Operation',
+              'Path / Occurrence IDs',
             ],
             body: report.blocks.map((b) => [
               formatWatShort(b.started_at),
@@ -140,8 +145,9 @@ export async function printDailyReport(report: OpsReport, brief: string) {
               b.depth_from_m || b.depth_to_m ? `${fmtNum(b.depth_from_m)}–${fmtNum(b.depth_to_m)}` : '—',
               b.tvd_from_m || b.tvd_to_m ? `${fmtNum(b.tvd_from_m)}–${fmtNum(b.tvd_to_m)}` : '—',
               b.narrative,
+              attributionIds(b),
             ]),
-            wide: [14],
+            wide: [14, 15],
           },
         ],
       },
@@ -175,7 +181,8 @@ export async function printDailyReport(report: OpsReport, brief: string) {
 function summaryBaseName(summary: OpsWellSummary): string {
   const safeWell = (summary.well_code || 'well').replace(/[^a-zA-Z0-9_-]+/g, '-')
   const safeScope = (summary.scope_label || 'all').toLowerCase().replace(/[^a-z0-9]+/g, '-')
-  return `${safeWell}-operation-summary-${safeScope}`
+  const selection = [summary.path_id, summary.section_instance_id].filter(Boolean).map(id => `-${id?.replace(/[^a-zA-Z0-9_-]/g, '-')}`).join('')
+  return `${safeWell}-operation-summary-${safeScope}${selection}`
 }
 
 /** Build the single reading-order document used by both standalone and bundle PDFs. */
@@ -195,13 +202,16 @@ export function buildOperationSummaryDocument(
     ['Rig / Block / Field', `${summary.rig_code || '—'} · ${summary.block_text || '—'} · ${summary.field_site || '—'}`],
     ['Operator / UWI / Datum', `${summary.customer || '—'} · UWI: ${summary.uwi || '—'} · Datum: ${summary.datum || '—'}`],
     ['Scope & Window', `${summary.scope_label} · ${summary.first_report_date || '—'} to ${summary.last_report_date || '—'}`],
+    ...(isAttributed(summary) ? [['Attribution filter', filterTitle(summary)] as [string, string]] : []),
     ['Milestone origins', milestoneOriginText],
     ['Report Count', `${k.total_reports} included (${k.approved_reports} approved, ${k.submitted_reports} submitted, ${k.draft_reports} draft${(k.rejected_reports ?? 0) > 0 ? `; ${k.rejected_reports} rejected excluded` : ''}; ${k.drilling_reports} drilling, ${k.completion_reports} completion)`],
     ['Per-report as-of lead / lag', leadReadingText],
     ['Actual Days / cumulative Actual Hours', `${fmtNum(k.actual_days, ' d')} · ${fmtNum(k.actual_hours, ' h')}`],
     ['SP (of PT · label only)', fmtNum(k.slow_progress_hours, ' h')],
     ['Scope total · latest verified (secondary)', scopeLeadText],
-    ['Logged Time vs Baseline', `${fmtNum(k.total_logged_hours, ' h')} (${fmtNum(k.total_logged_days, ' d')}) · Baseline: ${fmtNum(k.planned_days, ' d')}`],
+    isAttributed(summary)
+      ? ['Selected logged time', `${fmtNum(k.total_logged_hours, ' h')} (${fmtNum(k.total_logged_days, ' d')})`]
+      : ['Logged Time vs Baseline', `${fmtNum(k.total_logged_hours, ' h')} (${fmtNum(k.total_logged_days, ' d')}) · Baseline: ${fmtNum(k.planned_days, ' d')}`],
     ['Schedule position (secondary)', `${fmtNum(k.schedule_position_days, ' d')} (positive = lead) · ${k.schedule_position_basis || 'No elapsed basis'} · ${k.schedule_position_source || 'No checkpoint'}`],
     ['Sequence outcome', `${fmtNum(k.sequence_variance_days, ' d')} · Planned minus confirmed hours on finished codes ÷ 24`],
     ['Time Allocation', `PT ${fmtNum(k.pt_hours, ' h')} (${k.productive_pct}%) · UPA ${fmtNum(k.upa_hours, ' h')} (${k.upa_pct}%) · NPT ${fmtNum(k.npt_hours, ' h')} (${k.npt_pct}%) · SP ${fmtNum(k.sp_hours, ' h')} (${k.sp_pct}%)`],
@@ -223,11 +233,16 @@ export function buildOperationSummaryDocument(
     scope: `${summary.rig_code || 'Rig —'} · ${summary.scope_label} · ${summary.timezone_label}`,
     notices: [
       `Generated ${formatWatDateTime(summary.generated_at)} (${summary.timezone_label}). ${summary.include_drafts ? 'Includes draft, submitted and approved reports.' : 'Submitted and approved reports only.'} Depths in metres.`,
+      ...(isAttributed(summary) ? [ATTRIBUTED_SUMMARY_NOTE] : []),
     ],
     sections: [
       {
         title: '1. Well Identification & Cumulative KPIs',
-        tables: [{ head: ['Metric', 'Value'], body: overviewRows, wide: [1] }],
+        tables: [
+          { head: ['Metric', 'Value'], body: overviewRows, wide: [1] },
+          ...(summary.path_breakdown?.length ? [{ head: ['Scope', 'Path ID', 'Logged minutes', 'Logged hours', 'Logged days'],
+            body: summary.path_breakdown.map(row => [row.scope, row.path_id || 'Unassigned path', row.logged_minutes, row.logged_hours, row.logged_days]), wide: [1] }] : []),
+        ],
       },
       ...(includeNarratives ? [{
         title: '2. The Daily Record, in Words',
@@ -285,8 +300,9 @@ export function buildOperationSummaryDocument(
               'MW (ppg)',
               'Hrs',
               'PT (h)',
+              'UPA (h)',
               'NPT (h)',
-              '24-Hr Summary',
+              isAttributed(summary) ? 'Whole-report Summary' : '24-Hr Summary',
             ],
             body: summary.daily_rollup.map((d) => [
               d.report_date,
@@ -306,10 +322,11 @@ export function buildOperationSummaryDocument(
               fmtNum(d.mud_weight_ppg),
               fmtNum(d.logged_hours),
               fmtNum(d.pt_hours),
+              fmtNum(d.upa_hours),
               fmtNum(d.npt_hours),
               d.operation_summary || d.current_status || '—',
             ]),
-            wide: [18],
+            wide: [19],
           },
         ],
       },
@@ -317,7 +334,7 @@ export function buildOperationSummaryDocument(
         title: `4. Chronological Activity Log (${summary.timezone_label})`,
         tables: [
           {
-            head: ['#', 'From (WAT)', 'To (WAT)', 'Hrs', 'Cum d', 'Hole Section', 'Phase', 'Sub-Phase', 'Activity', 'Allocation', 'Cause', 'Operations', 'Agency', 'MD (m)', 'TVD (m)', 'Operation'],
+            head: ['#', 'From (WAT)', 'To (WAT)', 'Hrs', 'Cum d', 'Hole Section', 'Phase', 'Sub-Phase', 'Activity', 'Allocation', 'Cause', 'Operations', 'Agency', 'MD (m)', 'TVD (m)', 'Operation', 'Path / Occurrence IDs'],
             body: summary.activities.map((a) => [
               a.line_no,
               a.start_wat,
@@ -335,8 +352,9 @@ export function buildOperationSummaryDocument(
               a.depth_from_m != null || a.depth_to_m != null ? `${fmtNum(a.depth_from_m)}–${fmtNum(a.depth_to_m)}` : '—',
               a.tvd_from_m != null || a.tvd_to_m != null ? `${fmtNum(a.tvd_from_m)}–${fmtNum(a.tvd_to_m)}` : '—',
               a.narrative,
+              attributionIds(a),
             ]),
-            wide: [15],
+            wide: [15, 16],
           },
         ],
       },
@@ -366,7 +384,7 @@ export function buildOperationSummaryDocument(
         title: '6. Phase & Hole Section Summary',
         tables: [
           {
-            head: ['Phase', 'Hole Section', 'Blocks', 'Hours', 'Days', 'PT (h)', 'UPA (h)', 'NPT (h)', 'Prod %', 'Max MD (m)', 'Max TVD (m)', 'Footage (m)'],
+            head: ['Phase', 'Hole Section', 'Blocks', 'Hours', 'Days', 'PT (h)', 'UPA (h)', 'NPT (h)', 'Prod %', 'Max MD (m)', 'Max TVD (m)', 'Footage (m)', 'Path / Occurrence IDs'],
             body: summary.phase_breakdown.map((p) => [
               p.phase,
               p.hole_section,
@@ -380,7 +398,9 @@ export function buildOperationSummaryDocument(
               fmtNum(p.max_md_m),
               fmtNum(p.max_tvd_m),
               fmtNum(p.footage_m),
+              attributionIds(p),
             ]),
+            wide: [12],
           },
         ],
       },
@@ -389,7 +409,7 @@ export function buildOperationSummaryDocument(
               title: '7. Directional Survey History',
               tables: [
                 {
-                  head: ['Date', 'Report #', 'MD (m)', 'TVD (m)', 'Inc (°)', 'Azi (°)', 'N/S (m)', 'E/W (m)', 'V.Sec (m)', 'DLS (°/30m)', 'Tool'],
+                  head: ['Date', 'Report #', 'MD (m)', 'TVD (m)', 'Inc (°)', 'Azi (°)', 'N/S (m)', 'E/W (m)', 'V.Sec (m)', 'DLS (°/30m)', 'Tool', 'Path / Occurrence IDs'],
                   body: summary.surveys.map((s) => [
                     s.report_date,
                     s.report_no || '—',
@@ -402,7 +422,9 @@ export function buildOperationSummaryDocument(
                     fmtNum(s.vsec_m),
                     fmtNum(s.dls_deg_per_30m),
                     s.tool || '—',
+                    attributionIds(s),
                   ]),
+                  wide: [11],
                 },
               ],
             },
@@ -439,6 +461,7 @@ export async function exportWellSummaryXlsx(summary: OpsWellSummary) {
     { metric: 'UWI', value: summary.uwi },
     { metric: 'Depth Datum', value: summary.datum },
     { metric: 'Scope', value: summary.scope_label },
+    ...(isAttributed(summary) ? [{ metric: 'Attribution filter', value: filterTitle(summary) }, { metric: 'Attribution basis', value: ATTRIBUTED_SUMMARY_NOTE }] : []),
     { metric: 'Milestone Origins', value: milestoneOrigins || 'No milestone origin recorded.' },
     { metric: 'Per-report as-of lead / lag', value: latestLead },
     { metric: 'Actual Days', value: k.actual_days != null ? String(k.actual_days) : '' },
@@ -490,6 +513,7 @@ export async function exportWellSummaryXlsx(summary: OpsWellSummary) {
     { metric: 'Max Dogleg (deg/30m)', value: k.max_dls_deg_per_30m != null ? String(k.max_dls_deg_per_30m) : '' },
   ]
 
+  const attributionColumns = [{ key: 'path_id', label: 'Path ID' }, { key: 'section_instance_id', label: 'Occurrence ID' }]
   const sheets = [
     detailSheet(
       'Overview & KPIs',
@@ -502,6 +526,7 @@ export async function exportWellSummaryXlsx(summary: OpsWellSummary) {
     detailSheet(
       'Operations Log',
       [
+        ...attributionColumns,
         { key: 'line_no', label: 'Line', numeric: true },
         { key: 'report_date', label: 'Report Date' },
         { key: 'scope', label: 'Scope' },
@@ -569,10 +594,10 @@ export async function exportWellSummaryXlsx(summary: OpsWellSummary) {
         { key: 'progress_m', label: 'Progress (m)', numeric: true },
         { key: 'rotating_hours', label: 'Rot Hrs', numeric: true },
         { key: 'rop_m_per_hr', label: 'ROP (m/h)' },
-        { key: 'mud_type', label: 'Mud Type' },
-        { key: 'mud_weight_ppg', label: 'MW (ppg)', numeric: true },
-        { key: 'last_casing', label: 'Last Casing' },
-        { key: 'pob_count', label: 'POB', numeric: true },
+        { key: 'mud_type', label: isAttributed(summary) ? 'Whole-report Mud Type' : 'Mud Type' },
+        { key: 'mud_weight_ppg', label: isAttributed(summary) ? 'Whole-report MW (ppg)' : 'MW (ppg)', numeric: true },
+        { key: 'last_casing', label: isAttributed(summary) ? 'Whole-report Last Casing' : 'Last Casing' },
+        { key: 'pob_count', label: isAttributed(summary) ? 'Whole-report POB' : 'POB', numeric: true },
         { key: 'logged_hours', label: 'Logged Hrs', numeric: true },
         { key: 'pt_hours', label: 'PT Hrs', numeric: true },
         { key: 'upa_hours', label: 'UPA Hrs', numeric: true },
@@ -609,6 +634,7 @@ export async function exportWellSummaryXlsx(summary: OpsWellSummary) {
     detailSheet(
       'Phase Summary',
       [
+        ...attributionColumns,
         { key: 'phase', label: 'Phase' },
         { key: 'hole_section', label: 'Hole Section' },
         { key: 'events', label: 'Blocks', numeric: true },
@@ -628,6 +654,7 @@ export async function exportWellSummaryXlsx(summary: OpsWellSummary) {
     detailSheet(
       'Surveys',
       [
+        ...attributionColumns,
         { key: 'report_date', label: 'Date' },
         { key: 'report_no', label: 'Report #' },
         { key: 'scope', label: 'Scope' },
@@ -645,6 +672,12 @@ export async function exportWellSummaryXlsx(summary: OpsWellSummary) {
     ),
   ]
 
+  if (summary.path_breakdown?.length) sheets.push(detailSheet('Logged time by path', [
+    { key: 'scope', label: 'Scope' }, { key: 'path_id', label: 'Path ID' },
+    { key: 'logged_minutes', label: 'Logged minutes', numeric: true },
+    { key: 'logged_hours', label: 'Logged hours', numeric: true },
+    { key: 'logged_days', label: 'Logged days', numeric: true },
+  ], summary.path_breakdown.map(row => ({ ...row, path_id: row.path_id || 'Unassigned path' }))))
   await writeWorkbook(`${summaryBaseName(summary)}-${watTodayIso()}.xlsx`, sheets)
 }
 
@@ -653,10 +686,20 @@ export async function exportWellSummaryCsv(summary: OpsWellSummary, tab: 'activi
   const stamp = watTodayIso()
   const base = summaryBaseName(summary)
   const str = (v: unknown) => (v === null || v === undefined ? '' : String(v))
+  const filterColumns = isAttributed(summary) ? [
+    { header: 'Path filter ID', value: () => summary.path_id || '' },
+    { header: 'Occurrence filter ID', value: () => summary.section_instance_id || '' },
+    { header: 'Attribution basis', value: () => ATTRIBUTED_SUMMARY_NOTE },
+  ] : []
+  const identityColumns = [
+    { header: 'Path ID', value: (r: OpsAttribution) => str(r.path_id) },
+    { header: 'Occurrence ID', value: (r: OpsAttribution) => str(r.section_instance_id) },
+  ]
 
   if (tab === 'daily') {
     await auditSummaryExport('csv', summary.daily_rollup.length)
     exportCsv(`${base}-daily-rollup-${stamp}.csv`, summary.daily_rollup, [
+      ...filterColumns,
       { header: 'Well Code', value: () => summary.well_code },
       { header: 'Report Date', value: (r) => r.report_date },
       { header: 'Scope', value: (r) => r.scope },
@@ -702,6 +745,7 @@ export async function exportWellSummaryCsv(summary: OpsWellSummary, tab: 'activi
   if (tab === 'breakdown') {
     await auditSummaryExport('csv', summary.pt_npt_breakdown.length)
     exportCsv(`${base}-pt-npt-breakdown-${stamp}.csv`, summary.pt_npt_breakdown, [
+      ...filterColumns,
       { header: 'Well Code', value: () => summary.well_code },
       { header: 'Classification', value: (r) => r.classification },
       { header: 'Allocation', value: (r) => allocationName(r.allocation) },
@@ -721,6 +765,8 @@ export async function exportWellSummaryCsv(summary: OpsWellSummary, tab: 'activi
   if (tab === 'phases') {
     await auditSummaryExport('csv', summary.phase_breakdown.length)
     exportCsv(`${base}-phase-summary-${stamp}.csv`, summary.phase_breakdown, [
+      ...filterColumns,
+      ...identityColumns,
       { header: 'Well Code', value: () => summary.well_code },
       { header: 'Phase', value: (r) => r.phase },
       { header: 'Hole Section', value: (r) => r.hole_section },
@@ -742,6 +788,8 @@ export async function exportWellSummaryCsv(summary: OpsWellSummary, tab: 'activi
   if (tab === 'surveys') {
     await auditSummaryExport('csv', summary.surveys.length)
     exportCsv(`${base}-surveys-${stamp}.csv`, summary.surveys, [
+      ...filterColumns,
+      ...identityColumns,
       { header: 'Well Code', value: () => summary.well_code },
       { header: 'Report Date', value: (r) => r.report_date },
       { header: 'Report #', value: (r) => r.report_no },
@@ -762,6 +810,8 @@ export async function exportWellSummaryCsv(summary: OpsWellSummary, tab: 'activi
   await auditSummaryExport('csv', summary.activities.length)
   exportCsv(`${base}-operations-log-${stamp}.csv`, summary.activities, [
     { header: 'Line', value: (r) => str(r.line_no) },
+    ...filterColumns,
+    ...identityColumns,
     { header: 'Well Code', value: () => summary.well_code },
     { header: 'Rig Code', value: () => summary.rig_code },
     { header: 'Report Date', value: (r) => r.report_date },

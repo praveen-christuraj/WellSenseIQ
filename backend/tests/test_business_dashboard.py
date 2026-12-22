@@ -14,6 +14,7 @@ from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
 from app.main import app
 from app.models import AuditLog, DailyCostServiceLine, Organization, Permission, Role, User
+from well_fixture_helpers import assign_scope_policy
 
 
 PERMISSIONS = [
@@ -107,6 +108,7 @@ def _setup(client, headers):
         "rig_id": rig["id"], "block_id": block["id"], "well_code": "WELL-01", "well_name": "Well One",
         "well_location": "North field", "objective": "Development", "remarks": "",
     })
+    assign_scope_policy(client, headers, well["id"], scope="drilling")
     config = client.put(f"/api/v1/rig-well/wells/{well['id']}/configuration", headers=headers, json={
         "depth_unit": "m",
         "sections": [{
@@ -365,15 +367,18 @@ def test_business_dashboard_uses_allocated_hours_for_fractional_npt_upa_days():
         headers = login(client)
         _setup(client, headers)
 
-        # Convert the classified service allocations into authoritative hourly
-        # records without changing their already-booked cost amounts.
+        # Keep the booked costs fixed, but give the classified allocations
+        # authoritative hours on their rate items, which take precedence over
+        # the parent line in the dashboard's duration calculation.
         with SessionLocal() as db:
             lines = db.query(DailyCostServiceLine).filter(
                 DailyCostServiceLine.classification.in_(("NPT", "UPA")),
             ).all()
             for line in lines:
-                line.quantity_unit = "hours"
-                line.quantity = Decimal("7.5") if line.classification == "NPT" else Decimal("3")
+                assert len(line.rate_items) == 1
+                hours = Decimal("7.5") if line.classification == "NPT" else Decimal("3")
+                line.quantity_unit = line.rate_items[0].quantity_unit = "hours"
+                line.quantity = line.rate_items[0].quantity = hours
             db.commit()
 
         payload = client.get("/api/v1/dashboard/business", headers=headers).json()

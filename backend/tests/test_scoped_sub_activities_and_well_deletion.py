@@ -13,6 +13,7 @@ from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
 from app.main import app
 from app.models import Organization, Permission, Role, User
+from well_fixture_helpers import assign_scope_policy
 
 
 PERMISSIONS = [
@@ -140,6 +141,7 @@ def _bootstrap_master_data(client: TestClient, headers: dict[str, str]):
 
 
 def _configure_well_scope(client: TestClient, headers: dict[str, str], well_id: str, hole_id: str, phase_id: str, scope: str):
+    assign_scope_policy(client, headers, well_id, scope=scope)
     saved = client.put(
         f"/api/v1/rig-well/wells/{well_id}/configuration",
         headers=headers,

@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Box, Checkbox, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material'
 import type { OpsWellPath } from '../../lib/operations'
-import { fmtDepth, type DepthWindow } from '../../lib/wellPath'
+import { fmtDepth, hasSeparatedSurveyRuns, surveyTracks, type DepthWindow } from '../../lib/wellPath'
+import type { PathTree } from '../../lib/drillingPaths'
 import { VisualExpand } from '../ui/VisualExpand'
 import { DoglegIntervals } from './DoglegIntervals'
 import { WellConstructionDiagram, WellTrajectoryDiagram } from './WellDiagram'
@@ -50,7 +51,9 @@ function DoglegInspector({ path, initialMd, initialWindow }: { path: OpsWellPath
 export function WellConstructionExpand({ path, selectedMd, window = AUTO }: { path: OpsWellPath; selectedMd?: number | null; window?: DepthWindow }) {
   const hole = path.snapshot.hole_depth_m ?? path.summary.current_md_m
   if (!path.sections.length && hole === null && path.snapshot.bit_depth_m === null) return null
-  return <VisualExpand visual={{ title: `Well diagram · casing and hole · ${path.well_code}`, subtitle: 'Casing seats, shoes, open hole, hole depth, bit and survey marks on measured depth (MD). Every value is repeated in the legend under the drawing.' }}>
+  return <VisualExpand visual={{ title: `Well diagram · casing and hole · ${path.well_code}`, subtitle: hasSeparatedSurveyRuns(path)
+    ? 'Measured depths from casing and well/report records. These marks are not assigned to any survey run.'
+    : 'Casing seats, shoes, open hole, hole depth, bit and survey marks on measured depth (MD). Every value is repeated in the legend under the drawing.' }}>
     {() => <ConstructionInspector path={path} initialMd={selectedMd} initialWindow={window} />}
   </VisualExpand>
 }
@@ -58,7 +61,8 @@ export function WellConstructionExpand({ path, selectedMd, window = AUTO }: { pa
 function ConstructionInspector({ path, initialMd, initialWindow }: { path: OpsWellPath; initialMd?: number | null; initialWindow: DepthWindow }) {
   const [md, setMd] = useState(() => formatRange(initialWindow))
   const [labels, setLabels] = useState(true)
-  const [selected, setSelected] = useState(initialMd == null ? '' : `station:${initialMd}`)
+  const curve = hasSeparatedSurveyRuns(path) ? [] : path.curve
+  const [selected, setSelected] = useState(initialMd == null || !curve.length ? '' : `station:${initialMd}`)
   const mdRange = parseRange(md)
   const [kind, rawDepth = ''] = selected.split(':')
   const depth = Number(rawDepth)
@@ -77,7 +81,7 @@ function ConstructionInspector({ path, initialMd, initialWindow }: { path: OpsWe
         {hole != null && <MenuItem value="hole">Hole marker · {fmtDepth(hole)} m MD</MenuItem>}
         {path.snapshot.bit_depth_m != null && <MenuItem value="bit">Bit / string · {fmtDepth(path.snapshot.bit_depth_m)} m MD</MenuItem>}
         {path.casing_seats.map(seat => <MenuItem key={`${seat.size_label}-${seat.depth_m}`} value={`seat:${seat.depth_m}`}>{seat.size_label} shoe · {fmtDepth(seat.depth_m)} m MD</MenuItem>)}
-        {path.curve.map(point => <MenuItem key={point.md_m} value={`station:${point.md_m}`}>Actual station · {fmtDepth(point.md_m, 3)} m MD</MenuItem>)}
+        {curve.map(point => <MenuItem key={point.md_m} value={`station:${point.md_m}`}>Actual station · {fmtDepth(point.md_m, 3)} m MD</MenuItem>)}
       </TextField>
     </Stack>
     <Box sx={{ overflowX: 'auto' }}><Box sx={{ minWidth: { xs: 450, sm: 0 }, maxWidth: 1050, mx: 'auto' }}>
@@ -88,10 +92,11 @@ function ConstructionInspector({ path, initialMd, initialWindow }: { path: OpsWe
   </Stack>
 }
 
-export function WellTrajectoryExpand({ path, selectedMd, window = AUTO }: { path: OpsWellPath; selectedMd?: number | null; window?: DepthWindow }) {
-  if (!path.curve.length && !path.planned_trajectory?.curve.length) return null
+export function WellTrajectoryExpand({ path, selectedMd, window = AUTO, tree }: { path: OpsWellPath; selectedMd?: number | null; window?: DepthWindow; tree?: PathTree | null }) {
+  if (!surveyTracks(path).length) return null
   return <VisualExpand visual={{ title: `Trajectory · vertical section · ${path.well_code}`, subtitle: 'The surveyed and planned paths on true vertical depth (TVD) and projected distance along the vertical-section plane. The plane bearing is in the legend.' }}>
-    {() => <TrajectoryInspector path={path} initialMd={selectedMd} initialWindow={window} />}
+    {() => hasSeparatedSurveyRuns(path) ? <WellTrajectoryDiagram path={path} mdWindow={window} tree={tree} />
+      : <TrajectoryInspector path={path} initialMd={selectedMd} initialWindow={window} />}
   </VisualExpand>
 }
 

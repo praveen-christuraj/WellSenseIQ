@@ -30,7 +30,9 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
-import { ErrorMessage } from '../../components/Common'
+import { ErrorMessage, FormDialog, useUnsavedChangesGuard } from '../../components/Common'
+import { ActivityAttribution, PathLookupStatus, useOperationsPathTree } from '../../components/operations/ActivityAttribution'
+import { activitySaveIdentity, occurrenceName, pathName, type OpsPlacement } from '../../lib/operationsAttribution'
 import { SourcePane } from '../../components/operations/console'
 import { OpsAllocationBadge, OpsShellV2, OpsStatusBadge } from '../../components/operations/v2'
 import { Caution } from '../../components/ui/Caution'
@@ -59,13 +61,13 @@ const EDITABLE = [
   'mud_weight_ppg', 'footage_m', 'rotating_hours', 'rop_m_per_hr', 'rop_basis',
   'vendor_id', 'responsible_party', 'reason', 'narrative', 'confidence',
   'review_state', 'timeline_comparison', 'timeline_review_state', 'timeline_note',
-  'timeline_code', 'timeline_plan_item_id',
+  'timeline_code', 'timeline_plan_item_id', 'slow_progress_hours',
 ] as const
 
 const projectBlocks = (blocks: OpsBlock[]) =>
   blocks.map((b, i) => ({
     ...Object.fromEntries(EDITABLE.map((k) => [k, (b as unknown as Record<string, unknown>)[k]])),
-    block_id: b.id,
+    ...activitySaveIdentity(b),
     sequence_no: i + 1,
     review_state: b.review_state,
   }))
@@ -101,8 +103,11 @@ export default function ExtractionReviewPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { can } = useAuth()
-  const editableReport = can('ops-report:update')
   const [report, setReport] = useState<OpsReport | null>(null)
+  const reportCanBeEdited = Boolean(report && !report.is_deleted && ['draft', 'in_review', 'rejected'].includes(report.status))
+  const editableReport = reportCanBeEdited && can('ops-report:update')
+  const attribution = useOperationsPathTree(report?.well_id, report?.scope === 'drilling')
+  const [placementDraft, setPlacementDraft] = useState<{ id: string; patch: Partial<OpsPlacement> } | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(true)
@@ -161,6 +166,11 @@ export default function ExtractionReviewPage() {
     ? (blocks.reduce((acc, b) => acc + confOf(b), 0) / blocks.length) * 100
     : 0
   const selected = blocks.find((b) => b.id === selectedId) ?? null
+  const placementLine = blocks.find(b => b.id === placementDraft?.id)
+  const placementDirty = Boolean(placementLine && placementDraft && (
+    (placementDraft.patch.path_id !== undefined && placementDraft.patch.path_id !== placementLine.path_id)
+    || (placementDraft.patch.section_instance_id !== undefined && placementDraft.patch.section_instance_id !== placementLine.section_instance_id)
+  ))
   const selectedSourcePage = Math.max(
     1,
     selected?.source_page || blocks.find(isSuggested)?.source_page || maxSourcePage || 1,
@@ -177,7 +187,7 @@ export default function ExtractionReviewPage() {
   )
 
   const persist = async (nextBlocks: OpsBlock[], confirmReview: boolean): Promise<boolean> => {
-    if (!report) return false
+    if (!report || !editableReport || saving || (confirmReview && !can('ops-report:review'))) return false
     setSaving(true)
     setError('')
     setNotice('')
@@ -204,6 +214,14 @@ export default function ExtractionReviewPage() {
       setSaving(false)
     }
   }
+
+  const savePlacement = async () => {
+    if (!placementDraft || !placementDirty || !attribution.tree) return false
+    const done = await persist(blocks.map(b => b.id === placementDraft.id ? { ...b, ...placementDraft.patch } : b), false)
+    if (done) setPlacementDraft(null)
+    return done
+  }
+  const placementGuard = useUnsavedChangesGuard({ when: placementDirty, onSave: savePlacement })
 
   const acceptLine = (blockId: string) => {
     if (!report) return
@@ -300,7 +318,7 @@ export default function ExtractionReviewPage() {
       }
       actions={
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-          {editableReport && sourceId && (
+          {editableReport && report?.status === 'draft' && sourceId && can('ops-doc:read') && can('ops-doc:extract') && (
             <Button size="small" variant="outlined" disabled={saving} onClick={() => void reRead()}>
               Re-read source
             </Button>
@@ -311,7 +329,7 @@ export default function ExtractionReviewPage() {
             </Button>
           )}
           {report && (
-            <Button size="small" variant="contained" disabled={saving || !suggested.length || !editableReport} onClick={() => void confirmAll()}>
+            <Button size="small" variant="contained" disabled={saving || !suggested.length || !editableReport || !can('ops-report:review')} onClick={() => void confirmAll()}>
               {saving ? 'Confirming…' : `Confirm ${suggested.length || ''} line${suggested.length === 1 ? '' : 's'}`.trim()}
             </Button>
           )}
@@ -337,10 +355,9 @@ export default function ExtractionReviewPage() {
               finish the day.
             </Caution>
           )}
-          {report.status !== 'draft' && (
+          {!editableReport && (
             <Alert severity="info">
-              This report is <strong>{report.status}</strong> — lines can be read but not edited here. Reopen it in the
-              report to change anything.
+              This report is read-only here. {reportCanBeEdited ? 'Editing requires report update permission.' : 'Only active drafts, in-review or rejected reports can be edited.'}
             </Alert>
           )}
 
@@ -534,6 +551,18 @@ export default function ExtractionReviewPage() {
                       </Box>
                     ))}
                   </Box>
+                  {report.scope === 'drilling' && <Stack spacing={0.5} mt={1} alignItems="flex-start">
+                    <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+                      {pathName(attribution.tree, selected.path_id)} · {occurrenceName(attribution.tree, selected.section_instance_id)}
+                    </Typography>
+                    {editableReport && <PathLookupStatus lookup={attribution} />}
+                    {editableReport && Boolean(attribution.tree?.paths.length) && (
+                      <Button size="small" variant="outlined" disabled={saving} onClick={() => {
+                        setError('')
+                        setPlacementDraft({ id: selected.id, patch: {} })
+                      }}>Assign path / occurrence</Button>
+                    )}
+                  </Stack>}
                 </Box>
               )}
 
@@ -601,6 +630,20 @@ export default function ExtractionReviewPage() {
         </>
       )}
 
+      {placementLine && placementDraft && (
+        <FormDialog open title={`Path and occurrence · line ${placementLine.sequence_no}`}
+          subtitle="Assign where this activity took place. Saving does not confirm the extraction."
+          onClose={() => setPlacementDraft(null)} onSubmit={() => void savePlacement()}
+          busy={saving} submitDisabled={!placementDirty || !editableReport || !attribution.tree} dirty={placementDirty}>
+          <Stack spacing={1}>
+            <ActivityAttribution value={{ ...placementLine, ...placementDraft.patch }} startedAt={placementLine.started_at}
+              lookup={attribution} editable={editableReport && !saving}
+              sectionLabels={new Map(reference?.hole_sections.map(s => [s.id, s.label]))}
+              onChange={patch => setPlacementDraft(current => current && { ...current, patch: { ...current.patch, ...patch } })} />
+            <ErrorMessage message={error} />
+          </Stack>
+        </FormDialog>
+      )}
       <Dialog open={Boolean(activityFor)} onClose={() => setActivityFor(null)} maxWidth="sm" fullWidth aria-labelledby="choose-activity-title">
         <DialogTitle id="choose-activity-title" sx={{ fontSize: 15, fontWeight: 800 }}>
           Choose the activity this line is
@@ -649,6 +692,7 @@ export default function ExtractionReviewPage() {
           <Button onClick={() => setActivityFor(null)}>Cancel</Button>
         </DialogActions>
       </Dialog>
+      {placementGuard}
     </OpsShellV2>
   )
 }

@@ -23,6 +23,8 @@ Contract highlights implemented here:
 from __future__ import annotations
 
 import threading
+from bisect import bisect_left, bisect_right
+from collections.abc import Iterator
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any
@@ -31,6 +33,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.time import as_utc as _as_utc, wat_day_bounds_utc
 from app.core.units import DEPTH_STORE_QUANT, depth_to_meters, normalize_depth_unit
 from app.models import User
 from app.models.drilling_path import (
@@ -41,8 +44,9 @@ from app.models.drilling_path import (
     WellSectionInstance,
 )
 from app.models.rig_well import Well, WellSection
+from app.models.sow_adjustment import WellPlanAdjustment
 from app.services.audit import record as record_audit
-from app.services.drilling_paths import path_or_404, require_enhanced_writes
+from app.services.drilling_paths import _original_plan_events, path_or_404, require_enhanced_writes
 
 _WRITE_LOCK = threading.RLock()
 
@@ -134,8 +138,8 @@ def record_interval(
     assert from_md is not None and to_md is not None
     if from_md < 0 or to_md < 0:
         raise HTTPException(status_code=422, detail="Measured depth must not be negative")
-    if to_md < from_md:
-        raise HTTPException(status_code=422, detail="to_md must not be less than from_md")
+    if to_md < from_md or (work_kind == "new_hole" and to_md == from_md):
+        raise HTTPException(status_code=422, detail="A new-hole advance must have positive length; to_md cannot be less than from_md")
 
     section_instance_id = payload.get("section_instance_id")
     if section_instance_id:
@@ -154,18 +158,22 @@ def record_interval(
                 detail="The section instance belongs to a different path — never attribute an interval across branches",
             )
 
-    effective_raw = payload.get("effective_from")
-    if effective_raw:
+    def parse_instant(field: str) -> datetime | None:
+        raw = payload.get(field)
+        if raw is None:
+            return None
         try:
-            effective_from = datetime.fromisoformat(str(effective_raw).replace("Z", "+00:00"))
+            return _as_utc(datetime.fromisoformat(str(raw).replace("Z", "+00:00")))
         except ValueError as error:
-            raise HTTPException(status_code=422, detail="effective_from must be an ISO date-time") from error
-        if effective_from.tzinfo is None:
-            effective_from = effective_from.replace(tzinfo=timezone.utc)
-    else:
-        effective_from = _now()
-    if effective_from > _now():
+            raise HTTPException(status_code=422, detail=f"{field} must be an ISO date-time") from error
+
+    now = _now()
+    effective_from = parse_instant("effective_from") or now
+    effective_to = parse_instant("effective_to")
+    if effective_from > now or (effective_to is not None and effective_to > now):
         raise HTTPException(status_code=422, detail="An interval cannot take effect in the future")
+    if effective_to is not None and effective_to < effective_from:
+        raise HTTPException(status_code=422, detail="effective_to must not be earlier than effective_from")
 
     wat_date: date | None = None
     if payload.get("wat_report_date"):
@@ -190,9 +198,10 @@ def record_interval(
         input_unit=unit,
         from_input_unit=from_unit,
         to_input_unit=to_unit,
-        datum=str(payload.get("datum") or "DR")[:50],
+        datum=str(payload.get("datum") or "DR").strip().upper()[:50],
         work_kind=work_kind,
         effective_from=effective_from,
+        effective_to=effective_to,
         wat_report_date=wat_date,
         verification_state="pending",
         evidence=str(payload.get("evidence") or "")[:1000],
@@ -429,7 +438,9 @@ def correct_interval(
             "from_unit": from_unit,
             "to_unit": to_unit,
             "work_kind": original.work_kind,
-            "effective_from": original.effective_from.isoformat(),
+            "datum": original.datum,
+            "effective_from": original.effective_from,
+            "effective_to": original.effective_to,
             "wat_report_date": original.wat_report_date.isoformat() if original.wat_report_date else None,
             "evidence": payload.get("evidence") or original.evidence,
             "source": "correction",
@@ -583,7 +594,7 @@ def outside_ranges(
 
 
 def _planned_ranges_by_path(db: Session, organization_id: str, well: Well) -> dict[str, list[tuple[Decimal, Decimal, str]]]:
-    """Current approved plan rows per path: (from, to, drilling_kind)."""
+    """Configuration-side ranges per path, before any signed recovery overlay."""
     rows = db.execute(
         select(
             WellSection.path_id,
@@ -610,14 +621,14 @@ def _planned_ranges_by_path(db: Session, organization_id: str, well: Well) -> di
         if path_id is None:
             continue
         unit = unit_by_path.get(path_id) or well.depth_unit
-        from_m = depth_to_meters(from_depth, unit) or Decimal("0")
-        to_m = depth_to_meters(to_depth, unit) or Decimal("0")
+        from_m = depth_to_meters(from_depth, unit, quant=None) or Decimal("0")
+        to_m = depth_to_meters(to_depth, unit, quant=None) or Decimal("0")
         result.setdefault(path_id, []).append((from_m, to_m, kind or "new_hole"))
     return result
 
 
 def _original_planned_by_path(db: Session, organization_id: str, well: Well) -> dict[str, list[tuple[Decimal, Decimal]]]:
-    """Frozen first-authorized new-drilling ranges (captured at instance creation)."""
+    """Frozen new-drilling ranges from first authorization (or legacy snapshots)."""
     rows = db.execute(
         select(
             WellSectionInstance.path_id,
@@ -637,78 +648,119 @@ def _original_planned_by_path(db: Session, organization_id: str, well: Well) -> 
     return result
 
 
+def _recovery_ranges_by_revision(
+    db: Session, organization_id: str, well: Well, cutoff: datetime | None,
+) -> list[dict[str, list[tuple[Decimal, Decimal, str]]]]:
+    from app.services.sow_adjustment import published_recovery_plans
+
+    publications = published_recovery_plans(db, organization_id, well.id, cutoff=cutoff)
+    if not publications:
+        return []
+    identities = set(db.execute(select(
+        WellSectionInstance.id, WellSectionInstance.path_id, WellSectionInstance.hole_section_id,
+    ).join(WellDrillingPath, WellDrillingPath.id == WellSectionInstance.path_id).where(
+        WellSectionInstance.organization_id == organization_id,
+        WellSectionInstance.well_id == well.id,
+        WellDrillingPath.organization_id == organization_id,
+        WellDrillingPath.well_id == well.id,
+    )))
+    snapshots = []
+    for revision, unit, _anchor in publications:
+        ranges: dict[str, list[tuple[Decimal, Decimal, str]]] = {}
+        for row in revision.sections:
+            if (row.plan_side != "after" or row.organization_id != organization_id
+                    or row.work_kind not in ("new_hole", "enlargement", "other")
+                    or (row.section_instance_id, row.path_id, row.hole_section_id) not in identities):
+                continue
+            start = depth_to_meters(row.from_depth, unit, quant=None)
+            end = depth_to_meters(row.to_depth, unit, quant=None)
+            assert start is not None and end is not None
+            ranges.setdefault(row.path_id, []).append((start, end, row.work_kind))
+        snapshots.append(ranges)
+    return snapshots
+
+
 def _first_authorized_by_path(
     db: Session,
     organization_id: str,
     well: Well,
     paths: list[WellDrillingPath],
     original: dict[str, list[tuple[Decimal, Decimal]]],
-    planned: dict[str, list[tuple[Decimal, Decimal, str]]],
+    authorized_originals: set[str],
+    cutoff: datetime | None,
+    recovery: list[dict[str, list[tuple[Decimal, Decimal, str]]]],
 ) -> dict[str, Decimal | None]:
     """First authorized target per path, derived from real version history (F13).
 
     * An original path keeps its frozen first-authorization ranges; when those
       are missing the authority is genuinely unknown — never zero, never the
       current plan.
-    * A late MH or ST has zero original contribution; its first authorized
-      target is the earliest *approved* revision that put ranges on that path
-      (falling back to the planned TD it was created with). Copying the well's
-      original total onto such a path would misrepresent its approval.
+    * A late MH or ST has zero original contribution. Its first target comes
+      from the additive MH approval or the first published ST grid. Only a
+      legacy MH linked to its own approval can fall back to its stored TD.
     """
-    from app.models.sow_adjustment import WellPlanAdjustment, WellPlanAdjustmentSection
-
     unit = well.scope_value("drilling", "depth_unit")
+    adjustment_filter = [
+        WellPlanAdjustment.organization_id == organization_id,
+        WellPlanAdjustment.well_id == well.id,
+        WellPlanAdjustment.configuration_scope == "drilling",
+        WellPlanAdjustment.status == "approved",
+        WellPlanAdjustment.approved_at.is_not(None),
+        WellPlanAdjustment.adds_path_type == "MH",
+    ]
+    if cutoff is not None:
+        adjustment_filter.append(WellPlanAdjustment.approved_at <= cutoff)
+    adjustments = db.scalars(select(WellPlanAdjustment).where(*adjustment_filter)
+                              .order_by(WellPlanAdjustment.revision_number)).all()
     result: dict[str, Decimal | None] = {}
     for path in paths:
-        if path.id in original:
-            result[path.id] = union_length(original[path.id])
+        if path.origin == "original":
+            result[path.id] = (union_length(original.get(path.id, []))
+                               if path.id in original or path.id in authorized_originals else None)
             continue
-        # Late path: walk approved revisions in order and take the first one
-        # that carries after-rows on this path.
+        if path.path_type == "ST":
+            # A proposed TD or pre-publication signed grid is not proof that
+            # an occurrence was authorized. Use the first published grid only.
+            first = next((snapshot[path.id] for snapshot in recovery if path.id in snapshot), None)
+            result[path.id] = None if first is None else union_length([
+                (start, end) for start, end, kind in first if kind == "new_hole"
+            ])
+            continue
+        # Late MH: its original additive approval, not a successor grid.
         authority: Decimal | None = None
-        adjustments = list(
-            db.scalars(
-                select(WellPlanAdjustment)
-                .where(
-                    WellPlanAdjustment.organization_id == organization_id,
-                    WellPlanAdjustment.well_id == well.id,
-                    WellPlanAdjustment.configuration_scope == "drilling",
-                    WellPlanAdjustment.status == "approved",
-                )
-                .order_by(WellPlanAdjustment.revision_number)
-            ).all()
-        )
         for adjustment in adjustments:
+            if adjustment.id != path.plan_adjustment_id:
+                continue
             ranges: list[tuple[Decimal, Decimal]] = []
-            rows = db.scalars(
-                select(WellPlanAdjustmentSection).where(
-                    WellPlanAdjustmentSection.adjustment_id == adjustment.id,
-                    WellPlanAdjustmentSection.plan_side == "after",
-                )
-            ).all()
-            for row in rows:
+            linked = False
+            revision_unit = path.planned_td_unit if adjustment.id == path.plan_adjustment_id and path.planned_td_m is not None else unit
+            for row in adjustment.sections:
+                if row.plan_side != "after" or row.organization_id != organization_id:
+                    continue
                 row_path = row.path_id
                 if row_path is None and row.section_instance_id:
                     row_path = db.scalar(
                         select(WellSectionInstance.path_id).where(
-                            WellSectionInstance.id == row.section_instance_id
+                            WellSectionInstance.id == row.section_instance_id,
+                            WellSectionInstance.organization_id == organization_id,
+                            WellSectionInstance.well_id == well.id,
                         )
                     )
                 if row_path != path.id:
                     continue
-                if (row.work_kind or "new_hole") != "new_hole":
+                linked = True
+                if row.work_kind != "new_hole":
                     continue
-                from_m = depth_to_meters(row.from_depth, unit, quant=None)
-                to_m = depth_to_meters(row.to_depth, unit, quant=None)
+                from_m = depth_to_meters(row.from_depth, revision_unit, quant=None)
+                to_m = depth_to_meters(row.to_depth, revision_unit, quant=None)
                 if from_m is not None and to_m is not None and to_m > from_m:
                     ranges.append((from_m, to_m))
-            if ranges:
+            if linked:
                 authority = union_length(ranges)
                 break
-        if authority is None:
-            # No revision carried ranges for this path: the creation approval's
-            # planned TD is the only documented authority; otherwise the first
-            # authorization is genuinely unknown (never zero, never the plan).
+        # A field-decision proposed ST depth is not engineering authority.
+        # Use a late MH's documented approved target only as a legacy fallback.
+        if authority is None and any(a.id == path.plan_adjustment_id for a in adjustments):
             authority = path.planned_td_m
         result[path.id] = authority
     return result
@@ -716,32 +768,16 @@ def _first_authorized_by_path(
 
 def _kickoff_by_path(db: Session, organization_id: str, well: Well) -> dict[str, Decimal]:
     rows = db.execute(
-        select(WellPathOrigin.path_id, WellPathOrigin.kickoff_md_m).where(
+        select(WellPathOrigin.path_id, WellPathOrigin.kickoff_md_m)
+        .join(WellDrillingPath, WellDrillingPath.id == WellPathOrigin.path_id)
+        .where(
             WellPathOrigin.organization_id == organization_id,
             WellPathOrigin.kickoff_md_m.is_not(None),
+            WellDrillingPath.organization_id == organization_id,
+            WellDrillingPath.well_id == well.id,
         )
-    ).all()
-    path_ids = {
-        path.id
-        for path in db.scalars(
-            select(WellDrillingPath).where(
-                WellDrillingPath.organization_id == organization_id, WellDrillingPath.well_id == well.id
-            )
-        ).all()
-    }
-    return {path_id: Decimal(value) for path_id, value in rows if path_id in path_ids and value is not None}
-
-
-def _as_utc(value: datetime | None) -> datetime | None:
-    """Normalize a stored or supplied instant to an aware UTC datetime.
-
-    SQLite returns naive datetimes for a timezone-aware column, so comparing a
-    stored instant with an aware one raised TypeError. Instants are stored as
-    UTC throughout, so a naive value is UTC by definition.
-    """
-    if value is None:
-        return None
-    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    )
+    return {path_id: Decimal(value) for path_id, value in rows}
 
 
 def _verified_intervals(
@@ -764,7 +800,8 @@ def _verified_intervals(
                 WellDrilledInterval.organization_id == organization_id,
                 WellDrilledInterval.well_id == well.id,
                 WellDrilledInterval.verification_state == "verified",
-            ).order_by(WellDrilledInterval.from_md_m, WellDrilledInterval.to_md_m)
+                WellDrilledInterval.withdrawn_at.is_(None),
+            )
         ).all()
     )
     if as_of is None:
@@ -791,6 +828,53 @@ def _verified_intervals(
             continue  # physical progress not yet effective at the cut-off
         effective.append(row)
     return effective
+
+
+def credited_new_hole(
+    intervals: list[WellDrilledInterval], kickoff: Decimal | None,
+) -> Iterator[tuple[WellDrilledInterval, list[tuple[Decimal, Decimal]]]]:
+    """Yield (source, novel MD ranges) in physical order for one path.
+
+    The plan and branch tie-ins use the driller's MD datum (DR). Other datums
+    cannot be combined or clipped without a reviewed datum transformation.
+    The union is kept ordered and compact, including ranges before a requested
+    period. Late evidence and approved corrections therefore recredit history.
+    """
+    covered: list[tuple[Decimal, Decimal]] = []
+    for row in sorted(intervals, key=lambda i: (_as_utc(i.effective_from), i.id)):
+        if row.work_kind != "new_hole" or (row.datum or "").strip().upper() != "DR":
+            continue
+        start, end = Decimal(row.from_md_m), Decimal(row.to_md_m)
+        if kickoff is not None:
+            start = max(start, kickoff)
+        if end <= start:
+            continue
+        lo = bisect_left(covered, start, key=lambda span: span[1])
+        hi = bisect_right(covered, end, lo=lo, key=lambda span: span[0])
+        novel = subtract_ranges([(start, end)], covered[lo:hi])
+        if not novel:
+            continue
+        if lo < hi:
+            start = min(start, covered[lo][0])
+            end = max(end, covered[hi - 1][1])
+        covered[lo:hi] = [(start, end)]
+        yield row, novel
+
+
+def activity_window(row: WellDrilledInterval) -> tuple[datetime, datetime]:
+    # A valid advance without a duration records a single measured event. It
+    # does not imply ongoing drilling in every following reporting period.
+    start = _as_utc(row.effective_from)
+    assert start is not None
+    return start, _as_utc(row.effective_to) or start
+
+
+def activity_overlaps(
+    start: datetime, end: datetime, lower: datetime | None, upper: datetime | None,
+) -> bool:
+    return (upper is None or start < upper) and (
+        lower is None or end > lower or start == end == lower
+    )
 
 
 def _pending_proposed_by_path(
@@ -835,7 +919,7 @@ def _pending_proposed_by_path(
     ).all():
         if row.path_id:
             paths_by_section.setdefault(row.hole_section_id, set()).add(row.path_id)
-    proposed_by_path: dict[str, Decimal] = {}
+    proposal_ranges: dict[str, list[tuple[Decimal, Decimal]]] = {}
     proposal_count = 0
     for draft in drafts:
         rows = list(
@@ -851,14 +935,21 @@ def _pending_proposed_by_path(
             continue
         proposal_count += 1
         for row in rows:
-            length = (depth_to_meters(row.to_depth, unit, quant=None) or Decimal("0")) - (
-                depth_to_meters(row.from_depth, unit, quant=None) or Decimal("0")
-            )
-            if length <= 0:
+            if row.work_kind != "new_hole":
                 continue
-            targets = paths_by_section.get(row.hole_section_id) or {""}
-            for path_id in targets:
-                proposed_by_path[path_id] = proposed_by_path.get(path_id, Decimal("0")) + length
+            start = depth_to_meters(row.from_depth, unit, quant=None)
+            end = depth_to_meters(row.to_depth, unit, quant=None)
+            if start is None or end is None or end <= start:
+                continue
+            if row.path_id:
+                path_id = row.path_id
+            elif draft.adds_path_type == "MH" and row.pair_key.startswith("new-mh-s"):
+                path_id = ""  # New path has no active ID while awaiting approval.
+            else:
+                candidates = paths_by_section.get(row.hole_section_id, set())
+                path_id = next(iter(candidates)) if len(candidates) == 1 else ""
+            proposal_ranges.setdefault(path_id, []).append((start, end))
+    proposed_by_path = {key: union_length(ranges) for key, ranges in proposal_ranges.items()}
     pending_total = sum(proposed_by_path.values(), Decimal("0"))
     return {
         "pending_new_m": pending_total,
@@ -886,10 +977,41 @@ def meterage_rollup(
     )
     planned = _planned_ranges_by_path(db, organization_id, well)
     original = _original_planned_by_path(db, organization_id, well)
+    cutoff = _as_utc(as_of)
+    authorized_originals: set[str] = set()
+    for path_id, events in _original_plan_events(db, well).items():
+        authorized_at = _as_utc(events.get("verify"))
+        if authorized_at is not None and (cutoff is None or authorized_at <= cutoff):
+            authorized_originals.add(path_id)
+        else:
+            original.pop(path_id, None)
+            planned.pop(path_id, None)
+        if well.config_status == "draft" and path_id in authorized_originals:
+            # A reopened draft cannot masquerade as an approved target.
+            planned[path_id] = [(a, b, "new_hole") for a, b in original.get(path_id, [])]
+    recovery = _recovery_ranges_by_revision(db, organization_id, well, cutoff)
+    if recovery:
+        # The signed after-grid replaces the previous geometry, rather than
+        # extending it. An omitted or shortened range therefore stops counting.
+        planned = recovery[-1]
+    else:
+        for path in paths:
+            if path.path_type == "ST":
+                # A live identity projection must not leak into readings before
+                # its engineering approval (or stand in for missing authority).
+                planned.pop(path.id, None)
     kickoffs = _kickoff_by_path(db, organization_id, well)
     intervals = _verified_intervals(db, organization_id, well, as_of=as_of)
     pending = _pending_proposed_by_path(db, organization_id, well)
-    first_authorized = _first_authorized_by_path(db, organization_id, well, paths, original, planned)
+    first_authorized = _first_authorized_by_path(
+        db, organization_id, well, paths, original, authorized_originals, cutoff, recovery,
+    )
+    if cutoff is not None:
+        for path in paths:
+            not_created = path.origin != "original" and _as_utc(path.created_at) > cutoff
+            not_authorized = path.origin == "added_by_revision" and first_authorized.get(path.id) is None
+            if not_created or not_authorized:
+                planned.pop(path.id, None)
 
     per_path: dict[str, dict[str, Any]] = {}
     totals = {
@@ -909,46 +1031,51 @@ def meterage_rollup(
         )
     ) or 0
 
+    lower, upper = wat_day_bounds_utc(period_from, period_to)
+    intervals_by_path: dict[str, list[WellDrilledInterval]] = {}
+    for interval in intervals:
+        intervals_by_path.setdefault(interval.path_id, []).append(interval)
     for path in paths:
         kickoff = kickoffs.get(path.id)
-        # Actual new hole: clip inherited portions at the branch origin.
+        path_intervals = intervals_by_path.get(path.id, [])
         new_ranges: list[tuple[Decimal, Decimal]] = []
         enlargement_ranges: list[tuple[Decimal, Decimal]] = []
         other_ranges: list[tuple[Decimal, Decimal]] = []
         period_new: list[tuple[Decimal, Decimal]] = []
         missing_boundary_split = False
-        for interval in intervals:
-            if interval.path_id != path.id:
+        unresolved_kickoff = path.path_type == "ST" and kickoff is None
+        for interval, novel in credited_new_hole([] if unresolved_kickoff else path_intervals, kickoff):
+            start, end = activity_window(interval)
+            if cutoff is not None and end > cutoff:
+                missing_boundary_split = True
                 continue
-            from_md, to_md = Decimal(interval.from_md_m), Decimal(interval.to_md_m)
-            if interval.work_kind == "new_hole":
-                if kickoff is not None and from_md < kickoff:
-                    from_md = kickoff  # inherited parent interval contributes nothing
-                if to_md > from_md:
-                    new_ranges.append((from_md, to_md))
-                    if period_from is not None or period_to is not None:
-                        start = interval.effective_from.date()
-                        open_ended = interval.effective_to is None
-                        end = (interval.effective_to or interval.effective_from).date()
-                        if open_ended and period_from is not None and start < period_from:
-                            # The advance started before this window and has no
-                            # measured end: flag the missing split and never
-                            # assume a time-based distance (section 4.7).
-                            missing_boundary_split = True
-                        else:
-                            overlaps = (
-                                (period_from is None or end >= period_from)
-                                and (period_to is None or start <= period_to)
-                            )
-                            if overlaps:
-                                period_new.append((from_md, to_md))
-            elif interval.work_kind == "enlargement":
-                enlargement_ranges.append((from_md, to_md))
-            else:
-                other_ranges.append((from_md, to_md))
+            new_ranges.extend(novel)
+            if (lower is not None or upper is not None) and activity_overlaps(start, end, lower, upper):
+                if (lower is not None and start < lower) or (upper is not None and end > upper):
+                    missing_boundary_split = True
+                else:
+                    period_new.extend(novel)
+        unresolved_datum_intervals = 0
+        for interval in path_intervals:
+            if (interval.datum or "").strip().upper() != "DR":
+                unresolved_datum_intervals += 1
+                continue
+            if cutoff is not None and activity_window(interval)[1] > cutoff:
+                continue
+            span = (Decimal(interval.from_md_m), Decimal(interval.to_md_m))
+            if interval.work_kind == "enlargement":
+                enlargement_ranges.append(span)
+            elif interval.work_kind != "new_hole":
+                other_ranges.append(span)
 
         planned_new = [(a, b) for a, b, kind in planned.get(path.id, []) if kind == "new_hole"]
         planned_all = [(a, b) for a, b, _kind in planned.get(path.id, [])]
+        # An incident's proposed TD remains on the path record, not in the
+        # approved meterage reading. Published TD follows the signed grid.
+        if recovery or path.path_type == "ST":
+            planned_td = _quant(max(b for _, b in planned_all)) if planned_all else None
+        else:
+            planned_td = path.planned_td_m
         original_new = original.get(path.id, [])
 
         actual_new_length = union_length(new_ranges)
@@ -959,7 +1086,9 @@ def meterage_rollup(
         out_ranges = outside_ranges(new_ranges, planned_new)
         out_length = union_length(out_ranges)
 
-        deepest = max((Decimal(i.to_md_m) for i in intervals if i.path_id == path.id), default=None)
+        deepest = max((Decimal(i.to_md_m) for i in path_intervals
+                       if (i.datum or "").strip().upper() == "DR"
+                       and (cutoff is None or activity_window(i)[1] <= cutoff)), default=None)
         per_path[path.id] = {
             "path_id": path.id,
             "path_code": path.path_code,
@@ -985,13 +1114,15 @@ def meterage_rollup(
             "out_of_plan_m": str(_quant(out_length)),
             "planned_ranges_m": [[str(_quant(a)), str(_quant(b))] for a, b in sorted(planned_all)],
             "final_md_m": str(_quant(deepest)) if deepest is not None else None,
-            "planned_td_m": str(path.planned_td_m) if path.planned_td_m is not None else None,
+            "planned_td_m": str(planned_td) if planned_td is not None else None,
             "actual_td_m": str(path.actual_td_m) if path.actual_td_m is not None else None,
             "work_in_period_new_m": str(_quant(union_length(period_new))) if (period_from or period_to) else None,
             "pending_proposed_new_m": str(
                 _quant(pending["pending_by_path"].get(path.id, Decimal("0")))
             ),
             "missing_boundary_split": missing_boundary_split,
+            "unresolved_datum_intervals": unresolved_datum_intervals,
+            "unresolved_kickoff": unresolved_kickoff,
         }
         totals["original_planned_m"] += original_length
         totals["revised_planned_m"] += planned_length
@@ -1032,7 +1163,7 @@ def meterage_rollup(
         ),
         "revised_planned_new_m": str(_quant(revised_total)),
         "pending_planned_new_m": str(_quant(pending["pending_new_m"])),
-        "pending_delta_m": str(_quant(pending["pending_new_m"] - revised_total)),
+        "pending_delta_m": str(_quant(pending["pending_new_m"] - revised_total if pending["proposal_count"] else Decimal("0"))),
         "pending_proposal_count": int(pending["proposal_count"]),
         "as_of": as_of.isoformat() if as_of else None,
         "actual_new_m": str(_quant(actual)),

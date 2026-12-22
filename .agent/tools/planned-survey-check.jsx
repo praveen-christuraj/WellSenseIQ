@@ -26,7 +26,12 @@ const { ChartPanel } = await import('../../frontend/src/components/ui/ChartPanel
 const { getRegisteredChartOption } = await import('../../frontend/src/lib/chartExport')
 const { getInstanceByDom } = await import('echarts/core')
 
-const plan = { id: 'v2', label: 'Design B', well_code: 'WELL-1', scope: 'drilling', version_no: 2, status: 'draft', is_deleted: false }
+const plan = { id: 'v2', well_id: 'w1', label: 'Design B', well_code: 'WELL-1', scope: 'drilling', version_no: 2, status: 'draft', is_deleted: false }
+const pathRow = (id, path_type, status) => ({ id, well_id: 'w1', path_type, status, path_code: id.toUpperCase() })
+const occurrence = (id, path_id, execution_state = 'planned') => ({ id, path_id, well_id: 'w1', execution_state, wb_code: id.toUpperCase() })
+const tree = { well_id: 'w1', enhanced_writes: false, paths: [pathRow('mh', 'MH', 'active'), pathRow('st', 'ST', 'active'),
+  pathRow('future', 'ST', 'field_decision'), pathRow('cancelled', 'MH', 'cancelled')],
+  sections: [occurrence('wb-1', 'mh'), occurrence('wb-2', 'mh'), occurrence('wb-3', 'st'), occurrence('wb-4', 'mh', 'cancelled')] }
 const path = '/api/v1/operations/plans/v2'
 const station = (md, e, tvd) => ({ md_m: md, inc_deg: md ? 15 : 0, azi_deg: 90, vsec_m: e, ns_m: 0, ew_m: e,
   tvd_m: tvd, is_anchor: md === 0, interval_valid: md > 0 })
@@ -37,13 +42,22 @@ const row = md => ({ md_m: md, inc_deg: md === '0' ? '0' : '20', azi_deg: '90', 
   vsec_m: null, dls_deg_per_30m: null, source: 'CSV', tool: '', survey_at: null })
 globalThis.fetch = async (url, request) => {
   if (url === '/api/v1/auth/refresh') return Response.json({ access_token: 'test' })
-  if (url === '/api/v1/auth/me') return Response.json({ is_owner: false, permission_keys: ['ops-plan:read', 'ops-plan:update', 'ops-plan:import', 'ops-report:read'] })
+  if (url === '/api/v1/auth/me') return Response.json({ id: 'engineer', organization_slug: 'fixture', is_owner: false,
+    permission_keys: ['ops-plan:read', 'ops-plan:update', 'ops-plan:import', 'ops-report:read', 'rig-well:read'] })
+  if (url === '/api/v1/rig-well/rollout') return Response.json({ enhanced_reporting: true, enhanced_writes: false })
+  if (url === '/api/v1/rig-well/wells/w1/paths') return Response.json(tree)
   if (url.startsWith(`${path}/trajectory`)) return Response.json({
-    vertical_section_azimuth_deg: 90, actual_visible: true, comparable: saved.shared_reference,
+    vertical_section_azimuth_deg: 90, actual_visible: true, comparable: saved.shared_reference && !saved.stations.some(row => row.path_id),
     comparison_basis: 'Reference confirmed', curve: [station(0, 0, 0), station(100, 12, 99)], survey_stations: [],
     planned_trajectory: { plan_version_id: 'v2', version_no: 2, status: 'draft', label: 'Design B', shared_reference: saved.shared_reference,
       anchor_basis: 'MD zero at surface', sources: saved.stations.length ? ['design.csv'] : [],
-      curve: saved.stations.length ? [station(0, 0, 0), station(150, 30, 144)] : [] },
+       curve: saved.stations.length ? [station(0, 0, 0), station(150, 30, 144)] : [],
+       branches: saved.stations.some(row => row.path_id) ? [
+         { path_id: null, parent_path_id: null, anchor_basis: 'MD zero at surface', notes: [],
+           curve: [station(0, 0, 0), station(150, 30, 144)], stations: saved.stations.filter(row => !row.path_id) },
+         { path_id: 'mh', parent_path_id: null, anchor_basis: 'Recorded position', notes: [],
+           curve: [station(0, 0, 0), station(150, 90, 130)], stations: saved.stations.filter(row => row.path_id === 'mh') },
+       ] : undefined },
   })
   if (url === `${path}/surveys/preview`) {
     previewCount += 1
@@ -55,8 +69,13 @@ globalThis.fetch = async (url, request) => {
       writeCount += 1
       const input = JSON.parse(request.body)
       assert.equal(input.expected_updated_at, saved.updated_at)
-      assert.equal(input.stations.length, 2)
-      assert.ok(input.stations.every(station => station.source_file === 'design.csv' && !('station_no' in station)))
+       assert.equal(input.stations.length, writeCount === 1 ? 2 : 4)
+       assert.ok(input.stations.every(station => station.source_file === 'design.csv' && !('station_no' in station)))
+       assert.deepEqual(input.stations.filter(station => !station.path_id).map(station => station.md_m), ['0', '150'])
+       if (writeCount > 1) {
+         assert.deepEqual(input.stations.filter(station => station.path_id === 'mh').map(station => station.md_m), ['0', '150'])
+         assert.deepEqual(input.stations.filter(station => station.path_id === 'mh').map(station => station.section_instance_id), writeCount === 2 ? ['wb-1', 'wb-1'] : ['wb-1', 'wb-2'])
+       }
       saved = { stations: input.stations, shared_reference: input.shared_reference, updated_at: '2026-11-20T12:05:00Z' }
     }
     return Response.json(saved)
@@ -82,7 +101,7 @@ const click = async (label, within = document) => {
   await act(async () => button.click())
 }
 const type = async (label, value) => {
-  const input = [...top().querySelectorAll('input')].find(node => node.labels?.[0]?.textContent?.includes(label))
+  const input = [...top().querySelectorAll('input')].find(node => node.getAttribute('aria-label') === label || node.labels?.[0]?.textContent?.includes(label))
   assert.ok(input, `Input: ${label}`)
   await act(async () => {
     Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value)
@@ -112,6 +131,57 @@ assert.ok(top().textContent.includes('(interpolated)'))
 await type('Inspect exact MD', '125')
 assert.ok(!top().textContent.includes('Actual − Planned:'))
 await click('Close', top())
+
+const selectField = (label) => {
+  const select = [...top().querySelectorAll('select')].find(node => node.labels?.[0]?.textContent?.includes(label))
+  assert.ok(select, `Select: ${label}`)
+  return select
+}
+const choose = async (label, value) => {
+  const select = selectField(label)
+  await act(async () => { select.value = value; select.dispatchEvent(new window.Event('change', { bubbles: true })) })
+}
+const previewAgain = async () => {
+  await click('Import / extract survey', top())
+  const input = top().querySelector('input[type=file]')
+  Object.defineProperty(input, 'files', { value: [new File(['fixture'], 'design.csv')] })
+  await act(async () => input.dispatchEvent(new window.Event('change', { bubbles: true })))
+}
+await click('Edit / import survey')
+await previewAgain()
+assert.deepEqual([...selectField('Drilling path').options].map(option => option.value), ['', 'mh', 'st'])
+assert.equal(selectField('Drilling path').value, '', 'No path inferred from the file, even with options')
+await choose('Permanent occurrence', 'wb-1')
+assert.equal(selectField('Drilling path').value, 'mh', 'Permanent occurrence sets its owning path')
+assert.deepEqual([...selectField('Permanent occurrence').options].map(option => option.value), ['', 'wb-1', 'wb-2'])
+await choose('Drilling path', 'st')
+assert.equal(selectField('Permanent occurrence').value, '', 'Changing path clears only the now-incompatible occurrence')
+await choose('Drilling path', 'mh')
+await choose('Permanent occurrence', 'wb-1')
+await click('Apply to draft', top())
+assert.equal(writeCount, 1)
+await click('Save planned survey', top())
+assert.equal(writeCount, 2, 'Same MD values on the assigned and unassigned runs save')
+assert.ok(document.body.textContent.includes('Separate survey runs'))
+
+await click('Edit / import survey')
+await click('Edit path and occurrence for station 4', top())
+assert.equal(selectField('Station 4 drilling path').value, 'mh')
+assert.equal(selectField('Station 4 permanent occurrence').value, 'wb-1')
+await type('Station 4 Inclination (°)', '25')
+await choose('Station 4 permanent occurrence', 'wb-2')
+await click('Save planned survey', top())
+assert.equal(writeCount, 3)
+assert.equal(saved.stations[3].inc_deg, '25')
+await click('Edit / import survey')
+await previewAgain()
+await choose('Permanent occurrence', 'wb-1')
+await click('Apply to draft', top())
+assert.ok(top().textContent.includes('Duplicate MD in the same path'))
+assert.ok([...top().querySelectorAll('button')].find(button => button.textContent === 'Save planned survey').disabled)
+await click('Cancel', top())
+await click('Discard changes', top())
+assert.equal(writeCount, 3, 'Discarding staged duplicates preserves the saved runs')
 
 await click('Expand Time versus depth')
 await type('X · Time (days) from', '1')

@@ -15,6 +15,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import AuditLog, Organization, Permission, Role, User  # noqa: E402
+from well_fixture_helpers import assign_scope_policy  # noqa: E402
 
 PERMISSIONS = [
     *(f"daily-cost:{action}" for action in (
@@ -88,6 +89,7 @@ def _make_well(client, headers, *, rig_code, block_code, well_code, sections, ac
         "rig_id": rig["id"], "block_id": block["id"], "well_code": well_code,
         "well_name": f"{well_code} Well", "well_location": "Field", "objective": "Development", "remarks": "",
     })
+    assign_scope_policy(client, headers, well["id"], scope="drilling")
     config = client.put(f"/api/v1/rig-well/wells/{well['id']}/configuration", headers=headers, json={
         "depth_unit": "m",
         "sections": [{

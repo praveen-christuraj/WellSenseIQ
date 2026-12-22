@@ -16,6 +16,7 @@ from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
 from app.main import app
 from app.models import AuditLog, Organization, Permission, Role, User
+from well_fixture_helpers import assign_scope_policy
 
 
 RIG_WELL_PERMISSIONS = [
@@ -286,6 +287,7 @@ def test_configuration_uses_workspace_master_data_and_enforces_lifecycle_and_dep
         assert skipped.status_code == 409
         assert "Upcoming" in skipped.json()["detail"]
         assert move("complete", "Too early").status_code == 409
+        assign_scope_policy(client, headers, well["id"], scope="drilling")
         started = move("start", "Rig on location")
         assert started.status_code == 200, started.text
         assert (started.json()["status"], started.json()["config_status"]) == ("active", "configured")
@@ -734,6 +736,10 @@ def test_upcoming_wells_are_planned_started_and_can_return_to_planning():
         # A draft programme is still planning: budgetable, not started.
         assert transition("start").status_code == 409
         assert transition("configure").status_code == 200
+        missing = transition("start")
+        assert missing.status_code == 409, missing.text
+        assert "casing policy" in missing.json()["detail"]
+        assign_scope_policy(client, headers, well["id"], scope="drilling")
 
         started = transition("start")
         assert started.status_code == 200, started.text
@@ -755,6 +761,7 @@ def test_upcoming_wells_are_planned_started_and_can_return_to_planning():
 
         # A recorded spud on the other scope starts it from the daily-cost
         # register too, so the two registers can never disagree.
+        assign_scope_policy(client, headers, well["id"], scope="completion")
         progress = client.put(
             f"/api/v1/daily-cost/wells/{well['id']}/progress", headers=headers,
             json={"scope": "completion", "spud_at": "2026-03-02T08:00"},

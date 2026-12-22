@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
 from app.api.deps import Current, Db, owner, require  # noqa: F401 - owner used below
@@ -292,8 +293,10 @@ def list_intervals(well_id: str, db: Db, user: Current) -> list[dict[str, Any]]:
             "datum": row.datum,
             "work_kind": row.work_kind,
             "verification_state": row.verification_state,
+            "verified_at": row.verified_at.isoformat() if row.verified_at else None,
             "wat_report_date": row.wat_report_date.isoformat() if row.wat_report_date else None,
             "effective_from": row.effective_from.isoformat(),
+            "effective_to": row.effective_to.isoformat() if row.effective_to else None,
             "evidence": row.evidence,
             "source": row.source,
             "supersedes_id": row.supersedes_id,
@@ -438,25 +441,32 @@ def get_rig_assignments(
     return {
         "well_id": well.id,
         "well_code": well.well_code,
-        "assignments": [drilling_paths.rig_assignment_out(row) for row in rows],
+        "assignments": rows,
         "resolved_at": at.isoformat() if at else None,
     }
 
 
-@router.post("/wells/{well_id}/rig-assignments", status_code=201, dependencies=[Depends(require("rig-well:paths"))])
+@router.post(
+    "/wells/{well_id}/rig-assignments", status_code=201, response_model=dict[str, Any],
+    dependencies=[Depends(require("rig-well:paths"))],
+)
 def post_rig_assignment(
     well_id: str, data: dict[str, Any], request: Request, db: Db, user: Current
-) -> dict[str, Any]:
+) -> JSONResponse:
     well = _well_or_404(db, user, well_id)
     row = drilling_paths.create_rig_assignment(
         db, user.organization_id, well, data, actor=user, request=request
     )
+    # JSONResponse renders eagerly: a projection or encoding failure must not
+    # commit the assignment, any closed window, or the accompanying audit row.
+    response = JSONResponse(drilling_paths.rig_assignment_out(db, row), status_code=201)
     db.commit()
-    return drilling_paths.rig_assignment_out(row)
+    return response
 
 
 @router.post(
     "/wells/{well_id}/rig-assignments/{assignment_id}/close",
+    response_model=dict[str, Any],
     dependencies=[Depends(require("rig-well:paths"))],
 )
 def close_rig_assignment(
@@ -466,7 +476,7 @@ def close_rig_assignment(
     request: Request,
     db: Db,
     user: Current,
-) -> dict[str, Any]:
+) -> JSONResponse:
     well = _well_or_404(db, user, well_id)
     raw_to = data.get("effective_to")
     if not raw_to:
@@ -485,8 +495,9 @@ def close_rig_assignment(
         actor=user,
         request=request,
     )
+    response = JSONResponse(drilling_paths.rig_assignment_out(db, row))
     db.commit()
-    return drilling_paths.rig_assignment_out(row)
+    return response
 
 
 @router.get("/wells/{well_id}/policy-history", dependencies=[Depends(require("rig-well:read"))])
@@ -513,6 +524,7 @@ def get_policy_history(
 
 @router.post(
     "/wells/{well_id}/paths/{path_id}/policy",
+    response_model=dict[str, Any],
     dependencies=[Depends(require("rig-well:paths"))],
 )
 def post_path_policy(
@@ -522,13 +534,14 @@ def post_path_policy(
     request: Request,
     db: Db,
     user: Current,
-) -> dict[str, Any]:
+) -> JSONResponse:
     well = _well_or_404(db, user, well_id)
     row = drilling_paths.set_path_policy(
         db, user.organization_id, well, path_id, data, actor=user, request=request
     )
+    response = JSONResponse(drilling_paths.policy_out(row))
     db.commit()
-    return drilling_paths.policy_out(row)
+    return response
 
 
 @router.get("/wells/{well_id}/paths/{path_id}/policy-at", dependencies=[Depends(require("rig-well:read"))])

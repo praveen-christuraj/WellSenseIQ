@@ -314,18 +314,34 @@ def test_overview_and_read_permissions_are_workspace_scoped():
             "/api/v1/master-data/phases",
             headers=owner_headers,
             json={"code": "DRILL", "name": "Drilling"},
-        ).json()
-        summary = client.get("/api/v1/master-data/overview", headers=owner_headers)
-        assert summary.status_code == 200, summary.text
-        payload = summary.json()
-        assert payload["module_count"] == 13  # five reference lists, Services, Vendors, PO/SO Orders, Tangibles, four consumables
-        assert payload["active_records"] == 1
-        assert {module["key"] for module in payload["modules"]} == {
-            "uom", "currencies", "phases", "hole-sections", "activities", "services", "vendors", "po-so-orders",
-            "tangibles", "drill-bits", "mud-chemicals", "cement-additives", "fuel-types",
-        }
-        assert next(item for item in payload["modules"] if item["key"] == "phases")["active_count"] == 1
-        assert payload["recent_activity"]
+        )
+        assert phase.status_code == 201, phase.text
+        phase = phase.json()
+        south_headers = login(client, "south")
+        policy = client.post(
+            "/api/v1/master-data/casing-policies", headers=south_headers,
+            json={"code": "CPL-01", "name": "South completion policy", "policy_scope": "Completion"},
+        )
+        assert policy.status_code == 201, policy.text
+        expected_keys = sorted([
+            "uom", "currencies", "phases", "hole-sections", "casing-policies", "activities",
+            "services", "vendors", "po-so-orders", "tangibles", "drill-bits", "mud-chemicals",
+            "cement-additives", "fuel-types",
+        ])
+        for headers, active_module in ((owner_headers, "phases"), (south_headers, "casing-policies")):
+            summary = client.get("/api/v1/master-data/overview", headers=headers)
+            assert summary.status_code == 200, summary.text
+            payload = summary.json()
+            assert payload["module_count"] == len(expected_keys)
+            assert sorted(module["key"] for module in payload["modules"]) == expected_keys
+            assert (payload["active_records"], payload["deleted_records"]) == (1, 0)
+            assert {module["key"]: (module["active_count"], module["deleted_count"]) for module in payload["modules"]} == {
+                key: (int(key == active_module), 0) for key in expected_keys
+            }
+            assert payload["recent_activity"]
+            repeated = client.get("/api/v1/master-data/overview", headers=headers)
+            assert repeated.status_code == 200, repeated.text
+            assert repeated.json() == payload  # Reading the dashboard does not provision or duplicate records.
 
         with SessionLocal() as db:
             organization = db.scalar(select(Organization).where(Organization.slug == "north"))

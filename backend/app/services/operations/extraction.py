@@ -323,10 +323,14 @@ def extract(db, org, document_id, requested_day, user, request, target_id=None, 
     prior_profile = [
         (s.md_m, s.tvd_m, s.inc_deg)
         for s in db.scalars(
-            select(OpsSurvey).where(
-                OpsSurvey.organization_id == org,
-                OpsSurvey.well_id == well.id,
-                OpsSurvey.is_deleted.is_(False),
+            select(OpsSurvey).join(OpsDailyReport, OpsDailyReport.id == OpsSurvey.report_id).where(
+                OpsSurvey.organization_id == org, OpsDailyReport.organization_id == org,
+                OpsSurvey.well_id == well.id, OpsDailyReport.well_id == well.id,
+                OpsSurvey.scope == doc.scope, OpsDailyReport.scope == doc.scope,
+                OpsSurvey.path_id.is_(None), OpsSurvey.section_instance_id.is_(None),
+                OpsSurvey.is_deleted.is_(False), OpsSurvey.is_current.is_(True),
+                OpsDailyReport.is_deleted.is_(False),
+                func.lower(func.trim(OpsDailyReport.datum)) == (report.datum or "").strip().lower(),
                 OpsSurvey.md_m.is_not(None),
                 OpsSurvey.tvd_m.is_not(None),
             )

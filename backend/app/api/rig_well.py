@@ -2932,6 +2932,8 @@ def save_well_configuration(
     user: Current,
 ) -> WellConfigurationOut:
     well = _well_or_404(db, well_id, user.organization_id, include_deleted=False)
+    if data.scope == "drilling":
+        paths.lock_well(db, well)
     if well.scope_is_deleted(data.scope):
         raise HTTPException(
             status_code=409,
@@ -3021,7 +3023,8 @@ def save_well_configuration(
         if explicit_path_request:
             paths.require_enhanced_writes(db, user.organization_id)
         default_paths, paths_created = paths.ensure_default_paths(
-            db, user.organization_id, well, path_selection=data.path_selection, actor=user
+            db, user.organization_id, well, path_selection=data.path_selection, actor=user,
+            register_draft=not well.sections_for_scope("drilling"),
         )
         path_by_type = {path.path_type: path for path in default_paths}
         if not paths_created and any(section.path_role for section in data.sections):
@@ -3038,6 +3041,11 @@ def save_well_configuration(
     # then fails atomically as a row error instead of a late foreign-key fault.
     if data.scope == "drilling":
         paths.validate_supplied_identities(db, user.organization_id, well, data.sections)
+        mh = path_by_type.get("MH")
+        if mh and mh.origin == "added_by_revision":
+            supplied = {row.instance_id for row in data.sections}
+            if any(row.path_id == mh.id and row.instance_id not in supplied for row in well.sections_for_scope("drilling")):
+                raise HTTPException(status_code=422, detail="Keep every authorized Main Hole occurrence in the configuration. Remove approved scope only through a reviewed plan adjustment.")
 
     # Delete old rows through the ORM so the phase cascade is handled in the
     # same transaction. The configuration itself has one explicit audit event.
@@ -3097,8 +3105,7 @@ def save_well_configuration(
                     sort_order=phase_order,
                 )
             )
-    # Permanent wellbore identities: reserve one WB per distinct planned
-    # occurrence and freeze the first-authorized new-hole ranges (section 4.7).
+    # Reserve permanent occurrence identities. Draft saves do not authorize geometry.
     if data.scope == "drilling":
         db.flush()
         # The relationship was loaded for the delete pass above; expire it so
@@ -3147,7 +3154,11 @@ def transition_well(
             ),
         )
     well = _well_or_404(db, well_id, user.organization_id, include_deleted=False)
+    if data.scope == "drilling":
+        paths.lock_well(db, well)
     applied = well_lifecycle.apply_transition(db, well, data.scope, data.action, can)
+    if data.scope == "drilling" and data.action == "configure":
+        paths.freeze_original_plan(db, well, actor=user, reason=data.remarks)
     _record_audit(
         db, user=user,
         action="rollback" if applied.transition.direction == "rollback" else "update",

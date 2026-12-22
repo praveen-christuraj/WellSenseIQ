@@ -19,6 +19,7 @@ tests (see AGENT-PROMPT / plan A01-A46 notes).
 
 import os
 import tempfile
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 # Set the database before importing app modules (the engine is constructed at import).
@@ -30,11 +31,15 @@ os.environ["SECRET_KEY"] = "test-only-secret-do-not-deploy-12345"
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 
 from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
+from app.core.time import WAT, as_utc
 from app.main import app
 from app.models import Organization, Permission, Role, User
+from app.models.drilling_path import WellDrillingPath
+from well_fixture_helpers import assign_effective_path_policy, assign_scope_policy, set_wellbore_rollout
 
 PERMISSIONS = [
     *(f"rig-well:{action}" for action in (
@@ -63,11 +68,13 @@ def fresh_database():
     engine.dispose()
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
+    organization_ids = []
     with SessionLocal() as db:
         for slug in ("north", "south"):
             organization = Organization(slug=slug, name=f"{slug.title()} Energy")
             db.add(organization)
             db.flush()
+            organization_ids.append(organization.id)
             permissions = [Permission(organization_id=organization.id, key=key, description=key) for key in PERMISSIONS]
             owner_role = Role(organization_id=organization.id, name="Owner", is_owner=True, permissions=permissions)
             db.add(User(
@@ -93,7 +100,18 @@ def fresh_database():
                 roles=[approver_role],
             ))
         db.commit()
-    yield
+    try:
+        yield
+    finally:
+        # SQLite rejects DROP TABLE on a populated self-referencing RESTRICT
+        # FK. Detach only these test-owned edges after assertions, without
+        # disabling foreign keys during the tests or the next schema reset.
+        if engine.dialect.name == "sqlite":
+            with SessionLocal.begin() as db:
+                db.execute(update(WellDrillingPath).where(
+                    WellDrillingPath.organization_id.in_(organization_ids),
+                    WellDrillingPath.parent_path_id.is_not(None),
+                ).values(parent_path_id=None))
 
 
 def login(client: TestClient, organization: str = "north", *, email: str = "owner@example.com") -> dict[str, str]:
@@ -113,7 +131,8 @@ def _post(client, path, headers, payload, status=201):
 
 
 def _setup(client, headers):
-    """Well + configured PH plan + approved AFE with Mud and Cement allowances."""
+    """Well + configured PH plan + draft AFE with Mud and Cement allowances."""
+    set_wellbore_rollout(client, headers, management=True)
     _post(client, "/api/v1/master-data/currencies", headers, {
         "code": "USD", "name": "US Dollar", "symbol": "$",
     })
@@ -149,14 +168,7 @@ def _setup(client, headers):
         "objective": "Appraisal", "remarks": "",
     })
     # D3: a scope needs its casing policy before the first sheet auto-starts it.
-    casing = _post(client, "/api/v1/master-data/casing-policies", headers, {
-        "code": "STD-CAS", "name": "Standard Casing Policy", "policy_scope": "Drilling",
-    })
-    assigned = client.patch(
-        f"/api/v1/rig-well/wells/{well['id']}", headers=headers,
-        json={"drilling_casing_policy_id": casing["id"]},
-    )
-    assert assigned.status_code == 200, assigned.text
+    casing = assign_scope_policy(client, headers, well["id"], scope="drilling")
 
     # PH-only plan: one master on one path (section 4.5 — no MH placeholder).
     config = client.put(f"/api/v1/rig-well/wells/{well['id']}/configuration", headers=headers, json={
@@ -171,6 +183,10 @@ def _setup(client, headers):
         "action": "configure", "remarks": "Plan checked",
     })
     assert transition.status_code == 200, transition.text
+    assign_effective_path_policy(
+        client, headers, well["id"], config.json()["sections"][0]["path_id"],
+        policy_id=casing["id"], effective_from="2026-01-01T00:00:00+00:00",
+    )
 
     sub = _post(client, "/api/v1/rig-well/sub-activities", headers, {
         "well_id": well["id"], "sub_activity_code": "SA-1",
@@ -209,27 +225,30 @@ def _setup(client, headers):
     })
     assert estimate.status_code == 200, estimate.text
 
-    # A36 gate: the AFE runs its full lifecycle BEFORE any new master item
-    # exists, exactly like the production sequence (submit -> review -> approve).
-    for action, remarks in (
-        ("submit", "Submitted for review"),
-        ("review", "Reviewed by lead"),
-        ("approve", "Approved by management"),
-    ):
-        step = client.post(f"/api/v1/afe/afes/{afe['id']}/status", headers=headers, json={
-            "action": action, "remarks": remarks,
-        })
-        assert step.status_code == 200, step.text
-    approved = client.get(f"/api/v1/afe/afes/{afe['id']}", headers=headers)
-    assert approved.status_code == 200, approved.text
-    assert approved.json()["status"] == "approval"
-
     return {
         "well": well, "afe": afe, "hole_a": hole_a, "hole_c": hole_c, "hole_d": hole_d,
         "phase": phase, "activity": activity, "sub": sub, "vendor": vendor,
         "service": service, "group": group, "additive_type": additive_type,
         "casing": casing, "config": config.json(),
     }
+
+
+def _approve_coverage(client, headers, setup, path_ids):
+    """Approve a single AFE across the requested paths before posting costs."""
+    route = f"/api/v1/afe/afes/{setup['afe']['id']}"
+    for path_id in path_ids:
+        staged = _post(client, f"{route}/path-assignments", headers, {"path_id": path_id}, status=200)
+        assert {row["approval"] for row in staged} == {"pending"}
+    for action, remarks in (
+        ("submit", "Submitted for review"), ("review", "Reviewed by lead"), ("approve", "Approved by management"),
+    ):
+        step = _post(client, f"{route}/status", headers, {"action": action, "remarks": remarks}, status=200)
+    assert step["status"] == "approval"
+    assignments = client.get(f"{route}/path-assignments", headers=headers)
+    assert assignments.status_code == 200, assignments.text
+    assert {row["path_id"] for row in assignments.json()} == set(path_ids)
+    assert {row["approval"] for row in assignments.json()} == {"approved"}
+    return as_utc(datetime.fromisoformat(step["status_changed_at"])).astimezone(WAT).date()
 
 
 def _create_entry(client, headers, setup, cost_date, remarks="Night shift"):
@@ -277,7 +296,8 @@ def test_a36_a41_new_master_item_prices_from_its_history_and_is_never_restated()
 
         # The daily sheet locks its baseline FIRST — the item below does not
         # exist in any catalogue rate or budget line of that lock.
-        entry = _create_entry(client, headers, setup, "2026-10-10")
+        cost_date = _approve_coverage(client, headers, setup, [setup["config"]["sections"][0]["path_id"]])
+        entry = _create_entry(client, headers, setup, cost_date.isoformat())
 
         # A36: new master item after AFE approval and after the DC lock.
         chemical = _post(client, "/api/v1/master-data/mud-chemicals", headers, {
@@ -306,10 +326,12 @@ def test_a36_a41_new_master_item_prices_from_its_history_and_is_never_restated()
         assert Decimal(saved["entry"]["total_cost"]) == Decimal("100.00")
         assert Decimal(saved["comparison"]["actual_to_date"]) == Decimal("100.00")
 
-        # A41: the master price rises to $15 — the locked line must not move.
+        # A41: enter a backdated $15 rate so it would apply to the cost day
+        # without a snapshot. Use the preceding day to avoid a UTC/WAT
+        # midnight disagreement with the catalogue's future-date guard.
         revised = client.post(
             f"/api/v1/master-data/mud-chemicals/{chemical['id']}/revise", headers=headers,
-            json={"unit_rate": "15", "currency": "USD", "effective_date": "2026-10-11",
+            json={"unit_rate": "15", "currency": "USD", "effective_date": (cost_date - timedelta(days=1)).isoformat(),
                   "reason": "Market increase"},
         )
         assert revised.status_code == 200, revised.text
@@ -346,7 +368,8 @@ def test_a37_cement_additive_created_after_the_lock_prices_from_master():
     with TestClient(app) as client:
         headers = login(client)
         setup = _setup(client, headers)
-        entry = _create_entry(client, headers, setup, "2026-10-10")
+        cost_date = _approve_coverage(client, headers, setup, [setup["config"]["sections"][0]["path_id"]])
+        entry = _create_entry(client, headers, setup, cost_date.isoformat())
 
         additive = _post(client, "/api/v1/master-data/cement-additives", headers, {
             "additive_code": "CA-01", "additive_name": "Calcium chloride",
@@ -376,22 +399,6 @@ def test_a37_cement_additive_created_after_the_lock_prices_from_master():
 # --------------------------------------------------------------------------- #
 
 
-def _configure(client, headers, well_id, rows, *, path_selection=None):
-    payload = {"depth_unit": "m", "sections": rows}
-    if path_selection is not None:
-        payload["path_selection"] = path_selection
-    response = client.put(f"/api/v1/rig-well/wells/{well_id}/configuration", headers=headers, json=payload)
-    if response.status_code == 409 and "Reopen it as Draft" in response.text:
-        reopened = client.post(
-            f"/api/v1/rig-well/wells/{well_id}/transition",
-            headers=headers, json={"action": "draft", "remarks": "Reopen plan for edit"},
-        )
-        assert reopened.status_code == 200, reopened.text
-        response = client.put(f"/api/v1/rig-well/wells/{well_id}/configuration", headers=headers, json=payload)
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
 def test_a56_sheets_split_across_ph_mh_and_st_carry_their_own_path():
     with TestClient(app) as client:
         headers = login(client)
@@ -401,44 +408,42 @@ def test_a56_sheets_split_across_ph_mh_and_st_carry_their_own_path():
         # A late MH is only legal on the authority of a real approved revision
         # (F09), so the fixture records and approves one rather than passing a
         # placeholder reference.
-        assert client.put("/api/v1/rig-well/rollout", headers=headers,
-                          json={"enhanced_writes": True}).status_code == 200
+        started = client.post(f"/api/v1/rig-well/wells/{well_id}/transition", headers=headers, json={
+            "action": "start", "scope": "drilling", "remarks": "Begin drilling the PH",
+        })
+        assert started.status_code == 200, started.text
+        assert started.json()["status"] == "active"
+        ph_row = setup["config"]["sections"][0]
+        ph_id = ph_row["path_id"]
+        ph_active = _post(client, f"/api/v1/rig-well/wells/{well_id}/paths/{ph_id}/transition", headers, {
+            "status": "active", "reason": "Begin Pilot Hole drilling",
+        }, status=200)
+        assert ph_active["status"] == "active"
         approver = login(client, email="approver@example.com")
         revision = _post(client, f"/api/v1/rig-well/wells/{well_id}/plan-adjustments", headers, {
             "configuration_scope": "drilling",
             "reason": "Main hole added while drilling surface hole",
-            "sow_summary": "",
             "adds_path_type": "MH",
-            "sections": [
-                {"hole_section_id": setup["hole_a"]["id"], "from_depth": "0", "to_depth": "1000",
-                 "remarks": "", "phases": [{"phase_id": setup["phase"]["id"], "days": "10", "remarks": ""}]},
-                {"hole_section_id": setup["hole_c"]["id"], "from_depth": "0", "to_depth": "2000",
-                 "remarks": "", "phases": [{"phase_id": setup["phase"]["id"], "days": "5", "remarks": ""}]},
-            ],
+            "sections": [{
+                "hole_section_id": setup["hole_c"]["id"], "from_depth": "0", "to_depth": "2000",
+                "work_kind": "new_hole", "phases": [{"phase_id": setup["phase"]["id"], "days": "5"}],
+            }],
         })
         approved = client.post(
             f"/api/v1/rig-well/plan-adjustments/{revision['id']}/approve",
             headers=approver, json={"remarks": "Approved by the drilling authority"},
         )
         assert approved.status_code == 200, approved.text
-        mh = _post(client, f"/api/v1/rig-well/wells/{well_id}/paths", headers, {
-            "path_type": "MH", "origin": "added_by_revision",
-            "plan_adjustment_id": approved.json()["id"], "planned_td": "2000",
-        })
-        config = setup["config"]
-        ph_row = config["sections"][0]
-        _configure(client, headers, well_id, [
-            {"hole_section_id": setup["hole_a"]["id"], "from_depth": "0", "to_depth": "1000",
-             "remarks": "", "instance_id": ph_row["instance_id"],
-             "phases": [{"phase_id": setup["phase"]["id"], "days": "10", "remarks": ""}]},
-            {"hole_section_id": setup["hole_c"]["id"], "from_depth": "0", "to_depth": "500",
-             "remarks": "", "path_id": mh["id"],
-             "phases": [{"phase_id": setup["phase"]["id"], "days": "5", "remarks": ""}]},
-        ])
+        tree = client.get(f"/api/v1/rig-well/wells/{well_id}/paths", headers=headers)
+        assert tree.status_code == 200, tree.text
+        mh, = [path for path in tree.json()["paths"] if path["path_type"] == "MH"]
+        assert mh["plan_adjustment_id"] == revision["id"]
+        mh_row, = [section for section in tree.json()["sections"] if section["path_id"] == mh["id"]]
 
         # A real field decision opens ST-01 after verified drilling on PH.
         interval = _post(client, f"/api/v1/rig-well/wells/{well_id}/intervals", headers, {
-            "path_id": config["sections"][0]["path_id"], "from_md": "0", "to_md": "1000",
+            "path_id": ph_id, "section_instance_id": ph_row["instance_id"],
+            "from_md": "0", "to_md": "1000",
             "work_kind": "new_hole", "evidence": "Driller log",
         })
         verified = client.post(
@@ -446,29 +451,44 @@ def test_a56_sheets_split_across_ph_mh_and_st_carry_their_own_path():
             headers=headers, json={"state": "verified", "reason": "Signed log"},
         )
         assert verified.status_code == 200, verified.text
-        st = _post(client, f"/api/v1/rig-well/wells/{well_id}/paths/{config['sections'][0]['path_id']}/sidetracks",
-                   headers, {
-                       "decision_at": "2026-10-01T08:00:00+00:00",
-                       "reason": "Stuck pipe at 850 m", "evidence": "IR-1 + approval",
-                       "kickoff_md": "850",
-                   })
+        assert verified.json()["verification_state"] == "verified"
+        # The decision follows real authorization and verification timestamps;
+        # a retroactive decision could not rely on either of those records.
+        decision_at = datetime.now(timezone.utc)
+        st = _post(client, f"/api/v1/rig-well/wells/{well_id}/paths/{ph_id}/sidetracks", headers, {
+            "decision_at": decision_at.isoformat(),
+            "reason": "Stuck pipe at 850 m", "evidence": "IR-1 + approval",
+            "kickoff_md": "850", "incident_depth": "850",
+            "parent_section_instance_id": ph_row["instance_id"],
+        })
         assert st["origin"] == "unplanned_field_decision"
 
         # The ST earns its own plan row (explicit path_id — a multi-path well
         # never defaults a section to its first path).
-        _configure(client, headers, well_id, [
-            {"hole_section_id": setup["hole_a"]["id"], "from_depth": "0", "to_depth": "1000",
-             "remarks": "", "instance_id": config["sections"][0]["instance_id"],
-             "phases": [{"phase_id": setup["phase"]["id"], "days": "10", "remarks": ""}]},
-            {"hole_section_id": setup["hole_c"]["id"], "from_depth": "0", "to_depth": "500",
-             "remarks": "", "path_id": mh["id"],
-             "phases": [{"phase_id": setup["phase"]["id"], "days": "5", "remarks": ""}]},
-            {"hole_section_id": setup["hole_d"]["id"], "from_depth": "850", "to_depth": "1400",
-             "remarks": "", "path_id": st["id"],
-             "phases": [{"phase_id": setup["phase"]["id"], "days": "3", "remarks": ""}]},
-        ])
-        assert client.post(f"/api/v1/rig-well/wells/{well_id}/transition", headers=headers,
-                           json={"action": "configure", "remarks": "Plan checked"}).status_code == 200
+        transition_path = f"/api/v1/rig-well/wells/{well_id}/transition"
+        _post(client, transition_path, headers, {"action": "draft", "remarks": "Stage the sidetrack plan"}, status=200)
+        configured = client.put(f"/api/v1/rig-well/wells/{well_id}/configuration", headers=headers, json={
+            "depth_unit": "m", "sections": [
+                {"hole_section_id": setup["hole_a"]["id"], "from_depth": "0", "to_depth": "1000",
+                 "remarks": "", "path_id": ph_id, "instance_id": ph_row["instance_id"],
+                 "phases": [{"phase_id": setup["phase"]["id"], "days": "10", "remarks": ""}]},
+                {"hole_section_id": setup["hole_c"]["id"], "from_depth": "0", "to_depth": "2000",
+                 "remarks": "", "path_id": mh["id"], "instance_id": mh_row["id"],
+                 "phases": [{"phase_id": setup["phase"]["id"], "days": "5", "remarks": ""}]},
+                {"hole_section_id": setup["hole_d"]["id"], "from_depth": "850", "to_depth": "1400",
+                 "remarks": "", "path_id": st["id"],
+                 "phases": [{"phase_id": setup["phase"]["id"], "days": "3", "remarks": ""}]},
+            ],
+        })
+        assert configured.status_code == 200, configured.text
+        _post(client, transition_path, headers, {"action": "configure", "remarks": "Plan checked"}, status=200)
+        for branch_id in (mh["id"], st["id"]):
+            activated = _post(client, f"/api/v1/rig-well/wells/{well_id}/paths/{branch_id}/transition", headers, {
+                "status": "active", "reason": "Begin drilling the authorized branch",
+            }, status=200)
+            assert activated["status"] == "active"
+        approved_day = _approve_coverage(client, headers, setup, [ph_id, mh["id"], st["id"]])
+
 
         # One master item for the override-priced sheets.
         chemical = _post(client, "/api/v1/master-data/mud-chemicals", headers, {
@@ -492,9 +512,11 @@ def test_a56_sheets_split_across_ph_mh_and_st_carry_their_own_path():
             assert Decimal(saved["entry"]["total_cost"]) == Decimal(str(amount))
             return saved["entry"]
 
-        ph_entry = sheet("2026-10-10", "hole_a", 200, "PH drilling day")
-        mh_entry = sheet("2026-10-11", "hole_c", 100, "MH drilling day")
-        st_entry = sheet("2026-10-12", "hole_d", 200, "ST drilling day")
+        # Three consecutive days at or after the shared funding approval.
+        first_cost_day = approved_day
+        ph_entry = sheet(first_cost_day.isoformat(), "hole_a", 200, "PH drilling day")
+        mh_entry = sheet((first_cost_day + timedelta(days=1)).isoformat(), "hole_c", 100, "MH drilling day")
+        st_entry = sheet((first_cost_day + timedelta(days=2)).isoformat(), "hole_d", 200, "ST drilling day")
 
         tree = client.get(f"/api/v1/rig-well/wells/{well_id}/paths", headers=headers).json()
         path_by_type = {p["path_type"]: p["id"] for p in tree["paths"]}

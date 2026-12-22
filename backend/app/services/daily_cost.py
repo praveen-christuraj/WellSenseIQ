@@ -25,9 +25,10 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, time as dt_time, timedelta, timezone
 from decimal import Decimal, DecimalException, ROUND_HALF_UP
+from functools import cached_property
 from typing import Any, Iterable, Sequence
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
@@ -35,9 +36,10 @@ from sqlalchemy import Date, Numeric, Select, String, and_, case, exists, func, 
 from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.core.time import WAT, as_utc
 from app.core.units import depth_to_meters, normalize_depth_unit
 from app.models.drilling_path import (
-    DailyCostPathWorksheet,
+    AfePathAssignment, DailyCostPathWorksheet,
     DailyCostSupplementalRateSnapshot,
     WellDrillingPath,
     WellSectionInstance,
@@ -51,16 +53,18 @@ from app.models import (
     DailyCostWellRateBaseline, DrillBit, FuelType, HoleSection, LihCostEntry, MudChemical, MudCostEntry, Phase, Rig,
     Service, Tangible, Vendor, Well, WellPhase, WellSection, WellSubActivity,
 )
-from app.models.daily_cost import OTHER_EXPENSE_TYPE_LABELS, DailyCostUnplannedSection, DailyCostUnplannedSectionPhase
+from app.models.daily_cost import (
+    OTHER_EXPENSE_TYPE_LABELS, DailyCostCommonAllocation, DailyCostUnplannedSection, DailyCostUnplannedSectionPhase,
+)
 from app.models.entities import User
 from app.models.rig_well import WELL_CLOSED_STATUSES, now as _model_now, uid
-from app.schemas.afe import AfeEstimateOut
+from app.schemas.afe import AfeEstimateOut, AfeFundingAward
 from app.schemas.daily_cost import (
     DailyCostUnplannedPhaseOut,
     DailyCostUnplannedSectionIn,
     DailyCostUnplannedSectionOut,
     DailyCostUnplannedSectionUpdate,
-    ALL_COST_GROUPS, OTHER_EXPENSE_MIN_REMARKS, TRACKED_COST_GROUPS,
+    ALL_COST_GROUPS, DAILY_COST_MAX_LINES, OTHER_EXPENSE_MIN_REMARKS, TRACKED_COST_GROUPS,
     DailyCostAfeOption, DailyCostAfePosition, DailyCostBaselineBudgetOut, DailyCostBaselineOut,
     DailyCostBudgetComparison, DailyCostCatalogueOption, DailyCostComparison,
     DailyCostComparisonGroup, DailyCostConsumableLineIn, DailyCostConsumableLineOut,
@@ -81,7 +85,7 @@ from app.schemas.daily_cost import (
     DailyCostWellMudOverviewItem,
     DailyCostWellProgressUpdate, DailyCostWellSummary, DailyCostWellTotals,
     DailyCostForecast, DailyCostOutOfScope, DailyCostOutOfScopeLine, DailyCostCriteriaRow,
-    DailyCostWorksheetOut,
+    DailyCostAttributionAmount, DailyCostCommonAllocationIn, DailyCostWorksheetIn, DailyCostWorksheetOut,
 )
 from app.services import afe as afe_service
 from app.services import audit
@@ -410,7 +414,15 @@ def _get_entry(
     *,
     deleted: bool | None = False,
     lock: bool = False,
+    lock_well: bool = False,
 ) -> DailyCostEntry:
+    if lock_well:
+        well_id = db.scalar(select(DailyCostEntry.well_id).where(
+            DailyCostEntry.id == entry_id, DailyCostEntry.organization_id == organization_id,
+        ))
+        # Match the AFE funding/engineering write order: well first, then header.
+        if well_id is None or _lock_row_id(db, Well, Well.id == well_id, Well.organization_id == organization_id) is None:
+            raise HTTPException(status_code=404, detail="Daily cost entry not found in this workspace")
     if lock:
         # Lock first, load second: the lock must not join (see _lock_row_id) while
         # the sheet and its baseline still need their usual eager loading.
@@ -648,6 +660,7 @@ def resolve_catalogue_rate(
     baseline: DailyCostWellRateBaseline | None,
     well_id: str = "",
     capture_actor: str = "",
+    capture_snapshot: bool = True,
 ) -> dict[str, Any]:
     """Section 5.5 resolution for one catalogue item on one sheet.
 
@@ -732,7 +745,7 @@ def resolve_catalogue_rate(
         )
     rate, currency, revision_number, effective_date = priced
     snapshot: DailyCostSupplementalRateSnapshot | None = None
-    if baseline is not None:
+    if baseline is not None and capture_snapshot:
         existing = db.scalar(
             select(DailyCostSupplementalRateSnapshot).where(
                 DailyCostSupplementalRateSnapshot.organization_id == organization_id,
@@ -1495,9 +1508,13 @@ def _created_day_or_503(db: Session, organization_id: str, entry_id: str) -> Dai
 def create_entry(db: Session, organization_id: str, data: DailyCostEntryCreate, user: User, request: Request | None) -> DailyCostDayOut:
     try:
         with _WRITE_LOCK:
+            if _lock_row_id(db, Well, Well.id == data.well_id, Well.organization_id == organization_id) is None:
+                raise HTTPException(status_code=422, detail="Select an active well from this workspace")
             # The AFE selects the independent Drilling or Completion well plan.
             # Validate that scope, never the legacy Drilling columns by default.
             afe = _afe_or_422(db, organization_id, data.afe_id, data.well_id)
+            if _has_path_funding(db, organization_id, afe.id) and _dated_award(db, organization_id, afe, data.cost_date) is None:
+                raise _no_dated_coverage(data.cost_date)
             entry_scope = afe.configuration_scope if afe.configuration_scope in ("drilling", "completion") else "drilling"
             well = _well_or_422(db, organization_id, data.well_id, entry_scope)
             has_sub_activity = db.scalar(
@@ -1746,6 +1763,7 @@ def _resolve_fx(
     line_exchange_rate: Decimal | None = None,
     entry_usd_fx: Decimal = Decimal("1"),
     extra_rates: dict[str, Decimal] | None = None,
+    saved_line: Any | None = None,
 ) -> tuple[Decimal, Decimal]:
     """Return ``(factor_to_entry_standard, factor_to_usd)`` for ``currency``.
 
@@ -1756,6 +1774,10 @@ def _resolve_fx(
     code = (currency or "").strip().upper()
     if not code:
         raise HTTPException(status_code=422, detail=f"{label}: enter a currency")
+    if (saved_line is not None and code == saved_line.currency.upper()
+            and saved_line.exchange_rate > 0 and saved_line.usd_exchange_rate > 0
+            and line_exchange_rate in (None, saved_line.usd_exchange_rate)):
+        return Decimal(saved_line.exchange_rate), Decimal(saved_line.usd_exchange_rate)
     entry_std = (baseline.standard_currency or "USD").strip().upper()
     conversion = {row.currency_code.upper(): Decimal(row.rate) for row in baseline.exchange_rates}
     if extra_rates:
@@ -1838,9 +1860,6 @@ def _base_fields(
     require_section: bool = False,
     quantity_unit: str = "unit",
     existing_row: Any | None,
-    snapshots: dict[tuple[str, str], DailyCostCatalogueRateSnapshot],
-    entry_usd_fx: Decimal = Decimal("1"),
-    extra_rates: dict[str, Decimal] | None = None,
 ) -> tuple[dict[str, Any], Activity, DailyCostBaselineSection | None, DailyCostBaselinePhase | None, Vendor | None, WellSubActivity]:
     existing = existing_row is not None
     activity = _get_activity(db, entry.organization_id, data.activity_id, existing=existing, label=label)
@@ -1856,7 +1875,7 @@ def _base_fields(
             hole_section_id=data.hole_section_id,
             phase_id=data.phase_id,
             require_section=require_section,
-            section_instance_id=getattr(data, "section_instance_id", None),
+            section_instance_id=data.section_instance_id,
         )
     entry_scope = (
         entry.afe.configuration_scope
@@ -1877,19 +1896,6 @@ def _base_fields(
     override = Decimal(data.override_rate) if data.override_rate is not None else None
     revision_number = None
     effective_date = None
-    if data.override_rate is None and data.currency:
-        code_currency = data.currency.strip().upper()
-    fx_factor = Decimal("0")
-    usd_fx_factor = Decimal("1")
-    if code_currency:
-        fx_factor, usd_fx_factor = _resolve_fx(
-            entry.baseline,
-            code_currency,
-            label,
-            line_exchange_rate=data.exchange_rate,
-            entry_usd_fx=entry_usd_fx,
-            extra_rates=extra_rates,
-        )
     depth_unit = normalize_depth_unit(getattr(data, "actual_depth_unit", "m"))
     depth_input = (
         Decimal(data.actual_depth).quantize(MONEY, rounding=ROUND_HALF_UP)
@@ -1918,7 +1924,7 @@ def _base_fields(
             "sub_activity_party_snapshot": sub_activity.responsible_party if sub_activity else "",
             "hole_section_id": section.hole_section_id if section else None,
             "section_instance_id": getattr(section, "section_instance_id", None),
-            "worksheet_id": resolve_line_worksheet(db, entry, data=data, section=section),
+            "worksheet_id": None,  # Assigned after pricing and historical scope checks.
             "phase_id": phase.phase_id if phase else None,
             "unplanned_section_id": unplanned.id if unplanned is not None else None,
             "classification": classification,
@@ -1931,10 +1937,10 @@ def _base_fields(
             "captured_rate": Decimal("0"),
             "override_rate": override,
             "currency": code_currency,
-            "exchange_rate": fx_factor,
+            "exchange_rate": Decimal("0"),
             "amount": Decimal("0.00"),
             "standard_amount": Decimal("0.00"),
-            "usd_exchange_rate": usd_fx_factor,
+            "usd_exchange_rate": Decimal("1"),
             "usd_amount": Decimal("0.00"),
             "actual_depth": depth_meters,
             "actual_depth_input": depth_input,
@@ -2143,9 +2149,6 @@ def _normalise_service(
         label=f"Service {service.service_code}",
         quantity_unit=line.quantity_unit,
         existing_row=old,
-        snapshots=snapshots,
-        entry_usd_fx=entry_usd_fx,
-        extra_rates=extra_rates,
     )
     default_vendor = None
     if line.vendor_id is None and service.vendor_id:
@@ -2165,7 +2168,9 @@ def _normalise_service(
             status_code=422,
             detail=f"Service {service.service_code}: manual actual-cost breakdowns can only be used with one AFE cost item; keep them separate from multi-item rate detail.",
         )
-    if any(spec is not None and not spec.baseline_service_rate_id for spec in specs):
+    if any(spec is not None and not spec.baseline_service_rate_id for spec in specs) and not (
+        len(specs) == 1 and specs[0] is not None and specs[0].override_rate is not None
+    ):
         raise HTTPException(status_code=422, detail=f"Service {service.service_code}: each selected AFE cost item must identify its locked rate")
     component_fields: list[dict[str, Any]] = []
     audit_changes: list[tuple[Any, ...]] = []
@@ -2241,10 +2246,15 @@ def _normalise_service(
             raise HTTPException(status_code=422, detail=f"Service {service.service_code}: a currency is required")
         if component_line.override_rate is None and base_currency and currency != base_currency:
             raise HTTPException(status_code=422, detail=f"Service {service.service_code}: daily rate currency must match the locked AFE rate ({base_currency})")
+        saved_component = None
+        if old is not None and entry_usd_fx == entry.usd_exchange_rate:
+            saved_component = next((item for item in old.rate_items if item.baseline_service_rate_id == component_rate_id), None)
+            if saved_component is None and not old.rate_items and old.baseline_service_rate_id == component_rate_id:
+                saved_component = old
         factor, usd_fx = _resolve_fx(
             entry.baseline, currency, f"Service {service.service_code}",
             line_exchange_rate=component_line.exchange_rate,
-            entry_usd_fx=entry_usd_fx, extra_rates=extra_rates,
+            entry_usd_fx=entry_usd_fx, extra_rates=extra_rates, saved_line=saved_component,
         )
         if component_line.exchange_rate is not None and extra_rates is not None:
             extra_rates[currency] = factor
@@ -2343,6 +2353,7 @@ def _normalise_catalogue_line(
     tangible: bool,
     entry_usd_fx: Decimal = Decimal("1"),
     extra_rates: dict[str, Decimal] | None = None,
+    capture_snapshot: bool = True,
 ) -> tuple[dict[str, Any], Any | None, str]:
     label_group = "Tangible" if tangible else "Consumable"
     old = _check_line_id(line.id, existing_rows, label_group)
@@ -2359,9 +2370,6 @@ def _normalise_catalogue_line(
         require_section=not tangible,
         quantity_unit="unit",
         existing_row=old,
-        snapshots=snapshots,
-        entry_usd_fx=entry_usd_fx,
-        extra_rates=extra_rates,
     )
     snapshot = snapshots.get((kind, item.id))
     # Section 5.5: a line already priced from a supplemental snapshot keeps
@@ -2372,9 +2380,15 @@ def _normalise_catalogue_line(
     supplemental_effective: date | None = None
     old_supplemental: DailyCostSupplementalRateSnapshot | None = None
     if old is not None and getattr(old, "supplemental_rate_snapshot_id", None):
-        old_supplemental = db.get(
-            DailyCostSupplementalRateSnapshot, old.supplemental_rate_snapshot_id
-        )
+        old_supplemental = db.scalar(select(DailyCostSupplementalRateSnapshot).where(
+            DailyCostSupplementalRateSnapshot.id == old.supplemental_rate_snapshot_id,
+            DailyCostSupplementalRateSnapshot.organization_id == entry.organization_id,
+            DailyCostSupplementalRateSnapshot.rate_baseline_id == entry.rate_baseline_id,
+            DailyCostSupplementalRateSnapshot.item_kind == kind,
+            DailyCostSupplementalRateSnapshot.item_id == item_id,
+            or_(DailyCostSupplementalRateSnapshot.effective_date.is_(None),
+                DailyCostSupplementalRateSnapshot.effective_date <= entry.cost_date),
+        ))
 
     def _lock_supplemental() -> tuple[Decimal, str]:
         """Run the §5.5 four-step resolver and remember its snapshot for this line."""
@@ -2387,6 +2401,7 @@ def _normalise_catalogue_line(
             cost_date=entry.cost_date,
             baseline=entry.rate_baseline,
             well_id=entry.well_id,
+            capture_snapshot=capture_snapshot,
         )
         supplemental_id = resolved["snapshot_id"]
         supplemental_revision = resolved["revision_number"]
@@ -2469,6 +2484,7 @@ def _normalise_catalogue_line(
         line_exchange_rate=line.exchange_rate,
         entry_usd_fx=entry_usd_fx,
         extra_rates=extra_rates,
+        saved_line=old if entry_usd_fx == entry.usd_exchange_rate else None,
     )
     if line.exchange_rate is not None and extra_rates is not None:
         extra_rates[currency] = factor
@@ -2573,9 +2589,6 @@ def _normalise_other_expense(
         label=f"Other expense {type_label}",
         quantity_unit=line.quantity_unit,
         existing_row=old,
-        snapshots={},  # no catalogue rate book applies to an unbudgeted charge
-        entry_usd_fx=entry_usd_fx,
-        extra_rates=extra_rates,
     )
     currency = (line.currency or entry.standard_currency).upper()
     factor, usd_fx = _resolve_fx(
@@ -2585,6 +2598,7 @@ def _normalise_other_expense(
         line_exchange_rate=line.exchange_rate,
         entry_usd_fx=entry_usd_fx,
         extra_rates=extra_rates,
+        saved_line=old if entry_usd_fx == entry.usd_exchange_rate else None,
     )
     if line.exchange_rate is not None and extra_rates is not None:
         extra_rates[currency] = factor
@@ -2615,6 +2629,14 @@ def _normalise_other_expense(
     return base, old, _label(line.expense_type, type_label)
 
 
+def _service_allocation_scope(fields: dict[str, Any]) -> tuple[str, str, str, str, str, str]:
+    return (
+        fields.get("activity_id") or "", fields.get("sub_activity_id") or "",
+        fields.get("section_instance_id") or fields.get("hole_section_id") or "",
+        fields.get("phase_id") or "", fields.get("worksheet_id") or "", fields.get("unplanned_section_id") or "",
+    )
+
+
 def _club_duplicate_service_fields(services: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Collapse repeated payload rows for the same service allocation.
 
@@ -2623,26 +2645,28 @@ def _club_duplicate_service_fields(services: list[dict[str, Any]]) -> list[dict[
     error rather than silently double billing.
     """
     result: list[dict[str, Any]] = []
-    positions: dict[tuple[str, str, str, str, str], int] = {}
+    positions: dict[tuple[str, ...], int] = {}
     for fields in services:
-        key = (
-            fields["service_id"], fields.get("activity_id") or "",
-            fields.get("sub_activity_id") or "", fields.get("hole_section_id") or "",
-            fields.get("phase_id") or "",
-        )
+        key = (fields["service_id"], *_service_allocation_scope(fields))
         index = positions.get(key)
         if index is None:
             positions[key] = len(result)
             result.append(fields)
             continue
         current = result[index]
+        if current.get("_existing") and fields.get("_existing"):
+            # Two independently saved identities are never collapsed on resave.
+            raise HTTPException(status_code=422, detail="Two saved service lines use the same activity and worksheet scope. Review them before merging.")
+        if fields.get("_existing"):
+            current, fields = fields, current
+            result[index] = current
         current_items = list(current.get("rate_items") or [])
         next_items = list(fields.get("rate_items") or [])
         current_ids = {item.baseline_service_rate_id for item in current_items if item.baseline_service_rate_id}
         next_ids = {item.baseline_service_rate_id for item in next_items if item.baseline_service_rate_id}
         if not next_items or not current_items or current_ids.intersection(next_ids):
             code = fields.get("service_code_snapshot") or fields["service_id"]
-            raise HTTPException(status_code=422, detail=f"Service {code}: the same AFE cost item is already entered under this activity, sub activity and scope.")
+            raise HTTPException(status_code=422, detail=f"Service {code}: the same AFE cost item is already entered under this activity, sub activity and scope. Use a different sub activity for distinct work.")
         if current.get("currency") != fields.get("currency") or current.get("exchange_rate") != fields.get("exchange_rate"):
             code = fields.get("service_code_snapshot") or fields["service_id"]
             raise HTTPException(status_code=422, detail=f"Service {code}: cost items combined on one line must use the same currency and exchange rate.")
@@ -2669,14 +2693,10 @@ def _reject_duplicate_service_sub_activity(services: list[dict[str, Any]]) -> No
     Different locked AFE rates are retained as children of that row. The exact
     rate id, rather than its display category, identifies a duplicate component.
     """
-    parent_keys: set[tuple[str, str, str, str, str]] = set()
-    allocation_hours: dict[tuple[str, str, str, str, str, str], Decimal] = {}
+    parent_keys: set[tuple[str, ...]] = set()
+    allocation_hours: dict[tuple[str, ...], Decimal] = {}
     for fields in services:
-        identity = (
-            fields["service_id"], fields.get("activity_id") or "",
-            fields.get("sub_activity_id") or "", fields.get("hole_section_id") or "",
-            fields.get("phase_id") or "",
-        )
+        identity = (fields["service_id"], *_service_allocation_scope(fields))
         if identity in parent_keys:
             code = fields.get("service_code_snapshot") or fields["service_id"]
             sub = fields.get("sub_activity_code_snapshot") or "the same sub activity"
@@ -2714,14 +2734,14 @@ def _reject_duplicate_service_sub_activity(services: list[dict[str, Any]]) -> No
 
     totals: dict[tuple[str, str], Decimal] = defaultdict(lambda: Decimal("0"))
     for key, hours in allocation_hours.items():
-        service_id, _activity, _sub, _section, _phase, category = key
+        service_id, category = key[0], key[-1]
         totals[(service_id, category)] += hours
         if totals[(service_id, category)] > 24:
             service = next((row for row in services if row["service_id"] == service_id), {})
             code = service.get("service_code_snapshot") or service_id
             raise HTTPException(status_code=422, detail=f"Service {code}: total allocated {category} hours cannot exceed 24 on one daily sheet")
 
-    operational_hours: dict[tuple[str, str, str, str, str], Decimal] = {}
+    operational_hours: dict[tuple[str, ...], Decimal] = {}
     for fields in services:
         components = fields.get("rate_items") or [{
             "charge_category": fields.get("charge_category"),
@@ -2737,11 +2757,7 @@ def _reject_duplicate_service_sub_activity(services: list[dict[str, Any]]) -> No
             and item_value(item, "quantity_unit", fields.get("quantity_unit")) == "hours"
         ]
         if durations:
-            key = (
-                fields.get("classification") or "Planned", fields.get("activity_id") or "",
-                fields.get("sub_activity_id") or "", fields.get("hole_section_id") or "",
-                fields.get("phase_id") or "",
-            )
+            key = (fields.get("classification") or "Planned", *_service_allocation_scope(fields))
             operational_hours[key] = max(operational_hours.get(key, Decimal("0")), max(durations))
     total_operational_hours = sum(operational_hours.values(), Decimal("0"))
     if total_operational_hours > Decimal("24"):
@@ -2780,6 +2796,9 @@ def _normalize_payload(
     db: Session,
     entry: DailyCostEntry,
     payload: DailyCostSaveIn,
+    worksheets: _Worksheets,
+    *,
+    append: bool = False,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -2805,52 +2824,71 @@ def _normalize_payload(
     tangibles: list[dict[str, Any]] = []
     other_expenses: list[dict[str, Any]] = []
     staged: list[tuple[int, Any, Any | None, dict[str, Any]]] = []
-    payload_pos = 0
 
-    for order, line in enumerate(payload.services):
-        fields, old, label = _normalise_service(
+    def preserving_input(line: Any, model: type[Any]) -> Any:
+        old = existing_maps[model].get(line.id)
+        # An omitted occurrence on an existing line preserves the exact locked
+        # scope. A different explicit master is an intentional scope change.
+        if old is None:
+            return line
+        preserved = {key: getattr(old, key) for key in ("hole_section_id", "phase_id") if key not in line.model_fields_set}
+        if line.section_instance_id is None and preserved.get("hole_section_id", line.hole_section_id) == old.hole_section_id:
+            preserved["section_instance_id"] = old.section_instance_id
+        return line.model_copy(update=preserved) if preserved else line
+
+    if append:
+        # Keep imported-to rows exactly as stored, including historical rates,
+        # FX, manual rates and relationships; never reprice them to append rows.
+        for model, group in zip(LINE_RELATIONSHIP, (services, consumables, tangibles, other_expenses), strict=True):
+            for row in existing_maps[model].values():
+                group.append({column.key: getattr(row, column.key) for column in model.__table__.columns})
+                group[-1]["_existing"] = True
+                if model is DailyCostServiceLine:
+                    group[-1].update(rate_items=list(row.rate_items), cost_items=list(row.cost_items))
+
+    def stage(group: list[dict[str, Any]], line: Any, fields: dict[str, Any], old: Any | None) -> None:
+        fields["sort_order"] = len(group)
+        fields["id"] = old.id if old else uid()
+        fields["_existing"] = old is not None
+        fields["worksheet_id"] = worksheets.resolve_line(line, old, fields)
+        group.append(fields)
+        staged.append((len(staged), line, old, fields))
+
+    for line in payload.services:
+        line = preserving_input(line, DailyCostServiceLine)
+        fields, old, _ = _normalise_service(
             db, entry, line, existing_maps[DailyCostServiceLine], snapshots, budgets,
             entry_usd_fx=entry_usd_fx, extra_rates=extra_rates,
         )
-        fields["sort_order"] = order
-        fields["id"] = old.id if old else uid()
-        services.append(fields)
-        staged.append((payload_pos, line, old, fields))
-        payload_pos += 1
+        stage(services, line, fields, old)
     services = _club_duplicate_service_fields(services)
     _reject_duplicate_service_sub_activity(services)
-    for order, line in enumerate(payload.consumables):
-        fields, old, label = _normalise_catalogue_line(
+    for line in payload.consumables:
+        line = preserving_input(line, DailyCostConsumableLine)
+        fields, old, _ = _normalise_catalogue_line(
             db, entry, line, CONSUMABLE_KIND_MODEL[line.item_kind][0], line.item_kind, line.item_id,
             existing_maps[DailyCostConsumableLine], snapshots, budgets, tangible=False,
-            entry_usd_fx=entry_usd_fx, extra_rates=extra_rates,
+            entry_usd_fx=entry_usd_fx, extra_rates=extra_rates, capture_snapshot=worksheets.persist,
         )
-        fields["sort_order"] = order
-        fields["id"] = old.id if old else uid()
-        consumables.append(fields)
-        staged.append((payload_pos, line, old, fields))
-        payload_pos += 1
-    for order, line in enumerate(payload.tangibles):
-        fields, old, label = _normalise_catalogue_line(
+        stage(consumables, line, fields, old)
+    for line in payload.tangibles:
+        line = preserving_input(line, DailyCostTangibleLine)
+        fields, old, _ = _normalise_catalogue_line(
             db, entry, line, Tangible, "tangible", line.tangible_id,
             existing_maps[DailyCostTangibleLine], snapshots, budgets, tangible=True,
-            entry_usd_fx=entry_usd_fx, extra_rates=extra_rates,
+            entry_usd_fx=entry_usd_fx, extra_rates=extra_rates, capture_snapshot=worksheets.persist,
         )
-        fields["sort_order"] = order
-        fields["id"] = old.id if old else uid()
-        tangibles.append(fields)
-        staged.append((payload_pos, line, old, fields))
-        payload_pos += 1
-    for order, line in enumerate(payload.other_expenses):
-        fields, old, label = _normalise_other_expense(
+        stage(tangibles, line, fields, old)
+    for line in payload.other_expenses:
+        line = preserving_input(line, DailyCostOtherExpenseLine)
+        fields, old, _ = _normalise_other_expense(
             db, entry, line, existing_maps[DailyCostOtherExpenseLine],
             entry_usd_fx=entry_usd_fx, extra_rates=extra_rates,
         )
-        fields["sort_order"] = order
-        fields["id"] = old.id if old else uid()
-        other_expenses.append(fields)
-        staged.append((payload_pos, line, old, fields))
-        payload_pos += 1
+        stage(other_expenses, line, fields, old)
+
+    if any(len(group) > DAILY_COST_MAX_LINES for group in (services, consumables, tangibles, other_expenses)):
+        raise HTTPException(status_code=422, detail=f"A daily sheet can hold at most {DAILY_COST_MAX_LINES} lines per cost group.")
 
     # Assign monotonic depth_entry_seq so the actual depth for (date, well, section)
     # strictly equals the LAST depth value entered in the daily cost register.
@@ -2961,9 +2999,7 @@ def _upsert_lines(
         next_sort = max((row.sort_order for row in entry.baseline.exchange_rates), default=-1) + 1
         for code, rate_val in sorted(extra_rates.items()):
             existing_rate = by_code.get(code.upper())
-            if existing_rate is not None:
-                existing_rate.rate = _fx(rate_val)
-            else:
+            if existing_rate is None:
                 entry.baseline.exchange_rates.append(
                     DailyCostBaselineExchangeRate(
                         id=uid(),
@@ -3341,65 +3377,6 @@ def _recon_fact_to_union_row(fact: Any) -> dict[str, Any]:
         "amount": fact.delta_standard,
         "standard_amount": fact.delta_standard,
     }
-
-
-def _derive_entry_path(db: Session, entry: DailyCostEntry, hole_section_ids: set[str]) -> str | None:
-    """Section 5.6: attribute the sheet to the single path its sections map to.
-
-    A sheet's lines carry hole-section master ids only; the durable path
-    identity lives on the live well configuration. Every used section must
-    resolve to the same path (uniquely per section, by master id and, when the
-    master occurs on several paths, by the frozen plan depths). A sheet that
-    spans two paths — or a completion-scope sheet — carries no path.
-    """
-    if not hole_section_ids:
-        return None
-    well = db.get(Well, entry.well_id)
-    if well is None:
-        return None
-    live_rows = list(
-        db.scalars(
-            select(WellSection).where(
-                WellSection.organization_id == entry.organization_id,
-                WellSection.well_id == entry.well_id,
-                WellSection.hole_section_id.in_(hole_section_ids),
-            )
-        ).all()
-    )
-    baseline_by_master = {
-        section.hole_section_id: section for section in entry.baseline.well_sections
-    }
-    resolved: set[str] = set()
-    for master_id in hole_section_ids:
-        candidates = [row for row in live_rows if row.hole_section_id == master_id and row.path_id]
-        if not candidates:
-            continue
-        candidate_paths = {row.path_id for row in candidates}
-        if len(candidate_paths) == 1:
-            resolved.add(next(iter(candidate_paths)))
-            continue
-        # The same master legitimately occurs on several paths; the frozen
-        # plan depths pick the occurrence this sheet actually billed against.
-        base = baseline_by_master.get(master_id)
-        if base is None:
-            resolved = set()  # ambiguous and unbreakable → no path
-            break
-        matched = {
-            row.path_id
-            for row in candidates
-            if depth_to_meters(row.from_depth, well.depth_unit) == Decimal(base.from_depth)
-            and depth_to_meters(row.to_depth, well.depth_unit) == Decimal(base.to_depth)
-        }
-        if len(matched) == 1:
-            resolved.add(next(iter(matched)))
-        elif not matched:
-            continue
-        else:
-            resolved = set()
-            break
-    if len(resolved) == 1:
-        return next(iter(resolved))
-    return None
 
 
 def _entry_out(
@@ -4475,12 +4452,16 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
         sum((Decimal(row.standard_amount) for _, row in actual_all if row.classification == "NPT"), Decimal("0"))
         + cost_recon_npt_delta
     )
-    # An approved SOW adjustment revises the plan; the locked planned_total stays
-    # the original AFE amount and the adjusted amount is reported alongside it.
+    # This is a dated allowance comparison, not authority to open a new path.
+    # The original plan and ledger remain locked; a later SOW must not appear
+    # on a cost date before the financial decision took effect in WAT.
     adjusted_total: Decimal | None = None
-    sow_map = _effective_sow_map(db, entry.organization_id, [entry.afe_id])
-    adjustment = sow_map.get(entry.afe_id)
-    if adjustment is not None and str(adjustment.standard_currency) == entry.standard_currency:
+    adjustment = afe_service._effective_sow_map(
+        db, entry.organization_id, [entry.afe_id], cutoff=afe_service._funding_cutoff(as_of),
+    ).get(entry.afe_id)
+    if (adjustment is not None and adjustment.well_id == entry.well_id
+            and adjustment.configuration_scope == entry.afe.configuration_scope
+            and adjustment.standard_currency == entry.standard_currency):
         adjusted_total = _money(Decimal(adjustment.adjusted_total))
     return DailyCostComparison(
         effective_on=as_of,
@@ -4635,6 +4616,8 @@ def get_day(
         date_to=entry.cost_date,
         include_draft=True,
     )
+    worksheets = _Worksheets(db, entry)
+    worksheet_rows, unassigned_amount, unassigned_count = _worksheet_summary(worksheets, _entry_lines(entry), worksheets.allocation_rules(None))
     return DailyCostDayOut(
         entry=_entry_out(
             entry,
@@ -4657,7 +4640,11 @@ def get_day(
         other_expenses=other_expenses,
         comparison=comparison,
         warnings=_warnings(entry, comparison),
-        worksheets=worksheets_for_entry(db, entry),
+        worksheets=worksheet_rows,
+        worksheet_paths=worksheets.options(),
+        can_open_common_worksheet=entry.status == "draft" and worksheets.can_open_common(),
+        unassigned_amount=unassigned_amount,
+        unassigned_line_count=unassigned_count,
         progress=_entry_progress_row(db, entry, progress_cache),
     )
 
@@ -4679,7 +4666,7 @@ def update_entry_date(
     """
     try:
         with _WRITE_LOCK:
-            entry = _get_entry(db, entry_id, organization_id, deleted=False, lock=True)
+            entry = _get_entry(db, entry_id, organization_id, deleted=False, lock=True, lock_well=True)
             _require_scope_not_signed_off(db, entry, "changing a sheet's date")
             if entry.status != "draft":
                 raise HTTPException(
@@ -4695,6 +4682,10 @@ def update_entry_date(
                 previous_date = entry.cost_date
                 previous_code = entry.daily_cost_code
                 entry.cost_date = data.cost_date
+                context = _Worksheets(db, entry)
+                _validate_dated_posting(context)
+                if any(line.rate_effective_date and line.rate_effective_date > data.cost_date for line in _entry_lines(entry)):
+                    raise HTTPException(status_code=409, detail="A stored rate is not effective on the new date. Reprice the affected line before moving this sheet.")
                 # The code embeds the operating date. Leaving the old code behind
                 # is what made the register claim the vacated date was still
                 # taken: the next sheet created for that day derived the same
@@ -4744,27 +4735,31 @@ def save_day(
 ) -> DailyCostDayOut:
     try:
         with _WRITE_LOCK:
-            entry = _get_entry(db, entry_id, organization_id, deleted=False, lock=True)
+            entry = _get_entry(db, entry_id, organization_id, deleted=False, lock=True, lock_well=True)
             _require_scope_not_signed_off(db, entry, "editing a daily cost sheet")
             if entry.status != "draft":
                 raise HTTPException(status_code=409, detail="Submitted daily cost sheets are read-only. Reopen the sheet with the authorized workflow first.")
-            service_rows, consumable_rows, tangible_rows, other_rows, extra_rates, entry_usd_fx = _normalize_payload(db, entry, payload)
-            entry.remarks = payload.remarks
-            # Lead / lag belongs to the sheet, entered once with the register.
-            entry.lead_lag_kind = payload.lead_lag_kind
-            entry.lead_lag_days = _rate(payload.lead_lag_days) if payload.lead_lag_days is not None else None
+            _require_current_daily_cost(entry, payload)
+            worksheets = _Worksheets(db, entry, persist=True)
+            service_rows, consumable_rows, tangible_rows, other_rows, extra_rates, entry_usd_fx = _normalize_payload(
+                db, entry, payload, worksheets, append=action == "import",
+            )
+            rules = worksheets.allocation_rules(payload.common_allocations)
+            if payload.common_allocations is not None:
+                _save_allocation_rules(worksheets, rules, user, request)
+            if action != "import":
+                entry.remarks = payload.remarks
+                entry.lead_lag_kind = payload.lead_lag_kind
+                entry.lead_lag_days = _rate(payload.lead_lag_days) if payload.lead_lag_days is not None else None
             other_before = Decimal(entry.other_expenses_total)
             _upsert_lines(
                 db, entry, service_rows, consumable_rows, tangible_rows, other_rows,
                 extra_rates=extra_rates, entry_usd_fx=entry_usd_fx,
                 user=user, request=request,
             )
-            used_section_ids = {
-                str(row.get("hole_section_id") or "")
-                for row in (*service_rows, *consumable_rows, *tangible_rows, *other_rows)
-                if row.get("hole_section_id")
-            }
-            entry.path_id = _derive_entry_path(db, entry, used_section_ids)
+            line_buckets = {line.worksheet_id for line in _entry_lines(entry)}
+            if line_buckets != {None}:
+                entry.path_id = worksheets.rows[next(iter(line_buckets))].path_id if len(line_buckets) == 1 else None
             entry.warning_count = (
                 int(bool(entry.upa_total)) + int(bool(entry.npt_total)) + int(bool(entry.other_expenses_total))
             )
@@ -4835,8 +4830,10 @@ def preview_day(
         entry = _get_entry(db, entry_id, organization_id, deleted=False)
         if entry.status != "draft":
             raise HTTPException(status_code=409, detail="Submitted daily cost sheets cannot be previewed for editing")
-        services_in, consumables_in, tangibles_in, other_in, _extra_rates, _entry_usd_fx = _normalize_payload(db, entry, payload)
-        existing_maps = _existing_line_maps(entry)
+        _require_current_daily_cost(entry, payload)
+        context = _Worksheets(db, entry)
+        services_in, consumables_in, tangibles_in, other_in, _extra_rates, _entry_usd_fx = _normalize_payload(db, entry, payload, context)
+        rules = context.allocation_rules(payload.common_allocations)
         labels = _budget_label_map(entry.baseline)
 
         def output(model: type[Any], group: list[dict[str, Any]]) -> list[Any]:
@@ -4917,7 +4914,11 @@ def preview_day(
             db, entry, service_rows, consumable_rows, tangible_rows, other_rows,
             total=total, entry_usd_fx=_entry_usd_fx,
         )
+        worksheet_rows, unassigned_amount, unassigned_count = _worksheet_summary(context, all_rows, rules)
         return DailyCostPreviewOut(
+            worksheets=worksheet_rows,
+            unassigned_amount=unassigned_amount,
+            unassigned_line_count=unassigned_count,
             services=services_out,
             consumables=consumables_out,
             tangibles=tangibles_out,
@@ -5177,10 +5178,21 @@ def list_entries(
     ).unique().all()
     if well_id:
         rows = [row for row in rows if row.well_id == well_id]
-    if path_id:
-        # Section 5.6 path filter: sheets that carry no path are excluded when
-        # a path is selected (they cannot be attributed to it).
-        rows = [row for row in rows if getattr(row, "path_id", None) == path_id]
+    if path_id and rows:
+        # This filters headers, not their values. A multi-path sheet is listed
+        # once, even when several of its lines use the same worksheet.
+        path_worksheets = dict(db.execute(select(DailyCostPathWorksheet.entry_id, DailyCostPathWorksheet.id).where(
+            DailyCostPathWorksheet.organization_id == organization_id,
+            DailyCostPathWorksheet.path_id == path_id,
+        )).all())
+        allocated_entries = set(db.scalars(select(DailyCostCommonAllocation.entry_id).join(
+            DailyCostPathWorksheet, and_(DailyCostPathWorksheet.id == DailyCostCommonAllocation.worksheet_id,
+                                       DailyCostPathWorksheet.entry_id == DailyCostCommonAllocation.entry_id),
+        ).where(DailyCostCommonAllocation.organization_id == organization_id,
+                DailyCostPathWorksheet.organization_id == organization_id, DailyCostPathWorksheet.path_id == path_id)))
+        rows = [row for row in rows if row.path_id == path_id or row.id in allocated_entries or any(
+            line.worksheet_id and line.worksheet_id == path_worksheets.get(row.id) for line in _entry_lines(row)
+        )]
     if afe_id:
         rows = [row for row in rows if row.afe_id == afe_id]
     if status:
@@ -5371,9 +5383,16 @@ def submit_entry(
     request: Request | None,
 ) -> DailyCostDayOut:
     with _WRITE_LOCK:
-        entry = _get_entry(db, entry_id, organization_id, deleted=False, lock=True)
+        entry = _get_entry(db, entry_id, organization_id, deleted=False, lock=True, lock_well=True)
         if entry.status != "draft":
             raise HTTPException(status_code=409, detail="Only a Draft daily cost sheet can be submitted")
+        # An amendment can carry forward a previously signed charge unchanged.
+        # New/changed charges are validated on save, and a new date is checked separately.
+        worksheets = _Worksheets(db, entry)
+        if entry.submitted_at is None:
+            _validate_dated_posting(worksheets)
+        for worksheet in worksheets.rows.values():
+            worksheet.status = "submitted"
         entry.status = "submitted"
         entry.submitted_at = _now()
         entry.submitted_by = _actor_name(user)
@@ -5424,6 +5443,8 @@ def reopen_entry(
                 ),
             )
         entry.status = "draft"
+        for worksheet in _Worksheets(db, entry).rows.values():
+            worksheet.status = "draft"
         entry.status_remarks = data.remarks
         entry.updated_by = _actor_name(user)
         entry.updated_at = _now()
@@ -5433,14 +5454,13 @@ def reopen_entry(
             summary=f"Reopened submitted daily cost sheet {entry.daily_cost_code} as Draft: {data.remarks}",
             request=request,
         )
-        try:
-            from app.services.sow_adjustment import record_amendment
+        from app.services.sow_adjustment import record_amendment
 
+        try:
             record_amendment(db, entry=entry, user=user, reason=data.remarks)
-        except HTTPException:
-            raise
-        except Exception:  # nosec B110  # Optional legacy amendment-history fallback.  # noqa: BLE001
-            pass
+        except SQLAlchemyError as error:
+            db.rollback()
+            raise _database_http_error(error, operation="recording the daily cost amendment") from error
         _commit(db)
     return _created_day_or_503(db, organization_id, entry.id)
 
@@ -8216,51 +8236,6 @@ def _import_lookup(rows: Sequence[Any], value: Any, code_attr: str, label: str) 
     return matches[0]
 
 
-def _saved_inputs(
-    entry: DailyCostEntry,
-) -> tuple[
-    list[DailyCostServiceLineIn], list[DailyCostConsumableLineIn],
-    list[DailyCostTangibleLineIn], list[DailyCostOtherExpenseLineIn],
-]:
-    def common(row: Any) -> dict[str, Any]:
-        return {
-            "id": row.id, "activity_id": row.activity_id, "hole_section_id": row.hole_section_id,
-            "phase_id": row.phase_id, "sub_activity_id": row.sub_activity_id,
-            "vendor_id": row.vendor_id, "party_name": row.party_name,
-            "quantity": row.quantity, "currency": row.currency,
-            "exchange_rate": Decimal(row.usd_exchange_rate) if (row.currency or "").upper() != "USD" else None,
-            "actual_depth": Decimal(row.actual_depth_input) if row.actual_depth_input is not None else None,
-            "actual_depth_unit": normalize_depth_unit(row.actual_depth_unit),
-            "override_rate": row.override_rate,
-            "override_reason": row.override_reason, "remarks": row.remarks,
-        }
-    services = [DailyCostServiceLineIn(
-        **common(row),
-        cost_items=[{"description": item.description, "amount": item.amount} for item in row.cost_items],
-        rate_items=[{
-            "baseline_service_rate_id": item.baseline_service_rate_id,
-            "currency": item.currency, "exchange_rate": item.exchange_rate,
-            "quantity": item.quantity, "quantity_unit": item.quantity_unit,
-            "override_rate": item.override_rate, "override_reason": item.override_reason,
-        } for item in row.rate_items],
-        service_id=row.service_id, baseline_service_rate_id=row.baseline_service_rate_id,
-        charging_basis=row.charging_basis, charge_category=row.charge_category,
-        quantity_unit=row.quantity_unit,
-    ) for row in entry.service_lines]
-    consumables = [DailyCostConsumableLineIn(
-        **common(row), category=row.category, item_kind=row.item_kind, item_id=row.item_id,
-    ) for row in entry.consumable_lines]
-    tangibles = [DailyCostTangibleLineIn(
-        **common(row), tangible_id=row.tangible_id,
-    ) for row in entry.tangible_lines]
-    # The entered unit rate of an other-expense line is stored as its captured rate.
-    others = [DailyCostOtherExpenseLineIn(
-        **common(row), expense_type=row.expense_type, expense_description=row.expense_description,
-        quantity_unit=row.quantity_unit, unit_rate=Decimal(row.captured_rate),
-    ) for row in entry.other_expense_lines]
-    return services, consumables, tangibles, others
-
-
 def import_daily_cost(
     db: Session,
     organization_id: str,
@@ -8294,16 +8269,7 @@ def import_daily_cost(
         WellSubActivity.scope == entry_scope,
         WellSubActivity.is_deleted.is_(False),
     )).all()
-    section_map: dict[str, DailyCostBaselineSection] = {}
-    phase_map: dict[tuple[str, str], DailyCostBaselinePhase] = {}
-    for section in entry.baseline.well_sections:
-        section_map[section.hole_section_id.casefold()] = section
-        section_map[section.section_code_snapshot.casefold()] = section
-        for phase in section.phases:
-            phase_map[(section.hole_section_id.casefold(), phase.phase_id.casefold())] = phase
-            phase_map[(section.hole_section_id.casefold(), phase.phase_code_snapshot.casefold())] = phase
-            phase_map[(section.section_code_snapshot.casefold(), phase.phase_id.casefold())] = phase
-            phase_map[(section.section_code_snapshot.casefold(), phase.phase_code_snapshot.casefold())] = phase
+    worksheet_context = _Worksheets(db, entry)
 
     kind_rows: dict[str, list[Any]] = {}
     for kind, (model, _, _, _) in CONSUMABLE_KIND_MODEL.items():
@@ -8332,18 +8298,27 @@ def import_daily_cost(
             activity = _import_lookup(activity_rows, _import_value(row, "activity_code", "activity_id", "activity"), "activity_code", "Activity")
             if activity is None:
                 raise ValueError("Activity code is required")
-            section_value = _import_value(row, "section_code", "hole_section_code", "hole_section_id", "section")
-            section = section_map.get(str(section_value).strip().casefold()) if section_value else None
-            if section_value and section is None:
-                raise ValueError(f"Hole section '{section_value}' is not part of this AFE's locked well plan")
+            section_value = str(_import_value(row, "section_code", "hole_section_code", "hole_section_id", "section")).casefold()
+            occurrence_id = str(_import_value(row, "section_instance_id")) or None
+            matches = [s for s in entry.baseline.well_sections if (
+                not section_value or section_value in (s.hole_section_id.casefold(), s.section_code_snapshot.casefold())
+            ) and (not occurrence_id or occurrence_id == s.section_instance_id)] if section_value or occurrence_id else []
+            if (section_value or occurrence_id) and not matches:
+                raise ValueError("The section or occurrence is not part of this AFE's locked well plan")
+            if len(matches) > 1:
+                raise ValueError("The hole section is ambiguous; include section_instance_id")
+            section = matches[0] if matches else None
             phase_value = _import_value(row, "phase_code", "phase_id", "phase")
-            phase = None
-            if phase_value:
-                if section is None:
-                    raise ValueError("Choose a hole section before selecting a phase")
-                phase = phase_map.get((section.hole_section_id.casefold(), str(phase_value).strip().casefold()))
-                if phase is None:
-                    raise ValueError(f"Phase '{phase_value}' is not configured under section {section.section_code_snapshot}")
+            if phase_value and section is None:
+                raise ValueError("Choose a hole section before selecting a phase")
+            phase = next((p for p in section.phases if str(phase_value).casefold() in (
+                p.phase_id.casefold(), p.phase_code_snapshot.casefold(),
+            )), None) if phase_value else None
+            if phase_value and phase is None:
+                raise ValueError(f"Phase '{phase_value}' is not configured under section {section.section_code_snapshot}")
+            worksheet_id = str(_import_value(row, "worksheet_id")) or None
+            if worksheet_id and worksheet_id not in worksheet_context.rows:
+                raise ValueError("The selected worksheet does not belong to this daily sheet")
             sub_value = _import_value(row, "sub_activity_code", "sub_activity_id", "sub_activity")
             if not sub_value:
                 raise ValueError(
@@ -8372,6 +8347,8 @@ def import_daily_cost(
             common = {
                 "activity_id": activity.id,
                 "hole_section_id": section.hole_section_id if section else None,
+                "section_instance_id": section.section_instance_id if section else None,
+                "worksheet_id": worksheet_id,
                 "phase_id": phase.phase_id if phase else None,
                 "sub_activity_id": sub_activity.id,
                 "vendor_id": vendor.id if vendor else None,
@@ -8498,17 +8475,10 @@ def import_daily_cost(
 
     if errors:
         return DailyCostImportResponse(imported_count=0, error_count=len(errors), errors=errors[:MAX_IMPORT_ERRORS], success=False)
-    current_services, current_consumables, current_tangibles, current_others = _saved_inputs(entry)
     payload = DailyCostSaveIn(
-        remarks=entry.remarks,
-        # An import appends lines; it must not reset the report lead / lag that
-        # was already saved with this sheet.
-        lead_lag_kind=entry.lead_lag_kind or "",
-        lead_lag_days=Decimal(entry.lead_lag_days) if entry.lead_lag_days is not None else None,
-        services=[*current_services, *service_inputs],
-        consumables=[*current_consumables, *consumable_inputs],
-        tangibles=[*current_tangibles, *tangible_inputs],
-        other_expenses=[*current_others, *other_inputs],
+        expected_updated_at=entry.updated_at,
+        services=service_inputs, consumables=consumable_inputs, tangibles=tangible_inputs,
+        other_expenses=other_inputs,
     )
     save_day(db, organization_id, entry.id, payload, user, request, action="import")
     return DailyCostImportResponse(
@@ -8921,215 +8891,353 @@ def restore_unplanned_section(db: Session, organization_id: str, section_id: str
 _COMMON_BUCKET = "common"
 
 
-def _worksheet_totals(entry: DailyCostEntry, worksheet_id: str) -> tuple[int, Decimal, Decimal]:
-    count = 0
-    total = Decimal("0")
-    total_usd = Decimal("0")
-    for rows in (
-        entry.service_lines, entry.consumable_lines,
-        entry.tangible_lines, entry.other_expense_lines,
-    ):
-        for row in rows:
-            if getattr(row, "worksheet_id", None) == worksheet_id:
-                count += 1
-                total += Decimal(row.amount)
-                total_usd += Decimal(row.usd_amount)
-    return count, total, total_usd
+def _has_path_funding(db: Session, organization_id: str, afe_id: str) -> bool:
+    # Match the funding resolver: active proposals and formerly signed rows
+    # matter, including revocations. Withdrawn unsigned proposals do not.
+    return bool(db.scalar(select(exists().where(
+        AfePathAssignment.organization_id == organization_id, AfePathAssignment.afe_id == afe_id,
+        or_(AfePathAssignment.is_active.is_(True), AfePathAssignment.approved_at.is_not(None)),
+    ))))
 
 
-def _worksheet_out(entry: DailyCostEntry, worksheet: DailyCostPathWorksheet, path: Any | None) -> DailyCostWorksheetOut:
-    count, total, total_usd = _worksheet_totals(entry, worksheet.id)
-    return DailyCostWorksheetOut(
-        id=worksheet.id,
-        path_id=worksheet.path_id,
-        path_code=getattr(path, "path_code", "") or "",
-        path_type=getattr(path, "path_type", "") or "",
-        bucket_key=worksheet.bucket_key,
-        is_common=worksheet.bucket_key == _COMMON_BUCKET,
-        status=worksheet.status,
-        revision=int(worksheet.revision or 1),
-        line_count=count,
-        amount=total,
-        amount_usd=total_usd,
-        created_at=worksheet.created_at,
-        updated_at=worksheet.updated_at,
-    )
+def _dated_award(db: Session, organization_id: str, afe: Afe, cost_date: date) -> AfeFundingAward | None:
+    result = afe_service.resolve_funding(db, organization_id, afe.well_id, afe.configuration_scope, cost_date)
+    return next((award for award in result.awards if award.afe_id == afe.id and award.assignments), None)
 
 
-def _get_worksheet(
-    db: Session, entry: DailyCostEntry, *, path_id: str | None, create: bool,
-) -> DailyCostPathWorksheet | None:
-    """Fetch the worksheet for one path (or the explicit Common bucket).
+def _no_dated_coverage(cost_date: date) -> HTTPException:
+    return HTTPException(status_code=409, detail=f"This AFE has no effective approved coverage for that cost on {cost_date.isoformat()}.")
 
-    Common is only ever materialised when explicitly requested — an
-    unattributed line stays Unassigned, never silently common (Revision 2 §5.2).
-    """
-    bucket = _COMMON_BUCKET if path_id is None else path_id
-    worksheet = db.scalar(
-        select(DailyCostPathWorksheet).where(
-            DailyCostPathWorksheet.entry_id == entry.id,
-            DailyCostPathWorksheet.bucket_key == bucket,
+
+@dataclass
+class _Worksheets:
+    db: Session
+    entry: DailyCostEntry
+    persist: bool = False
+
+    @cached_property
+    def rows(self) -> dict[str, DailyCostPathWorksheet]:
+        return {row.id: row for row in self.db.scalars(select(DailyCostPathWorksheet).where(
+            DailyCostPathWorksheet.organization_id == self.entry.organization_id,
+            DailyCostPathWorksheet.entry_id == self.entry.id,
+        ))}
+
+    @cached_property
+    def paths(self) -> dict[str, WellDrillingPath]:
+        return {path.id: path for path in self.db.scalars(select(WellDrillingPath).where(
+            WellDrillingPath.organization_id == self.entry.organization_id,
+            WellDrillingPath.well_id == self.entry.well_id,
+        ).order_by(WellDrillingPath.programme_order, WellDrillingPath.path_code, WellDrillingPath.id))}
+
+    @cached_property
+    def occurrences(self) -> dict[str, WellSectionInstance]:
+        return {row.id: row for row in self.db.scalars(select(WellSectionInstance).where(
+            WellSectionInstance.organization_id == self.entry.organization_id,
+            WellSectionInstance.well_id == self.entry.well_id,
+        ))}
+
+    @cached_property
+    def managed(self) -> bool:
+        return _has_path_funding(self.db, self.entry.organization_id, self.entry.afe_id)
+
+    @cached_property
+    def award(self) -> AfeFundingAward | None:
+        return _dated_award(self.db, self.entry.organization_id, self.entry.afe, self.entry.cost_date) if self.managed else None
+
+    def path_eligible(self, path_id: str, occurrence_id: str | None = None, *, opening: bool = False) -> bool:
+        path = self.paths.get(path_id)
+        if not path or self.entry.afe.configuration_scope != "drilling" or path.status in {"cancelled", "field_decision"}:
+            return False
+        if path.decision_at and as_utc(path.decision_at).astimezone(WAT).date() > self.entry.cost_date:
+            return False
+        if occurrence_id:
+            occurrence = self.occurrences.get(occurrence_id)
+            if not occurrence or occurrence.path_id != path_id or occurrence.execution_state == "cancelled":
+                return False
+        if not self.managed:
+            # Conventional MH needs no new funding record. Never infer authority
+            # over an enhanced branch from a legacy AFE or a header's path hint.
+            return path.path_type == "MH" and path.origin == "original" and sum(
+                row.status != "cancelled" for row in self.paths.values()
+            ) == 1
+        return self.award is not None and any(
+            coverage.path_id == path_id and (
+                not coverage.section_instance_ids or occurrence_id in coverage.section_instance_ids
+                or (opening and any(occ in self.occurrences and self.occurrences[occ].execution_state != "cancelled"
+                                    for occ in coverage.section_instance_ids))
+            ) for coverage in self.award.assignments
         )
-    )
-    if worksheet is None and not create:
+
+    def can_open_common(self) -> bool:
+        return not self.managed or self.award is not None
+
+    def options(self) -> list[DailyCostPathOption]:
+        if self.entry.status != "draft":
+            return []
+        return [DailyCostPathOption(
+            id=row.id, well_id=row.well_id, path_code=row.path_code, path_name=f"{row.path_code} ({row.path_type})",
+            path_type=row.path_type, status=row.status, origin=row.origin, parent_path_id=row.parent_path_id,
+        ) for row in self.paths.values() if self.path_eligible(row.id, opening=True)]
+
+    def get_or_open(self, path_id: str | None) -> tuple[DailyCostPathWorksheet, bool]:
+        bucket = path_id or _COMMON_BUCKET
+        existing = next((row for row in self.rows.values() if row.bucket_key == bucket), None)
+        if existing is not None:
+            return existing, False
+        # Preview gets the same identity as a subsequent save, without writing
+        # a row or creating a transient id that a later preview cannot resolve.
+        row = DailyCostPathWorksheet(
+            id=str(uuid5(NAMESPACE_URL, f"wellsenseiq/daily-cost/{self.entry.id}/{bucket}")),
+            organization_id=self.entry.organization_id, entry_id=self.entry.id, path_id=path_id,
+            bucket_key=bucket, status="draft", revision=1,
+        )
+        self.rows[row.id] = row
+        if self.persist:
+            self.db.add(row)
+            self.db.flush()
+        return row, True
+
+    def validate_target(self, worksheet: DailyCostPathWorksheet, occurrence_id: str | None, *, opening: bool = False) -> None:
+        if worksheet.path_id is None:
+            if worksheet.bucket_key != _COMMON_BUCKET:
+                raise HTTPException(status_code=422, detail="The selected worksheet is not a valid Common bucket.")
+            if not self.can_open_common():
+                raise _no_dated_coverage(self.entry.cost_date)
+            if occurrence_id:
+                occurrence = self.occurrences.get(occurrence_id)
+                if occurrence is None or occurrence.execution_state == "cancelled":
+                    raise HTTPException(status_code=422, detail="Choose an eligible occurrence from this sheet's well.")
+                if self.managed and not self.path_eligible(occurrence.path_id, occurrence_id):
+                    raise _no_dated_coverage(self.entry.cost_date)
+            return
+        if not self.path_eligible(worksheet.path_id, occurrence_id, opening=opening):
+            raise _no_dated_coverage(self.entry.cost_date)
+
+    def resolve_line(self, data: Any, old: Any | None, fields: dict[str, Any]) -> str | None:
+        occurrence_id = fields["section_instance_id"]
+        prior_worksheet = getattr(old, "worksheet_id", None)
+        checked_keys = (
+            "section_instance_id", "hole_section_id", "phase_id", "unplanned_section_id",
+            "activity_id", "sub_activity_id", "vendor_id", "classification", "quantity", "quantity_unit",
+            "service_id", "charging_basis", "baseline_service_rate_id", "charge_category", "item_id", "item_kind",
+            "tangible_id", "expense_type", "captured_rate", "override_rate", "currency", "amount", "standard_amount", "usd_amount",
+        )
+        same_charge = old is not None and all(fields.get(key) == getattr(old, key, None) for key in checked_keys)
+        if same_charge and "rate_items" in fields:
+            component_keys = ("baseline_service_rate_id", "charge_category", "quantity", "quantity_unit", "override_rate", "amount", "standard_amount", "usd_amount")
+            def components(items: Sequence[Any]) -> list[tuple[Any, ...]]:
+                return [tuple(getattr(item, key) for key in component_keys) for item in items]
+            if old.rate_items:
+                same_charge = components(old.rate_items) == components(fields["rate_items"])
+        requested = data.worksheet_id or prior_worksheet
+        inferred = self.occurrences.get(occurrence_id) if occurrence_id else None
+        if requested:
+            row = self.rows.get(requested)
+            if row is None:
+                raise HTTPException(status_code=422, detail="The selected worksheet does not belong to this daily sheet.")
+            # Existing attribution is historical. Preserve a no-op/remarks edit
+            # even if the funding chain or path eligibility has since changed.
+            if row.id == prior_worksheet and same_charge:
+                return row.id
+            if occurrence_id and (inferred is None or (row.path_id and inferred.path_id != row.path_id)):
+                raise HTTPException(status_code=422, detail="The selected worksheet does not match this line's wellbore occurrence.")
+            self.validate_target(row, occurrence_id)
+            return row.id
+        if old is not None and occurrence_id == old.section_instance_id and (not self.managed or same_charge):
+            return None  # Preserve historical Unassigned on a legacy round trip.
+        if occurrence_id:
+            if inferred is None:
+                raise HTTPException(status_code=422, detail="The selected occurrence does not belong to this sheet's well.")
+            if self.path_eligible(inferred.path_id, occurrence_id):
+                return self.get_or_open(inferred.path_id)[0].id
+            if self.managed:
+                raise _no_dated_coverage(self.entry.cost_date)
+            # Legacy callers may still price a locked occurrence. Without an
+            # effective managed award that does not make it a booked path cost.
+        if self.managed:
+            raise HTTPException(status_code=422, detail="Select an eligible path worksheet or explicitly choose Common for this cost.")
         return None
-    if worksheet is None:
-        worksheet = DailyCostPathWorksheet(
-            organization_id=entry.organization_id,
-            entry_id=entry.id,
-            path_id=path_id,
-            bucket_key=bucket,
-            status="draft" if entry.status == "draft" else entry.status,
-        )
-        db.add(worksheet)
-        db.flush()
-    return worksheet
+
+    def allocation_rules(self, selected: list[DailyCostCommonAllocationIn] | None) -> dict[str, Decimal]:
+        stored = self.saved_allocations()
+        if selected is None:
+            return {row.worksheet_id: row.percent for row in stored}
+        shares = {item.worksheet_id: item.percent for item in selected}
+        if len(shares) != len(selected) or sum(shares.values()) > 100:
+            raise HTTPException(status_code=422, detail="Allocate to distinct path worksheets with a combined share no greater than 100%.")
+        if shares and not any(row.bucket_key == _COMMON_BUCKET for row in self.rows.values()):
+            raise HTTPException(status_code=422, detail="Open the Common worksheet before distributing its costs.")
+        before = {row.worksheet_id: row.percent for row in stored}
+        for key, percent in shares.items():
+            row = self.rows.get(key)
+            if row is None or row.path_id is None:
+                raise HTTPException(status_code=422, detail="Allocate Common costs only to path worksheets under this daily sheet.")
+            if before.get(key) != percent:
+                self.validate_target(row, None, opening=True)
+        return shares
+
+    def saved_allocations(self) -> list[DailyCostCommonAllocation]:
+        return list(self.db.scalars(select(DailyCostCommonAllocation).where(
+            DailyCostCommonAllocation.organization_id == self.entry.organization_id,
+            DailyCostCommonAllocation.entry_id == self.entry.id,
+        )))
 
 
-def worksheets_for_entry(db: Session, entry: DailyCostEntry) -> list[DailyCostWorksheetOut]:
-    """Every worksheet under this header: one per well path plus Common when used.
+def _split_common_units(amount: Decimal, shares: list[Decimal]) -> list[Decimal]:
+    """Largest remainders in ledger thousandths; stable input order breaks ties."""
+    units = int(abs(amount) / MONEY)
+    exact = [units * share / 100 for share in shares]
+    whole = [int(value) for value in exact]
+    order = sorted(range(len(shares)), key=lambda i: (-(exact[i] - whole[i]), i))
+    for i in order[:units - sum(whole)]:
+        whole[i] += 1
+    quantum = -MONEY if amount < 0 else MONEY
+    return [value * quantum for value in whole]
 
-    On a draft sheet the path rows are materialised on read so the editor can
-    drop lines straight into a path tab; a submitted sheet only reports the
-    worksheets that already exist.
-    """
-    existing = list(
-        db.scalars(
-            select(DailyCostPathWorksheet)
-            .where(DailyCostPathWorksheet.entry_id == entry.id)
-            .order_by(DailyCostPathWorksheet.created_at)
-        ).all()
-    )
-    known = {row.bucket_key for row in existing}
-    if entry.status == "draft":
-        paths = list(
-            db.scalars(
-                select(WellDrillingPath).where(
-                    WellDrillingPath.well_id == entry.well_id,
-                    WellDrillingPath.status != "cancelled",
-                ).order_by(WellDrillingPath.programme_order, WellDrillingPath.path_number)
-            ).all()
-        )
-        for path in paths:
-            if path.id not in known:
-                worksheet = DailyCostPathWorksheet(
-                    organization_id=entry.organization_id,
-                    entry_id=entry.id,
-                    path_id=path.id,
-                    bucket_key=path.id,
-                    status="draft",
-                )
-                db.add(worksheet)
-                existing.append(worksheet)
-                known.add(path.id)
-        db.flush()
-    by_bucket = {row.bucket_key: row for row in existing}
-    paths_by_id = {
-        path.id: path
-        for path in db.scalars(
-            select(WellDrillingPath).where(
-                WellDrillingPath.well_id == entry.well_id,
-                WellDrillingPath.id.in_([row.path_id for row in existing if row.path_id]),
+
+def _worksheet_summary(
+    context: _Worksheets, lines: Iterable[Any], rules: dict[str, Decimal],
+) -> tuple[list[DailyCostWorksheetOut], DailyCostAttributionAmount, int]:
+    amounts: dict[str | None, DailyCostAttributionAmount] = defaultdict(DailyCostAttributionAmount)
+    counts: dict[str | None, int] = defaultdict(int)
+    for line in lines:
+        key = line.worksheet_id if line.worksheet_id in context.rows else None
+        counts[key] += 1
+        amount = amounts[key]
+        amount.native_by_currency[line.currency] = amount.native_by_currency.get(line.currency, Decimal(0)) + line.amount
+        amount.standard_amount += line.standard_amount
+        amount.amount_usd += line.usd_amount
+
+    def order(row: DailyCostPathWorksheet) -> tuple[bool, int, str, str]:
+        path = context.paths.get(row.path_id or "")
+        return row.path_id is None, path.programme_order if path else 0, path.path_code if path else "", row.id
+
+    worksheets = sorted(context.rows.values(), key=order)
+    common = next((row for row in worksheets if row.bucket_key == _COMMON_BUCKET), None)
+    distribution: dict[str, DailyCostAttributionAmount] = {}
+    if common is not None:
+        targets = sorted(row.id for row in worksheets if row.path_id and row.id in rules)
+        keys = [*targets, common.id]
+        shares = [rules[key] for key in targets]
+        shares.append(Decimal(100) - sum(shares))
+        source = amounts[common.id]
+        native = {currency: _split_common_units(amount, shares) for currency, amount in source.native_by_currency.items()}
+        standard = _split_common_units(source.standard_amount, shares)
+        usd = _split_common_units(source.amount_usd, shares)
+        distribution = {key: DailyCostAttributionAmount(
+            native_by_currency={currency: values[i] for currency, values in native.items()},
+            standard_amount=standard[i], amount_usd=usd[i],
+        ) for i, key in enumerate(keys)}
+
+    result = []
+    for row in worksheets:
+        path = context.paths.get(row.path_id or "")
+        raw = amounts[row.id]
+        distributed = distribution.get(row.id, DailyCostAttributionAmount())
+        is_common = row.bucket_key == _COMMON_BUCKET
+        if is_common:
+            attributed = distributed
+        else:
+            native = dict(raw.native_by_currency)
+            for currency, amount in distributed.native_by_currency.items():
+                native[currency] = native.get(currency, Decimal(0)) + amount
+            attributed = DailyCostAttributionAmount(
+                native_by_currency=native, standard_amount=raw.standard_amount + distributed.standard_amount,
+                amount_usd=raw.amount_usd + distributed.amount_usd,
             )
-        ).all()
-    } if any(row.path_id for row in existing) else {}
-    outs = [
-        _worksheet_out(entry, row, paths_by_id.get(row.path_id) if row.path_id else None)
-        for row in existing
-    ]
-    # Common sorts last; path rows keep programme order.
-    outs.sort(key=lambda out: (out.is_common, out.path_code or out.bucket_key))
-    return outs
+        single = len(raw.native_by_currency) == 1
+        currency = next(iter(raw.native_by_currency)) if single else context.entry.standard_currency
+        result.append(DailyCostWorksheetOut(
+            id=row.id, path_id=row.path_id, path_code=path.path_code if path else "", path_type=path.path_type if path else "",
+            bucket_key=row.bucket_key, is_common=is_common, status=context.entry.status, revision=row.revision,
+            line_count=counts[row.id], amount=raw.native_by_currency[currency] if single else raw.standard_amount,
+            amount_currency=currency, amount_usd=raw.amount_usd, standard_amount=raw.standard_amount,
+            native_by_currency=raw.native_by_currency, allocation_percent=rules.get(row.id, Decimal(0)),
+            distributed_amount=distributed, attributed_amount=attributed, created_at=as_utc(row.created_at), updated_at=as_utc(row.updated_at),
+        ))
+    return result, amounts[None], counts[None]
 
 
-def resolve_line_worksheet(
-    db: Session, entry: DailyCostEntry, *, data: Any, section: Any,
-) -> str | None:
-    """Which worksheet one saved line belongs to (Revision 2 §5.2).
+def _entry_lines(entry: DailyCostEntry) -> Iterable[Any]:
+    for relationship in LINE_RELATIONSHIP.values():
+        yield from getattr(entry, relationship)
 
-    Explicit ``worksheet_id`` wins (validated against this header). Otherwise
-    the line's wellbore occurrence names its path worksheet, then the legacy
-    single-path entry header. Absence stays Unassigned — Common is never
-    inferred.
-    """
-    requested = getattr(data, "worksheet_id", None)
-    if requested:
-        row = db.scalar(
-            select(DailyCostPathWorksheet).where(
-                DailyCostPathWorksheet.id == requested,
-                DailyCostPathWorksheet.entry_id == entry.id,
-            )
-        )
-        if row is None:
-            raise HTTPException(
-                status_code=422,
-                detail="The selected worksheet does not belong to this daily sheet.",
-            )
-        instance_id = getattr(section, "section_instance_id", None)
-        if row.path_id:
-            if instance_id:
-                instance_path_id = db.scalar(
-                    select(WellSectionInstance.path_id).where(
-                        WellSectionInstance.id == instance_id,
-                        WellSectionInstance.well_id == entry.well_id,
-                    )
-                )
-                if instance_path_id != row.path_id:
-                    raise HTTPException(status_code=422, detail="The selected worksheet does not match this line's wellbore occurrence.")
-            elif getattr(entry, "path_id", None) and entry.path_id != row.path_id:
-                raise HTTPException(status_code=422, detail="The selected worksheet does not match this daily sheet path.")
-        return row.id
-    instance_id = getattr(section, "section_instance_id", None)
-    path_id: str | None = None
-    if instance_id:
-        path_id = db.scalar(
-            select(WellSectionInstance.path_id).where(WellSectionInstance.id == instance_id)
-        )
-    if not path_id:
-        path_id = getattr(entry, "path_id", None)
-    if not path_id:
-        return None
-    worksheet = _get_worksheet(db, entry, path_id=path_id, create=entry.status == "draft")
-    return worksheet.id if worksheet is not None else None
+
+def _validate_dated_posting(context: _Worksheets) -> None:
+    if not context.managed:
+        return
+    if context.award is None:
+        raise _no_dated_coverage(context.entry.cost_date)
+    for line in _entry_lines(context.entry):
+        worksheet = context.rows.get(line.worksheet_id)
+        if worksheet is None:
+            raise HTTPException(status_code=409, detail="Attribute each cost to an eligible path or Common before posting to this AFE.")
+        context.validate_target(worksheet, line.section_instance_id)
+    for target in context.allocation_rules(None):
+        if target in context.rows:
+            context.validate_target(context.rows[target], None, opening=True)
+
+
+def _require_current_daily_cost(entry: DailyCostEntry, payload: DailyCostSaveIn) -> None:
+    if payload.expected_updated_at and as_utc(payload.expected_updated_at) != as_utc(entry.updated_at):
+        raise HTTPException(status_code=409, detail="This daily cost sheet changed. Reload it before applying your edits.")
+
+
+def _save_allocation_rules(context: _Worksheets, shares: dict[str, Decimal], user: User, request: Request | None) -> None:
+    stored = {row.worksheet_id: row for row in context.saved_allocations()}
+    prior = {key: row.percent for key, row in stored.items()}
+    if prior == shares:
+        return
+    entry = context.entry
+    for key, row in stored.items():
+        if key not in shares:
+            context.db.delete(row)
+    for key, percent in shares.items():
+        if key in stored:
+            stored[key].percent = percent
+        else:
+            context.db.add(DailyCostCommonAllocation(organization_id=entry.organization_id, entry_id=entry.id, worksheet_id=key, percent=percent))
+    def describe(values: dict[str, Decimal]) -> str:
+        return ", ".join(f"{context.rows[key].bucket_key}: {values[key]:g}%" for key in sorted(values)) or "none"
+    _audit(context.db, user=user, action="allocate_common", entity_type="daily_cost", entity_id=entry.id,
+           label=entry.daily_cost_code, summary=f"Common distribution changed from {describe(prior)} to {describe(shares)}.", request=request)
 
 
 def ensure_worksheet(
-    db: Session, organization_id: str, entry_id: str, data: Any, user: User, request: Request | None,
+    db: Session, organization_id: str, entry_id: str, data: DailyCostWorksheetIn, user: User, request: Request | None,
 ) -> list[DailyCostWorksheetOut]:
-    """Open one worksheet tab explicitly (path or Common) on a Draft sheet."""
-    entry = _get_entry(db, organization_id=organization_id, entry_id=entry_id, deleted=False)
-    if entry.status != "draft":
-        raise HTTPException(status_code=409, detail="Worksheets can only be changed while the daily sheet is a draft.")
-    path: WellDrillingPath | None = None
-    if data.path_id:
-        path = db.scalar(
-            select(WellDrillingPath).where(
-                WellDrillingPath.id == data.path_id,
-                WellDrillingPath.well_id == entry.well_id,
-                WellDrillingPath.organization_id == organization_id,
-            )
-        )
-        if path is None:
-            raise HTTPException(status_code=422, detail="The selected path does not belong to this sheet's well.")
-    worksheet = _get_worksheet(db, entry, path_id=path.id if path else None, create=True)
-    if worksheet is not None:
-        label = path.path_code if path is not None else "Common"
-        audit.record(
-            db,
-            organization_id=organization_id,
-            actor=user,
-            action="daily_cost.worksheet_open",
-            entity_type="daily_cost_path_worksheet",
-            entity_id=worksheet.id,
-            entity_label=f"{entry.daily_cost_code} / {label}",
-            summary=f"Opened {label} worksheet for {entry.daily_cost_code}.",
-            request=request,
-        )
-    _commit(db)
-    return worksheets_for_entry(db, entry)
+    """Explicitly open one worksheet under the existing locked Draft header."""
+    try:
+        with _WRITE_LOCK:
+            entry = _get_entry(db, entry_id, organization_id, deleted=False, lock=True, lock_well=True)
+            _require_scope_not_signed_off(db, entry, "opening a worksheet")
+            if entry.status != "draft":
+                raise HTTPException(status_code=409, detail="Worksheets can only be opened while the daily sheet is a draft.")
+            context = _Worksheets(db, entry, persist=True)
+            if data.path_id and data.path_id not in context.paths:
+                raise HTTPException(status_code=422, detail="The selected path does not belong to this sheet's well.")
+            if data.path_id and not context.path_eligible(data.path_id, opening=True) or not data.path_id and not context.can_open_common():
+                raise _no_dated_coverage(entry.cost_date)
+            row, created = context.get_or_open(data.path_id)
+            if created:
+                label = context.paths[data.path_id].path_code if data.path_id else "Common"
+                audit.record(db, organization_id=organization_id, actor=user, action="daily_cost.worksheet_open",
+                             entity_type="daily_cost_path_worksheet", entity_id=row.id,
+                             entity_label=f"{entry.daily_cost_code} / {label}",
+                             summary=f"Opened {label} worksheet for {entry.daily_cost_code}.", request=request)
+            result = _worksheet_summary(context, _entry_lines(entry), context.allocation_rules(None))[0]
+            _commit(db)
+            return result
+    except HTTPException:
+        db.rollback()
+        raise
+    except SQLAlchemyError as error:
+        db.rollback()
+        raise _database_http_error(error, operation="opening a daily cost worksheet") from error
 
 
 def list_entry_worksheets(db: Session, organization_id: str, entry_id: str) -> list[DailyCostWorksheetOut]:
-    """Worksheet tabs for one header (Draft sheets materialise path tabs)."""
+    """Return persisted tabs without making writes on a GET or touching signed data."""
     entry = _get_entry(db, entry_id, organization_id, deleted=False)
-    return worksheets_for_entry(db, entry)
+    context = _Worksheets(db, entry)
+    return _worksheet_summary(context, _entry_lines(entry), context.allocation_rules(None))[0]

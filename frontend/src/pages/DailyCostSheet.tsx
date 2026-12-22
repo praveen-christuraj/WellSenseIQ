@@ -19,7 +19,6 @@ import { DailyCostBulkScopeDialog } from '../components/daily-cost/DailyCostBulk
 import { DailyCostConsumableScopeDialog, type ConsumableScopeInitial } from '../components/daily-cost/DailyCostConsumableScopeDialog'
 import { WellProgressPanel } from '../components/daily-cost/WellProgressPanel'
 import { EntryChecksPanel } from '../components/daily-cost/EntryChecksPanel'
-import { CostingSetPickerDialog } from '../components/CostingSetPickerDialog'
 import { AdvancedSelectorDialog, type AdvancedSelectorItem, type AdvancedSelectorSelection } from '../components/AdvancedItemSelector'
 import { DailyCostPrintSheet, useCostPrint, type CostPrintReport } from '../components/daily-cost/DailyCostPrintSheet'
 import { PreviewPrintPortal, ReportViewDialog } from '../components/ui/ReportViewDialog'
@@ -31,13 +30,14 @@ import { scopeLink } from '../lib/activeScope'
 import { listEntryAmendments, type DailyCostAmendment } from '../lib/sowAdjustment'
 import { downloadTemplate, parseImportFile, type ImportRow } from '../lib/export'
 import {
-  DAILY_COST_STATUSES, DAILY_ONE_TIME_CATEGORIES, costReportTitle, dailyMoney, deriveClassification, displayDate,
-  entryQuery, leadLagText, otherExpenseLabel, reportSections, saveFromDay, validLeadLagDays,
+  DAILY_CATALOGUE_AUTO_PRICE, DAILY_COST_STATUSES, DAILY_ONE_TIME_CATEGORIES, costReportTitle, dailyCatalogueKey, dailyMoney, deriveClassification, displayDate,
+  commonAllocationPercent, commonAllocationUnits, entryQuery, leadLagText, MAX_COMMON_ALLOCATION_TARGETS, otherExpenseLabel,
+  reportSections, saveFromDay, savedCommonAllocations, validLeadLagDays, validateCommonAllocations,
   type DailyCostBaseline, type DailyCostComparisonLine, type DailyCostDay, type DailyCostGroup,
   type AnyDailyCostLine, type DailyCostImportResult, type DailyCostPreview, type DailyCostReference,
   type DailyCostSavePayload, type DailyCostServiceInput, type WellProgressScope,
   type ConsumableCategory, type ConsumableKind, type ConsumableScopeAssignment, type DailyCostWellSummary, type DailyLeadLagKind,
-  type DailyCostUnplannedSection,
+  type DailyCostCommonAllocation, type DailyCostUnplannedSection, type DailyCostWorksheet,
 } from '../lib/dailyCost'
 import {
   ENTRY_CHECK_GROUP_LABEL, applyEntryCheck, entryCheckCounts, entryCheckSummary, fetchEntryChecks, reopenEntryChecks,
@@ -53,6 +53,7 @@ const CAUTION_PAGE = 'daily-cost-sheet'
 import { COSTING_SET_ITEM_KIND_LABEL, type CostingSet, type CostingSetGroup } from '../lib/costingSets'
 import type { Template } from '../lib/recordTemplates'
 import { formatWatDateTime } from '../lib/time'
+import { formatBusinessDecimal } from '../lib/precision'
 
 /** Where each dialog kind lives inside the save payload. */
 type LineGroupKey = 'services' | 'consumables' | 'tangibles' | 'other_expenses'
@@ -110,6 +111,16 @@ export default function DailyCostSheet() {
   const progressSaveRef = useRef<(() => Promise<boolean>) | null>(null)
   const [baseline, setBaseline] = useState<DailyCostBaseline | null>(null)
   const [reference, setReference] = useState<DailyCostReference | null>(null)
+  const [referenceBusy, setReferenceBusy] = useState(false)
+  const [referenceError, setReferenceError] = useState('')
+  const referenceRequest = useRef<AbortController | null>(null)
+  const [worksheetView, setWorksheetView] = useState({ entryId: '', bucket: '' })
+  const [worksheetChoice, setWorksheetChoice] = useState('')
+  const [allocationChoice, setAllocationChoice] = useState('')
+  const [worksheetRows, setWorksheetRows] = useState<{ day: DailyCostDay; rows: DailyCostWorksheet[] } | null>(null)
+  const [worksheetError, setWorksheetError] = useState('')
+  const worksheetRequest = useRef<AbortController | null>(null)
+  const [worksheetBusy, setWorksheetBusy] = useState(false)
   const [payload, setPayload] = useState<DailyCostSavePayload>({
     remarks: '', lead_lag_kind: '', lead_lag_days: null,
     services: [], consumables: [], tangibles: [], other_expenses: [],
@@ -160,6 +171,7 @@ export default function DailyCostSheet() {
   const [costingSets, setCostingSets] = useState<CostingSet[]>([])
   const [costingSetError, setCostingSetError] = useState('')
   const [setPickerGroup, setSetPickerGroup] = useState<CostingSetGroup | null>(null)
+  const [selectedCostingSetId, setSelectedCostingSetId] = useState('')
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false)
   const [pendingConsumableSet, setPendingConsumableSet] = useState<CostingSet | null>(null)
   const [selectedServiceIndices, setSelectedServiceIndices] = useState<number[]>([])
@@ -195,6 +207,10 @@ export default function DailyCostSheet() {
   }
 
   const load = useCallback(async () => {
+    referenceRequest.current?.abort()
+    referenceRequest.current = null
+    setReferenceBusy(false)
+    setReferenceError('')
     setLoading(true)
     setLoadError('')
     try {
@@ -233,7 +249,57 @@ export default function DailyCostSheet() {
     }
   }, [entryId])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    void load()
+    return () => referenceRequest.current?.abort()
+  }, [load])
+
+  const refreshReference = async () => {
+    if (loading || referenceRequest.current) return
+    const request = new AbortController()
+    referenceRequest.current = request
+    setReferenceBusy(true)
+    setReferenceError('')
+    const options = { signal: request.signal, cache: 'no-store' as const }
+    try {
+      const [updated, sets] = await Promise.allSettled([
+        api<DailyCostReference>('/daily-cost/reference', options),
+        canReadCostingSets ? api<CostingSet[]>('/costing-sets', options) : Promise.resolve(null),
+      ])
+      if (request.signal.aborted) return
+      if (updated.status === 'fulfilled') {
+        setReference(updated.value)
+        // Re-run dated pricing without resetting either the draft or its saved comparison.
+        setPreview(null)
+        setPreviewRetry(value => value + 1)
+      } else {
+        setReferenceError(updated.reason instanceof Error ? updated.reason.message : 'Daily Cost reference choices could not be refreshed.')
+      }
+      if (sets.status === 'fulfilled') {
+        if (sets.value) { setCostingSets(sets.value); setCostingSetError('') }
+      } else {
+        setCostingSetError(sets.reason instanceof Error ? sets.reason.message : 'Costing sets could not be refreshed.')
+      }
+    } finally {
+      if (referenceRequest.current === request) {
+        referenceRequest.current = null
+        setReferenceBusy(false)
+      }
+    }
+  }
+
+  const catalogueByKey = useMemo(() => new Map(reference?.catalogue_items.map(item => [dailyCatalogueKey(item.item_kind, item.id), item])), [reference?.catalogue_items])
+
+  useEffect(() => {
+    setWorksheetChoice('')
+    setAllocationChoice('')
+    setWorksheetError('')
+    setWorksheetBusy(false)
+    return () => {
+      worksheetRequest.current?.abort()
+      worksheetRequest.current = null
+    }
+  }, [entryId, day?.entry.cost_date, day?.entry.status])
 
   useEffect(() => {
     let active = true
@@ -290,12 +356,13 @@ export default function DailyCostSheet() {
     const subActivity = reference.sub_activities.find(item => item.id === last?.sub_activity_id && item.activity_id === preferredActivityId)
       ?? reference.sub_activities.find(item => item.well_id === day.entry.well_id && (item.scope ?? 'drilling') === sheetScope && item.activity_id === preferredActivityId)
       ?? null
-    const sectionId = last?.hole_section_id ?? baseline.sections[0]?.hole_section_id ?? null
-    const section = baseline.sections.find(item => item.hole_section_id === sectionId)
-    const phaseId = section
-      ? (last?.hole_section_id === section.hole_section_id ? last?.phase_id : section.phases[0]?.phase_id) ?? null
-      : null
-    return { activity_id: preferredActivityId, sub_activity_id: subActivity?.id ?? null, hole_section_id: sectionId, phase_id: phaseId }
+    const section = last
+      ? baseline.sections.find(item => last.section_instance_id && item.instance_id === last.section_instance_id)
+        ?? baseline.sections.find(item => !item.instance_id && item.hole_section_id === last.hole_section_id)
+      : baseline.sections[0]
+    const phaseId = section ? (last ? last.phase_id : section.phases[0]?.phase_id) ?? null : null
+    return { activity_id: preferredActivityId, sub_activity_id: subActivity?.id ?? null,
+      hole_section_id: section?.hole_section_id, section_instance_id: section?.instance_id, phase_id: phaseId }
   }, [day, baseline, reference, payload.consumables, payload.services])
   const originalPayload = useMemo(() => day ? saveFromDay(day) : null, [day])
   // Live unplanned sections of this sheet's well and scope: the Hole section choice offers them.
@@ -309,14 +376,116 @@ export default function DailyCostSheet() {
   }, [sheetWellId, sheetScopeKey])
   const dirty = Boolean(originalPayload && JSON.stringify(payload) !== JSON.stringify(originalPayload))
   const editable = Boolean(day && day.entry.status === 'draft' && can('daily-cost:update'))
+  // Capability fields are absent on older APIs whose draft GET could materialize
+  // transient path ids and whose POST did not check dated coverage.
+  const supportsWorksheetActions = Array.isArray(day?.worksheet_paths) && typeof day?.can_open_common_worksheet === 'boolean'
+  const worksheets = worksheetRows && worksheetRows.day === day ? worksheetRows.rows : day?.worksheets ?? []
+  const activeWorksheet = worksheetView.entryId === entryId ? worksheets.find(row => row.bucket_key === worksheetView.bucket) : undefined
+  const unassignedView = worksheetView.entryId === entryId && worksheetView.bucket === 'unassigned'
+  const scopedView = Boolean(activeWorksheet || unassignedView)
+  const eligiblePaths = (day?.worksheet_paths ?? []).filter(path => path.well_id === day?.entry.well_id)
+  const openPathOptions = eligiblePaths.filter(path => !worksheets.some(row => row.path_id === path.id))
+  const commonWorksheet = worksheets.find(row => row.is_common)
+  const canOpenCommon = Boolean(day?.can_open_common_worksheet && !commonWorksheet)
+  const supportsCommonAllocations = supportsWorksheetActions && Boolean(commonWorksheet?.distributed_amount)
+  const canEditAllocations = supportsCommonAllocations && editable
+  const eligibleTargets = worksheets.filter(row => !row.is_common && eligiblePaths.some(path => path.id === row.path_id))
+  // Use the sheet snapshot for rules, not the independent worksheet refresh. Its
+  // revision remains the basis of all unsaved edits, including allocation changes.
+  const savedAllocations = savedCommonAllocations(day?.worksheets ?? [])
+  const allocations = payload.common_allocations ?? savedAllocations
+  const allocationTargets = eligibleTargets.filter(row => !allocations.some(rule => rule.worksheet_id === row.id))
+  const allocationValidation = validateCommonAllocations(allocations, new Set(eligibleTargets.map(row => row.id)), savedAllocations)
+  const allocationBlocked = payload.common_allocations !== undefined && (!canEditAllocations || !allocationValidation.valid)
+  const updateAllocations = (rows: DailyCostCommonAllocation[]) => {
+    const matchesSaved = rows.length === savedAllocations.length && savedAllocations.every(saved =>
+      rows.some(row => saved.worksheet_id === row.worksheet_id && saved.percent === row.percent))
+    setPayload(current => ({ ...current, common_allocations: matchesSaved ? undefined : rows }))
+  }
+  const scopedPathId = activeWorksheet?.path_id
+  const editorBaseline = useMemo(() => {
+    if (!baseline || !scopedPathId || !day || lineEditor?.index !== null) return baseline
+    const well = reference?.wells.find(item => item.id === day.entry.well_id)
+    const pathByOccurrence = new Map(well?.sections.map(section => [section.instance_id, section]))
+    return { ...baseline, sections: baseline.sections.flatMap(section => {
+      const occurrence = section.instance_id ? pathByOccurrence.get(section.instance_id) : undefined
+      return occurrence?.path_id === scopedPathId ? [{ ...section, wb_code: occurrence.wb_code, path_id: occurrence.path_id }] : []
+    }) }
+  }, [baseline, scopedPathId, day, reference?.wells, lineEditor?.index])
+
+  const selectWorksheet = (bucket: string) => {
+    clearServiceSelection()
+    clearConsumableSelection()
+    clearTangibleSelection()
+    setWorksheetView({ entryId, bucket })
+  }
+
+  const requestWorksheets = async (target?: string) => {
+    if (!day || day.entry.id !== entryId || !supportsWorksheetActions || !can('daily-cost:read') || worksheetRequest.current) return
+    if (target && (!editable || saving || dateBusy || statusBusy || (target === 'common' ? !canOpenCommon : !openPathOptions.some(path => path.id === target)))) return
+    const request = new AbortController()
+    worksheetRequest.current = request
+    setWorksheetBusy(true)
+    setWorksheetError('')
+    const url = `/daily-cost/entries/${entryId}/worksheets`
+    const options = { signal: request.signal, cache: 'no-store' as const }
+    try {
+      const rows = await api<DailyCostWorksheet[]>(url, target ? {
+        ...options, method: 'POST', body: body(target === 'common' ? { common: true } : { path_id: target }),
+      } : options)
+      if (request.signal.aborted) return
+      setWorksheetRows({ day, rows })
+      if (target) {
+        setWorksheetChoice('')
+        if (rows.some(row => row.bucket_key === target)) selectWorksheet(target)
+      }
+    } catch (caught) {
+      if (request.signal.aborted) return
+      setWorksheetError(caught instanceof Error ? caught.message : 'Worksheet request failed.')
+      // A write may have committed before the response failed. Read first; never replay POST.
+      if (target) {
+        try {
+          const rows = await api<DailyCostWorksheet[]>(url, { ...options, silent: true })
+          if (!request.signal.aborted) {
+            setWorksheetRows({ day, rows })
+            if (rows.some(row => row.bucket_key === target)) setWorksheetChoice('')
+          }
+        } catch {
+          if (!request.signal.aborted) setWorksheetError(current => `${current} Refresh worksheets before trying to open it again.`)
+        }
+      }
+    } finally {
+      if (worksheetRequest.current === request) {
+        worksheetRequest.current = null
+        setWorksheetBusy(false)
+      }
+    }
+  }
   // Lead / lag is saved with the sheet, so it is validated with it.
   const leadLagInvalid = Boolean(payload.lead_lag_kind) && !validLeadLagDays(payload.lead_lag_kind, payload.lead_lag_days)
-  const hasPreviewForEdits = Boolean(preview && dirty)
+  const hasPreviewForEdits = Boolean(preview && dirty && previewedPayload === payload && !allocationBlocked)
+  const allocationAmounts = dirty ? (hasPreviewForEdits ? preview?.worksheets : undefined) : day?.worksheets
+  const commonAmounts = allocationAmounts?.find(row => row.is_common) ?? (!dirty ? commonWorksheet : undefined)
+  const allocationBusy = saving || worksheetBusy || dateBusy || statusBusy
+  const canAddAllocation = canEditAllocations && Boolean(day?.can_open_common_worksheet) && allocations.length < MAX_COMMON_ALLOCATION_TARGETS
+  const allocationToAdd = allocationTargets.find(row => row.id === allocationChoice)
   const canExport = can('daily-cost:export')
-  const saveDisabled = !dirty || saving || previewing || dateBusy || Boolean(previewError) || leadLagInvalid
+  const saveDisabled = !editable || !hasPreviewForEdits || saving || previewing || dateBusy || worksheetBusy || Boolean(previewError) || leadLagInvalid || allocationBlocked
+  const writeBody = useCallback((draft: DailyCostSavePayload, updatedAt?: string) => body({
+    ...draft,
+    ...(draft.common_allocations === undefined ? {} : {
+      common_allocations: draft.common_allocations.map(row => {
+        const units = commonAllocationUnits(row.percent)
+        return { worksheet_id: row.worksheet_id, percent: units === null ? row.percent : commonAllocationPercent(units) }
+      }),
+    }),
+    ...(supportsWorksheetActions && updatedAt ? { expected_updated_at: updatedAt } : {}),
+  }), [supportsWorksheetActions])
+  const retryPreview = () => { setPreviewError(''); setPreview(null); setPreviewRetry(value => value + 1) }
 
   useEffect(() => {
-    if (!day || !dirty || !editable || loading || leadLagInvalid) {
+    if (!day || !dirty || !editable || loading || leadLagInvalid || allocationBlocked) {
+      setPreviewing(false)
       setPreview(null)
       setPreviewError('')
       return
@@ -326,10 +495,18 @@ export default function DailyCostSheet() {
       setPreviewing(true)
       setPreviewError('')
       try {
-        const priced = await api<DailyCostPreview>(`/daily-cost/entries/${entryId}/preview`, {
-          method: 'PUT', body: body(payload), signal: controller.signal,
-        })
-        setPreview(priced)
+         const priced = await api<DailyCostPreview>(`/daily-cost/entries/${entryId}/preview`, {
+           method: 'PUT', body: writeBody(payload, day.entry.updated_at), signal: controller.signal,
+         })
+         if (controller.signal.aborted) return
+         if (payload.common_allocations !== undefined) {
+           const pricedRows = priced.worksheets ?? []
+           if (!pricedRows.some(row => row.is_common && row.distributed_amount) || payload.common_allocations.some(rule =>
+             !pricedRows.some(row => row.id === rule.worksheet_id && row.distributed_amount))) {
+             throw new Error('The server did not return a complete Common allocation preview. Retry before saving.')
+           }
+         }
+         setPreview(priced)
         setPreviewedPayload(payload)
       } catch (caught) {
         if (controller.signal.aborted) return
@@ -343,7 +520,7 @@ export default function DailyCostSheet() {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [day, dirty, editable, entryId, leadLagInvalid, loading, payload, previewRetry])
+  }, [allocationBlocked, day, dirty, editable, entryId, leadLagInvalid, loading, payload, previewRetry, writeBody])
 
   // Entry checks of the saved sheet: read again whenever the saved sheet changes.
   useEffect(() => {
@@ -385,11 +562,17 @@ export default function DailyCostSheet() {
     when: dirty || progressDirty,
     onSave: async () => {
       if (progressDirty && !(await (progressSaveRef.current?.() ?? true))) return false
-      if (dirty) return save()
+       if (dirty) {
+         if (saveDisabled) {
+           setSaveError('Review the current sheet preview and resolve any validation errors before saving.')
+           return false
+         }
+         return save()
+       }
       return true
     },
     title: 'Leave without saving?',
-    message: 'This daily cost sheet has changes that are not saved yet — cost lines or the well progress dates. Save them before leaving, or discard them deliberately.',
+    message: 'This daily cost sheet has unsaved changes. Save your edits before leaving, or discard them deliberately.',
   })
 
   const addOrEditLine = (lineOrLines: EditableDailyCostLine | EditableDailyCostLine[]) => {
@@ -400,8 +583,9 @@ export default function DailyCostSheet() {
     // backend contract forbids the field on them (even as null) and the sheet
     // save would fail with a 422.
     const linesToAdd = (Array.isArray(lineOrLines) ? lineOrLines : [lineOrLines]).map(line => {
-      if (group !== 'tangibles' || !('unplanned_section_id' in line)) return line
-      const copy: Record<string, unknown> = { ...line }
+      const placed = index === null && supportsWorksheetActions && activeWorksheet ? { ...line, worksheet_id: activeWorksheet.id } : line
+      if (group !== 'tangibles' || !('unplanned_section_id' in placed)) return placed
+      const copy: Record<string, unknown> = { ...placed }
       delete copy.unplanned_section_id
       return copy as EditableDailyCostLine
     })
@@ -452,12 +636,14 @@ export default function DailyCostSheet() {
   }
 
   const save = async (): Promise<boolean> => {
-    if (!day) return false
+    if (!day || saveDisabled) return false
     setSaving(true)
     setSaveError('')
     setNotice('')
     try {
-      const updated = await api<DailyCostDay>(`/daily-cost/entries/${entryId}`, { method: 'PUT', body: body(payload) })
+      const updated = await api<DailyCostDay>(`/daily-cost/entries/${entryId}`, {
+        method: 'PUT', body: writeBody(payload, day.entry.updated_at),
+      })
       // The preview priced exactly what was saved, so its findings stand until
       // the saved sheet's own checks arrive a moment later.
       const justChecked = previewedPayload === payload ? preview?.entry_checks : undefined
@@ -546,20 +732,20 @@ export default function DailyCostSheet() {
   useEffect(() => { void loadPreviousDay() }, [loadPreviousDay])
 
   const copyPreviousDay = async (mode: 'replace' | 'append') => {
-    if (!previousDay) return
+    if (!previousDay || scopedView || (mode === 'replace' && dirty)) return
     setCopyBusy(true)
     setNotice('')
     try {
       const source = saveFromDay(previousDay)
-      const copyList = <T extends { id?: string | null }>(rows: T[]) => rows.map(line => ({ ...line, id: null }))
+      const copyList = <T extends { id?: string | null; worksheet_id?: string | null }>(rows: T[]) => rows.map(line => ({ ...line, id: null, worksheet_id: null }))
       const copied = {
-        services: copyList(source.services), consumables: copyList(source.consumables),
-        tangibles: copyList(source.tangibles), other_expenses: copyList(source.other_expenses),
+        services: copyList(source.services),
+        consumables: copyList(source.consumables).map(line => ({ ...line, ...DAILY_CATALOGUE_AUTO_PRICE })),
+        tangibles: copyList(source.tangibles).map(line => ({ ...line, ...DAILY_CATALOGUE_AUTO_PRICE })),
+        other_expenses: copyList(source.other_expenses),
       }
       setPayload(current => ({
-        remarks: current.remarks,
-        lead_lag_kind: current.lead_lag_kind,
-        lead_lag_days: current.lead_lag_days,
+        ...current,
         services: mode === 'replace' ? copied.services : [...current.services, ...copied.services],
         consumables: mode === 'replace' ? copied.consumables : [...current.consumables, ...copied.consumables],
         tangibles: mode === 'replace' ? copied.tangibles : [...current.tangibles, ...copied.tangibles],
@@ -581,8 +767,7 @@ export default function DailyCostSheet() {
    *
    * A template carries the lines a rig repeats — the services it always runs and
    * the consumables it always uses — not the amounts of the day. Quantities come
-   * from the template as a starting point; prices always come from this AFE's
-   * locked rate baseline, never from the template. Every line stays editable, and
+   * from the template as a starting point; prices come from the sheet's pricing rules for the cost date, never from the template. Every line stays editable, and
    * nothing is saved until the user saves the sheet.
    */
   const applyDayTemplate = (template: Template) => {
@@ -599,12 +784,14 @@ export default function DailyCostSheet() {
       && item.activity_id === preferredActivityId,
     )
     const activity = reference.activities.find(item => item.id === preferredActivityId)
-    const fallbackSection = baseline.sections[0]
-    const scopeSection = (code: string) =>
-      baseline.sections.find(section => section.section_code.toUpperCase() === code.toUpperCase()) ?? fallbackSection
-    const sectionPhase = (sectionId: string | null, phaseCode: string) =>
-      baseline.sections.find(section => section.hole_section_id === sectionId)?.phases
-        .find(phase => phase.phase_code.toUpperCase() === phaseCode.toUpperCase())?.phase_id ?? null
+    const fallbackSection = baseline.sections.length === 1 ? baseline.sections[0] : undefined
+    const scopeSection = (code: string) => {
+      if (!code) return fallbackSection
+      const matches = baseline.sections.filter(section => section.section_code.toUpperCase() === code.toUpperCase())
+      return matches.length === 1 ? matches[0] : undefined
+    }
+    const sectionPhase = (section: DailyCostBaseline['sections'][number], phaseCode: string) =>
+      section.phases.find(phase => phase.phase_code.toUpperCase() === phaseCode.toUpperCase())?.phase_id ?? null
 
     let skipped = 0
     const next = { ...payload, services: [...payload.services], consumables: [...payload.consumables], tangibles: [...payload.tangibles] }
@@ -623,15 +810,16 @@ export default function DailyCostSheet() {
       if (!line.is_available) { skipped += 1; continue }
       const rate = rateFor(line.service_id)
       if (!rate) { skipped += 1; continue }
-      const section = scopeSection(line.section_code) ?? fallbackSection
+      const section = scopeSection(line.section_code)
       if (!section) { skipped += 1; continue }
-      const phaseId = line.phase_code ? sectionPhase(section.hole_section_id, line.phase_code) : section.phases[0]?.phase_id ?? null
+      const phaseId = line.phase_code ? sectionPhase(section, line.phase_code) : section.phases[0]?.phase_id ?? null
       const quantity = line.charging_basis === 'Day Rate'
         ? (line.operation_days ?? '1')
         : (line.operation_days ?? '1')
       next.services.push({
         activity_id: activity.id,
         hole_section_id: section.hole_section_id,
+        section_instance_id: section.instance_id ?? null,
         phase_id: phaseId,
         sub_activity_id: subActivity.id,
         vendor_id: null,
@@ -652,21 +840,19 @@ export default function DailyCostSheet() {
 
     for (const line of template.consumables) {
       if (!line.is_available || !line.drill_bit_id) { skipped += 1; continue }
-      const snapshot = baseline.catalogue_rates.find(item => item.item_kind === 'drill_bit' && item.id === line.drill_bit_id)
-      if (!snapshot) { skipped += 1; continue }
-      const section = scopeSection(line.section_code) ?? fallbackSection
+      if (!catalogueByKey.has(dailyCatalogueKey('drill_bit', line.drill_bit_id))) { skipped += 1; continue }
+      const section = scopeSection(line.section_code)
       if (!section) { skipped += 1; continue }
       next.consumables.push({
         activity_id: activity.id,
         hole_section_id: section.hole_section_id,
-        phase_id: line.phase_code ? sectionPhase(section.hole_section_id, line.phase_code) : section.phases[0]?.phase_id ?? null,
+        section_instance_id: section.instance_id ?? null,
+        phase_id: line.phase_code ? sectionPhase(section, line.phase_code) : section.phases[0]?.phase_id ?? null,
         sub_activity_id: subActivity.id,
         vendor_id: null,
         party_name: subActivity.responsible_party || '',
         quantity: line.quantity || '1',
-        currency: (line.currency || day.entry.standard_currency).toUpperCase(),
-        override_rate: null,
-        override_reason: '',
+        ...DAILY_CATALOGUE_AUTO_PRICE,
         remarks: line.remarks,
         category: line.category,
         item_kind: 'drill_bit',
@@ -677,20 +863,18 @@ export default function DailyCostSheet() {
 
     for (const line of template.tangibles) {
       if (!line.is_available) { skipped += 1; continue }
-      const snapshot = baseline.catalogue_rates.find(item => item.item_kind === 'tangible' && item.id === line.tangible_id)
-      const section = fallbackSection
-      if (!snapshot || !section) { skipped += 1; continue }
-      next.tangibles.push({
-        activity_id: activity.id,
-        hole_section_id: section.hole_section_id,
-        phase_id: section.phases[0]?.phase_id ?? null,
+       const section = fallbackSection
+       if (!catalogueByKey.has(dailyCatalogueKey('tangible', line.tangible_id))) { skipped += 1; continue }
+       next.tangibles.push({
+         activity_id: activity.id,
+         hole_section_id: section?.hole_section_id ?? null,
+         section_instance_id: section?.instance_id ?? null,
+         phase_id: section?.phases[0]?.phase_id ?? null,
         sub_activity_id: subActivity.id,
         vendor_id: null,
         party_name: subActivity.responsible_party || '',
         quantity: line.quantity || '1',
-        currency: day.entry.standard_currency,
-        override_rate: null,
-        override_reason: '',
+        ...DAILY_CATALOGUE_AUTO_PRICE,
         remarks: line.remarks,
         tangible_id: line.tangible_id,
       } as DailyCostSavePayload['tangibles'][number])
@@ -703,8 +887,8 @@ export default function DailyCostSheet() {
     }
     setNotice(
       added
-        ? `${added} line${added === 1 ? '' : 's'} added from “${template.name}”. Quantities came from the template and prices from this AFE — review both, then save the sheet.`
-        : `No line could be added from “${template.name}”. Its lines are not in this AFE's locked rates.`,
+        ? `${added} line${added === 1 ? '' : 's'} added from “${template.name}”. Review the template quantities and dated pricing preview, then save the sheet.`
+         : `No line from “${template.name}” is available in the current catalogue, AFE rates or section scope.`,
     )
     if (skipped) {
       setSaveError(`${skipped} template line${skipped === 1 ? '' : 's'} could not be placed in this day: they are not available or have no current AFE rate.`)
@@ -784,11 +968,22 @@ export default function DailyCostSheet() {
     }) })
   }
 
+  const matchingSetChoices = costingSets.filter(set => set.item_group === setPickerGroup)
+  const selectedCostingSet = matchingSetChoices.find(set => set.id === selectedCostingSetId)
+  const availableSetMembers = selectedCostingSet?.items.filter(item => item.is_available) ?? []
+  const openCostingSet = (group: CostingSetGroup) => {
+    setSelectedCostingSetId(costingSets.find(set => set.item_group === group && set.items.some(item => item.is_available))?.id ?? '')
+    setSetPickerGroup(group)
+  }
+
   const applyCostingSet = (costingSet: CostingSet) => {
     if (!day || !baseline || !reference) return
     if (costingSet.item_group === 'services') {
-      const ids = costingSet.items.filter(item => item.is_available && baseline.service_rates.some(rate => rate.service_id === item.item_id && rate.is_current !== false)).map(item => item.item_id)
-      if (!ids.length) { setNotice('This set has no available services with current AFE rates.'); setSetPickerGroup(null); return }
+      const activeServices = new Set(reference.services.map(service => service.id))
+      const members = costingSet.items.filter(item => item.is_available && activeServices.has(item.item_id))
+      const ids = [...new Set(members.map(item => item.item_id))]
+      if (!ids.length) { setNotice('This set has no active services in the current reference choices.'); setSetPickerGroup(null); return }
+      if (members.length !== costingSet.items.length) setNotice(`${costingSet.items.length - members.length} unavailable service(s) were not added from the set.`)
       setSeedServiceIds(ids)
       setLineEditor({ kind: 'service', index: null })
       setSetPickerGroup(null)
@@ -823,10 +1018,9 @@ export default function DailyCostSheet() {
       skipped += available.length
     } else {
       for (const item of available) {
-        const catalogueItem = reference.catalogue_items.find(option => option.item_kind === 'tangible' && option.id === item.item_id)
-        const snapshot = baseline.catalogue_rates.find(option => option.item_kind === 'tangible' && option.id === item.item_id)
+        const catalogueItem = catalogueByKey.get(dailyCatalogueKey('tangible', item.item_id))
         const duplicateKey = `tangible:${item.item_id}:${activity.id}:${subActivity.id}`
-        if (!catalogueItem || !snapshot || duplicateCatalogueItems.has(duplicateKey) || (!baseline.exchange_rates[snapshot.currency] && snapshot.currency !== 'USD')) {
+        if (!catalogueItem || duplicateCatalogueItems.has(duplicateKey)) {
           skipped += 1
           continue
         }
@@ -834,14 +1028,13 @@ export default function DailyCostSheet() {
           id: null,
           activity_id: activity.id,
           hole_section_id: defaultSection?.hole_section_id ?? null,
+          section_instance_id: defaultSection?.instance_id ?? null,
           phase_id: defaultPhase?.phase_id ?? null,
           sub_activity_id: subActivity.id,
           vendor_id: null,
-          party_name: subActivity.responsible_party || '',
+          party_name: deriveClassification(activity) === 'Planned' ? 'Not Applicable' : subActivity.responsible_party,
           quantity: '1',
-          currency: snapshot.currency,
-          override_rate: null,
-          override_reason: '',
+          ...DAILY_CATALOGUE_AUTO_PRICE,
           remarks: '',
           tangible_id: catalogueItem.id,
         })
@@ -858,32 +1051,33 @@ export default function DailyCostSheet() {
       }))
       setPreview(null)
       setPreviewError('')
-      setNotice(`${addedCount} line${addedCount === 1 ? '' : 's'} added from “${costingSet.name}”.${skipped ? ` ${skipped} unavailable, duplicate or unpriced item(s) skipped.` : ''} Review the draft, then save.`)
+      setNotice(`${addedCount} line${addedCount === 1 ? '' : 's'} added from “${costingSet.name}”.${skipped ? ` ${skipped} unavailable or duplicate item(s) skipped.` : ''} Review the dated pricing preview, then save.`)
     } else {
-      setNotice(`No lines were added from “${costingSet.name}”. ${skipped} item(s) were unavailable, duplicated, missing a locked AFE rate or unsupported by the current well setup.`)
+      setNotice(`No lines were added from “${costingSet.name}”. ${skipped} item(s) were unavailable, duplicated or could not be placed under the current Activity and well sub activity.`)
     }
     setSetPickerGroup(null)
   }
 
   const consumableSetItems = useMemo<AdvancedSelectorItem[]>(() => {
-    if (!pendingConsumableSet || !baseline || !reference) return []
+    if (!pendingConsumableSet) return []
+    const seen = new Set<string>()
     return pendingConsumableSet.items.flatMap(member => {
       if (!member.is_available || member.item_kind === 'service' || member.item_kind === 'tangible') return []
-      const catalogue = reference.catalogue_items.find(item => item.item_kind === member.item_kind && item.id === member.item_id)
-      const snapshot = baseline.catalogue_rates.find(item => item.item_kind === member.item_kind && item.id === member.item_id)
-      if (!catalogue || !snapshot) return []
+      const key = dailyCatalogueKey(member.item_kind, member.item_id)
+      const catalogue = catalogueByKey.get(key)
+      if (!catalogue || seen.has(key)) return []
+      seen.add(key)
       return [{
-        id: `${member.item_kind}:${member.item_id}`,
+        id: key,
         code: catalogue.item_code,
         name: catalogue.item_name,
         description: catalogue.description,
         details: COSTING_SET_ITEM_KIND_LABEL[member.item_kind],
         uom: catalogue.uom,
-        rate: snapshot.captured_rate,
-        currency: snapshot.currency,
+        rate: '—',
       }]
     })
-  }, [pendingConsumableSet, baseline, reference])
+  }, [pendingConsumableSet, catalogueByKey])
 
   /**
    * Step 1 of "Add from set" for consumables: accept the usage quantities. The
@@ -894,18 +1088,12 @@ export default function DailyCostSheet() {
   const stageConsumableSetUsage = (rows: AdvancedSelectorSelection[]): string | null => {
     if (!day || !baseline || !reference || !pendingConsumableSet) return 'The daily sheet is not ready.'
     const accepted: AdvancedSelectorSelection[] = []
-    let skipped = 0
     for (const row of rows) {
-      const [kindText, itemId] = row.item.id.split(':', 2)
-      const snapshot = baseline.catalogue_rates.find(item => item.item_kind === kindText && item.id === itemId)
-      const catalogue = reference.catalogue_items.find(item => item.item_kind === kindText && item.id === itemId)
-      // Unpriced or unavailable items cannot be placed; the same item twice in
-      // one batch would need two scopes, so it is placed once and reported.
-      if (!catalogue || !snapshot || accepted.some(item => item.item.id === row.item.id)
-        || (!baseline.exchange_rates[snapshot.currency] && snapshot.currency !== 'USD')) { skipped += 1; continue }
-      accepted.push(row)
+      if (!catalogueByKey.has(row.item.id)) return `${row.item.name} is no longer active in the catalogue. Review the set before placing it.`
+      if (!accepted.some(item => item.item.id === row.item.id)) accepted.push(row)
     }
-    if (!accepted.length) return `No entered usage can be added.${skipped ? ` ${skipped} duplicate, unavailable or unpriced item(s) were skipped.` : ''}`
+    const skipped = rows.length - accepted.length
+    if (!accepted.length) return 'Enter usage for at least one catalogue item.'
     consumableUsageStagedRef.current = true
     setConsumableSetQuantities(Object.fromEntries(rows.map(row => [row.item.id, row.quantity])))
     setPendingConsumableUsage({ rows: accepted, skipped })
@@ -938,7 +1126,12 @@ export default function DailyCostSheet() {
     }
     const classification = deriveClassification(activity)
     const partyName = classification === 'Planned' ? 'Not Applicable' : subActivity.responsible_party || ''
-    const existing = new Set(payload.consumables.map(line => `${line.item_kind}:${line.item_id}:${line.activity_id}:${line.sub_activity_id ?? ''}`))
+    const useKey = (kind: string, itemId: string, activityId: string, subId: string | null, section: string | null, phase: string | null) =>
+      [kind, itemId, activityId, subId, section, phase].join(':')
+    const existing = new Set(payload.consumables.map(line => useKey(line.item_kind, line.item_id, line.activity_id, line.sub_activity_id,
+      line.section_instance_id ?? line.unplanned_section_id ?? line.hole_section_id, line.phase_id)))
+    const selectedSection = assignment.section === 'keep' ? null : assignment.section
+    const selectedPhase = assignment.phase === 'keep' ? null : assignment.phase
     const categoryByKind: Record<ConsumableKind, ConsumableCategory> = {
       mud_chemical: 'Mud Chemicals', cement_additive: 'Cement Additives', fuel: 'Fuel', drill_bit: 'Drill Bits',
     }
@@ -947,18 +1140,18 @@ export default function DailyCostSheet() {
     for (const row of staged.rows) {
       const [kindText, itemId] = row.item.id.split(':', 2)
       const kind = kindText as ConsumableKind
-      const snapshot = baseline.catalogue_rates.find(item => item.item_kind === kind && item.id === itemId)
-      const duplicateKey = `${kind}:${itemId}:${activity.id}:${subActivity.id}`
-      if (!snapshot || existing.has(duplicateKey)) { skipped += 1; continue }
+      const duplicateKey = useKey(kind, itemId, activity.id, subActivity.id, assignment.section_instance_id ?? selectedSection, selectedPhase)
+      if (!catalogueByKey.has(row.item.id) || existing.has(duplicateKey)) { skipped += 1; continue }
       additions.push({
         id: null, activity_id: activity.id, sub_activity_id: subActivity.id,
-        hole_section_id: assignment.section === 'keep' ? null : assignment.section,
-        unplanned_section_id: null,
-        phase_id: assignment.phase === 'keep' ? null : assignment.phase,
+         hole_section_id: selectedSection,
+         section_instance_id: assignment.section_instance_id ?? null,
+         unplanned_section_id: null,
+         phase_id: selectedPhase,
         actual_depth: assignment.depth === 'keep' ? null : assignment.depth?.value ?? null,
         actual_depth_unit: assignment.depth && assignment.depth !== 'keep' ? assignment.depth.unit : 'm',
-        vendor_id: null, party_name: partyName, quantity: row.quantity, currency: snapshot.currency,
-        override_rate: null, override_reason: '', remarks: '',
+        vendor_id: null, party_name: partyName, quantity: row.quantity,
+        ...DAILY_CATALOGUE_AUTO_PRICE, remarks: '',
         category: categoryByKind[kind], item_kind: kind, item_id: itemId,
       })
       existing.add(duplicateKey)
@@ -970,8 +1163,8 @@ export default function DailyCostSheet() {
     const section = baseline.sections.find(item => item.hole_section_id === assignment.section)
     const scopeText = section ? `${section.section_code} · ${section.section_name}` : 'the chosen scope'
     setNotice(additions.length
-      ? `${additions.length} consumable line${additions.length === 1 ? '' : 's'} added from “${pendingConsumableSet.name}” under ${activity.display_name} · ${subActivity.display_name} · ${scopeText}.${skipped ? ` ${skipped} duplicate, unavailable or unpriced item(s) were skipped.` : ''} Review the draft, then save.`
-      : `No line was added from “${pendingConsumableSet.name}”: every entered item is already on the sheet under ${activity.display_name} · ${subActivity.display_name}.`)
+      ? `${additions.length} consumable line${additions.length === 1 ? '' : 's'} added from “${pendingConsumableSet.name}” under ${activity.display_name} · ${subActivity.display_name} · ${scopeText}.${skipped ? ` ${skipped} duplicate or unavailable item(s) were skipped.` : ''} Review the dated pricing preview, then save.`
+      : `No line was added from “${pendingConsumableSet.name}”: the entered items were unavailable or already on the sheet under ${activity.display_name} · ${subActivity.display_name}.`)
     setPendingConsumableUsage(null)
     setPendingConsumableSet(null)
     setConsumableSetQuantities({})
@@ -994,6 +1187,7 @@ export default function DailyCostSheet() {
           activity_id: assignment.activity_id,
           sub_activity_id: assignment.sub_activity_id,
           hole_section_id: keepSection ? line.hole_section_id : assignment.section,
+          section_instance_id: keepSection ? line.section_instance_id : assignment.section_instance_id ?? null,
           // Moving a line to an AFE section (or any section) leaves its unplanned section behind.
           unplanned_section_id: keepSection ? line.unplanned_section_id : null,
           phase_id: keepSection ? line.phase_id : assignment.phase,
@@ -1104,12 +1298,14 @@ export default function DailyCostSheet() {
     const phase = item.phases.find(row => row.phase_id === phaseId)
     return `${item.section_code}${phase ? ` · ${phase.phase_code}` : ''}`
   }
-  const scopeName = (sectionId: string | null, phaseId: string | null) => {
+  const scopeName = (sectionId: string | null, phaseId: string | null, occurrenceId?: string | null) => {
     if (!sectionId) return 'No hole section'
-    const section = baseline.sections.find(item => item.hole_section_id === sectionId)
-    if (!section) return 'Section outside baseline'
+    const candidates = baseline.sections.filter(item => item.hole_section_id === sectionId)
+    const section = occurrenceId ? candidates.find(item => item.instance_id === occurrenceId) : candidates.length === 1 ? candidates[0] : null
+    if (!section) return candidates.length > 1 ? 'Occurrence not identified' : 'Section outside baseline'
     const phase = section.phases.find(item => item.phase_id === phaseId)
-    return `${section.section_code}${phase ? ` · ${phase.phase_code}` : ''}`
+    const occurrence = candidates.length > 1 ? section.wb_code ?? section.instance_id?.slice(0, 8) : null
+    return `${section.section_code}${occurrence ? ` · ${occurrence}` : ''}${phase ? ` · ${phase.phase_code}` : ''}`
   }
   const activityName = (id: string) => {
     const activity = reference.activities.find(item => item.id === id)
@@ -1123,14 +1319,18 @@ export default function DailyCostSheet() {
     const vendor = reference.vendors.find(item => item.id === vendorId)
     return vendor?.vendor_name || party || (party === 'Not Applicable' ? 'Not Applicable' : '—')
   }
+  const persistedWorksheetIds = new Set(worksheets.map(sheet => sheet.id))
   const getGridRows = (kind: DailyCostLineKind): GridLine[] => {
     const group = GROUP_KEY[kind]
     const inputs = payload[group] as EditableDailyCostLine[]
     // Priced rows come from the preview while the sheet is dirty, otherwise from the
     // saved sheet; either way they line up with `inputs` in order.
-    const outputs = (preview ? preview[group] : !dirty ? day[group] : []) as unknown as AnyDailyCostLine[]
-    return inputs.map((line, index) => {
+    const outputs = (dirty ? (previewedPayload === payload ? preview?.[group] ?? [] : []) : day[group]) as AnyDailyCostLine[]
+    return inputs.flatMap((line, index) => {
       const priced = outputs[index]
+      const worksheetId = priced ? priced.worksheet_id : line.worksheet_id
+      if (activeWorksheet && worksheetId !== activeWorksheet.id) return []
+      if (unassignedView && worksheetId && (persistedWorksheetIds.has(worksheetId) || (hasPreviewForEdits && priced))) return []
       let item = '—'
       let costItems = '—'
       let sourceRate = ''
@@ -1152,15 +1352,15 @@ export default function DailyCostSheet() {
         }).join(' · ') || 'Manual rate'
         sourceRate = line.override_rate ?? rate?.unit_rate ?? '0'
         sourceCurrency = line.currency || rate?.currency || standard
-        sourceLabel = line.override_rate !== null ? 'Daily override' : rate ? 'Locked AFE' : 'Manual UPA/NPT'
+        sourceLabel = line.override_rate !== null ? 'Daily override' : rate ? 'Locked AFE' : 'Pricing pending'
       } else if (kind === 'consumable' && 'item_kind' in line) {
         const snapshot = baseline.catalogue_rates.find(option => option.id === line.item_id && option.item_kind === line.item_kind)
         const itemOption = reference.catalogue_items.find(option => option.id === line.item_id)
         const savedLine = day.consumables.find(option => option.id === line.id && option.item_id === line.item_id)
         item = snapshot?.display_name || savedLine?.item_name || itemOption?.display_name || 'Catalogue item unavailable'
-        sourceRate = line.override_rate ?? snapshot?.captured_rate ?? '0'
-        sourceCurrency = line.currency || snapshot?.currency || standard
-        sourceLabel = line.override_rate !== null ? 'Daily override' : snapshot ? `Rate rev ${snapshot.revision_number || 'baseline'}` : 'Manual rate'
+        sourceRate = line.override_rate ?? ''
+        sourceCurrency = line.currency
+        sourceLabel = line.override_rate !== null ? 'Daily override' : 'Pricing pending'
       } else if (kind === 'other' && 'expense_type' in line) {
         const pricedOther = priced && 'expense_type' in priced ? priced : undefined
         const label = pricedOther?.expense_type_label
@@ -1175,9 +1375,9 @@ export default function DailyCostSheet() {
         const itemOption = reference.catalogue_items.find(option => option.id === line.tangible_id)
         const savedLine = day.tangibles.find(option => option.id === line.id && option.tangible_id === line.tangible_id)
         item = snapshot?.display_name || savedLine?.tangible_name || itemOption?.display_name || 'Tangible unavailable'
-        sourceRate = line.override_rate ?? snapshot?.captured_rate ?? '0'
-        sourceCurrency = line.currency || snapshot?.currency || standard
-        sourceLabel = line.override_rate !== null ? 'Daily override' : snapshot ? `Rate rev ${snapshot.revision_number || 'baseline'}` : 'Manual rate'
+        sourceRate = line.override_rate ?? ''
+        sourceCurrency = line.currency
+        sourceLabel = line.override_rate !== null ? 'Daily override' : 'Pricing pending'
       }
       let localAmount = '—'
       if (priced) localAmount = priced.amount
@@ -1192,7 +1392,7 @@ export default function DailyCostSheet() {
         'charging_basis' in line ? line.charging_basis ?? undefined : undefined,
         'charge_category' in line ? line.charge_category : undefined,
       )
-      else if (sourceRate !== '0') localAmount = amountForRate(sourceRate, line.quantity, 'unit')
+      else if (sourceRate && sourceRate !== '0') localAmount = amountForRate(sourceRate, line.quantity, 'unit')
       const activity = activityName(line.activity_id)
       const vendor = vendorName(line.vendor_id, line.party_name, line.activity_id)
       const sub = priced
@@ -1204,12 +1404,14 @@ export default function DailyCostSheet() {
       const unplannedId = 'unplanned_section_id' in line ? line.unplanned_section_id : null
       return {
         id: line.id || `${kind}-${index}`, lineIndex: index, item, costItems, activity,
-        section: unplannedId ? unplannedLabel(unplannedId, line.phase_id) : scopeName(line.hole_section_id, line.phase_id),
+         section: unplannedId ? unplannedLabel(unplannedId, line.phase_id) : scopeName(line.hole_section_id, line.phase_id, priced?.section_instance_id ?? line.section_instance_id),
         unplanned: Boolean(unplannedId),
         actualDepth: resolvedDepth,
         subActivity: sub,
         vendor, quantity: line.quantity, quantityUnit: 'quantity_unit' in line ? line.quantity_unit : '',
-        rate: `${dailyMoney(priced?.effective_rate ?? sourceRate, priced?.currency ?? sourceCurrency)}${sourceLabel ? ` · ${sourceLabel}` : ''}`,
+         rate: priced
+           ? `${dailyMoney(priced.effective_rate, priced.currency)} · ${priced.rate_source.replaceAll('_', ' ')}`
+           : sourceRate ? `${dailyMoney(sourceRate, sourceCurrency)} · ${sourceLabel}` : sourceLabel,
         currency: priced?.currency ?? sourceCurrency,
         amount: dailyMoney(localAmount, priced?.currency ?? sourceCurrency),
         standardAmount: priced ? dailyMoney(priced.standard_amount, standard) : 'Preview pending',
@@ -1262,6 +1464,9 @@ export default function DailyCostSheet() {
   const consumables = getGridRows('consumable')
   const tangibles = getGridRows('tangible')
   const otherExpenses = getGridRows('other')
+  const canAddInView = editable && !worksheetBusy && (!scopedView || Boolean(activeWorksheet && supportsWorksheetActions &&
+    (activeWorksheet.is_common ? day.can_open_common_worksheet : day.worksheet_paths?.some(path => path.id === activeWorksheet.path_id))))
+  const lineGroupImport = !dirty && !progressDirty && !scopedView && !worksheetBusy ? openImport : undefined
   const tableTotal = (group: 'services' | 'consumables' | 'tangibles') => {
     const lines = hasPreviewForEdits ? preview?.[group] : day[group]
     if (!lines) return 'Preview pending'
@@ -1331,7 +1536,8 @@ export default function DailyCostSheet() {
   const canSubmit = can('daily-cost:submit') && entry.status === 'draft'
   const canReopen = can('daily-cost:reopen') && entry.status === 'submitted'
 
-  const openImport = () => {
+  function openImport() {
+    if (dirty || progressDirty || scopedView || worksheetBusy) return
     setImportRows([])
     setImportFileName('')
     setImportErrors([])
@@ -1508,17 +1714,19 @@ export default function DailyCostSheet() {
           <Button variant="outlined" startIcon={<PrintOutlined/>} onClick={() => setPrintOpen(true)}>Print well costing sheet</Button>
         </>}
         <Button component={RouterLink} to="/daily-cost" variant="outlined" startIcon={<ArrowBackRounded/>}>Register</Button>
-        <Button variant="outlined" startIcon={<RefreshRounded/>} onClick={() => void load()} disabled={loading || dirty}>{loading ? 'Refreshing…' : 'Refresh'}</Button>
+        <Button variant="outlined" startIcon={<RefreshRounded/>} onClick={() => void refreshReference()} disabled={loading || referenceBusy}>{referenceBusy ? 'Refreshing references…' : 'Refresh references'}</Button>
+         <Button variant="outlined" onClick={() => void load()} disabled={loading || referenceBusy || worksheetBusy || saving || dateBusy || dirty || progressDirty}>Reload saved sheet</Button>
         {entry.status === 'draft' && editable && <>
           <Tooltip title={previousDay
             ? `Start from ${previousDay.entry.daily_cost_code} · ${displayDate(previousDay.entry.cost_date)}`
             : 'No earlier daily sheet for this AFE'}>
-            <span><Button variant="outlined" startIcon={<ContentCopyOutlined/>} disabled={!previousDay || copyBusy} onClick={() => void copyPreviousDay('replace')}>Copy previous day</Button></span>
+             <span><Button variant="outlined" startIcon={<ContentCopyOutlined/>} disabled={!previousDay || copyBusy || dirty || scopedView} onClick={() => void copyPreviousDay('replace')}>Copy previous day</Button></span>
           </Tooltip>
           {can('template:read') && <Tooltip title="Start from a saved daily sheet template: the lines this rig repeats are added, and you change only the quantities that differ.">
-            <span><Button variant="outlined" startIcon={<PostAddOutlined/>} onClick={() => setTemplatePickerOpen(true)}>Use a template</Button></span>
+             <span><Button variant="outlined" startIcon={<PostAddOutlined/>} onClick={() => setTemplatePickerOpen(true)} disabled={scopedView}>Use a template</Button></span>
           </Tooltip>}
-          <Button variant="outlined" startIcon={<CloudUploadOutlined/>} onClick={openImport}>Import lines</Button>
+           <Button variant="outlined" startIcon={<CloudUploadOutlined/>} onClick={openImport} disabled={dirty || progressDirty || scopedView || worksheetBusy}
+             title="Import updates the saved sheet. Save pending edits first and use All paths.">Import lines</Button>
           {can('daily-cost:update') && <Button variant="contained" startIcon={<SaveOutlined/>} onClick={() => void save()} disabled={saveDisabled}>{saving ? 'Saving…' : 'Save sheet'}</Button>}
         </>}
         {canSubmit && <Tooltip title={dirty ? 'Save changes before submitting.' : 'Submit this daily sheet for review.'}><span><Button variant="contained" color="success" startIcon={<SendRounded/>} onClick={() => openStatus('submit')} disabled={dirty || saving}>Submit</Button></span></Tooltip>}
@@ -1594,11 +1802,12 @@ export default function DailyCostSheet() {
     </Paper>
 
     <RestoreCautions page={CAUTION_PAGE}/>
+    <ErrorMessage message={referenceError}/>
     {rateRefreshWarning && <Caution cautionKey="rate-refresh" page={CAUTION_PAGE} signature={[rateRefreshWarning]} sx={{ mb: 1.5 }}>{rateRefreshWarning}</Caution>}
     {notice && <Alert severity="success" sx={{ mb: 1.5 }} onClose={() => setNotice('')}>{notice}</Alert>}
     {costingSetError && <Alert severity="warning" sx={{ mb: 1.5 }} onClose={() => setCostingSetError('')}>{costingSetError}</Alert>}
     <ErrorMessage message={saveError}/>
-    {previewError && <Alert severity="error" sx={{ mb: 1.5 }} action={can('daily-cost:update') ? <Button color="inherit" size="small" onClick={() => { setPreviewError(''); setPreview(null); setPreviewRetry(value => value + 1) }}>Retry preview</Button> : undefined}>{previewError}</Alert>}
+    {previewError && payload.common_allocations === undefined && <Alert severity="error" sx={{ mb: 1.5 }} action={can('daily-cost:update') ? <Button color="inherit" size="small" onClick={retryPreview}>Retry preview</Button> : undefined}>{previewError}</Alert>}
     {entry.status === 'submitted' && <Caution
       cautionKey="submitted-read-only"
       page={CAUTION_PAGE}
@@ -1618,8 +1827,8 @@ export default function DailyCostSheet() {
       signature={[previousDay.entry.id, previousDay.services.length, previousDay.consumables.length, previousDay.tangibles.length, previousDay.other_expenses.length]}
       sx={{ mb: 1.5 }}
       action={<Box display="flex" gap={.6}>
-        <Button color="inherit" size="small" disabled={copyBusy} onClick={() => void copyPreviousDay('replace')}>Replace lines</Button>
-        <Button color="inherit" size="small" disabled={copyBusy} onClick={() => void copyPreviousDay('append')}>Add to current</Button>
+         <Button color="inherit" size="small" disabled={copyBusy || dirty || scopedView} onClick={() => void copyPreviousDay('replace')}>Replace lines</Button>
+         <Button color="inherit" size="small" disabled={copyBusy || scopedView} onClick={() => void copyPreviousDay('append')}>Add to current</Button>
       </Box>}>
       {previousDay.entry.daily_cost_code} · {displayDate(previousDay.entry.cost_date)} carried {previousDay.services.length} service,{' '}
       {previousDay.consumables.length} consumable, {previousDay.tangibles.length} tangible and{' '}
@@ -1629,7 +1838,7 @@ export default function DailyCostSheet() {
     {entry.status === 'draft' && editable && previousError && <Alert severity="info" sx={{ mb: 1.5 }}>{previousError}</Alert>}
     {previousBusy && <LinearProgress sx={{ mb: 1.5 }}/>}
     {dirty && <Alert severity="warning" sx={{ mb: 1.5 }} action={can('daily-cost:update') ? <Button color="inherit" size="small" onClick={() => { setPayload(originalPayload ?? payload); setPreview(null); setPreviewError('') }}>Discard changes</Button> : undefined}>
-      Unsaved changes{previewing ? ' · recalculating against the locked AFE baseline…' : hasPreviewForEdits ? ' · preview is current' : ' · save to update the register'}.
+      Unsaved changes{previewing ? ' · checking pricing for this sheet date…' : hasPreviewForEdits ? ' · preview is current' : ' · save to update the register'}.
     </Alert>}
 
     {checksEnabled && <EntryChecksPanel
@@ -1759,45 +1968,108 @@ export default function DailyCostSheet() {
 
     {/* Per-path worksheets (Revision 2 §5.2): the sheet's cost columns by path.
         Unassigned lines are never folded into Common — the bucket is explicit. */}
-    {(day.worksheets?.length ?? 0) > 0 && (
-      <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 1.5, mb: 1.6 }}>
-        <Box display="flex" justifyContent="space-between" gap={1.5} alignItems="center" flexWrap="wrap" mb={1}>
-          <Typography fontWeight={800} fontSize={13}>Path worksheets</Typography>
-          <Typography color="text.secondary" fontSize={11.5}>
-            Each line is filed under one path worksheet; unattributed lines stay Unassigned, never Common.
-          </Typography>
+    {(worksheets.length > 0 || (supportsWorksheetActions && editable && (openPathOptions.length > 0 || canOpenCommon))) && (
+      <Paper component="section" aria-label="Path worksheets" variant="outlined" sx={{ p: 1.5, mb: 1.6 }}>
+        <Typography variant="subtitle1">Path worksheets</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          Filter the line tables without changing the draft. Worksheet amounts below are saved direct charges, before any Common allocation. Sheet totals and printing cover all lines.
+        </Typography>
+        <Box display="flex" gap={1} flexWrap="wrap" role="group" aria-label="Filter cost lines by worksheet">
+          <Button variant={!scopedView ? 'contained' : 'outlined'} aria-pressed={!scopedView} onClick={() => selectWorksheet('')}>All paths</Button>
+          {worksheets.map(sheet => <Button key={sheet.id} variant={activeWorksheet?.id === sheet.id ? 'contained' : 'outlined'}
+            aria-pressed={activeWorksheet?.id === sheet.id} onClick={() => selectWorksheet(sheet.bucket_key)}>
+            {sheet.is_common ? 'Common' : sheet.path_code || 'Path'} · {sheet.line_count} saved · {sheet.standard_amount != null ? dailyMoney(sheet.standard_amount, standard) : dailyMoney(sheet.amount_usd, 'USD')}
+          </Button>)}
+          <Button variant={unassignedView ? 'contained' : 'outlined'} aria-pressed={unassignedView} onClick={() => selectWorksheet('unassigned')}>
+            Unassigned · {allSaved.filter(line => !line.worksheet_id || !persistedWorksheetIds.has(line.worksheet_id)).length} saved
+          </Button>
         </Box>
-        <Box display="flex" gap={1.2} flexWrap="wrap">
-          {(day.worksheets ?? []).map(sheet => (
-            <Box key={sheet.id} sx={{ minWidth: 190, border: '1px solid', borderColor: 'divider', borderRadius: 1.5, px: 1.4, py: 1 }}>
-              <Box display="flex" gap={.8} alignItems="center" flexWrap="wrap">
-                <Typography fontWeight={800} fontSize={12.5}>
-                  {sheet.is_common ? 'Common' : (sheet.path_code || sheet.path_id || 'Path')}
-                </Typography>
-                {!sheet.is_common && sheet.path_type && <Tag tone="neutral">{sheet.path_type}</Tag>}
-              </Box>
-              <Typography fontWeight={700} fontSize={13} mt={.4} className="tnum">
-                {dailyMoney(sheet.amount, standard)}
-              </Typography>
-              <Typography color="text.secondary" fontSize={11}>
-                {sheet.line_count} line{sheet.line_count === 1 ? '' : 's'}
-                {sheet.path_code ? ` · ${sheet.path_code}` : ''}
-              </Typography>
+        {supportsWorksheetActions && can('daily-cost:read') && <Box display="flex" flexWrap="wrap" gap={1} alignItems="center" mt={1.5}>
+          <Button variant="outlined" onClick={() => void requestWorksheets()} disabled={worksheetBusy || loading || saving || dateBusy || statusBusy}>Refresh worksheets</Button>
+          {editable && (openPathOptions.length > 0 || canOpenCommon) && <>
+            <TextField select size="small" label="Worksheet to open" value={worksheetChoice === 'common' && canOpenCommon || openPathOptions.some(path => path.id === worksheetChoice) ? worksheetChoice : ''}
+              onChange={event => setWorksheetChoice(event.target.value)} sx={{ minWidth: 180 }}>
+              <MenuItem value="">Choose a worksheet</MenuItem>
+              {openPathOptions.map(path => <MenuItem key={path.id} value={path.id}>{path.path_name || path.path_code}</MenuItem>)}
+              {canOpenCommon && <MenuItem value="common">Common</MenuItem>}
+            </TextField>
+            <Button variant="outlined" disabled={!worksheetChoice || worksheetBusy || loading || saving || dateBusy || statusBusy} onClick={() => void requestWorksheets(worksheetChoice)}>
+              {worksheetBusy ? 'Working…' : 'Open worksheet'}
+            </Button>
+          </>}
+        </Box>}
+        {scopedView && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+          {unassignedView ? 'Unassigned is historical attribution, not Common. ' : ''}Use All paths for imports, costing sets and bulk scope changes.
+        </Typography>}
+        <ErrorMessage message={worksheetError}/>
+        {(supportsCommonAllocations || payload.common_allocations !== undefined) && (
+          <Box component="section" aria-label="Common allocation" sx={{ borderTop: '1px solid', borderColor: 'divider', pt: 1.5, mt: 1.5 }}>
+            <Typography component="h2" variant="subtitle1">Common allocation</Typography>
+            <Typography variant="body2" color="text.secondary">
+              Split Common charges for path reporting only. This does not move cost lines, include Unassigned charges, or change the sheet total or AFE balance.
+              {canEditAllocations && ' Changes are saved with Save sheet.'}
+            </Typography>
+            <Box role="status" sx={{ mt: 1 }}>
+              {commonAmounts?.distributed_amount ? <Typography className="tnum">
+                {dirty ? 'Draft preview' : 'Saved'} · Common charges: {commonAmounts.standard_amount != null
+                  ? `${standard} ${formatBusinessDecimal(commonAmounts.standard_amount)}` : '—'}
+                {' · Common residual: '}{standard} {formatBusinessDecimal(commonAmounts.distributed_amount.standard_amount)}
+              </Typography> : <Typography color="text.secondary">
+                {dirty ? 'Common amounts are unavailable until the current draft has a valid server preview.' : 'No saved Common amounts are available.'}
+              </Typography>}
             </Box>
-          ))}
-          {(() => {
-            const assigned = new Set((day.worksheets ?? []).map(sheet => sheet.id))
-            const unassigned = allSaved.filter(line => !line.worksheet_id || !assigned.has(line.worksheet_id)).length
-            return unassigned > 0 ? (
-              <Box sx={{ minWidth: 170, border: '1px dashed', borderColor: 'divider', borderRadius: 1.5, px: 1.4, py: 1 }}>
-                <Typography fontWeight={800} fontSize={12.5} color="text.secondary">Unassigned</Typography>
-                <Typography color="text.secondary" fontSize={11} mt={.4}>
-                  {unassigned} line{unassigned === 1 ? '' : 's'} without a path
-                </Typography>
+            {allocations.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>No path shares set.</Typography>}
+            {allocations.map((rule, index) => {
+              const target = worksheets.find(row => row.id === rule.worksheet_id)
+              const label = target?.path_code || 'Path worksheet'
+              const eligible = eligibleTargets.some(row => row.id === rule.worksheet_id)
+              const amount = allocationAmounts?.find(row => row.id === rule.worksheet_id)?.distributed_amount
+              const changePercent = (percent: string) => updateAllocations(allocations.map((row, i) => i === index ? { ...row, percent } : row))
+              return <Box key={rule.worksheet_id} sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center', mt: 1.5 }}>
+                <Typography fontWeight={600}>{label}</Typography>
+                {canEditAllocations && eligible ? <TextField size="small" label={`Share for ${label} (%)`} value={rule.percent}
+                  autoFocus={rule.percent === ''} disabled={allocationBusy} error={Boolean(allocationValidation.errors[index])}
+                  helperText={allocationValidation.errors[index]} slotProps={{ htmlInput: { inputMode: 'decimal' }, formHelperText: { role: 'alert' } }}
+                  sx={{ maxWidth: '100%', '@media (pointer: coarse)': { '& .MuiInputBase-root': { minHeight: 44 } } }}
+                  onChange={event => changePercent(event.target.value)}/>
+                  : <Typography className="tnum">{rule.percent}%{canEditAllocations && !eligible ? ' · No longer eligible' : ''}</Typography>}
+                {allocationValidation.errors[index] && (!canEditAllocations || !eligible) && <ErrorMessage message={allocationValidation.errors[index]}/>}
+                <Typography className="tnum" color="text.secondary">From Common: {amount ? `${standard} ${formatBusinessDecimal(amount.standard_amount)}` : '—'}</Typography>
+                {canEditAllocations && <Button size="small" aria-label={`Remove Common share for ${label}`} disabled={allocationBusy}
+                  sx={{ '@media (pointer: coarse)': { minHeight: 44 } }}
+                  onClick={() => updateAllocations(allocations.filter((_, i) => i !== index))}>Remove share</Button>}
               </Box>
-            ) : null
-          })()}
-        </Box>
+            })}
+            {canEditAllocations && <>
+              <Typography variant="body2" sx={{ mt: 1 }}>
+                {allocationValidation.total !== null ? `${commonAllocationPercent(allocationValidation.total)}% allocated · ` : ''}
+                Enter up to three decimal places. Any unallocated share stays in Common.
+              </Typography>
+              <ErrorMessage message={allocationValidation.totalError}/>
+              {canAddAllocation && allocationTargets.length > 0 ? (
+                <Box display="flex" flexWrap="wrap" gap={1} alignItems="center" mt={1.5}>
+                  <TextField select size="small" label="Path to allocate to" value={allocationToAdd?.id ?? ''}
+                    disabled={allocationBusy} onChange={event => setAllocationChoice(event.target.value)}
+                    sx={{ minWidth: 180, maxWidth: '100%', '@media (pointer: coarse)': { '& .MuiSelect-select': { minHeight: '44px', boxSizing: 'border-box' } } }}>
+                    <MenuItem value="">Choose a path</MenuItem>
+                    {allocationTargets.map(row => <MenuItem key={row.id} value={row.id}>{row.path_code || 'Path'}</MenuItem>)}
+                  </TextField>
+                  <Button variant="outlined" disabled={!allocationToAdd || allocationBusy} sx={{ '@media (pointer: coarse)': { minHeight: 44 } }} onClick={() => {
+                    if (!allocationToAdd) return
+                    updateAllocations([...allocations, { worksheet_id: allocationToAdd.id, percent: '' }])
+                    setAllocationChoice('')
+                  }}>Add path share</Button>
+                </Box>
+              ) : canAddAllocation && openPathOptions.length > 0 ? <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                Open an eligible path worksheet above to add a share.
+              </Typography> : eligibleTargets.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                No eligible path worksheets are available for this sheet date.
+              </Typography>}
+            </>}
+            {previewError && payload.common_allocations !== undefined && <Alert severity="error" sx={{ mt: 1.5 }}
+              action={<Button color="inherit" size="small" onClick={retryPreview}>Retry preview</Button>}>{previewError}</Alert>}
+          </Box>
+        )}
       </Paper>
     )}
 
@@ -1809,44 +2081,44 @@ export default function DailyCostSheet() {
     <Box display="grid" gap={1.8}>
       <LineGroup
         title="Services" subtitle="AFE Day Rate, Per Service Rate and Per Section Rate charges. Hours convert to a portion of the locked day rate."
-        count={payload.services.length} rows={services} columns={makeColumns('service')} editable={editable} canExport={canExport}
-        onExport={recordExport} onAdd={() => setLineEditor({ kind: 'service', index: null })} onImport={openImport}
-        selectable selectedCount={selectedServiceLines.length} selectionResetKey={serviceSelectionResetKey}
+         count={services.length} rows={services} columns={makeColumns('service')} editable={editable} canExport={canExport}
+         onExport={recordExport} onAdd={canAddInView ? () => setLineEditor({ kind: 'service', index: null }) : undefined} onImport={lineGroupImport}
+         selectable={!scopedView} selectedCount={scopedView ? 0 : selectedServiceLines.length} selectionResetKey={serviceSelectionResetKey}
         onSelectionChange={rows => setSelectedServiceIndices(rows.map(row => row.lineIndex))}
         onBulkEdit={() => setBulkScopeOpen(true)} bulkEditLabel="Assign scope / depth / quantity"
         onBulkDelete={() => setLineDelete({ kind: 'service', indices: selectedServiceIndices, label: `${selectedServiceIndices.length} selected services` })}
-        onAddFromSet={canReadCostingSets ? () => setSetPickerGroup('services') : undefined}
-        total={tableTotal('services')}
-        unplannedTotal={unplannedGroupTotal('services')}
+                 onAddFromSet={canReadCostingSets && !scopedView ? () => openCostingSet('services') : undefined}
+         total={!scopedView ? tableTotal('services') : undefined}
+         unplannedTotal={!scopedView ? unplannedGroupTotal('services') : undefined}
       />
       <LineGroup
         title="Consumables" subtitle="Itemized chemical, additive, fuel and drill-bit usage, reconciled to either item or category-level AFE allowances."
-        count={payload.consumables.length} rows={consumables} columns={makeColumns('consumable')} editable={editable} canExport={canExport}
-        onExport={recordExport} onAdd={() => setLineEditor({ kind: 'consumable', index: null })} onImport={openImport}
-        selectable selectedCount={selectedConsumableIndices.length} selectionResetKey={consumableSelectionResetKey}
+         count={consumables.length} rows={consumables} columns={makeColumns('consumable')} editable={editable} canExport={canExport}
+         onExport={recordExport} onAdd={canAddInView ? () => setLineEditor({ kind: 'consumable', index: null }) : undefined} onImport={lineGroupImport}
+         selectable={!scopedView} selectedCount={scopedView ? 0 : selectedConsumableIndices.length} selectionResetKey={consumableSelectionResetKey}
         onSelectionChange={rows => setSelectedConsumableIndices(rows.map(row => row.lineIndex))}
         onBulkEdit={() => setConsumableBulkOpen(true)} bulkEditLabel="Assign activity / scope / depth"
         onBulkDelete={() => setLineDelete({ kind: 'consumable', indices: selectedConsumableIndices, label: `${selectedConsumableIndices.length} selected consumables` })}
-        onAddFromSet={canReadCostingSets ? () => setSetPickerGroup('consumables') : undefined}
-        total={tableTotal('consumables')}
-        unplannedTotal={unplannedGroupTotal('consumables')}
+                 onAddFromSet={canReadCostingSets && !scopedView ? () => openCostingSet('consumables') : undefined}
+         total={!scopedView ? tableTotal('consumables') : undefined}
+         unplannedTotal={!scopedView ? unplannedGroupTotal('consumables') : undefined}
       />
       <LineGroup
-        title="Tangibles" subtitle="Whole-well items charged to the well on the day they are recorded — the cost-incurring date, not the date of consumption. Priced from the AFE allowance, the locked catalogue or a justified daily override."
-        count={payload.tangibles.length} rows={tangibles} columns={makeColumns('tangible')} editable={editable} canExport={canExport}
-        onExport={recordExport} onAdd={() => setLineEditor({ kind: 'tangible', index: null })} onImport={openImport}
-        selectable selectedCount={selectedTangibleIndices.length} selectionResetKey={tangibleSelectionResetKey}
+         title="Tangibles" subtitle="Items charged on the cost-incurring date. Pricing uses the applicable AFE rate, catalogue price for that date or a justified daily override."
+         count={tangibles.length} rows={tangibles} columns={makeColumns('tangible')} editable={editable} canExport={canExport}
+         onExport={recordExport} onAdd={canAddInView ? () => setLineEditor({ kind: 'tangible', index: null }) : undefined} onImport={lineGroupImport}
+         selectable={!scopedView} selectedCount={scopedView ? 0 : selectedTangibleIndices.length} selectionResetKey={tangibleSelectionResetKey}
         onSelectionChange={rows => setSelectedTangibleIndices(rows.map(row => row.lineIndex))}
         onBulkDelete={() => setLineDelete({ kind: 'tangible', indices: selectedTangibleIndices, label: `${selectedTangibleIndices.length} selected tangibles` })}
-        onAddFromSet={canReadCostingSets ? () => setSetPickerGroup('tangibles') : undefined}
-        total={tableTotal('tangibles')}
+                 onAddFromSet={canReadCostingSets && !scopedView ? () => openCostingSet('tangibles') : undefined}
+                 total={!scopedView ? tableTotal('tangibles') : undefined}
       />
       <LineGroup
         title="Other Expenses"
         subtitle="Unexpected charges — Lost In Hole, hole problems, fishing, claims. No AFE allowance: the amount is deducted from the AFE total and every line needs a remark."
-        count={otherLineCount} rows={otherExpenses} columns={makeColumns('other')} addLabel="other expense"
-        editable={editable} canExport={canExport} onExport={recordExport}
-        onAdd={() => setLineEditor({ kind: 'other', index: null })} onImport={openImport}
+         count={otherExpenses.length} rows={otherExpenses} columns={makeColumns('other')} addLabel="other expense"
+         editable={editable} canExport={canExport} onExport={recordExport}
+         onAdd={canAddInView ? () => setLineEditor({ kind: 'other', index: null }) : undefined} onImport={lineGroupImport}
       />
     </Box>
 
@@ -1978,25 +2250,46 @@ export default function DailyCostSheet() {
       onClose={() => setBulkScopeOpen(false)}
       onApply={applyBulkServiceScope}
     />
-    <CostingSetPickerDialog
+    <FormDialog
       open={setPickerGroup !== null && editable && canReadCostingSets}
-      group={setPickerGroup ?? 'services'}
-      destination="daily-cost"
-      sets={costingSets}
+      title={`Add from ${setPickerGroup ?? 'costing'} set`}
+      subtitle="Choose a saved set. The sheet preview resolves catalogue prices for the cost date. Services without an AFE cost item need a rate and reason."
       onClose={() => setSetPickerGroup(null)}
-      onApply={applyCostingSet}
-    />
+      onSubmit={() => { if (selectedCostingSet && availableSetMembers.length) applyCostingSet(selectedCostingSet) }}
+      submitLabel={`Add ${availableSetMembers.length || ''} ${availableSetMembers.length === 1 ? 'item' : 'items'}`.trim()}
+      submitDisabled={!availableSetMembers.length}
+      maxWidth="sm"
+    >
+      {matchingSetChoices.length ? <Box display="grid" gap={1.5}>
+        <TextField select label="Reusable set" value={selectedCostingSetId} onChange={event => setSelectedCostingSetId(event.target.value)}>
+          <MenuItem value="">Choose a set</MenuItem>
+          {matchingSetChoices.map(set => <MenuItem key={set.id} value={set.id} disabled={!set.items.some(item => item.is_available)}>
+            {set.name}{set.is_global ? ' (Global)' : ''}
+          </MenuItem>)}
+        </TextField>
+        {selectedCostingSet && <Typography variant="body2" color="text.secondary">
+          {availableSetMembers.length} active · {selectedCostingSet.items.length - availableSetMembers.length} inactive or unavailable
+        </Typography>}
+        <Box display="flex" gap={1} flexWrap="wrap">
+          {availableSetMembers.map(item => <Chip key={item.id} size="small" variant="outlined" label={item.display_name}/>)}
+        </Box>
+      </Box> : <>
+        <Typography variant="body2">No sets are available for this cost group.</Typography>
+        <Button component={RouterLink} to="/costing-sets" onClick={() => setSetPickerGroup(null)}>Manage costing sets</Button>
+      </>}
+    </FormDialog>
     <AdvancedSelectorDialog
       open={Boolean(pendingConsumableSet) && !pendingConsumableUsage && editable}
       title={`Enter usage from set — ${pendingConsumableSet?.name ?? ''}`}
-      subtitle="Enter a usage quantity only for chemicals used on this daily sheet. Items left empty are ignored. Next, choose the Activity, sub activity and hole section every entered item is charged to."
-      itemNoun="used chemical"
+      subtitle={`Enter quantities for items used on this sheet. Next, choose their Activity, sub activity and hole section. ${Math.max(0, (pendingConsumableSet?.items.length ?? 0) - consumableSetItems.length)} unavailable or duplicate set member(s) not listed.`}
+      itemNoun="consumable"
       items={consumableSetItems}
       quantityEntryOnly
       quantityLabel="Usage quantity"
       initialQuantities={consumableSetQuantities}
-      rateText={item => dailyMoney(item.rate, item.currency ?? standard)}
-      existingIds={payload.consumables.map(line => `${line.item_kind}:${line.item_id}`)}
+      rateText={() => 'Priced in preview'}
+      footerNote={`The server resolves rates and currency for ${displayDate(entry.cost_date)} when the sheet previews or saves. No master-list price is used here.`}
+      existingIds={payload.consumables.map(line => dailyCatalogueKey(line.item_kind, line.item_id))}
       onClose={closeConsumableSetSelector}
       onAdd={stageConsumableSetUsage}
     />
@@ -2005,7 +2298,7 @@ export default function DailyCostSheet() {
       open={Boolean(pendingConsumableUsage) && editable}
       mode="new"
       title={`Place ${pendingConsumableUsage?.rows.length ?? 0} consumable line${pendingConsumableUsage?.rows.length === 1 ? '' : 's'} from “${pendingConsumableSet?.name ?? ''}”`}
-      subtitle={`Every entered usage below is added under one Activity, well sub activity and hole section (phase and depth optional).${pendingConsumableUsage?.skipped ? ` ${pendingConsumableUsage.skipped} duplicate, unavailable or unpriced item(s) were already skipped.` : ''}`}
+      subtitle={`Every entered usage below is added under one Activity, well sub activity and hole section (phase and depth optional).${pendingConsumableUsage?.skipped ? ` ${pendingConsumableUsage.skipped} duplicate item(s) were already skipped.` : ''}`}
       items={(pendingConsumableUsage?.rows ?? []).map(row => ({ code: row.item.code, name: row.item.name, quantity: row.quantity }))}
       initial={consumableScopeInitial}
       baseline={baseline}
@@ -2019,7 +2312,7 @@ export default function DailyCostSheet() {
       open={consumableBulkOpen && editable}
       mode="bulk"
       title={`Bulk edit ${selectedConsumableLines.length} selected consumable line(s)`}
-      subtitle="Apply one Activity and well sub activity to the selected consumables, optionally with one section and phase, actual depth and usage quantity. Each line keeps its locked catalogue price."
+       subtitle="Apply one Activity and well sub activity to the selected consumables, optionally changing scope, depth or quantity. Preview validates the updated lines without reusing a current master-list price."
       lines={selectedConsumableLines}
       baseline={baseline}
       reference={reference}
@@ -2046,9 +2339,10 @@ export default function DailyCostSheet() {
       onSubActivityCreated={item => setReference(current => current ? { ...current, sub_activities: [...current.sub_activities, item] } : current)}
       serviceLines={payload.services}
       lineIndex={lineEditor?.kind === 'service' ? lineEditor.index : null}
-      baseline={baseline} reference={reference} wellId={entry.well_id}
-      scope={reference.afes.find(item => item.id === entry.afe_id)?.configuration_scope ?? 'drilling'}
-      unplannedSections={unplannedSections}
+       baseline={editorBaseline ?? baseline} reference={reference} wellId={entry.well_id}
+       scope={sheetScopeKey}
+       scopedPath={Boolean(scopedPathId && lineEditor?.index === null)}
+       unplannedSections={scopedPathId && lineEditor?.index === null ? [] : unplannedSections}
       onClose={() => { setLineEditor(null); setSeedServiceIds(undefined) }} onSave={addOrEditLine}
     />
 
@@ -2126,7 +2420,7 @@ function LineGroup({
 }: {
   title: string; subtitle: string; count: number; rows: GridLine[]; columns: ColDef<GridLine>[]; editable: boolean
   canExport: boolean; onExport: (format: 'csv' | 'xlsx' | 'pdf', count: number) => Promise<void>
-  onAdd: () => void; onImport: () => void; addLabel?: string; onAddFromSet?: () => void
+   onAdd?: () => void; onImport?: () => void; addLabel?: string; onAddFromSet?: () => void
   selectable?: boolean; selectedCount?: number; onSelectionChange?: (rows: GridLine[]) => void
   onBulkEdit?: () => void; bulkEditLabel?: string; selectionResetKey?: number
   onBulkDelete?: () => void
@@ -2138,11 +2432,11 @@ function LineGroup({
     <Box display="flex" justifyContent="space-between" alignItems="center" gap={1.5} flexWrap="wrap" p={1.8}>
       <Box><Typography fontWeight={800} fontSize={14}>{title} <Typography component="span" fontSize={12} color="text.secondary" fontWeight={600}>({count})</Typography></Typography><Typography color="text.secondary" fontSize={11.2} mt={.25}>{subtitle}</Typography></Box>
       {editable && <Box display="flex" gap={.7} flexWrap="wrap">
-        <Button size="small" onClick={onImport} startIcon={<CloudUploadOutlined sx={{ fontSize: 17 }}/>}>Import</Button>
+         {onImport && <Button size="small" onClick={onImport} startIcon={<CloudUploadOutlined sx={{ fontSize: 17 }}/>}>Import</Button>}
         {onAddFromSet && <Button size="small" variant="outlined" onClick={onAddFromSet} startIcon={<PlaylistAddRounded sx={{ fontSize: 17 }}/>}>Add from set</Button>}
         {onBulkEdit && selectedCount > 0 && <Button size="small" variant="outlined" onClick={onBulkEdit} startIcon={<EditOutlined sx={{ fontSize: 16 }}/>}>{bulkEditLabel ?? 'Bulk edit'} ({selectedCount})</Button>}
         {onBulkDelete && selectedCount > 0 && <Button size="small" color="error" variant="outlined" onClick={onBulkDelete} startIcon={<DeleteOutlineRounded sx={{ fontSize: 17 }}/>}>Delete selected ({selectedCount})</Button>}
-        <Button size="small" variant="contained" onClick={onAdd} startIcon={<AddRounded sx={{ fontSize: 17 }}/>}>Add {addLabel ?? (title === 'Services' ? 'service' : title === 'Consumables' ? 'usage' : 'tangible')}</Button>
+         {onAdd && <Button size="small" variant="contained" onClick={onAdd} startIcon={<AddRounded sx={{ fontSize: 17 }}/>}>Add {addLabel ?? (title === 'Services' ? 'service' : title === 'Consumables' ? 'usage' : 'tangible')}</Button>}
       </Box>}
     </Box>
     <DataTable

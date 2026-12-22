@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowDropDownRounded, ArrowForwardRounded, CalculateOutlined } from '@mui/icons-material'
 import { Alert, Box, Button, Chip, CircularProgress, Menu, MenuItem, Paper, Tooltip, Typography } from '@mui/material'
 import type { ColDef } from 'ag-grid-community'
@@ -12,13 +12,15 @@ import {
   type Afe, type AfeStatusAction,
 } from '../../lib/afe'
 import { StatusDialog, StatusTag } from './AfeShared'
+import { AfeFundingDialog } from './AfeFundingDialog'
 import { formatWatDateTime } from '../../lib/time'
 
 // Status moves and estimate access. The AFE register shows status only; it never changes it.
-function EstimateActions({ afe, can, onOpen, onStatus }: {
+function EstimateActions({ afe, can, onOpen, onFunding, onStatus }: {
   afe: Afe
   can: (permission: string) => boolean
   onOpen: () => void
+  onFunding: () => void
   onStatus: (action: AfeStatusAction) => void
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
@@ -28,6 +30,7 @@ function EstimateActions({ afe, can, onOpen, onStatus }: {
 
   return <Box display="flex" alignItems="center" height="100%" gap={.2}>
     <Button size="small" endIcon={<ArrowForwardRounded sx={{ fontSize: 15 }}/>} onClick={onOpen} aria-label={`Open estimate for ${afe.afe_code}`}>Estimate</Button>
+    {can('afe:read') && <Button size="small" onClick={onFunding} aria-label={`Funding for ${afe.afe_code}`}>Funding</Button>}
     {actions.length > 0 && <>
       <Button size="small" color="inherit" endIcon={<ArrowDropDownRounded/>} onClick={event => setAnchor(event.currentTarget)} aria-label={`Status actions for ${afe.afe_code}`}>Status</Button>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={close}>
@@ -48,6 +51,8 @@ function EstimateActions({ afe, can, onOpen, onStatus }: {
 export function AfeEstimationTab() {
   const { can } = useAuth()
   const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
+  const fundingId = params.get('funding')
   const [rows, setRows] = useState<Afe[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -67,6 +72,14 @@ export function AfeEstimationTab() {
   }, [])
 
   useEffect(() => { void load() }, [load])
+
+  const openFunding = useCallback((afeId: string) => {
+    setParams({ tab: 'estimation', funding: afeId })
+  }, [setParams])
+  const closeFunding = useCallback(() => {
+    setParams({ tab: 'estimation' }, { replace: true })
+  }, [setParams])
+  const fundingAfe = can('afe:read') && rows.find(row => row.id === fundingId && !row.is_deleted)
 
   const counts = useMemo(() => ({
     draft: rows.filter(row => row.status === 'draft').length,
@@ -94,11 +107,12 @@ export function AfeEstimationTab() {
         afe={data}
         can={can}
         onOpen={() => navigate(`/afe/estimate/${data.id}`)}
+        onFunding={() => openFunding(data.id)}
         onStatus={action => setStatusTarget({ afe: data, action })}
       />,
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [navigate, can])
+  ], [navigate, can, openFunding])
 
   const onStatusDone = async (updated: Afe, action: AfeStatusAction) => {
     setStatusTarget(null)
@@ -114,7 +128,7 @@ export function AfeEstimationTab() {
         <Box>
           <Typography fontWeight={800} fontSize={15}>Cost estimation and approval</Typography>
           <Typography color="text.secondary" fontSize={12} mt={.35}>
-            Open an AFE to build its estimate. Status changes are made here or in the estimate, never in the register.
+            Open an estimate to price an AFE, or open Funding to view path coverage and dated approved totals. Status changes are made here or in the estimate.
           </Typography>
         </Box>
         <Box display="flex" gap={1} flexWrap="wrap">
@@ -149,6 +163,9 @@ export function AfeEstimationTab() {
       onClose={() => setStatusTarget(null)}
       onDone={(updated, action) => void onStatusDone(updated, action)}
     />
+    {fundingAfe && <AfeFundingDialog key={fundingAfe.id} afe={fundingAfe} afes={rows} canEstimate={can('afe:estimate')}
+      canReadPaths={can('rig-well:read')} canExport={can('afe:export')} onClose={closeFunding}/>}
+    {fundingId && !loading && !error && !fundingAfe && <ErrorMessage message="The selected AFE is not available in this workspace."/>}
     <Typography fontSize={11.5} color="text.secondary" mt={1.5} display="flex" alignItems="center" gap={.6}>
       <CalculateOutlined sx={{ fontSize: 14 }}/> Totals are the saved estimate. Open an AFE to see line-by-line detail.
     </Typography>

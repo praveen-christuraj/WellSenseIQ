@@ -49,6 +49,8 @@ import { ErrorMessage, Tag, type Tone } from '../../components/Common'
 import { Caution, RestoreCautions } from '../../components/ui/Caution'
 import { DataTable } from '../../components/DataTable'
 import { OpsAiReviewPanel } from '../../components/operations/OpsAiReviewPanel'
+import { PathLookupStatus, useOperationsPathTree } from '../../components/operations/ActivityAttribution'
+import { ATTRIBUTED_SUMMARY_NOTE, matchesSummaryAttribution, occurrenceName, occurrenceOption, pathName, pathOption } from '../../lib/operationsAttribution'
 import { SummaryReading } from '../../components/operations/summary/SummaryReading'
 import { WellBundlePdfDialog } from '../../components/reports/WellBundlePdfDialog'
 import {
@@ -141,11 +143,22 @@ export default function OperationsSummary() {
   const [from, setFrom] = useState(params.get('from') || '')
   const [to, setTo] = useState(params.get('to') || '')
   const [includeDrafts, setIncludeDrafts] = useState(params.get('drafts') === 'true')
-  const [view, setView] = useState<LedgerView>(params.get('view') === 'day' || params.get('view') === 'sequence' ? params.get('view') as LedgerView : 'summary')
+  const [path, setPath] = useState(params.get('scope') !== 'completion' ? params.get('path_id') || '' : '')
+  const [occurrence, setOccurrence] = useState(params.get('scope') !== 'completion' ? params.get('section_instance_id') || '' : '')
+  const attributed = Boolean(path || occurrence)
+  const [view, setView] = useState<LedgerView>(params.get('view') === 'day' ? 'day' : params.get('view') === 'sequence' && !attributed ? 'sequence' : 'summary')
+  const attribution = useOperationsPathTree(well, view !== 'sequence' && scope !== 'completion')
+  const clearAttribution = () => { setPath(''); setOccurrence(''); setSelectedLineId('') }
+  const selectWell = (next: string) => {
+    if (next !== well) clearAttribution()
+    setWell(next)
+  }
   const [tab, setTab] = useState<SummaryTab>('activities')
   const [selectedLineId, setSelectedLineId] = useState(params.get('line') || '')
 
-  const [summary, setSummary] = useState<OpsWellSummary | null>(null)
+  const summaryKey = JSON.stringify([well, scope, path, occurrence, from, to, includeDrafts])
+  const [summaryResult, setSummaryResult] = useState<{ key: string; data: OpsWellSummary } | null>(null)
+  const summary = view !== 'sequence' && summaryResult?.key === summaryKey ? summaryResult.data : null
   const [dayLoading, setDayLoading] = useState(false)
   const [ledger, setLedger] = useState<OpsLedger | null>(null)
   const [ledgerLoading, setLedgerLoading] = useState(false)
@@ -175,11 +188,8 @@ export default function OperationsSummary() {
     opsScopeReference()
       .then((loaded) => {
         setRef(loaded)
-        setWell((current) => {
-          if (current && loaded.wells.some((w) => w.id === current)) return current
-          const filtered = rig ? loaded.wells.filter((w) => w.rig_id === rig) : loaded.wells
-          return filtered[0]?.id ?? ''
-        })
+        const filtered = rig ? loaded.wells.filter((w) => w.rig_id === rig) : loaded.wells
+        if (!filtered.some(w => w.id === well)) selectWell(filtered[0]?.id ?? '')
       })
       .catch((e) => setError((e as Error).message))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -200,30 +210,36 @@ export default function OperationsSummary() {
       if (from) next.set('from', from)
       if (to) next.set('to', to)
       if (includeDrafts) next.set('drafts', 'true')
+      if (path) next.set('path_id', path)
+      if (occurrence) next.set('section_instance_id', occurrence)
     }
     if (view === 'sequence' && selectedItemId) next.set('code', selectedItemId)
     if (view === 'summary' && selectedLineId) next.set('line', selectedLineId)
     setParams(next, { replace: true })
-  }, [rig, well, scope, from, to, includeDrafts, view, selectedItemId, selectedLineId, setParams])
+  }, [rig, well, scope, path, occurrence, from, to, includeDrafts, view, selectedItemId, selectedLineId, setParams])
 
-  // The by-day register is compiled on demand — it is the expensive read on this page.
+  // Clear results before each request; reject a whole-well response from an older API.
+  const usesSummary = view !== 'sequence'
   useEffect(() => {
-    if (view === 'sequence' || !well) {
-      setSummary(null)
-      return
-    }
+    setSummaryResult(null)
+    setDayLoading(false)
+    if (!usesSummary || !well || !ref) return
     let active = true
     setDayLoading(true)
     setError('')
+    const selection = { path_id: path || undefined, section_instance_id: occurrence || undefined }
     getWellOperationSummary({
       well_id: well,
-      scope: scope || undefined,
+      scope: path || occurrence ? 'drilling' : scope || undefined,
       from: from || undefined,
       to: to || undefined,
       include_drafts: includeDrafts,
+      ...selection,
     })
       .then((res) => {
-        if (active) setSummary(res)
+        if (!active) return
+        if (!matchesSummaryAttribution(selection, res)) throw new Error('The API did not apply the selected path or occurrence. No totals or exports are shown.')
+        setSummaryResult({ key: summaryKey, data: res })
       })
       .catch((e) => {
         if (active) setError((e as Error).message)
@@ -234,7 +250,7 @@ export default function OperationsSummary() {
     return () => {
       active = false
     }
-  }, [view, well, scope, from, to, includeDrafts])
+  }, [usesSummary, ref, summaryKey, well, scope, path, occurrence, from, to, includeDrafts])
 
   // The ledger is one call: codes + their lines + provenance + totals (B2).
   useEffect(() => {
@@ -347,13 +363,13 @@ export default function OperationsSummary() {
   const provenance = ledger?.provenance ?? null
 
   const exportLedgerCsv = async () => {
-    if (!ledger) return
+    if (!ledger || !mayExport || attributed) return
     setExporting('csv')
     setError('')
     try {
       const rows = filteredCodes
       const stamp = watTodayIso()
-      await auditSummaryExport('csv', rows.length).catch(() => undefined)
+      await auditSummaryExport('csv', rows.length)
       const ledgerCols: ExportColumn<OpsLedgerCode>[] = [
         { header: 'Seq', value: (c) => String(c.sequence_no) },
         { header: 'Activity', value: (c) => c.description },
@@ -374,13 +390,13 @@ export default function OperationsSummary() {
   }
 
   const handleDayExport = async (kind: 'pdf' | 'xlsx' | 'csv') => {
-    if (!summary || exporting) return
+    if (!summary || !mayExport || exporting) return
     setExporting(kind)
     setError('')
     try {
       if (kind === 'pdf') await exportWellSummaryPdf(summary)
       else if (kind === 'xlsx') await exportWellSummaryXlsx(summary)
-      else await exportWellSummaryCsv(summary, tab)
+      else await exportWellSummaryCsv(summary, view === 'day' ? tab : 'activities')
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -388,7 +404,13 @@ export default function OperationsSummary() {
     }
   }
 
-  // ---- the by-day register's column sets (unchanged; identity pinned left) ----
+  const pathTree = attribution.tree
+  const attributionCols = useMemo<ColDef[]>(() => [
+    { field: 'path_id', headerName: 'PATH', minWidth: 125, valueFormatter: p => pathName(pathTree, p.value), filterValueGetter: p => pathName(pathTree, p.data?.path_id) },
+    { field: 'section_instance_id', headerName: 'OCCURRENCE', minWidth: 135, valueFormatter: p => occurrenceName(pathTree, p.value), filterValueGetter: p => occurrenceName(pathTree, p.data?.section_instance_id) },
+  ], [pathTree])
+
+  // ---- the by-day register's column sets ----
   const activityCols = useMemo<ColDef<OpsSummaryActivity>[]>(
     () => [
       { field: 'line_no', headerName: '#', minWidth: 68, maxWidth: 82, pinned: 'left', lockPinned: true },
@@ -411,6 +433,7 @@ export default function OperationsSummary() {
       { field: 'duration_hours', headerName: 'HRS', minWidth: 85, valueFormatter: (p) => fmtNum(p.value) },
       { field: 'cum_days', headerName: 'CUM DAYS', minWidth: 102, valueFormatter: (p) => fmtNum(p.value) },
       // Criteria in the order the daily report lists them.
+      ...attributionCols,
       { field: 'hole_section_label', headerName: 'HOLE SECTION', minWidth: 165 },
       { field: 'phase_label', headerName: 'PHASE', minWidth: 150 },
       { field: 'sub_phase_label', headerName: 'SUB-PHASE', minWidth: 155 },
@@ -457,7 +480,7 @@ export default function OperationsSummary() {
           ) : null,
       },
     ],
-    [],
+    [attributionCols],
   )
 
   const dailyCols = useMemo<ColDef<OpsSummaryDay>[]>(
@@ -516,10 +539,10 @@ export default function OperationsSummary() {
         minWidth: 105,
         valueFormatter: (p) => (p.data?.scope === 'completion' ? 'N/A' : fmtNum(p.value)),
       },
-      { field: 'mud_type', headerName: 'MUD', minWidth: 105 },
-      { field: 'mud_weight_ppg', headerName: 'MW (PPG)', minWidth: 100, valueFormatter: (p) => fmtNum(p.value) },
-      { field: 'last_casing', headerName: 'LAST CASING', minWidth: 155 },
-      { field: 'pob_count', headerName: 'POB', minWidth: 80, valueFormatter: (p) => fmtNum(p.value) },
+      { field: 'mud_type', headerName: attributed ? 'REPORT MUD' : 'MUD', minWidth: 105 },
+      { field: 'mud_weight_ppg', headerName: attributed ? 'REPORT MW (PPG)' : 'MW (PPG)', minWidth: 100, valueFormatter: (p) => fmtNum(p.value) },
+      { field: 'last_casing', headerName: attributed ? 'REPORT LAST CASING' : 'LAST CASING', minWidth: 155 },
+      { field: 'pob_count', headerName: attributed ? 'REPORT POB' : 'POB', minWidth: 80, valueFormatter: (p) => fmtNum(p.value) },
       { field: 'logged_hours', headerName: 'LOGGED HRS', minWidth: 110, valueFormatter: (p) => fmtNum(p.value) },
       { field: 'pt_hours', headerName: 'PT HRS', minWidth: 92, valueFormatter: (p) => fmtNum(p.value) },
       { field: 'upa_hours', headerName: 'UPA HRS', minWidth: 95, valueFormatter: (p) => fmtNum(p.value) },
@@ -539,7 +562,7 @@ export default function OperationsSummary() {
           ) : null,
       },
     ],
-    [],
+    [attributed],
   )
 
   const breakdownCols = useMemo<ColDef<OpsSummaryBreakdown>[]>(
@@ -573,6 +596,7 @@ export default function OperationsSummary() {
   const phaseCols = useMemo<ColDef<OpsSummaryPhase>[]>(
     () => [
       { field: 'phase', headerName: 'PHASE', minWidth: 185, pinned: 'left', lockPinned: true },
+      ...attributionCols,
       { field: 'hole_section', headerName: 'HOLE SECTION', minWidth: 150 },
       { field: 'events', headerName: 'BLOCKS', minWidth: 95 },
       { field: 'total_hours', headerName: 'TOTAL HRS', minWidth: 110, valueFormatter: (p) => fmtNum(p.value) },
@@ -586,7 +610,7 @@ export default function OperationsSummary() {
       { field: 'max_tvd_m', headerName: 'MAX TVD (M)', minWidth: 120, valueFormatter: (p) => fmtNum(p.value) },
       { field: 'footage_m', headerName: 'FOOTAGE (M)', minWidth: 118, valueFormatter: (p) => fmtNum(p.value) },
     ],
-    [],
+    [attributionCols],
   )
 
   const surveyCols = useMemo<ColDef<OpsSummarySurvey>[]>(
@@ -594,6 +618,7 @@ export default function OperationsSummary() {
       { field: 'report_date', headerName: 'DATE', minWidth: 115, pinned: 'left', lockPinned: true },
       { field: 'report_no', headerName: 'REPORT #', minWidth: 105 },
       { field: 'scope', headerName: 'SCOPE', minWidth: 105 },
+      ...attributionCols,
       { field: 'md_m', headerName: 'MD (M)', minWidth: 115, valueFormatter: (p) => fmtNum(p.value) },
       { field: 'tvd_m', headerName: 'TVD (M)', minWidth: 115, valueFormatter: (p) => fmtNum(p.value) },
       { field: 'inc_deg', headerName: 'INC (°)', minWidth: 100, valueFormatter: (p) => fmtNum(p.value) },
@@ -615,14 +640,18 @@ export default function OperationsSummary() {
           ) : null,
       },
     ],
-    [],
+    [attributionCols],
   )
 
   const k = summary?.kpis
-  const scopeLabel = scope === 'drilling' ? 'drilling' : scope === 'completion' ? 'completion' : 'drilling & completion'
+  const scopeLabel = attributed || scope === 'drilling' ? 'drilling' : scope === 'completion' ? 'completion' : 'drilling & completion'
+  const pathOptions = attribution.tree?.paths ?? []
+  const occurrenceOptions = attribution.tree?.sections.filter(s => !path || s.path_id === path) ?? []
+  const selectionLabel = [path && pathName(attribution.tree, path), occurrence && occurrenceName(attribution.tree, occurrence)].filter(Boolean).join(' · ')
+  const exportSuffix = [path, occurrence].filter(Boolean).map(id => `-${id}`).join('')
   const facts = (
     <>
-      {wellCode || 'no well'} · {scopeLabel}
+      {wellCode || 'no well'} · {scopeLabel}{selectionLabel ? ` · ${selectionLabel}` : ''}
       {view === 'sequence'
         ? ledger
           ? ` · ${ledger.basis}`
@@ -690,7 +719,7 @@ export default function OperationsSummary() {
       facts={facts}
       actions={
         <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center" useFlexGap>
-          {well && can('assistant:read') && (
+          {well && !attributed && can('assistant:read') && (
             <Button
               size="small"
               variant="outlined"
@@ -702,7 +731,7 @@ export default function OperationsSummary() {
             </Button>
           )}
           {view === 'sequence' ? (
-            <Button
+            mayExport && <Button
               size="small"
               variant="outlined"
               disabled={!ledger || exporting === 'csv'}
@@ -721,7 +750,7 @@ export default function OperationsSummary() {
                   disabled={!summary || !!exporting || (!summary.activities.length && !summary.daily_rollup.length)}
                   onClick={() => void handleDayExport('csv')}
                 >
-                  Export CSV
+                  {view === 'day' ? 'Export tab CSV' : 'Export CSV'}
                 </Button>
                 <Button
                   size="small"
@@ -744,13 +773,13 @@ export default function OperationsSummary() {
               </>
             )
           )}
-          {mayExport && <Button size="small" variant="outlined" disabled={!well} onClick={() => setBundleOpen(true)}>Bundle PDF</Button>}
+          {mayExport && <Button size="small" variant="outlined" disabled={!well || attributed} onClick={() => setBundleOpen(true)}>Bundle PDF</Button>}
           <ToggleButtonGroup
             size="small"
             exclusive
             value={view}
             onChange={(_, next: LedgerView | null) => {
-              if (next) setView(next)
+              if (next && !(next === 'sequence' && attributed)) setView(next)
             }}
             aria-label="Ledger views"
           >
@@ -758,12 +787,12 @@ export default function OperationsSummary() {
             <ToggleButton value="day" sx={{ textTransform: 'none', fontSize: 12.5, px: 1.5 }}>
               By day
             </ToggleButton>
-            <ToggleButton value="sequence" sx={{ textTransform: 'none', fontSize: 12.5, px: 1.5 }}>By sequence</ToggleButton>
+            <ToggleButton value="sequence" disabled={attributed} sx={{ textTransform: 'none', fontSize: 12.5, px: 1.5 }}>By sequence</ToggleButton>
           </ToggleButtonGroup>
         </Stack>
       }
     >
-      <WellBundlePdfDialog open={bundleOpen} onClose={() => setBundleOpen(false)} initialWellId={well} initialDateFrom={from} initialDateTo={to} initialIncludeDraft={includeDrafts} initialScope={scope === 'drilling' || scope === 'completion' ? scope : 'both'} />
+      <WellBundlePdfDialog open={bundleOpen && !attributed} onClose={() => setBundleOpen(false)} initialWellId={well} initialDateFrom={from} initialDateTo={to} initialIncludeDraft={includeDrafts} initialScope={scope === 'drilling' || scope === 'completion' ? scope : 'both'} />
       <RestoreCautions page={CAUTION_PAGE} />
 
       {/* Scope & Date Filter Bar */}
@@ -789,7 +818,7 @@ export default function OperationsSummary() {
             const nextRig = e.target.value
             setRig(nextRig)
             const nextWells = (ref?.wells ?? []).filter((w) => !nextRig || w.rig_id === nextRig)
-            if (!nextWells.some((w) => w.id === well)) setWell(nextWells[0]?.id ?? '')
+            if (!nextWells.some((w) => w.id === well)) selectWell(nextWells[0]?.id ?? '')
           }}
         >
           <MenuItem value="">All rigs</MenuItem>
@@ -800,7 +829,8 @@ export default function OperationsSummary() {
           ))}
         </TextField>
 
-        <TextField select size="small" label="Well" value={well} disabled={!wells.length} onChange={(e) => setWell(e.target.value)} sx={{ minWidth: 175 }}>
+        <TextField select size="small" label="Well" value={wells.some(w => w.id === well) ? well : ''} disabled={!wells.length} onChange={(e) => selectWell(e.target.value)} sx={{ minWidth: 175 }}>
+          <MenuItem value="" disabled>Select a well</MenuItem>
           {wells.map((w) => (
             <MenuItem key={w.id} value={w.id}>
               {w.display_name}
@@ -808,7 +838,10 @@ export default function OperationsSummary() {
           ))}
         </TextField>
 
-        <TextField select size="small" label="Scope" value={scope} onChange={(e) => setScope(e.target.value)} sx={{ minWidth: 175 }}>
+        <TextField select size="small" label="Scope" value={attributed ? 'drilling' : scope} onChange={(e) => {
+          if (e.target.value !== 'drilling') clearAttribution()
+          setScope(e.target.value)
+        }} sx={{ minWidth: 175 }}>
           <MenuItem value="">Drilling &amp; Completion</MenuItem>
           <MenuItem value="drilling">Drilling</MenuItem>
           <MenuItem value="completion">Completion</MenuItem>
@@ -844,11 +877,39 @@ export default function OperationsSummary() {
         />
         {view !== 'sequence' && (
           <Button component={RouterLink} to="/operations/reports" variant="outlined" size="small" startIcon={<DescriptionOutlined />} sx={{ ml: 'auto' }}>
-            Daily reports
+            {attributed ? 'Daily reports (whole reports)' : 'Daily reports'}
           </Button>
         )}
       </Box>
 
+      {view !== 'sequence' && scope !== 'completion' && well && (
+        <Stack spacing={0.75} sx={{ mb: 1.5 }}>
+          <Stack direction="row" gap={1} useFlexGap flexWrap="wrap" alignItems="center">
+            {pathOptions.length > 0 && <>
+              <TextField select size="small" label="Drilling path" value={path} sx={{ width: { xs: '100%', sm: 235 } }} onChange={event => {
+                setPath(event.target.value)
+                if (event.target.value && !attribution.tree?.sections.some(s => s.id === occurrence && s.path_id === event.target.value)) setOccurrence('')
+                setSelectedLineId('')
+              }}>
+                <MenuItem value="">All paths</MenuItem>
+                {path && !pathOptions.some(p => p.id === path) && <MenuItem value={path} disabled>{path}</MenuItem>}
+                {pathOptions.map(p => <MenuItem key={p.id} value={p.id}>{pathOption(p)}</MenuItem>)}
+              </TextField>
+              <TextField select size="small" label="Section occurrence" value={occurrence} sx={{ width: { xs: '100%', sm: 245 } }} disabled={!occurrenceOptions.length && !occurrence}
+                onChange={event => { setOccurrence(event.target.value); setSelectedLineId('') }}>
+                <MenuItem value="">All occurrences</MenuItem>
+                {occurrence && !occurrenceOptions.some(s => s.id === occurrence) && <MenuItem value={occurrence} disabled>{occurrence}</MenuItem>}
+                {occurrenceOptions.map(s => <MenuItem key={s.id} value={s.id}>{occurrenceOption(attribution.tree!, s)}</MenuItem>)}
+              </TextField>
+            </>}
+            {attributed && <Button size="small" onClick={clearAttribution}>Clear path and occurrence</Button>}
+          </Stack>
+          <PathLookupStatus lookup={attribution} />
+          {attributed && <Typography variant="body2" color="text.secondary">
+            {ATTRIBUTED_SUMMARY_NOTE} Clear the selection to use By sequence{mayExport ? ', Bundle PDF' : ''} or AI review.
+          </Typography>}
+        </Stack>
+      )}
       <ErrorMessage message={error} />
 
       {view !== 'sequence' && includeDrafts && (
@@ -885,6 +946,18 @@ export default function OperationsSummary() {
         </Paper>
       )}
 
+      {summary && Boolean(summary.path_breakdown?.length) && (
+        <Paper variant="outlined" sx={{ p: 1.5, mb: 1.5 }}>
+          <Typography variant="subtitle1">Logged time by path{attributed ? ' · selected activity' : ''}</Typography>
+          <Stack direction="row" flexWrap="wrap" gap={2} mt={0.5}>
+            {summary.path_breakdown?.map(row => (
+              <Typography key={JSON.stringify([row.scope, row.path_id])} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+                {row.scope} · {pathName(attribution.tree, row.path_id)}: {f3(row.logged_hours)} h · {f3(row.logged_days)} d
+              </Typography>
+            ))}
+          </Stack>
+        </Paper>
+      )}
       {!well && !dayLoading && !ledgerLoading && (
         <Caution cautionKey="no-well-selected" page={CAUTION_PAGE} severity="info" signature={[wells.length]}>
           No wells are registered yet, or no well is selected. Choose a well above to read its sequence ledger.
@@ -1259,7 +1332,7 @@ export default function OperationsSummary() {
       {/* -------------------------------------------------- consolidated summary */}
       {view === 'summary' && <>
         {dayLoading && <Box display="flex" alignItems="center" gap={1.5} py={4} justifyContent="center" role="status"><CircularProgress size={22} />Compiling the well narrative…</Box>}
-        {!dayLoading && summary && <SummaryReading summary={summary} lineId={selectedLineId} onSelectLine={setSelectedLineId} />}
+        {!dayLoading && summary && <SummaryReading summary={summary} lineId={selectedLineId} onSelectLine={setSelectedLineId} tree={pathTree} />}
       </>}
 
       {/* -------------------------------------------------------- by day */}
@@ -1278,7 +1351,7 @@ export default function OperationsSummary() {
             <>
               <SectionCard
                 title="The register, by day"
-                subtitle={`Times shown in ${summary.timezone_label}. All tabs, rows and fields remain available; export the full package above or export a table from its menu.`}
+                subtitle={`Times shown in ${summary.timezone_label}. Header exports use the well, scope, date, draft and attribution selections; export from a table menu to include that table’s search and column filters.`}
               >
                 <Tabs
                   value={tab}
@@ -1306,7 +1379,7 @@ export default function OperationsSummary() {
                     columns={activityCols}
                     rowHeight={48}
                     rowKey="id"
-                    exportName={`${summary.well_code}-operations-log`}
+                    exportName={`${summary.well_code}${exportSuffix}-operations-log`}
                     searchPlaceholder="Search operation description, phase, vendor, code, reason…"
                     canExport={mayExport}
                     onExport={auditSummaryExport}
@@ -1319,7 +1392,7 @@ export default function OperationsSummary() {
                     columns={dailyCols}
                     rowHeight={48}
                     rowKey="report_id"
-                    exportName={`${summary.well_code}-daily-rollup`}
+                    exportName={`${summary.well_code}${exportSuffix}-daily-rollup`}
                     searchPlaceholder="Search date, report #, hole section, mud, 24-hr summary…"
                     canExport={mayExport}
                     onExport={auditSummaryExport}
@@ -1332,7 +1405,7 @@ export default function OperationsSummary() {
                     columns={breakdownCols}
                     rowHeight={48}
                     rowKey="id"
-                    exportName={`${summary.well_code}-pt-npt-breakdown`}
+                    exportName={`${summary.well_code}${exportSuffix}-pt-npt-breakdown`}
                     searchPlaceholder="Search hole section, phase, activity, operations, cause, agency…"
                     canExport={mayExport}
                     onExport={auditSummaryExport}
@@ -1345,7 +1418,7 @@ export default function OperationsSummary() {
                     columns={phaseCols}
                     rowHeight={48}
                     rowKey="id"
-                    exportName={`${summary.well_code}-phase-summary`}
+                    exportName={`${summary.well_code}${exportSuffix}-phase-summary`}
                     searchPlaceholder="Search phase or hole section…"
                     canExport={mayExport}
                     onExport={auditSummaryExport}
@@ -1357,8 +1430,8 @@ export default function OperationsSummary() {
                     rows={summary.surveys}
                     columns={surveyCols}
                     rowHeight={48}
-                    rowKey={(r) => `${r.report_id}-${r.md_m}-${r.tvd_m}-${r.inc_deg}`}
-                    exportName={`${summary.well_code}-directional-surveys`}
+                    rowKey={(r) => JSON.stringify([r.station_no, r.report_id, r.path_id, r.section_instance_id, r.md_m, r.tvd_m, r.inc_deg])}
+                    exportName={`${summary.well_code}${exportSuffix}-directional-surveys`}
                     searchPlaceholder="Search survey depth, date, report # or tool…"
                     canExport={mayExport}
                     onExport={auditSummaryExport}
@@ -1376,7 +1449,7 @@ export default function OperationsSummary() {
                 </Alert>
               )}
 
-              <Box mt={1.5}>
+              {!attributed && <Box mt={1.5}>
                 <OpsAiReviewPanel
                   wellId={well}
                   rigId={rig || undefined}
@@ -1384,7 +1457,7 @@ export default function OperationsSummary() {
                   dateFrom={from || undefined}
                   dateTo={to || undefined}
                 />
-              </Box>
+              </Box>}
             </>
           )}
         </>

@@ -35,10 +35,29 @@ import {
 } from './reportPdf'
 import { formatDepthMeters } from './units'
 import { buildOperationSummaryDocument } from './operationsPdf'
-import { buildTimeDepthOption, buildWellTrajectoryOption } from './operationsCharts'
+import { buildSurveyRunOption, buildTimeDepthOption, buildWellTrajectoryOption } from './operationsCharts'
+import { hasSeparatedSurveyRuns, surveyTracks, type SurveyTrack } from './wellPath'
 import type { OpsWellSummary, OpsTimeDepth, OpsWellPath, OpsLedger, OpsPlan } from './operations'
 import { watNowFormatted, watTodayIso } from './time'
 import { bundleModuleAllowed, BUNDLE_MODULE_PERMISSION } from './moduleAccess'
+
+export function surveyRunTables(scope: string, run: SurveyTrack): ReportTable[] {
+  const title = `${scope} · ${run.label}`
+  return [
+    ...(run.curve.length ? [{ title: `${title} · Calculated geometry`,
+      head: ['MD (m)', 'TVD (m)', 'N/S (m)', 'E/W (m)', 'Inc (°)', 'Azi (°)', 'DLS (°/30 m)'],
+      body: run.curve.map(row => [row.md_m, row.tvd_m, row.ns_m, row.ew_m, row.inc_deg, row.azi_deg, row.dls_deg_per_30m ?? '—']),
+    }] : []),
+    ...(run.stations.length ? [{ title: `${title} · Recorded station evidence`,
+      head: ['MD (m)', 'TVD (m)', 'N/S (m)', 'E/W (m)', 'Inc (°)', 'Azi (°)', 'DLS (°/30 m)', 'Occurrence ID', 'Source'],
+      body: run.stations.map(row => [row.md_m, row.tvd_m, row.ns_m, row.ew_m, row.inc_deg, row.azi_deg,
+        row.dls_deg_per_30m, row.section_instance_id ?? '—', [row.source, row.survey_at,
+          'source_file' in row && row.source_file, 'source_sheet' in row && row.source_sheet,
+          'report_id' in row && row.report_id, 'source_page' in row && row.source_page != null ? `p. ${row.source_page}` : '',
+          'source_survey_id' in row && row.source_survey_id].filter(Boolean).join(' · ')].map(value => value ?? '—')),
+    }] : []),
+  ]
+}
 
 export type BundleScope = 'drilling' | 'completion' | 'both'
 
@@ -628,7 +647,7 @@ export async function buildWellBundleDocument(
   if (modules.has('ops_summary')) nextItem('Operation Summary', `${data.opsSummary?.daily_rollup.length ?? 0} daily narrative(s)`, data.opsSummary ? 'Included' : 'No operations summary')
   if (modules.has('ops_activity')) nextItem('Activity Register', `${data.opsSummary?.activities.length ?? 0} line(s)`, data.opsSummary?.activities.length ? 'Included' : 'No activity lines')
   if (modules.has('ops_sequence')) nextItem('Sequence Ledger', `${data.opsLedger.reduce((n, item) => n + item.data.codes.length, 0)} code(s)`, data.opsLedger.length ? 'Included' : 'No active programme')
-  if (modules.has('ops_analytics')) nextItem('Operations Analytics & Well Path', `${data.opsTimeDepth.reduce((n, item) => n + item.data.actual.length, 0)} day(s) · ${data.opsWellPath.reduce((n, item) => n + item.data.curve.length, 0)} survey point(s)`, data.opsTimeDepth.length || data.opsWellPath.length ? 'Included' : 'No operations analytics')
+  if (modules.has('ops_analytics')) nextItem('Operations Analytics & Well Path', `${data.opsTimeDepth.reduce((n, item) => n + item.data.actual.length, 0)} day(s) · ${data.opsWellPath.reduce((n, item) => n + (hasSeparatedSurveyRuns(item.data) ? surveyTracks(item.data).reduce((count, run) => count + (run.stations.length || run.curve.length), 0) : item.data.curve.length), 0)} survey point(s)`, data.opsTimeDepth.length || data.opsWellPath.length ? 'Included' : 'No operations analytics')
   if (modules.has('afe')) nextItem('AFE Estimate', `${data.estimates.length} matching AFE(s)`, data.estimates.length ? 'Included' : 'No AFE records')
   if (modules.has('daily_cost')) nextItem('Daily Cost Report', `${data.days.length} daily sheet(s)`, data.days.length || data.summary ? 'Included' : 'No daily sheets')
   if (modules.has('drill_in')) nextItem('Drill-In Report', `${data.drill?.daily.length ?? 0} plotted day(s)`, data.drill ? 'Included (with visuals)' : 'Unavailable')
@@ -718,24 +737,37 @@ export async function buildWellBundleDocument(
     })
   }
   if (modules.has('ops_analytics')) {
-    const figs = (await Promise.all([
-      ...data.opsTimeDepth.map(async ({ scope: unit, data: time }) => safeRenderFigure(buildTimeDepthOption(time), {
+    const paths = data.opsWellPath.map(({ scope: unit, data: path }) => ({ unit, path,
+      runs: hasSeparatedSurveyRuns(path) ? surveyTracks(path) : null,
+    }))
+    const plots = [
+      ...data.opsTimeDepth.map(({ scope: unit, data: time }) => ({ option: buildTimeDepthOption(time),
         title: `${unit} · Time–depth / programme curve`,
-        caption: 'Planned and actual cumulative days against measured depth (or activity no. for completion).', fullWidth: true,
+        caption: 'Planned and actual cumulative days against measured depth (or activity no. for completion).',
       })),
-      ...data.opsWellPath.map(async ({ scope: unit, data: path }) => safeRenderFigure(buildWellTrajectoryOption(path), {
-        title: `${unit} · Surveyed well trajectory`, caption: path.comparison_basis || path.assumption || 'Surveyed TVD and vertical section.', fullWidth: true,
-      })),
-    ]))
-    const rendered = figs.filter((f): f is ReportFigure => f !== null)
-    const missing = figs.flatMap((f, index) => f ? [] : [`${index < data.opsTimeDepth.length ? 'Time–depth' : 'Surveyed trajectory'} figure for ${index < data.opsTimeDepth.length ? data.opsTimeDepth[index].scope : data.opsWellPath[index - data.opsTimeDepth.length]?.scope} could not be rendered; the data tables remain below.`])
+      ...paths.flatMap(({ unit, path, runs }) => runs ? runs.filter(run => run.curve.length).map(run => ({
+        option: buildSurveyRunOption(run), title: `${unit} · ${run.label}`, caption: run.anchor_basis,
+      })) : [{ option: buildWellTrajectoryOption(path), title: `${unit} · Surveyed well trajectory`,
+        caption: path.comparison_basis || path.assumption || 'Surveyed TVD and vertical section.' }]),
+    ]
+    const rendered: ReportFigure[] = []
+    const missing: string[] = []
+    // Render one figure at a time: an attributed well can have many report runs.
+    for (const { option, title, caption } of plots) {
+      const figure = await safeRenderFigure(option, { title, caption, fullWidth: true })
+      if (figure) rendered.push(figure)
+      else missing.push(`${title} could not be rendered; the data tables remain below.`)
+    }
     sections.push({
       badge: nextBadge(), title: 'Operations Analytics & Well Path', pageBreakBefore: true,
       figures: rendered,
       notes: data.opsTimeDepth.length || data.opsWellPath.length ? [
         'Lead is positive; lag is negative. A position is shown only when the programme and elapsed basis can be compared.',
         ...missing,
-        ...data.opsWellPath.flatMap(({ scope: unit, data: path }) => [`${unit} well path: ${path.assumption || 'surveyed stations'}; ${path.notes.join(' · ')}`]),
+        ...paths.flatMap(({ unit, path, runs }) => runs ? [
+          `${unit}: survey runs are separate. Casing and operating depths are not assigned to a run. ${path.comparison_basis ?? ''}`,
+          ...runs.map(run => `${run.label}: ${run.anchor_basis}${run.curve.length ? '' : ' No geometry drawn.'}${run.notes.length ? ` ${run.notes.join(' · ')}` : ''}`),
+        ] : [`${unit} well path: ${path.assumption || 'surveyed stations'}; ${path.notes.join(' · ')}`]),
       ] : ['No operations analytics or well-path records were available.'],
       tables: [
         ...data.opsTimeDepth.map(({ scope: unit, data: time }) => ({
@@ -743,11 +775,11 @@ export async function buildWellBundleDocument(
           head: ['Date', 'Baseline', 'MD (m)', 'Position (d, + lead)', 'Checkpoint basis'],
           body: time.lag_series.map(row => [row.report_date, row.baseline, row.depth_m ?? '—', row.lag_days, row.basis]),
         })),
-        ...data.opsWellPath.map(({ scope: unit, data: path }) => ({
+        ...paths.flatMap(({ unit, path, runs }) => runs ? runs.flatMap(run => surveyRunTables(unit, run)) : [{
           title: `${unit} · Survey stations & dogleg (°/30m)`,
           head: ['MD (m)', 'TVD (m)', 'Inclination (°)', 'Azimuth (°)', 'DLS (°/30m)'],
           body: path.curve.map(point => [point.md_m, point.tvd_m, point.inc_deg, point.azi_deg, point.dls_deg_per_30m ?? '—']),
-        })),
+        }]),
         ...data.opsWellPath.map(({ scope: unit, data: path }) => ({
           title: `${unit} · Casing seats, open hole & survey discrepancy`,
           head: ['Record', 'MD (m)', 'Detail'],

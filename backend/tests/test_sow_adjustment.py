@@ -17,6 +17,7 @@ from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
 from app.main import app
 from app.models import Organization, Permission, Role, User
+from well_fixture_helpers import assign_scope_policy
 
 
 PERMISSIONS = [
@@ -100,6 +101,7 @@ def _setup(client, headers):
         "rig_id": rig["id"], "block_id": block["id"], "well_code": "WELL-01", "well_name": "Well One",
         "well_location": "North field", "objective": "Development", "remarks": "",
     })
+    assign_scope_policy(client, headers, well["id"], scope="drilling")
     config = client.put(f"/api/v1/rig-well/wells/{well['id']}/configuration", headers=headers, json={
         "depth_unit": "m",
         "sections": [{

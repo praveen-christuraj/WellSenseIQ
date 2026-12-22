@@ -236,7 +236,13 @@ def test_real_programme_to_reviewed_daily_kpis():
         assert reviewed["extraction_status"] == "reviewed"
         assert reviewed["blocks"][1]["responsible_party"] == "Rig contractor"
         assert post(address + "/extract", json=source)["operation_summary"] == edited["report"]["operation_summary"]
-        assert c.put(OPS + address, headers=h, json={**edited, "blocks": [blocks[0], blocks[0]]}).status_code == 409
+        # Duplicate identity is invalid input; two different rows with the same
+        # time window still conflict, even if one of them is new.
+        duplicate = c.put(OPS + address, headers=h, json={**edited, "blocks": [blocks[0], blocks[0]]})
+        assert duplicate.status_code == 422 and "duplicated" in duplicate.json()["detail"], duplicate.text
+        extra = {**blocks[0], "block_id": None, "sequence_no": 2}
+        overlap = c.put(OPS + address, headers=h, json={**edited, "blocks": [blocks[0], extra]})
+        assert overlap.status_code == 409 and "Block 2 overlaps Block 1" in overlap.json()["detail"], overlap.text
         assert post(address + "/submit")["status"] == "submitted"
         assert "Engineer verified" in get(address + "/brief")["summary"]
         dash = get("/dashboard", params=folder)
@@ -366,7 +372,8 @@ def test_parser_edge_cases_and_ambiguous_depth():
     rmr = parse_pdf(next(MODELS.glob("RMR*.pdf")).read_bytes())
     assert sum((b["end"] - b["start"]).total_seconds() for b in rmr["blocks"]) / 3600 == 8.5
     ogini = parse_pdf(next(MODELS.glob("DDR_41*.pdf")).read_bytes())
-    assert ogini["rotating_hours"] is None and ogini["depth_end_m"] == Decimal("944.834")
+    # The source prints 3,100 ft: 3,100 × 0.3048 = 944.880 m.
+    assert ogini["rotating_hours"] is None and ogini["depth_end_m"] == Decimal("944.880")
     assert planned_at_depth([{"depth_m": 0, "cum_days": 0}, {"depth_m": 500, "cum_days": 10}], 250) == 5
     assert planned_at_depth([{"depth_m": 500, "cum_days": 8}, {"depth_m": 500, "cum_days": 10}], 500) is None
 
@@ -560,7 +567,8 @@ def test_custom_rules_and_tabular_workbook():
             and b["review_state"] == "suggested"
         )
         assert b["allocation"] == "PT" and b["is_productive"]
-        assert b["duration_minutes"] == 120 and Decimal(b["depth_to_m"]) == 1000
+        # 3,281 ft × 0.3048 = 1,000.0488 m before rounding.
+        assert b["duration_minutes"] == 120 and Decimal(b["depth_to_m"]) == Decimal("1000.049")
         assert c.post(OPS + f"/reports/{r['id']}/submit", headers=h).status_code == 422
         mud = next(MODELS.glob("DMR-65*.xlsx"))
         source = good(

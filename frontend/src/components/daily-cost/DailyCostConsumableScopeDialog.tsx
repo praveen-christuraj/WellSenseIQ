@@ -30,6 +30,7 @@ export type ConsumableScopeInitial = {
   activity_id?: string | null
   sub_activity_id?: string | null
   hole_section_id?: string | null
+  section_instance_id?: string | null
   phase_id?: string | null
   actual_depth?: string | null
   actual_depth_unit?: DepthUnit | null
@@ -90,7 +91,7 @@ export function DailyCostConsumableScopeDialog({
   const [error, setError] = useState('')
 
   const sections = baseline.sections
-  const selectedSection = sections.find(section => section.hole_section_id === sectionId) ?? null
+  const selectedSection = sections.find(section => (section.instance_id || section.hole_section_id) === sectionId) ?? null
   const activity = reference.activities.find(item => item.id === activityId) ?? null
   const classification = deriveClassification(activity)
   const subActivities = useMemo(
@@ -110,7 +111,8 @@ export function DailyCostConsumableScopeDialog({
       ? {
           activity_id: commonValue(lines.map(line => line.activity_id)),
           sub_activity_id: commonValue(lines.map(line => line.sub_activity_id ?? '')) || null,
-          hole_section_id: commonValue(lines.map(line => line.hole_section_id ?? '')) || null,
+           hole_section_id: commonValue(lines.map(line => line.hole_section_id ?? '')) || null,
+           section_instance_id: commonValue(lines.map(line => line.section_instance_id ?? '')) || null,
           phase_id: commonValue(lines.map(line => line.phase_id ?? '')) || null,
           actual_depth: commonValue(lines.map(line => line.actual_depth ?? '')) || null,
           actual_depth_unit: commonValue(lines.map(line => line.actual_depth_unit ?? 'm')),
@@ -119,7 +121,8 @@ export function DailyCostConsumableScopeDialog({
     setActivityId(start?.activity_id ?? '')
     setSubActivityId(start?.sub_activity_id ?? '')
     setScopeMode(bulk ? 'keep' : 'assign')
-    setSectionId(start?.hole_section_id ?? '')
+     const possible = sections.filter(section => section.hole_section_id === start?.hole_section_id)
+     setSectionId(start?.section_instance_id || (possible.length === 1 ? possible[0].instance_id || possible[0].hole_section_id : ''))
     setPhaseId(start?.phase_id ?? '')
     setDepthMode(bulk ? 'keep' : 'assign')
     setActualDepth(start?.actual_depth ?? '')
@@ -190,6 +193,7 @@ export function DailyCostConsumableScopeDialog({
       activity_id: activity.id,
       sub_activity_id: selectedSub.id,
       section: scopeMode === 'assign' && selectedSection ? selectedSection.hole_section_id : 'keep',
+      ...(scopeMode === 'assign' && selectedSection?.instance_id ? { section_instance_id: selectedSection.instance_id } : {}),
       phase: scopeMode === 'assign' ? phaseId || null : 'keep',
       depth: depthMode === 'keep' ? 'keep' : depthText === '' ? null : { value: depthText, unit: actualDepthUnit },
       ...(bulk ? { quantity: quantityMode === 'keep' ? 'keep' : quantity.trim() } : {}),
@@ -246,7 +250,9 @@ export function DailyCostConsumableScopeDialog({
       {scopeMode === 'assign' && <Box display="grid" gap={1.5} sx={{ gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
         <TextField select required label="Hole section (required)" value={sectionId} onChange={event => { setSectionId(event.target.value); setPhaseId('') }} helperText="Consumables are always charged to a hole section.">
           <MenuItem value="">Select a section</MenuItem>
-          {sections.map(section => <MenuItem key={section.hole_section_id} value={section.hole_section_id}>{section.section_code} · {section.section_name}</MenuItem>)}
+          {sections.map(section => <MenuItem key={section.instance_id || section.hole_section_id} value={section.instance_id || section.hole_section_id}>
+            {section.section_code} · {section.section_name}{section.wb_code ? ` · ${section.wb_code}` : section.instance_id ? ` · ${section.instance_id.slice(0, 8)}` : ''}
+          </MenuItem>)}
         </TextField>
         <TextField select label="Phase" value={phaseId} disabled={!selectedSection} onChange={event => setPhaseId(event.target.value)} helperText={!selectedSection ? 'Choose a section first.' : 'Optional; leave No phase to apply the whole section.'}>
           <MenuItem value="">No phase</MenuItem>

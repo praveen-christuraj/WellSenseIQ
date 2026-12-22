@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useOperationsPathTree } from '../../components/operations/ActivityAttribution'
+import { activitySaveIdentity, occurrenceName, pathName } from '../../lib/operationsAttribution'
 import { Link as RouterLink, useNavigate } from 'react-router-dom'
 import { AutoAwesomeOutlined, DownloadRounded, ExpandMoreRounded, HelpOutlineRounded, LockOpenOutlined, MoreHorizRounded, UploadRounded } from '@mui/icons-material'
 import {
@@ -166,6 +168,11 @@ type Block = Pick<
   // progress and the hours it still owes.
   | 'timeline_sequence_state'
   | 'timeline_split_state'
+  | 'path_id'
+  | 'section_instance_id'
+  | 'split_group_id'
+  | 'split_part'
+  | 'split_count'
 > & { id: string }
 
 const surveyFields = {
@@ -239,6 +246,8 @@ export default function OperationsReportDetail({
   const [briefError, setBriefError] = useState('')
   const [header, setHeader] = useState<Partial<OpsReport>>({})
   const [blocks, setBlocks] = useState<Block[]>([])
+  const nextLocalBlock = useRef(0)
+  const attribution = useOperationsPathTree(report?.well_id, report?.scope === 'drilling')
   const [surveys, setSurveys] = useState<OpsSurvey[]>([])
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -422,7 +431,7 @@ export default function OperationsReportDetail({
     try {
       const payload = updatedBlocks.map((b, i) => ({
         ...Object.fromEntries(editFields.map((k) => [k, b[k]])),
-        block_id: b.id.startsWith('new-') ? null : b.id,
+        ...activitySaveIdentity(b),
         sequence_no: i + 1,
         review_state: b.review_state === 'suggested' && confirmed ? 'accepted' : b.review_state,
       }))
@@ -560,7 +569,7 @@ export default function OperationsReportDetail({
       ? parseInstant(customEndIso) ?? new Date(startDate.getTime() + 3600000)
       : new Date(startDate.getTime() + 3600000)
     const durationMinutes = Math.max(1, Math.round((endDate.getTime() - startDate.getTime()) / 60_000))
-    const id = `new-${Date.now()}`
+    const id = `new-${++nextLocalBlock.current}`
     const block: Block = {
       id,
       sequence_no: blocks.length + 1,
@@ -568,6 +577,8 @@ export default function OperationsReportDetail({
       ended_at: endDate.toISOString(),
       duration_minutes: durationMinutes,
       phase_raw: '',
+      path_id: null,
+      section_instance_id: null,
       hole_section_id: null,
       phase_id: null,
       sub_phase_id: null,
@@ -1002,6 +1013,17 @@ export default function OperationsReportDetail({
                       <Typography fontSize={12} className="ops2-mono" sx={{ mt: 0.4 }}>
                         Logged {(rev.logged_minutes / 60).toFixed(3)} h · Activity type: Planned {(rev.planned_minutes / 60).toFixed(3)} / UPA {(rev.upa_minutes / 60).toFixed(3)} / NPT {(rev.npt_minutes / 60).toFixed(3)} h · Allocation: PT {(rev.pt_minutes / 60).toFixed(3)} / UPA {(rev.alloc_upa_minutes / 60).toFixed(3)} / NPT {(rev.alloc_npt_minutes / 60).toFixed(3)} h{rev.sp_minutes > 0 ? ` · SP (of PT) ${(rev.sp_minutes / 60).toFixed(3)} h` : ''}
                       </Typography>
+                      {rev.blocks.some(b => b.path_id || b.section_instance_id) && (
+                        <Box component="details" sx={{ mt: 0.5 }}>
+                          <Typography component="summary" variant="body2">Saved path and occurrence by line</Typography>
+                          {rev.blocks.filter(b => b.path_id || b.section_instance_id).map(b => (
+                            <Typography key={b.id} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+                              Line {b.sequence_no} · {pathName(attribution.tree, b.path_id)} · {occurrenceName(attribution.tree, b.section_instance_id)}
+                              {b.split_part && b.split_count ? ` · boundary split ${b.split_part}/${b.split_count}` : ''}
+                            </Typography>
+                          ))}
+                        </Box>
+                      )}
                       {rev.reopen_reason && (
                         <Typography fontSize={12} color="text.secondary" sx={{ mt: 0.25 }}>
                           Reopen reason: {rev.reopen_reason}
@@ -1570,6 +1592,8 @@ export default function OperationsReportDetail({
                   reference={ref}
                   codes={timelineCodes}
                   scope={report.scope}
+                  attribution={attribution}
+                  savedPlacement={report.blocks.find(b => b.id === inspectId)}
                   onPatch={(patch) => {
                     if (!inspectId) return
                     setBlocks((current) =>

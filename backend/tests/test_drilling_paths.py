@@ -194,6 +194,7 @@ def _approved_mh_revision(client, headers, approver_headers, well_id, master, *,
                 "from_depth": str(from_depth),
                 "to_depth": str(range_to),
                 "remarks": "",
+                "work_kind": "new_hole",
                 "phases": [{"phase_id": master["phase"]["id"], "days": "5", "remarks": ""}],
             }
             for hole_key, from_depth, range_to in plan
@@ -236,7 +237,7 @@ def _section(master, hole_key, from_depth, to_depth, *, instance_id=None, path_i
 
 
 def _enable_enhanced(client, headers):
-    response = client.put("/api/v1/rig-well/rollout", headers=headers, json={"enhanced_writes": True})
+    response = client.put("/api/v1/rig-well/rollout", headers=headers, json={"enhanced_writes": True, "enhanced_reporting": True})
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -277,11 +278,19 @@ def _configured_ph_well(client, headers, master, code="WELL-PH"):
         _section(master, "hole_a", 0, 1000),
         _section(master, "hole_b", 1000, 3000),
     ], path_selection="ph")
-    assert client.post(
-        f"/api/v1/rig-well/wells/{well['id']}/transition",
-        headers=headers, json={"action": "configure", "remarks": "Plan checked"},
-    ).status_code == 200
+    _authorize_drilling(client, headers, well["id"])
+    _activate_path(client, headers, well["id"], config["sections"][0]["path_id"])
     return well, config
+
+
+def _authorize_drilling(client, headers, well_id):
+    return _post(client, f"/api/v1/rig-well/wells/{well_id}/transition", headers,
+                 {"action": "configure", "remarks": "Plan checked"}, status=200)
+
+
+def _activate_path(client, headers, well_id, path_id):
+    return _post(client, f"/api/v1/rig-well/wells/{well_id}/paths/{path_id}/transition", headers,
+                 {"status": "active"}, status=200)
 
 
 # --------------------------------------------------------------------------- #
@@ -293,6 +302,7 @@ def test_a23_ph_only_configuration_has_no_mh_placeholder_and_defaults_unchanged(
     with TestClient(app) as client:
         headers = login(client)
         master = _master_data(client, headers)
+        _enable_enhanced(client, headers)
 
         # PH-only: exactly one Pilot Hole, no MH placeholder, no MH instances.
         well_ph = _create_well(client, headers, master, "WELL-PH")
@@ -306,8 +316,10 @@ def test_a23_ph_only_configuration_has_no_mh_placeholder_and_defaults_unchanged(
         assert tree["paths"][0]["origin"] == "original"
         assert all(section["path_id"] == tree["paths"][0]["id"] for section in tree["sections"])
         assert len(tree["sections"]) == 2
-        # First configuration freezes the first-authorized new-hole ranges.
-        assert all(section["original_planned_from_m"] is not None for section in tree["sections"])
+        assert all(section["original_planned_from_m"] is None for section in tree["sections"])
+        _authorize_drilling(client, headers, well_ph["id"])
+        authorized = _paths(client, headers, well_ph["id"])
+        assert all(section["original_planned_from_m"] is not None for section in authorized["sections"])
 
         # Conventional default: exactly MH-01, byte-for-byte legacy behaviour.
         well_default = _create_well(client, headers, master, "WELL-DEF")
@@ -403,7 +415,7 @@ def test_a24_late_mh_is_added_once_and_never_extends_the_original_plan():
         assert mh["path_code"] == "MH-01"
         assert mh["origin"] == "added_by_revision"
 
-        # Adding it again is refused — the MH appears exactly once.
+        # Replaying the same approved identity returns the same MH.
         duplicate = client.post(
             f"/api/v1/rig-well/wells/{well['id']}/paths",
             headers=headers,
@@ -413,34 +425,32 @@ def test_a24_late_mh_is_added_once_and_never_extends_the_original_plan():
                 "plan_adjustment_id": revision["id"],
             },
         )
-        assert duplicate.status_code == 409
-        assert "already has a Main Hole" in duplicate.json()["detail"]
+        assert duplicate.status_code == 201, duplicate.text
+        assert duplicate.json()["id"] == mh["id"]
+        approved_again = _post(client, f"/api/v1/rig-well/plan-adjustments/{revision['id']}/approve",
+                               approver_headers, {"remarks": "Retry same revision"}, status=200)
+        assert approved_again["approved_at"] == revision["approved_at"]
 
-        # Re-saving the PH plan (round-tripping instance ids) keeps identities
-        # stable and the original freeze untouched.
-        resaved = _configure(client, headers, well["id"], [
-            _section(master, "hole_a", 0, 1000, instance_id=section_ids[0]),
-            _section(master, "hole_b", 1000, 3000, instance_id=section_ids[1]),
-        ], path_selection="ph")
-        assert [section["instance_id"] for section in resaved["sections"]] == section_ids
-
-        # An MH enlargement section joins the MH path without touching original.
-        _configure(client, headers, well["id"], [
-            _section(master, "hole_a", 0, 1000, instance_id=section_ids[0]),
-            _section(master, "hole_b", 1000, 3000, instance_id=section_ids[1]),
-            _section(master, "hole_a", 0, 1000, path_id=mh["id"], drilling_kind="enlargement"),
-        ])
         tree = _paths(client, headers, well["id"])
         assert sorted(p["path_code"] for p in tree["paths"]) == ["MH-01", "PH-01"]
+        assert next(p for p in tree["paths"] if p["path_type"] == "PH")["status"] == "active"
+        assert [s["id"] for s in tree["sections"] if s["path_id"] != mh["id"]] == section_ids
         mh_sections = [s for s in tree["sections"] if s["path_id"] == mh["id"]]
-        assert len(mh_sections) == 1
-        assert mh_sections[0]["origin"] == "added_by_revision"
-        assert mh_sections[0]["original_planned_from_m"] is None  # zero original contribution
+        assert len(mh_sections) == 2
+        assert all(s["origin"] == "added_by_revision" and s["original_planned_from_m"] is None for s in mh_sections)
+        assert {s["id"] for s in mh_sections} == {s["section_instance_id"] for s in revision["sections_after"] if s["path_id"] == mh["id"]}
+        saved = client.get(f"/api/v1/rig-well/wells/{well['id']}/configuration", headers=headers).json()
+        assert [Decimal(str(s["to_depth"])) for s in saved["sections"] if s["path_id"] == mh["id"]] == [1000, 3600]
+        assert all(len(s["phases"]) == 1 for s in saved["sections"])
 
         rollup = _meterage(client, headers, well["id"])
         assert Decimal(rollup["original_planned_new_m"]) == original_before
-        # Revised new metres = PH new-hole plan (3,000) + no new-hole MH rows.
-        assert Decimal(rollup["revised_planned_new_m"]) == Decimal("3000.000")
+        assert Decimal(rollup["revised_planned_new_m"]) == 6600
+        mh_meterage = next(p for p in rollup["paths"] if p["path_id"] == mh["id"])
+        assert Decimal(mh_meterage["planned_td_m"]) == 3600
+        assert Decimal(mh_meterage["first_authorized_target_m"]) == 3600
+        assert Decimal(mh_meterage["original_planned_new_m"]) == 0
+        assert Decimal(mh_meterage["revised_planned_new_m"]) == 3600
 
 
 # --------------------------------------------------------------------------- #
@@ -645,6 +655,13 @@ def test_a05_nested_sidetrack_and_invalid_links_are_refused():
         )
         assert st1_response.status_code == 201, st1_response.text
         st1 = st1_response.json()
+        _configure(client, headers, well["id"], [
+            _section(master, "hole_a", 0, 1000, instance_id=config["sections"][0]["instance_id"]),
+            _section(master, "hole_b", 1000, 3000, instance_id=config["sections"][1]["instance_id"]),
+            _section(master, "hole_b", 850, 1400, path_id=st1["id"]),
+        ])
+        _authorize_drilling(client, headers, well["id"])
+        _activate_path(client, headers, well["id"], st1["id"])
 
         # A recorded incident alone creates nothing on the ST path until its own
         # verified drilling exists.
@@ -705,13 +722,21 @@ def test_rollout_gate_blocks_enhanced_writes_until_enabled_and_reads_stay_open()
         headers = login(client)
         master = _master_data(client, headers)
         well = _create_well(client, headers, master, "WELL-ROLL")
-        _configure(client, headers, well["id"], [_section(master, "hole_a", 0, 500)], path_selection="ph")
-        assert client.post(
-            f"/api/v1/rig-well/wells/{well['id']}/transition",
-            headers=headers, json={"action": "configure", "remarks": "Plan checked"},
-        ).status_code == 200
-
-        # Reads work with the switch off (read-only preview).
+        disabled = client.put(f"/api/v1/rig-well/wells/{well['id']}/configuration", headers=headers,
+                              json={"depth_unit": "m", "path_selection": "ph", "sections": [_section(master, "hole_a", 0, 500)]})
+        assert disabled.status_code == 409
+        assert disabled.headers["X-Error-Code"] == "WELLBORE_WRITES_DISABLED"
+        read_disabled = client.get(f"/api/v1/rig-well/wells/{well['id']}/meterage", headers=headers)
+        assert read_disabled.status_code == 409
+        assert read_disabled.headers["X-Error-Code"] == "WELLBORE_REPORTING_DISABLED"
+        assert client.put("/api/v1/rig-well/rollout", headers=headers, json={"enhanced_writes": True}).status_code == 422
+        _enable_enhanced(client, headers)
+        config = _configure(client, headers, well["id"], [_section(master, "hole_a", 0, 500)], path_selection="ph")
+        _authorize_drilling(client, headers, well["id"])
+        _activate_path(client, headers, well["id"], config["sections"][0]["path_id"])
+        assert client.put("/api/v1/rig-well/rollout", headers=headers,
+                          json={"enhanced_writes": False, "enhanced_reporting": True}).status_code == 200
+        # Reads work with management off and reporting explicitly enabled.
         tree = _paths(client, headers, well["id"])
         assert tree["enhanced_writes"] is False
         assert [p["path_code"] for p in tree["paths"]] == ["PH-01"]
@@ -865,9 +890,12 @@ def test_a31_corrections_supersede_and_pending_evidence_is_excluded():
         superseded_at = datetime.fromisoformat(original_row["superseded_at"])
         if superseded_at.tzinfo is None:
             superseded_at = superseded_at.replace(tzinfo=timezone.utc)
-        as_of_instant = (superseded_at - timedelta(minutes=5)).isoformat()
-        historical = _meterage(client, headers, well["id"], as_of=as_of_instant)
+        verified_at = datetime.fromisoformat(original_row["verified_at"])
+        if verified_at.tzinfo is None:
+            verified_at = verified_at.replace(tzinfo=timezone.utc)
+        historical = _meterage(client, headers, well["id"], as_of=verified_at.isoformat())
         assert Decimal(historical["actual_new_m"]) == Decimal("150.000")
+        assert Decimal(_meterage(client, headers, well["id"], as_of=superseded_at.isoformat())["actual_new_m"]) == 145
 
         # Replaying the decision is refused (it is made once).
         replay = client.post(
@@ -903,6 +931,7 @@ def test_a30_a32_planned_remaining_out_of_plan_enlargement_and_period_split():
         tree = _paths(client, headers, well["id"])
         ph = tree["paths"][0]
 
+        _activate_path(client, headers, well["id"], ph["id"])
         # Late MH plans its own new-hole range (cross-path overlap is legal).
         # A placeholder reference is refused first — only a real approved
         # revision authorizes the path (F09).
@@ -928,10 +957,7 @@ def test_a30_a32_planned_remaining_out_of_plan_enlargement_and_period_split():
         )
         assert mh_response.status_code == 201, mh_response.text
         mh = mh_response.json()
-        _configure(client, headers, well["id"], [
-            _section(master, "hole_a", 0, 100, instance_id=tree["sections"][0]["id"]),
-            _section(master, "hole_b", 0, 100, path_id=mh["id"]),
-        ])
+        _activate_path(client, headers, well["id"], mh["id"])
         tree = _paths(client, headers, well["id"])
         mh_instance = next(s for s in tree["sections"] if s["path_id"] == mh["id"])
         assert mh_instance["origin"] == "added_by_revision"
@@ -964,15 +990,403 @@ def test_a30_a32_planned_remaining_out_of_plan_enlargement_and_period_split():
         # Out-of-plan excess on PH is reported separately, never netted away.
         assert Decimal(rollup["out_of_plan_m"]) == Decimal("20.000")
 
-        # Period attribution with measured boundaries: both advances start in
-        # December and remain open, so the January window cannot split them by
-        # assumption — the flag is raised and no distance is invented.
+        # Dated point advances in December imply neither work nor an open
+        # interval in January. The separate bounded test covers an actual split.
         january = _meterage(client, headers, well["id"], period_from="2026-01-01", period_to="2026-01-31")
-        assert all(p["missing_boundary_split"] for p in january["paths"])
+        assert all(not p["missing_boundary_split"] for p in january["paths"])
         assert all(Decimal(p["work_in_period_new_m"]) == Decimal("0.000") for p in january["paths"])
         december = _meterage(client, headers, well["id"], period_from="2025-12-01", period_to="2025-12-31")
         assert Decimal(december["actual_new_m"]) == Decimal("190.000")
         assert all(not p["missing_boundary_split"] for p in december["paths"])
+
+
+def test_p0_03_pending_late_mh_does_not_change_authority_and_stale_approval_is_atomic(monkeypatch):
+    with TestClient(app) as client:
+        headers = login(client)
+        approver = login(client, email="approver@example.com")
+        master = _master_data(client, headers)
+        well, config = _configured_ph_well(client, headers, master)
+        well_id = well["id"]
+        route = f"/api/v1/rig-well/wells/{well_id}/plan-adjustments"
+        proposed = {
+            "reason": "Add independent Main Hole", "adds_path_type": "MH",
+            "sections": [_section(master, "hole_a", 0, 1000), _section(master, "hole_b", 1000, 3600)],
+        }
+        assert "work_kind" in _post(client, route, headers, proposed, status=422)["detail"]
+        proposed["sections"][0]["work_kind"] = "enlargement"
+        proposed["sections"][1]["work_kind"] = "new_hole"
+        draft = _post(client, route, headers, proposed)
+        assert all(s["path_id"] is None and s["section_instance_id"] is None
+                   for s in draft["sections_after"] if s["pair_key"].startswith("new-mh-s"))
+        assert len(_paths(client, headers, well_id)["paths"]) == 1
+        pending = _meterage(client, headers, well_id)
+        assert Decimal(pending["revised_planned_new_m"]) == 3000
+        assert Decimal(pending["pending_planned_new_m"]) == 5600
+        assert Decimal(pending["pending_delta_m"]) == 2600
+        decision = f"/api/v1/rig-well/plan-adjustments/{draft['id']}"
+        _post(client, decision + "/approve", headers, {"remarks": "Cannot self approve"}, status=403)
+        from fastapi import HTTPException
+        from app.services import sow_adjustment
+
+        materialize = sow_adjustment._materialize_main_hole
+
+        def interrupted(*args):
+            materialize(*args)  # real path/sections have been flushed, not committed
+            raise HTTPException(status_code=503, detail="Simulated interruption before commit")
+
+        with monkeypatch.context() as failure:
+            failure.setattr(sow_adjustment, "_materialize_main_hole", interrupted)
+            _post(client, decision + "/approve", approver, {"remarks": "Interrupted approval"}, status=503)
+        after_failure = _paths(client, headers, well_id)
+        assert len(after_failure["paths"]) == 1 and len(after_failure["sections"]) == 2
+        assert _meterage(client, headers, well_id)["pending_proposal_count"] == 1
+        _configure(client, headers, well_id, [
+            _section(master, "hole_a", 0, 1000, instance_id=config["sections"][0]["instance_id"]),
+            _section(master, "hole_b", 1000, 3050, instance_id=config["sections"][1]["instance_id"]),
+        ])
+        _authorize_drilling(client, headers, well_id)
+        stale = client.post(decision + "/approve", headers=approver, json={"remarks": "Try stale draft"})
+        assert stale.status_code == 409 and stale.headers["X-Error-Code"] == "PLAN_SUPERSEDED"
+        assert len(_paths(client, headers, well_id)["paths"]) == 1
+        _post(client, decision + "/void", approver, {"remarks": "Withdraw stale proposal"}, status=200)
+        updated = _meterage(client, headers, well_id)
+        assert Decimal(updated["original_planned_new_m"]) == 3000
+        assert Decimal(updated["revised_planned_new_m"]) == 3050
+        assert updated["pending_proposal_count"] == 0
+        rebased = _post(client, route, headers, proposed)
+        _post(client, f"/api/v1/rig-well/plan-adjustments/{rebased['id']}/approve", approver,
+              {"remarks": "Approved against current PH"}, status=200)
+        final = _meterage(client, headers, well_id)
+        mh = next(path for path in final["paths"] if path["path_type"] == "MH")
+        assert Decimal(mh["planned_td_m"]) == 3600
+        assert Decimal(mh["first_authorized_target_m"]) == Decimal(mh["revised_planned_new_m"]) == 2600
+        assert Decimal(final["revised_planned_new_m"]) == 5650
+
+
+def test_p0_04_explicit_st_occurrence_must_contain_kickoff():
+    with TestClient(app) as client:
+        headers = login(client)
+        master = _master_data(client, headers)
+        well, config = _configured_ph_well(client, headers, master)
+        well_id = well["id"]
+        first, second = config["sections"]
+        path_id = first["path_id"]
+        advance = _record_interval(client, headers, well_id, {
+            "path_id": path_id, "section_instance_id": first["instance_id"],
+            "from_md": 0, "to_md": 1000, "input_unit": "ft",
+        })
+        _verify_interval(client, headers, well_id, advance["id"])
+        route = f"/api/v1/rig-well/wells/{well_id}/paths/{path_id}/sidetracks"
+
+        def decision(depth, instance_id=None, status=201):
+            return _post(client, route, headers, {
+                "decision_at": datetime.now(timezone.utc).isoformat(), "reason": "Lost string",
+                "evidence": "Verified incident 001", "kickoff_md": depth, "incident_depth": 300,
+                "parent_section_instance_id": instance_id,
+            }, status=status)
+
+        assert "contain" in decision(100, second["instance_id"], 422)["detail"]
+        assert "verified drilling" in decision(500, first["instance_id"], 422)["detail"]
+        assert len(_paths(client, headers, well_id)["paths"]) == 1
+        assert decision(100, first["instance_id"])["path_code"] == "ST-01"
+        boundary = _record_interval(client, headers, well_id, {
+            "path_id": path_id, "section_instance_id": first["instance_id"], "from_md": 300, "to_md": 1000,
+        })
+        _verify_interval(client, headers, well_id, boundary["id"])
+        assert "boundary" in decision(1000, status=422)["detail"]
+        assert decision(1000, second["instance_id"])["path_code"] == "ST-02"
+
+
+def test_p0_05_and_06_meterage_and_annual_use_chronological_wat_activity():
+    with TestClient(app) as client:
+        headers = login(client)
+        master = _master_data(client, headers)
+        well, config = _configured_ph_well(client, headers, master)
+        well_id, section = well["id"], config["sections"][0]
+
+        def year(year):
+            response = client.get(f"/api/v1/rig-well/wellbore-annual?year={year}", headers=headers)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        def record(start, end, effective_from, **extras):
+            row = _record_interval(client, headers, well_id, {
+                "path_id": section["path_id"], "section_instance_id": section["instance_id"],
+                "from_md": start, "to_md": end, "input_unit": "ft", "effective_from": effective_from, **extras,
+            })
+            _verify_interval(client, headers, well_id, row["id"])
+            return row
+
+        def period(y):
+            return _meterage(client, headers, well_id, period_from=f"{y}-01-01", period_to=f"{y}-12-31")["paths"][0]
+
+        # 23:00 UTC is midnight WAT at the start of 2025. An isolated point
+        # event earns one start and never implies work in a later year.
+        advance = record(0, 1000, "2024-12-31T23:00:00Z")
+        occurrence = _paths(client, headers, well_id)["sections"][0]
+        assert occurrence["execution_state"] == "started"
+        assert occurrence["start_evidence_interval_id"] == advance["id"]
+        assert occurrence["verified_start_at"] == "2024-12-31T23:00:00+00:00"
+        assert year(2024)["wells_worked"] == 0
+        assert year(2025)["wells_worked"] == year(2025)["occurrences_started"] == 1
+        assert year(2025)["path_starts_by_type"]["PH"] == 1
+        assert year(2026)["wells_worked"] == year(2027)["wells_worked"] == 0
+        assert Decimal(period(2025)["work_in_period_new_m"]) == Decimal("304.8")
+
+        early = record(0, 1000, "2024-05-01T12:00:00Z")  # recorded/verified out of order
+        assert Decimal(period(2024)["work_in_period_new_m"]) == Decimal("304.8")
+        assert Decimal(period(2025)["work_in_period_new_m"]) == 0
+        assert not period(2025)["missing_boundary_split"]
+        assert year(2024)["occurrences_started"] == 1
+        assert year(2025)["occurrences_started"] == year(2025)["wells_worked"] == 0
+
+        corrected = _post(client, f"/api/v1/rig-well/wells/{well_id}/intervals/{early['id']}/correct",
+                          headers, {"to_md": 500, "reason": "Review half-depth reading"}, status=200)
+        assert Decimal(period(2025)["work_in_period_new_m"]) == 0
+        _verify_interval(client, headers, well_id, corrected["id"])
+        assert Decimal(period(2024)["work_in_period_new_m"]) == Decimal(period(2025)["work_in_period_new_m"]) == Decimal("152.4")
+        assert year(2025)["wells_worked"] == 1 and year(2025)["occurrences_started"] == 0
+
+        # Known activity on each side of WAT midnight, but no measured split
+        # for metres. Reaming, a separate datum and future years do not add credit.
+        record(1000, 1500, "2025-12-31T23:30:00+01:00", effective_to="2026-01-01T00:30:00+01:00")
+        record(1500, 2000, "2026-03-01T12:00:00Z", work_kind="reaming")
+        record(1500, 2000, "2026-03-01T12:00:00Z", datum="MSL")
+        assert year(2026)["wells_worked"] == 1 and year(2026)["occurrences_started"] == 0
+        assert year(2027)["wells_worked"] == 0
+        assert period(2025)["missing_boundary_split"] and period(2026)["missing_boundary_split"]
+        assert Decimal(period(2026)["work_in_period_new_m"]) == 0
+        assert period(2026)["unresolved_datum_intervals"] == 1
+        assert Decimal(_meterage(client, headers, well_id)["actual_new_m"]) == Decimal("457.2")
+
+
+def test_p0_05_counts_verified_finish_separately_from_drilling_well_completion():
+    from app.models import Well
+    from app.models.drilling_path import WellSectionInstance
+
+    with TestClient(app) as client:
+        headers = login(client)
+        master = _master_data(client, headers)
+        well, config = _configured_ph_well(client, headers, master)
+        completion_only = _create_well(client, headers, master, "COMP-ONLY")
+        with SessionLocal() as db:
+            drilling = db.get(Well, well["id"])
+            drilling.drilling_spud_at = datetime(2025, 12, 31, 23, 30)  # already local WAT
+            drilling.drilling_progress_completed_at = datetime(2027, 1, 1)
+            completion = db.get(Well, completion_only["id"])
+            completion.drilling_is_deleted = True
+            completion.completion_spud_at = datetime(2026, 2, 1)
+            completion.completion_progress_completed_at = datetime(2026, 3, 1)
+            occurrence = db.get(WellSectionInstance, config["sections"][0]["instance_id"])
+            occurrence.verified_start_at = datetime(2025, 12, 31, 22, 30, tzinfo=timezone.utc)
+            occurrence.verified_finish_at = datetime(2025, 12, 31, 23, 30, tzinfo=timezone.utc)
+            occurrence.execution_state = "completed"
+            occurrence.evidence_state = "verified"
+            db.commit()
+        result = [client.get(f"/api/v1/rig-well/wellbore-annual?year={y}", headers=headers) for y in (2025, 2026, 2027)]
+        assert all(response.status_code == 200 for response in result)
+        previous, current, next_year = [response.json() for response in result]
+        assert previous["wells_spudded"] == previous["occurrences_started"] == 1
+        assert current["wells_spudded"] == current["wells_drilling_completed"] == current["occurrences_started"] == 0
+        assert current["completion_spuds"] == current["completion_finishes"] == 1
+        assert current["wb_outcomes"]["completed"] == current["occurrences_finished"] == 1
+        assert next_year["wells_drilling_completed"] == next_year["distinct_wells_in_scope"] == 1
+
+
+def test_p0_07_authorization_freezes_current_geometry_once():
+    with TestClient(app) as client:
+        headers = login(client)
+        master = _master_data(client, headers)
+        _enable_enhanced(client, headers)
+        well_id = _create_well(client, headers, master)["id"]
+        original = _configure(client, headers, well_id, [_section(master, "hole_a", 0, 1000)])
+        instance_id = original["sections"][0]["instance_id"]
+        draft = _meterage(client, headers, well_id)
+        assert draft["first_authorized_target_m"] is None
+        assert Decimal(draft["revised_planned_new_m"]) == 0
+        _configure(client, headers, well_id, [_section(master, "hole_a", 0, 900, instance_id=instance_id)])
+        _authorize_drilling(client, headers, well_id)
+        approved = _meterage(client, headers, well_id)
+        assert all(Decimal(approved[key]) == 900 for key in ("original_planned_new_m", "revised_planned_new_m", "first_authorized_target_m"))
+        proposal = _post(client, f"/api/v1/rig-well/wells/{well_id}/plan-adjustments", headers, {
+            "reason": "Propose target extension", "sections": [_section(master, "hole_a", 0, 950)],
+        })
+        pending = _meterage(client, headers, well_id)
+        assert Decimal(pending["revised_planned_new_m"]) == 900
+        assert Decimal(pending["pending_planned_new_m"]) == 950
+        assert Decimal(pending["pending_delta_m"]) == 50
+        _post(client, f"/api/v1/rig-well/plan-adjustments/{proposal['id']}/void", headers,
+              {"remarks": "Return to configuration"}, status=200)
+        _configure(client, headers, well_id, [_section(master, "hole_a", 0, 950, instance_id=instance_id)])
+        assert Decimal(_meterage(client, headers, well_id)["revised_planned_new_m"]) == 900
+        _authorize_drilling(client, headers, well_id)
+        revised = _meterage(client, headers, well_id)
+        assert Decimal(revised["original_planned_new_m"]) == 900
+        assert Decimal(revised["revised_planned_new_m"]) == 950
+        assert _paths(client, headers, well_id)["sections"][0]["id"] == instance_id
+
+
+def test_a46_approved_recovery_publishes_geometry_without_rewriting_history():
+    from sqlalchemy import select
+
+    from app.models.drilling_path import WellDrilledInterval, WellPathOrigin, WellSectionInstance
+    from app.models.rig_well import WellSection
+    from app.models.sow_adjustment import WellPlanAdjustment
+
+    with TestClient(app) as client:
+        headers = login(client)
+        approver = login(client, email="approver@example.com")
+        other_workspace = login(client, organization="south")
+        master = _master_data(client, headers)
+        _enable_enhanced(client, headers)
+        well = _create_well(client, headers, master)["id"]
+        base = f"/api/v1/rig-well/wells/{well}"
+        revisions = f"{base}/plan-adjustments"
+        decision = "/api/v1/rig-well/plan-adjustments"
+        config = _configure(client, headers, well, [_section(master, "hole_a", 0, 1000)], path_selection="ph")
+        ph, ph_wb = config["sections"][0]["path_id"], config["sections"][0]["instance_id"]
+        _authorize_drilling(client, headers, well)
+        _activate_path(client, headers, well, ph)
+
+        def advance(path, occurrence, start, end, kind="new_hole"):
+            row = _record_interval(client, headers, well, {
+                "path_id": path, "section_instance_id": occurrence, "from_md": str(start), "to_md": str(end),
+                "work_kind": kind, "evidence": "Driller log",
+            })
+            return _verify_interval(client, headers, well, row["id"])
+
+        advance(ph, ph_wb, 0, 1000)
+        mh_grid = [_section(master, "hole_a", 0, 1000), _section(master, "hole_b", 1000, 3000)]
+        mh_grid[0]["work_kind"], mh_grid[1]["work_kind"] = "enlargement", "new_hole"
+        mh_revision = _post(client, revisions, headers, {
+            "reason": "Add the Main Hole", "adds_path_type": "MH", "sections": mh_grid,
+        })
+        mh_signed = _post(client, f"{decision}/{mh_revision['id']}/approve", approver, {}, status=200)
+        enlargement, mh_new = mh_signed["sections_after"][1:]
+        mh, mh_wb = mh_new["path_id"], mh_new["section_instance_id"]
+        _activate_path(client, headers, well, mh)
+        advance(mh, enlargement["section_instance_id"], 0, 1000, "enlargement")
+        actual_mh = advance(mh, mh_wb, 1000, 2600)
+        st = _post(client, f"{base}/paths/{mh}/sidetracks", headers, {
+            "decision_at": datetime.now(timezone.utc).isoformat(), "reason": "Stuck pipe",
+            "evidence": "Signed incident log", "kickoff_md": "2200", "proposed_td": "3200",
+            "incident_depth": "2600", "parent_section_instance_id": mh_wb,
+        })["id"]
+        prior_ids = {row["id"] for row in _paths(client, headers, well)["sections"]}
+        grid = [
+            {**_section(master, "hole_a", 0, 1000, path_id=ph), "section_instance_id": ph_wb, "work_kind": "new_hole"},
+            {**mh_grid[0], "path_id": mh, "section_instance_id": enlargement["section_instance_id"]},
+            {**mh_grid[1], "path_id": mh, "section_instance_id": mh_wb, "to_depth": "2600"},
+            {**_section(master, "hole_b", 2200, 3200, path_id=st), "work_kind": "new_hole"},
+        ]
+        payload = {"reason": "Shorten the Main Hole and authorize recovery", "sections": grid}
+        foreign_well = _create_well(client, headers, master, code="WELL-OTHER")["id"]
+        foreign = _configure(client, headers, foreign_well, [_section(master, "hole_b", 0, 1000)])
+        foreign_path = foreign["sections"][0]["path_id"]
+        _post(client, revisions, headers, {**payload, "sections": [*grid[:-1], {**grid[-1], "path_id": foreign_path}]}, status=422)
+        mismatched = {**payload, "sections": [*grid[:-1], {**grid[-1], "section_instance_id": mh_wb}]}
+        _post(client, revisions, headers, mismatched, status=422)
+        completion = client.put(f"{base}/configuration", headers=headers, json={
+            "scope": "completion", "depth_unit": "m", "sections": [_section(master, "hole_a", 0, 1000)],
+        })
+        assert completion.status_code == 200, completion.text
+        _post(client, f"{base}/transition", headers, {"action": "configure", "scope": "completion", "remarks": "Checked"}, status=200)
+        _post(client, revisions, headers, {**payload, "configuration_scope": "completion"}, status=422)
+        draft = _post(client, revisions, headers, payload)
+        pending = _meterage(client, headers, well)
+        assert Decimal(pending["revised_planned_new_m"]) == 3000
+        assert Decimal(pending["pending_delta_m"]) == 600
+        pending_st = next(p for p in pending["paths"] if p["path_id"] == st)
+        assert pending_st["first_authorized_target_m"] is None and pending_st["planned_td_m"] is None
+        assert {r["id"] for r in _paths(client, headers, well)["sections"]} == prior_ids
+        _post(client, f"{decision}/{draft['id']}/approve", other_workspace, {}, status=404)
+        with SessionLocal.begin() as db:
+            db.scalar(select(WellPathOrigin).where(WellPathOrigin.path_id == st)).approval = "rejected"
+        _post(client, f"{decision}/{draft['id']}/approve", approver, {}, status=409)
+        assert {r["id"] for r in _paths(client, headers, well)["sections"]} == prior_ids
+        with SessionLocal.begin() as db:
+            db.scalar(select(WellPathOrigin).where(WellPathOrigin.path_id == st)).approval = "pending"
+        _post(client, f"{decision}/{draft['id']}/void", approver, {}, status=200)
+        _post(client, f"{decision}/{draft['id']}/approve", approver, {}, status=409)
+        assert Decimal(_meterage(client, headers, well)["revised_planned_new_m"]) == 3000
+        assert {r["id"] for r in _paths(client, headers, well)["sections"]} == prior_ids
+
+        # Model a pre-fix signed grid: approval was stored, but no geometry
+        # publication or ST occurrence existed. Neither reads nor retry repair it.
+        old = _post(client, revisions, headers, payload)
+        with SessionLocal.begin() as db:
+            legacy = db.get(WellPlanAdjustment, old["id"])
+            legacy.status, legacy.approved_by, legacy.approved_at = "approved", "Test Approver", datetime.now(timezone.utc)
+        _post(client, f"{decision}/{old['id']}/approve", approver, {}, status=409)
+        legacy_meterage = _meterage(client, headers, well)
+        assert Decimal(legacy_meterage["revised_planned_new_m"]) == 3000
+        assert next(p for p in legacy_meterage["paths"] if p["path_id"] == st)["first_authorized_target_m"] is None
+        assert {r["id"] for r in _paths(client, headers, well)["sections"]} == prior_ids
+
+        recovery = _post(client, revisions, headers, payload)
+        cutoff = datetime.now(timezone.utc).isoformat()
+        signed = _post(client, f"{decision}/{recovery['id']}/approve", approver, {}, status=200)
+        st_row, = [r for r in signed["sections_after"] if r["path_id"] == st]
+        st_wb = st_row["section_instance_id"]
+        assert st_wb and st_wb not in prior_ids
+        assert {r["id"] for r in _paths(client, headers, well)["sections"]} == prior_ids | {st_wb}
+        _post(client, f"{decision}/{recovery['id']}/approve", approver, {}, status=409)
+        _post(client, f"{decision}/{recovery['id']}/void", approver, {}, status=409)
+        assert {r["id"] for r in _paths(client, headers, well)["sections"]} == prior_ids | {st_wb}
+        before_approval = _meterage(client, headers, well, as_of=cutoff)
+        assert Decimal(before_approval["revised_planned_new_m"]) == 3000
+        assert next(p for p in before_approval["paths"] if p["path_id"] == st)["first_authorized_target_m"] is None
+        assert Decimal(_meterage(client, headers, well, as_of=signed["approved_at"])["revised_planned_new_m"]) == 3600
+
+        _activate_path(client, headers, well, st)
+        st_actual = advance(st, st_wb, 2200, 3140)
+        correction = _post(client, f"{base}/intervals/{st_actual['id']}/correct", headers, {
+            "to_md": "3150", "reason": "Signed end-depth correction",
+        }, status=200)
+        assert correction["supersedes_id"] == st_actual["id"]
+        assert Decimal(_meterage(client, headers, well)["actual_new_m"]) == 3540
+        _verify_interval(client, headers, well, correction["id"])
+        final = _meterage(client, headers, well)
+        assert {key: Decimal(final[key]) for key in (
+            "original_planned_new_m", "revised_planned_new_m", "actual_new_m", "enlargement_m",
+            "remaining_m", "variance_vs_original_m", "variance_vs_revised_m", "out_of_plan_m",
+        )} == dict(original_planned_new_m=1000, revised_planned_new_m=3600, actual_new_m=3550,
+                  enlargement_m=1000, remaining_m=50, variance_vs_original_m=2550,
+                  variance_vs_revised_m=-50, out_of_plan_m=0)
+        by_path = {p["path_id"]: p for p in final["paths"]}
+        assert Decimal(by_path[mh]["first_authorized_target_m"]) == 2000
+        assert Decimal(by_path[mh]["planned_td_m"]) == 2600
+        assert Decimal(by_path[st]["first_authorized_target_m"]) == 1000
+        assert Decimal(by_path[st]["final_md_m"]) == 3150
+        assert Decimal(by_path[st]["original_planned_new_m"]) == 0
+
+        persisted = client.get(revisions, headers=headers).json()
+        assert next(r for r in persisted if r["id"] == mh_signed["id"]) == mh_signed
+        with SessionLocal() as db:
+            baseline_ph = db.get(WellSectionInstance, ph_wb)
+            assert baseline_ph.original_planned_from_m == 0 and baseline_ph.original_planned_to_m == 1000
+            st_occurrence = db.get(WellSectionInstance, st_wb)
+            assert st_occurrence.origin == "field_decision" and st_occurrence.original_planned_to_m is None
+            assert db.scalar(select(WellSection.to_depth).where(WellSection.instance_id == mh_wb)) == 3000
+            saved_mh = db.get(WellDrilledInterval, actual_mh["id"])
+            assert saved_mh.section_instance_id == mh_wb and saved_mh.to_md_m == 2600
+            assert db.get(WellDrilledInterval, correction["id"]).section_instance_id == st_wb
+
+        # A successor adds another ST occurrence without replacing the first or
+        # restoring the cancelled MH tail. Its before side is the signed grid.
+        successor = _post(client, revisions, headers, {"reason": "Extend recovery", "sections": [
+            *grid[:-1], {**grid[-1], "section_instance_id": st_wb},
+            {**grid[-1], "from_depth": "3200", "to_depth": "3300"},
+        ]})
+        successor_mh = next(r for r in successor["sections_before"] if r["section_instance_id"] == mh_wb)
+        assert Decimal(successor_mh["to_depth"]) == 2600
+        successor_signed = _post(client, f"{decision}/{successor['id']}/approve", approver, {}, status=200)
+        successor_ids = {r["section_instance_id"] for r in successor_signed["sections_after"]}
+        assert prior_ids | {st_wb} < successor_ids and len(successor_ids) == 5
+        extended = _meterage(client, headers, well)
+        assert Decimal(extended["revised_planned_new_m"]) == 3700
+        assert Decimal(next(p for p in extended["paths"] if p["path_id"] == st)["first_authorized_target_m"]) == 1000
+        assert Decimal(_meterage(client, headers, well, as_of=signed["approved_at"])["revised_planned_new_m"]) == 3600
 
 
 # --------------------------------------------------------------------------- #

@@ -4,22 +4,28 @@ standardization, Alembic migration d4f7a2c81e90, and qwen3:1.7b-tuned Offline AI
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 import json
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from test_operations_workflow import MODELS, OPS, configured_well, good, scoped_login
 from test_rig_well import fresh_database, login  # noqa: F401
 
 # isort: split
 
 from app.core.config import get_settings
-from app.core.database import SessionLocal
-from app.core.time import WAT, WAT_TZ_NAME, as_wat, format_wat, wat_now, wat_today
+from app.core.database import SessionLocal, engine
+from app.core.time import WAT, WAT_TZ_NAME, as_utc, as_wat, format_wat, wat_now, wat_today
 from app.main import app
 from app.models import AuditLog
+from app.models.drilling_path import WellDrillingPath, WellSectionInstance
+from app.models.operations import OpsActivityBlock, OpsDailyMetric, OpsDailyReport, OpsDailyReportRevisionBlock
+from app.models.rig_well import Well
+from app.schemas.operations import OpsActivityBlockIn
 from app.services import ollama
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -818,3 +824,299 @@ def test_offline_ai_qwen3_1_7b_narratives_prefill_review_and_guides(fresh_databa
         assert "AI-WELL-01" in live_ops["answer"]
         assert any("2180" in f["value"].replace(",", "") for f in live_ops["facts"])
     get_settings.cache_clear()
+
+
+@pytest.fixture
+def multipath_ddr(fresh_database, request):
+    # Use the real API in-process without starting the application's background
+    # scheduler. Engineering identities are seeded to isolate the DDR contract.
+    with closing(TestClient(app)) as client:
+        headers = login(client)
+        folder = configured_well(client, headers, "MULTI-PATH-DDR")
+        well_id = folder["well_id"]
+
+        def post(path, payload):
+            return good(client.post(path, headers=headers, json=payload))
+
+        master = "/api/v1/master-data/"
+        section_id = post(master + "hole-sections", {"code": "H12", "name": "12 inch"})["id"]
+        other_section_id = post(master + "hole-sections", {"code": "H08", "name": "8 inch"})["id"]
+        phase_id = post(master + "phases", {"code": "DRL", "name": "Drilling"})["id"]
+        activity_ids = {
+            cls: post(master + "activities", {"code": code, "name": label, "activity_type": cls})["id"]
+            for cls, code, label in (("NPT", "REP", "Repair"), ("UPA", "REC", "Recovery"), ("Planned", "ROT", "Rotating"))
+        }
+        operation = post(OPS + "/masters/operations", {"operation_code": "EQP", "operation_name": "Equipment"})
+        cause = post(OPS + "/masters/causes", {"cause_code": "EQP", "cause_name": "Equipment"})
+        day = wat_today() - timedelta(days=5)
+        midnight = datetime.combine(day, datetime.min.time(), tzinfo=WAT)
+        with SessionLocal() as db:
+            org = db.get(Well, well_id).organization_id
+            mh = WellDrillingPath(
+                organization_id=org, well_id=well_id, path_type="MH", path_number=1,
+                path_code="MH-01", origin="original", status="suspended",
+            )
+            db.add(mh)
+            db.flush()
+            st = WellDrillingPath(
+                organization_id=org, well_id=well_id, path_type="ST", path_number=1,
+                path_code="ST-01", origin="unplanned_field_decision", status="active",
+                parent_path_id=mh.id, decision_at=midnight + timedelta(hours=10),
+            )
+            db.add(st)
+            db.flush()
+            paths = {"MH": mh.id, "ST": st.id}
+            # The same master size is legal on both physical paths.
+            wb = [WellSectionInstance(
+                organization_id=org, well_id=well_id, path_id=path.id,
+                wb_number=n, wb_code=f"WB-{n:03d}", hole_section_id=section_id,
+                origin="original" if n == 1 else "field_decision",
+            ) for n, path in enumerate((mh, st), 1)]
+            db.add_all(wb)
+            db.flush()
+            occurrences = {"MH": wb[0].id, "ST": wb[1].id}
+            db.commit()
+
+        if engine.dialect.name == "sqlite":
+            def unlink_seeded_sidetrack():
+                # SQLite's DROP TABLE implicitly deletes rows; the ST's self-FK
+                # with ON DELETE RESTRICT blocks the shared fixture's next reset.
+                # Keep the real lineage for the test and unlink only our seed afterward.
+                with SessionLocal.begin() as db:
+                    db.get(WellDrillingPath, paths["ST"]).parent_path_id = None
+
+            request.addfinalizer(unlink_seeded_sidetrack)
+
+        report = post(OPS + "/reports", {**folder, "report_date": str(day), "report_type": "DDR"})
+        url = OPS + f"/reports/{report['id']}"
+        blocks = [
+            {
+                "sequence_no": i,
+                "started_at": (midnight + timedelta(hours=start)).isoformat(),
+                "ended_at": (midnight + timedelta(hours=end)).isoformat(),
+                "duration_minutes": (end - start) * 60,
+                "classification": cls,
+                "allocation": "PT" if cls == "Planned" else cls,
+                "is_productive": cls != "NPT",
+                "review_state": "edited",
+                "narrative": f"Recorded {branch} work",
+                "hole_section_id": section_id,
+                "path_id": paths[branch],
+                "section_instance_id": occurrences[branch],
+                "phase_id": phase_id,
+                "activity_id": activity_ids[cls],
+                "operation_id": operation["id"],
+                "cause_code": cause["cause_code"] if cls != "Planned" else "",
+                "reason": "Recorded equipment recovery" if cls != "Planned" else "",
+            }
+            for i, (start, end, branch, cls) in enumerate(
+                ((0, 6, "MH", "NPT"), (6, 10, "MH", "UPA"), (10, 16, "ST", "UPA"), (16, 24, "ST", "Planned")), 1
+            )
+        ]
+        saved = good(client.put(url, headers=headers, json={
+            "expected_updated_at": report["updated_at"],
+            "report": {"depth_start_m": "100", "depth_end_m": "900", "rotating_hours": "8"},
+            "blocks": blocks,
+            "surveys": [{"md_m": "400", "path_id": paths[b], "section_instance_id": occurrences[b]} for b in paths],
+        }))
+        yield client, headers, folder, day, paths, occurrences, other_section_id, url, saved
+
+
+def _ddr_editor_blocks(report):
+    # Reproduce the older editor's omissions; keep the stable row identity.
+    omitted = {"block_id", "path_id", "section_instance_id", "hole_section_id"}
+    return [
+        {**{key: row[key] for key in OpsActivityBlockIn.model_fields if key not in omitted}, "block_id": row["id"]}
+        for row in report["blocks"]
+    ]
+
+
+def _ddr_attribution(rows, *, key="id"):
+    return {row[key]: (row["path_id"], row["section_instance_id"]) for row in rows}
+
+
+def _ddr_utc_blocks(rows):
+    # A write response may serialize UTC as Z; a SQLite reload can omit the
+    # offset. Compare exact instants without relaxing any other field or order.
+    timestamp_fields = ("started_at", "ended_at", "created_at", "updated_at")
+    return [
+        {**row, **{key: as_utc(datetime.fromisoformat(row[key])) for key in timestamp_fields}}
+        for row in rows
+    ]
+
+
+def test_f20_draft_attribution_merge_and_late_validation_are_atomic(multipath_ddr):
+    client, headers, _, _, paths, occurrences, other_section, url, report = multipath_ddr
+    attribution = _ddr_attribution(report["blocks"])
+    assert list(attribution.values()) == [(paths[b], occurrences[b]) for b in ("MH", "MH", "ST", "ST")]
+    rows = _ddr_editor_blocks(report)[::-1]
+    rows[0].update(narrative="Corrected ST narrative", path_id=paths["ST"])
+    saved = good(client.put(url, headers=headers, json={
+        "expected_updated_at": report["updated_at"], "report": {}, "blocks": rows,
+    }))
+    assert saved["blocks"][0]["id"] == rows[0]["block_id"]
+    assert saved["blocks"][0]["narrative"] == "Corrected ST narrative"
+    assert _ddr_attribution(saved["blocks"]) == attribution
+    assert all(b["hole_section_id"] == report["blocks"][0]["hole_section_id"] for b in saved["blocks"])
+
+    for change, detail in (
+        ({"path_id": None}, "Clearing path_id"),
+        ({"section_instance_id": None}, "Clearing section_instance_id"),
+        ({"path_id": paths["ST"]}, "selected path_id"),
+        ({"section_instance_id": occurrences["ST"]}, "selected path_id"),
+        ({"hole_section_id": other_section}, "hole_section_id does not match"),
+        ({"path_id": "not-a-well-path"}, "path_id does not belong"),
+        ({"section_instance_id": "not-an-occurrence"}, "section_instance_id does not belong"),
+        ({"block_id": rows[0]["block_id"]}, "duplicated"),
+    ):
+        trial = [{**r, "narrative": "Must roll back"} for r in rows]
+        trial[-1].update(change)  # first rows were valid; the last invalid row blocks the whole save
+        refused = client.put(url, headers=headers, json={
+            "expected_updated_at": saved["updated_at"], "report": {"remarks": "Must roll back"}, "blocks": trial,
+        })
+        assert refused.status_code == 422 and detail in refused.text, refused.text
+
+    stale = client.put(url, headers=headers, json={
+        "expected_updated_at": report["updated_at"], "report": {"remarks": "Stale"}, "blocks": rows,
+    })
+    assert stale.status_code == 409, stale.text
+    bulk = {
+        "report_ids": [report["id"]], "block_ids": list(attribution), "hole_section_id": other_section,
+    }
+    for endpoint in ("/reports/bulk-assign/preview", "/reports/bulk-assign"):
+        refused = client.post(OPS + endpoint, headers=headers, json=bulk)
+        assert refused.status_code == 422 and "permanent occurrence" in refused.text, refused.text
+    reloaded = good(client.get(url, headers=headers))
+    assert reloaded["updated_at"] == saved["updated_at"] and reloaded["remarks"] == saved["remarks"]
+    assert _ddr_utc_blocks(reloaded["blocks"]) == _ddr_utc_blocks(saved["blocks"])
+    with SessionLocal() as db:
+        assert {b.id: (b.path_id, b.section_instance_id) for b in db.scalars(
+            select(OpsActivityBlock).where(OpsActivityBlock.report_id == report["id"])
+        )} == attribution
+
+
+def test_f20_summary_filters_before_aggregation_and_reconciles_paths(multipath_ddr):
+    client, headers, folder, day, paths, occurrences, _, url, report = multipath_ddr
+    base = {**folder, "from": str(day), "to": str(day), "include_drafts": "true"}
+
+    def summary(**selection):
+        return good(client.get(OPS + "/summary", headers=headers, params={**base, **selection}))
+
+    all_paths = summary()
+    mh = summary(path_id=paths["MH"])
+    st = summary(section_instance_id=occurrences["ST"])
+    assert summary(path_id=paths["ST"], section_instance_id=occurrences["ST"])["activities"] == st["activities"]
+    assert summary(path_id=paths["ST"], include_drafts="false")["kpis"]["total_logged_hours"] == 0
+    for payload, expected, cls_hours, row_count in (
+        (all_paths, (24, 1.0), (8, 10, 6), 4),
+        (mh, (10, 0.417), (0, 4, 6), 2),
+        (st, (14, 0.583), (8, 6, 0), 2),
+    ):
+        kpi = payload["kpis"]
+        assert (kpi["total_logged_hours"], kpi["total_logged_days"]) == expected
+        assert tuple(kpi[f"{cls}_hours"] for cls in ("planned", "upa", "npt")) == cls_hours
+        assert kpi["total_reports"] == 1 and kpi["total_blocks"] == row_count
+        assert sum(r["duration_minutes"] for r in payload["activities"]) == expected[0] * 60
+        assert sum(r["logged_hours"] for r in payload["phase_breakdown"]) == expected[0]
+        assert sum(r["total_hours"] for r in payload["pt_npt_breakdown"]) == expected[0]
+        rollup, = payload["daily_rollup"]
+        assert rollup["report_id"] == report["id"] and rollup["logged_hours"] == expected[0]
+        assert rollup["unaccounted_hours"] == kpi["unaccounted_hours"] == 0
+    assert (mh["kpis"]["npt_days_logged"], all_paths["kpis"]["npt_days_logged"]) == (0.25, 0.25)
+    assert [r["path_id"] for r in mh["activities"]] == [paths["MH"]] * 2
+    assert [r["section_instance_id"] for r in st["activities"]] == [occurrences["ST"]] * 2
+    assert len(all_paths["surveys"]) == 2 and {r["path_id"] for r in mh["surveys"]} == {paths["MH"]}
+    assert st["kpis"]["closing_md_m"] is None and all_paths["kpis"]["closing_md_m"] == 900
+    assert st["kpis"]["total_footage_m"] == 0 and st["kpis"]["total_rotating_hours"] == 0
+    assert {r["path_id"]: r["logged_minutes"] for r in all_paths["path_breakdown"]} == {
+        paths["MH"]: 600, paths["ST"]: 840,
+    }
+
+    next_day = day + timedelta(days=1)
+    unassigned = good(client.post(OPS + "/reports", headers=headers, json={**folder, "report_date": str(next_day)}))
+    row = {
+        "sequence_no": 1, "started_at": f"{next_day}T00:00:00+01:00", "ended_at": f"{next_day}T02:00:00+01:00",
+        "duration_minutes": 120, "narrative": "Legacy work without permanent attribution",
+        "path_id": None, "section_instance_id": None,
+    }
+    later = good(client.put(OPS + f"/reports/{unassigned['id']}", headers=headers, json={"report": {}, "blocks": [row]}))
+    assert list(_ddr_attribution(later["blocks"]).values()) == [(None, None)]
+    with_unassigned = summary(to=str(next_day))
+    assert {r["path_id"]: r["logged_minutes"] for r in with_unassigned["path_breakdown"]} == {
+        paths["MH"]: 600, paths["ST"]: 840, None: 120,
+    }
+    assert with_unassigned["kpis"]["total_logged_hours"] == 26
+    assert summary(to=str(next_day), path_id=paths["MH"])["kpis"]["total_reports"] == 1
+    assert summary(**{"from": str(next_day), "to": str(next_day), "path_id": paths["ST"]})["activities"] == []
+    matching, = good(client.get(OPS + "/reports", headers=headers, params={**folder, "path_id": paths["MH"]}))
+    assert matching["id"] == report["id"] and matching["total_block_minutes"] == 1440
+    assert _ddr_attribution(matching["blocks"]) == _ddr_attribution(report["blocks"])
+
+    for selection in ({"path_id": paths["MH"], "section_instance_id": occurrences["ST"]},
+                      {"scope": "completion", "path_id": paths["MH"]}):
+        refused = client.get(OPS + "/summary", headers=headers, params={**base, **selection})
+        assert refused.status_code == 422, refused.text
+    other_headers = login(client, "south")
+    assert client.get(OPS + "/summary", headers=other_headers, params={**base, "path_id": paths["MH"]}).status_code == 404
+    other_folder = configured_well(client, other_headers, "UNRELATED-WELL")
+    refused = client.get(OPS + "/summary", headers=other_headers, params={**other_folder, "path_id": paths["MH"]})
+    assert refused.status_code == 422, refused.text
+    assert client.get(url, headers=other_headers).status_code == 404
+
+
+def test_f20_approved_revision_keeps_attribution_after_reopen_and_reassignment(multipath_ddr):
+    client, headers, folder, day, paths, occurrences, _, url, report = multipath_ddr
+    signed_pairs = _ddr_attribution(report["blocks"])
+    submitted = good(client.post(url + "/submit", headers=headers, json={"expected_updated_at": report["updated_at"]}))
+    assert submitted["status"] == "submitted"
+    approved = good(client.post(url + "/approve", headers=headers))
+    assert approved["status"] == "approved"
+    reopened = good(client.post(url + "/reopen", headers=headers, json={"remarks": "Correct late branch assignment"}))
+    assert reopened["status"] == "draft" and reopened["revision_no"] == approved["revision_no"] + 1
+    saved = good(client.put(url, headers=headers, json={
+        "expected_updated_at": reopened["updated_at"], "report": {}, "blocks": _ddr_editor_blocks(reopened),
+    }))
+    assert _ddr_attribution(saved["blocks"]) == signed_pairs
+
+    def path_hours(branch):
+        return good(client.get(OPS + "/summary", headers=headers, params={
+            **folder, "path_id": paths[branch], "from": str(day), "to": str(day), "include_drafts": "true",
+        }))["kpis"]["total_logged_hours"]
+
+    assert (path_hours("MH"), path_hours("ST")) == (10, 14)
+    correction = _ddr_editor_blocks(saved)
+    correction[0].update(path_id=paths["ST"], section_instance_id=occurrences["ST"])
+    current = good(client.put(url, headers=headers, json={
+        "expected_updated_at": saved["updated_at"], "report": {}, "blocks": correction,
+    }))
+    assert _ddr_attribution(current["blocks"])[correction[0]["block_id"]] == (paths["ST"], occurrences["ST"])
+    assert (path_hours("MH"), path_hours("ST")) == (4, 20)
+    snapshot, = good(client.get(url + "/revisions", headers=headers))
+    assert snapshot["status_snapshot"] == "approved" and snapshot["logged_minutes"] == 1440
+    assert _ddr_attribution(snapshot["blocks"], key="source_block_id") == signed_pairs
+    with SessionLocal() as db:
+        assert {b.source_block_id: (b.path_id, b.section_instance_id) for b in db.scalars(
+            select(OpsDailyReportRevisionBlock).where(OpsDailyReportRevisionBlock.revision_id == snapshot["id"])
+        )} == signed_pairs
+        assert db.scalars(select(OpsDailyReport.id).where(OpsDailyReport.well_id == folder["well_id"])).all() == [report["id"]]
+        metric, = db.scalars(select(OpsDailyMetric).where(OpsDailyMetric.well_id == folder["well_id"])).all()
+        assert (metric.report_date, metric.logged_minutes, metric.npt_minutes, metric.upa_minutes) == (day, 1440, 360, 600)
+
+
+def test_f20_overnight_spill_inherits_omitted_draft_attribution(multipath_ddr):
+    client, headers, folder, day, paths, occurrences, _, url, report = multipath_ddr
+    rows = _ddr_editor_blocks(report)
+    next_day = day + timedelta(days=1)
+    rows[-1].update(ended_at=f"{next_day}T02:00:00+01:00", duration_minutes=600)
+    saved = good(client.put(url, headers=headers, json={
+        "expected_updated_at": report["updated_at"], "report": {}, "blocks": rows,
+    }))
+    parent = saved["blocks"][-1]
+    assert parent["id"] == rows[-1]["block_id"] and parent["split_part"] == 1
+    next_report, = good(client.get(OPS + "/reports", headers=headers, params={
+        **folder, "path_id": paths["ST"], "from": str(next_day), "to": str(next_day),
+    }))
+    spill, = next_report["blocks"]
+    assert (spill["path_id"], spill["section_instance_id"]) == (paths["ST"], occurrences["ST"])
+    assert spill["split_group_id"] == parent["split_group_id"] and spill["split_part"] == 2
+    assert spill["duration_minutes"] == 120 and parent["duration_minutes"] == 480

@@ -30,6 +30,7 @@ completion interval end.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from math import isfinite
 from typing import Any, Iterable, Sequence
@@ -56,6 +57,7 @@ from app.models.operations import (
 )
 from app.models.rig_well import Well, WellSection
 from app.services.operations import plan_surveys, plans
+from app.services.operations.survey_stations import SurveyPaths, recorded_evidence
 
 VERIFIED = ("submitted", "approved")
 #: A printed TVD differing from the integrated TVD by more than this is flagged.
@@ -111,15 +113,8 @@ def _survey_rows(db: Session, organization_id: str, well_id: str, scope: str) ->
     )
 
 
-def _survey_stations(
-    db: Session,
-    organization_id: str,
-    well_id: str,
-    scope: str,
-    *,
-    rows: Sequence[OpsSurvey] | None = None,
-) -> tuple[list[Station], list[str]]:
-    """Every usable station, de-duplicated by MD, plus the data-quality notes.
+def _survey_stations(rows: Sequence[OpsSurvey]) -> tuple[list[Station], list[str]]:
+    """Every usable station within one run, de-duplicated by MD, plus quality notes.
 
     A station needs a measured depth and an inclination. A missing azimuth is only
     filled with zero where the station is vertical (inclination under 1°), because
@@ -127,8 +122,6 @@ def _survey_stations(
     is genuinely unknown, and inserting north would draw a turn that was never
     surveyed. Such a station is excluded from the path and named in the notes.
     """
-    if rows is None:
-        rows = _survey_rows(db, organization_id, well_id, scope)
     notes: list[str] = []
     by_md: dict[float, Station] = {}
     for row in rows:
@@ -267,6 +260,7 @@ def _latest_depth(reports: Sequence[OpsDailyReport]) -> dict[str, Any]:
         "depth_start_m": None,
         "progress_m": None,
         "tvd_source": "",
+        "datum": "",
         "last_casing_size_in": None,
         "last_casing_depth_m": None,
     }
@@ -289,6 +283,7 @@ def _latest_depth(reports: Sequence[OpsDailyReport]) -> dict[str, Any]:
         "depth_start_m": _num(latest.depth_start_m),
         "progress_m": _num(latest.progress_m),
         "tvd_source": latest.tvd_source or "",
+        "datum": latest.datum or "",
         "last_casing_size_in": _num(latest.last_casing_size_in),
         "last_casing_depth_m": _num(latest.last_casing_depth_m),
     }
@@ -467,25 +462,128 @@ def _curve_payload(curve):
     ]
 
 
-def _anchor_reference(first):
+def _anchor_reference(first, *, has_parent=False):
     if first is None:
-        return "no survey stations", False
+        return "no usable survey stations", False
     if all(value is not None for value in (first.tvd_m, first.ns_m, first.ew_m)):
-        return "recorded TVD and north/east tie-on", True
-    if first.md_m == 0 and all(value in (0, None) for value in (first.tvd_m, first.ns_m, first.ew_m)):
+        return "recorded first-station TVD and north/east", True
+    if not has_parent and first.md_m == 0 and all(value in (0, None) for value in (first.tvd_m, first.ns_m, first.ew_m)):
         return "MD zero at the surface origin", True
-    return "incomplete tie-on; geometry uses assumed values", False
+    return "Unresolved tie-in: complete first-station TVD and north/east are required; no geometry calculated.", False
 
 
-def _planned_trajectory(plan, rows, stations, az):
-    basis, _ = _anchor_reference(stations[0] if stations else None)
+def _datum_key(datum):
+    return (datum or "").strip().lower()
+
+
+@dataclass
+class _SurveyRun:
+    path_id: str | None
+    report_id: str | None
+    datum: str | None
+    parent_path_id: str | None
+    rows: list
+    issue: str = ""
+
+    @property
+    def legacy(self):
+        return self.path_id is None and not self.issue
+
+    def geometry(self, stations, az):
+        basis, anchored = _anchor_reference(stations[0] if stations else None, has_parent=self.parent_path_id is not None)
+        curve = integrate(stations, vertical_section_azimuth=az) if anchored and not self.issue else []
+        if self.issue:
+            basis = self.issue
+        if self.parent_path_id is not None:
+            basis += " No verified connection to the parent is drawn."
+        return {
+            "path_id": self.path_id, "parent_path_id": self.parent_path_id,
+            "anchor_basis": basis, "curve": _curve_payload(curve),
+        }, curve
+
+
+def _runs(db, org, well_id, scope, rows, reports=None):
+    paths = SurveyPaths(db, org, well_id, scope, rows)
+    by_report = {report.id: report for report in (reports or [])}
+    groups = {}
+    for row in rows:
+        try:
+            path = paths.path_for(row)
+        except ValueError as exc:
+            # Old unchecked inputs can carry inconsistent identities. Retain the
+            # raw evidence, but don't fold it into a valid group or draw it.
+            groups[(row.id,)] = _SurveyRun(row.path_id, getattr(row, "report_id", None), None, None, [row], str(exc))
+            continue
+        row_report = getattr(row, "report_id", None)
+        report = by_report.get(row_report)
+        datum = (report.datum or "").strip() if report else ""
+        # Legacy unassigned rows retain their cross-report series within a datum.
+        # For attributed actuals there is no stable cross-report run identifier;
+        # the report is the proven batch boundary, not the tool or filename.
+        report_id = row_report if path is not None else None
+        key = (path, report_id, _datum_key(datum))
+        if key not in groups:
+            groups[key] = _SurveyRun(path, report_id, datum or None, paths.paths.get(path), [])
+        groups[key].rows.append(row)
+    return list(groups.values())
+
+
+def _legacy_run(runs):
+    legacy = [run for run in runs if run.legacy]
+    return legacy[0] if len(legacy) == 1 else _SurveyRun(None, None, None, None, [])
+
+
+def _planned_points(rows):
+    return [plan_surveys.geometry_station(row) for row in sorted(rows, key=lambda row: row.md_m)
+            if row.azi_deg is not None or row.inc_deg < 1]
+
+
+def _planned_trajectory(plan, runs, az):
+    legacy = _legacy_run(runs)
+    flat, _ = legacy.geometry(_planned_points(legacy.rows), az)
+    branches = []
+    for run in runs:
+        geometry, _ = run.geometry(_planned_points(run.rows), az)
+        branches.append({**geometry, "stations": sorted(run.rows, key=lambda row: row.md_m)})
     return {
         "plan_version_id": plan.id, "label": plan.label, "version_no": plan.version_no, "status": plan.status,
-        "curve": _curve_payload(integrate(stations, vertical_section_azimuth=az)),
-        "shared_reference": plan.survey_shared_reference,
-        "anchor_basis": basis,
-        "sources": sorted({" · ".join(filter(None, (row.source_file or row.source, row.source_sheet))) for row in rows}),
+        "curve": flat["curve"], "shared_reference": plan.survey_shared_reference, "anchor_basis": flat["anchor_basis"],
+        "sources": sorted({" · ".join(filter(None, (row.source_file or row.source, row.source_sheet)))
+                           for run in runs for row in run.rows}),
+        "branches": branches,
     }
+
+
+def _recorded_intervals(curve, lineage):
+    return interval_table(curve, {row["md_m"]: row["recorded_dls_deg_per_30m"] for row in lineage
+                                  if row["recorded_dls_deg_per_30m"] is not None})
+
+
+def _interval_payload(intervals):
+    precisions = {
+        "from_md_m": 3, "to_md_m": 3, "delta_md_m": 3,
+        "inc1_deg": 3, "azi1_deg": 3, "inc2_deg": 3, "azi2_deg": 3,
+        "beta_deg": 5, "dls_deg_per_30m": 4, "recorded_dls_deg_per_30m": 4, "dls_difference_deg_per_30m": 4,
+    }
+    return [
+        {field: round(value, places) if (value := getattr(row, field)) is not None else None
+         for field, places in precisions.items()} | {"valid": row.valid, "issue": row.issue}
+        for row in intervals
+    ]
+
+
+def _actual_branches(runs, reports, az):
+    payload = []
+    for run in runs:
+        stations, notes = _survey_stations(run.rows)
+        geometry, curve = run.geometry(stations, az)
+        lineage = _station_lineage(run.rows, curve, reports)
+        payload.append({
+            **geometry, "report_id": run.report_id, "datum": run.datum, "notes": notes,
+            "stations": [recorded_evidence(row) | {"report_id": row.report_id} for row in run.rows],
+            "intervals": _interval_payload(_recorded_intervals(curve, lineage)),
+        })
+    return payload
 
 
 def _comparison_basis(plan, planned_stations, actual_stations):
@@ -499,6 +597,8 @@ def _comparison_basis(plan, planned_stations, actual_stations):
 
 
 def _projection_azimuth(stations):
+    if not stations or not _anchor_reference(stations[0])[1]:
+        return 0.0
     seed = integrate(stations)
     for index, station in enumerate(seed[1:], 1):
         if not station.interval_valid:
@@ -507,20 +607,31 @@ def _projection_azimuth(stations):
     return survey_azimuth_from_departure(seed[-1].ns_m, seed[-1].ew_m) if seed else 0.0
 
 
+def _comparison_for_runs(plan, design_runs, actual_runs, planned_stations, stations):
+    if (len(design_runs) > 1 or len(actual_runs) > 1
+            or any(not run.legacy for run in [*design_runs, *actual_runs])):
+        return False, "Branch or reference selection must be confirmed before comparing planned and actual positions."
+    return _comparison_basis(plan, planned_stations, stations)
+
+
 def plan_comparison(db, plan, *, include_actual, vertical_section_azimuth=None):
-    planned_rows = plan_surveys.rows_for_plan(db, plan)
-    planned_stations = [plan_surveys.geometry_station(row) for row in planned_rows]
-    rows = _survey_rows(db, plan.organization_id, plan.well_id, plan.scope) if include_actual else []
-    stations, _ = _survey_stations(db, plan.organization_id, plan.well_id, plan.scope, rows=rows)
+    identity = (plan.organization_id, plan.well_id, plan.scope)
+    design_runs = _runs(db, *identity, plan_surveys.rows_for_plan(db, plan))
+    planned_stations = _planned_points(_legacy_run(design_runs).rows)
+    rows = _survey_rows(db, *identity) if include_actual else []
+    reports = _reports(db, *identity) if rows else []
+    actual_runs = _runs(db, *identity, rows, reports)
+    legacy = _legacy_run(actual_runs)
+    stations, _ = _survey_stations(legacy.rows)
     az = vertical_section_azimuth if vertical_section_azimuth is not None else _projection_azimuth(stations or planned_stations)
-    actual_curve = integrate(stations, vertical_section_azimuth=az)
-    reports = _reports(db, plan.organization_id, plan.well_id, plan.scope) if rows else []
-    comparable, basis = _comparison_basis(plan, planned_stations, stations)
+    geometry, actual_curve = legacy.geometry(stations, az)
+    comparable, basis = _comparison_for_runs(plan, design_runs, actual_runs, planned_stations, stations)
     return {
         "vertical_section_azimuth_deg": round(az, 3),
-        "planned_trajectory": _planned_trajectory(plan, planned_rows, planned_stations, az),
-        "curve": _curve_payload(actual_curve),
-        "survey_stations": _station_lineage(rows, actual_curve, reports),
+        "planned_trajectory": _planned_trajectory(plan, design_runs, az),
+        "curve": geometry["curve"],
+        "survey_stations": _station_lineage(legacy.rows, actual_curve, reports),
+        "survey_branches": _actual_branches(actual_runs, reports, az),
         "comparable": comparable, "comparison_basis": basis, "actual_visible": include_actual,
     }
 
@@ -545,17 +656,28 @@ def well_path(
     if well is None:
         raise HTTPException(404, "Well not found in this workspace.")
 
-    rows = _survey_rows(db, organization_id, well_id, scope)
-    stations, notes = _survey_stations(db, organization_id, well_id, scope, rows=rows)
-    reports = _reports(db, organization_id, well_id, scope)
+    identity = (organization_id, well_id, scope)
+    rows = _survey_rows(db, *identity)
+    reports = _reports(db, *identity)
+    actual_runs = _runs(db, *identity, rows, reports)
+    legacy = _legacy_run(actual_runs)
+    stations, notes = _survey_stations(legacy.rows)
     depth = _latest_depth(reports)
-    plan_version = plans.active_plan(db, organization_id, well_id, scope) if include_planned_trajectory else None
+    plan_version = plans.active_plan(db, *identity) if include_planned_trajectory else None
     planned_rows = plan_surveys.rows_for_plan(db, plan_version) if plan_version else []
-    planned_stations = [plan_surveys.geometry_station(row) for row in planned_rows]
+    design_runs = _runs(db, *identity, planned_rows)
+    planned_stations = _planned_points(_legacy_run(design_runs).rows)
     az = vertical_section_azimuth if vertical_section_azimuth is not None else _projection_azimuth(stations or planned_stations)
-    curve = integrate(stations, vertical_section_azimuth=az)
-    planned_trajectory = _planned_trajectory(plan_version, planned_rows, planned_stations, az) if plan_version else None
-    comparable, comparison_basis = _comparison_basis(plan_version, planned_stations, stations)
+    geometry, curve = legacy.geometry(stations, az)
+    planned_trajectory = _planned_trajectory(plan_version, design_runs, az) if plan_version else None
+    comparable, comparison_basis = _comparison_for_runs(plan_version, design_runs, actual_runs, planned_stations, stations)
+    actual_branches = _actual_branches(actual_runs, reports, az)
+    if len(actual_runs) > 1 or any(not run.legacy for run in actual_runs):
+        notes.append("Survey branches and depth references are separate. The legacy curve does not connect or select branches.")
+    if stations and not curve:
+        notes.append(geometry["anchor_basis"])
+    marker_matches_legacy = (not rows or (len(actual_runs) == 1 and actual_runs[0].legacy
+                             and _datum_key(depth["datum"]) == _datum_key(legacy.datum)))
 
     # A printed TVD that the integration does not reproduce is a data question for
     # the engineer, not something to paper over with either number.
@@ -575,6 +697,8 @@ def well_path(
     assumption = ""
     if not curve:
         assumption = (
+            "No single usable legacy curve is available. Review the separate survey runs and their tie-in evidence."
+            if rows else
             "No survey stations are recorded for this well and scope. The well path is not drawn; "
             "add surveys or extract them from a daily report before relying on the visual."
         )
@@ -599,7 +723,7 @@ def well_path(
     marker_md = report_depth_m if report_depth_m is not None else survey_end_m
     gap_m = (
         round(report_depth_m - survey_end_m, 3)
-        if report_depth_m is not None and survey_end_m is not None
+        if report_depth_m is not None and survey_end_m is not None and marker_matches_legacy
         else None
     )
     if report_depth_m is not None:
@@ -610,7 +734,9 @@ def well_path(
         position_basis = "no depth recorded"
 
     current_md = marker_md
-    current_tvd = interpolate_tvd(curve, current_md) if current_md is not None else None
+    current_tvd = interpolate_tvd(curve, current_md) if (
+        current_md is not None and (report_depth_m is None or marker_matches_legacy)
+    ) else None
     # A position that falls between two stations is an interpolation of the
     # integration, and the caption has to say so rather than imply a measurement.
     at_station = bool(
@@ -620,13 +746,14 @@ def well_path(
     if current_tvd is None and depth["tvd_m"] is not None:
         current_tvd = depth["tvd_m"]
         tvd_basis = "report header"
-    if current_tvd is None and current_md is not None and not curve:
-        current_tvd = current_md
-        tvd_basis = "assumed vertical (no surveys)"
-    if current_tvd is None and current_md is not None and curve:
-        # Below the last station there is no direction to convert with. Saying so
-        # is the honest answer; extrapolating the last tangent would invent one.
-        tvd_basis = "not available below the last survey station"
+    if current_tvd is None and current_md is not None:
+        if not rows:
+            current_tvd = current_md
+            tvd_basis = "assumed vertical (no surveys)"
+        elif not marker_matches_legacy:
+            tvd_basis = "unresolved survey branch or depth reference for the report marker"
+        else:
+            tvd_basis = "not available from the usable survey interval"
 
     if gap_m is not None and gap_m > 0 and curve:
         notes.append(
@@ -641,14 +768,8 @@ def well_path(
             "stays at the report's closing depth."
         )
 
-    intervals = interval_table(
-        curve,
-        {
-            round(_num(row.md_m), 3): _num(row.dls_deg_per_30m)
-            for row in rows
-            if _num(row.md_m) is not None and _num(row.dls_deg_per_30m) is not None
-        },
-    )
+    stations_payload = _station_lineage(legacy.rows, curve, reports)
+    intervals = _recorded_intervals(curve, stations_payload)
     invalid_intervals = [row for row in intervals if not row.valid]
     for row in invalid_intervals[:5]:
         notes.append(
@@ -658,20 +779,8 @@ def well_path(
         if row.valid and row.issue:
             notes.append(f"Interval {row.from_md_m:,.2f} → {row.to_md_m:,.2f} m: {row.issue}")
 
-    stations_payload = _station_lineage(rows, curve, reports)
     anchor = stations_payload[0] if stations_payload else None
-    anchor_printed = bool(
-        anchor
-        and (
-            anchor.get("recorded_tvd_m") is not None
-            or (anchor.get("recorded_ns_m") is not None and anchor.get("recorded_ew_m") is not None)
-        )
-    )
-    anchor_basis = (
-        "printed first-station position"
-        if anchor_printed
-        else ("assumed tie-on at surface level with zero departure" if anchor else "no station")
-    )
+    anchor_basis = geometry["anchor_basis"]
 
     seats, seat_notes = _casing_seats(db, organization_id, well, scope, reports)
     notes.extend(seat_notes)
@@ -756,39 +865,15 @@ def well_path(
         "well_code": well.well_code,
         "well_name": well.well_name,
         "scope": scope,
-        "datum": "Rotary table / kelly bushing as printed on the reports",
+        "datum": legacy.datum or "Survey datum not confirmed; see individual runs and source records.",
         "vertical_section_azimuth_deg": round(az, 3),
         "curve": _curve_payload(curve),
         "planned_trajectory": planned_trajectory,
         "comparable": comparable,
         "comparison_basis": comparison_basis,
         "survey_stations": stations_payload,
-        "intervals": [
-            {
-                "from_md_m": round(row.from_md_m, 3),
-                "to_md_m": round(row.to_md_m, 3),
-                "delta_md_m": round(row.delta_md_m, 3),
-                "inc1_deg": round(row.inc1_deg, 3),
-                "azi1_deg": round(row.azi1_deg, 3),
-                "inc2_deg": round(row.inc2_deg, 3),
-                "azi2_deg": round(row.azi2_deg, 3),
-                "beta_deg": round(row.beta_deg, 5) if row.beta_deg is not None else None,
-                "dls_deg_per_30m": round(row.dls_deg_per_30m, 4) if row.dls_deg_per_30m is not None else None,
-                "recorded_dls_deg_per_30m": (
-                    round(row.recorded_dls_deg_per_30m, 4)
-                    if row.recorded_dls_deg_per_30m is not None
-                    else None
-                ),
-                "dls_difference_deg_per_30m": (
-                    round(row.dls_difference_deg_per_30m, 4)
-                    if row.dls_difference_deg_per_30m is not None
-                    else None
-                ),
-                "valid": row.valid,
-                "issue": row.issue,
-            }
-            for row in intervals
-        ],
+        "survey_branches": actual_branches,
+        "intervals": _interval_payload(intervals),
         "summary": {
             **summary,
             "current_md_m": round(current_md, 3) if current_md is not None else None,
@@ -846,12 +931,19 @@ def dashboard_trajectories(
     """
     out: dict[str, dict[str, Any]] = {}
     for well_id in well_ids:
-        stations, _notes = _survey_stations(db, organization_id, well_id, scope)
-        curve = integrate(stations)
+        identity = (organization_id, well_id, scope)
+        reports = _reports(db, *identity)
+        runs = _runs(db, *identity, _survey_rows(db, *identity), reports)
+        legacy = _legacy_run(runs)
+        stations, _notes = _survey_stations(legacy.rows)
+        _, curve = legacy.geometry(stations, 0.0)
         summary = trajectory_summary(curve)
-        depth = _latest_depth(_reports(db, organization_id, well_id, scope))
+        depth = _latest_depth(reports)
         current = depth["md_m"] if depth["md_m"] is not None else summary["md_m"]
-        tvd = interpolate_tvd(curve, current) if current is not None else None
+        tvd = interpolate_tvd(curve, current) if current is not None and (
+            depth["md_m"] is None or (len(runs) == 1 and runs[0].legacy
+                                       and _datum_key(depth["datum"]) == _datum_key(legacy.datum))
+        ) else None
         out[well_id] = {
             "current_md_m": round(current, 3) if current is not None else None,
             "current_tvd_m": round(tvd, 3) if tvd is not None else depth["tvd_m"],

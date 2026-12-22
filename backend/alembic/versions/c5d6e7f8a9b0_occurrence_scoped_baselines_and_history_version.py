@@ -166,10 +166,32 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    inspector = sa.inspect(op.get_bind())
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    is_sqlite = bind.dialect.name == "sqlite"
     table = "daily_cost_baseline_sections"
     columns = {column["name"] for column in inspector.get_columns(table)}
-    if "scope_key" in columns:
+    if "scope_key" in columns and is_sqlite:
+        # SQLite DDL can leave a temporary table after a failed copy. Refuse
+        # unrepresentable data before any changes in this revision's downgrade.
+        duplicate = bind.execute(sa.text(
+            "SELECT 1 FROM daily_cost_baseline_sections"
+            " GROUP BY baseline_id, hole_section_id HAVING count(*) > 1 LIMIT 1"
+        )).first()
+        if duplicate is not None:
+            raise RuntimeError(
+                "Cannot downgrade c5d6e7f8a9b0: a baseline has multiple occurrences of the same hole section."
+            )
+        with op.batch_alter_table(table) as batch:
+            batch.drop_constraint("uq_daily_cost_baseline_section_scope", type_="unique")
+            batch.create_unique_constraint(
+                "uq_daily_cost_baseline_section", ["baseline_id", "hole_section_id"]
+            )
+            batch.drop_index("ix_daily_cost_baseline_sections_instance")
+            batch.drop_constraint("fk_daily_cost_baseline_sections_instance", type_="foreignkey")
+            batch.drop_column("scope_key")
+            batch.drop_column("section_instance_id")
+    elif "scope_key" in columns:
         with op.batch_alter_table(table) as batch:
             batch.drop_constraint("uq_daily_cost_baseline_section_scope", type_="unique")
         with op.batch_alter_table(table) as batch:
@@ -195,8 +217,14 @@ def downgrade() -> None:
         line_columns = {column["name"] for column in inspector.get_columns(line_table)}
         if "section_instance_id" not in line_columns:
             continue
-        op.drop_index(f"ix_{line_table}_section_instance_id", table_name=line_table)
-        op.drop_constraint(
-            f"fk_{line_table}_section_instance_id", line_table, type_="foreignkey"
-        )
-        op.drop_column(line_table, "section_instance_id")
+        if is_sqlite:
+            with op.batch_alter_table(line_table) as batch:
+                batch.drop_index(f"ix_{line_table}_section_instance_id")
+                batch.drop_constraint(f"fk_{line_table}_section_instance_id", type_="foreignkey")
+                batch.drop_column("section_instance_id")
+        else:
+            op.drop_index(f"ix_{line_table}_section_instance_id", table_name=line_table)
+            op.drop_constraint(
+                f"fk_{line_table}_section_instance_id", line_table, type_="foreignkey"
+            )
+            op.drop_column(line_table, "section_instance_id")

@@ -6,7 +6,9 @@ import { ErrorMessage, FormDialog, Tag } from './Common'
 import { TemplatePickerDialog } from './templates/TemplatePickerDialog'
 import { PlanStatusTag, WellStatusTag, WellTransitionDialog } from './WellLifecycle'
 import { useAuth } from '../context/AuthContext'
-import { api, body } from '../lib/api'
+import { api, body, reportApiError } from '../lib/api'
+import { convertPlanDepthUnit, getPathTree, isRolloutGate, wellboreManagementEnabled, type PathTree } from '../lib/drillingPaths'
+import { useWellboreRollout } from '../lib/useWellboreRollout'
 import { isOpenWellStatus, trackingLabel, type MasterConfigurationOption, type RigWellConfigurationOptions, type Well, type WellConfiguration, type WellTransitionOption } from '../lib/rigWell'
 import type { Template } from '../lib/recordTemplates'
 import { formatDepthMeters } from '../lib/units'
@@ -40,6 +42,7 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
   onSaved: () => void
 }) {
   const { can } = useAuth()
+  const writing = useRef(false)
   const keyCounter = useRef(0)
   const nextKey = () => `row-${++keyCounter.current}`
   const [options, setOptions] = useState<RigWellConfigurationOptions>({ hole_sections: [], phases: [] })
@@ -119,11 +122,58 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
   // The plan is editable only as a Draft of a scope that is still upcoming or
   // active — exactly the rule the API enforces when the plan is saved.
   const readOnly = !can('rig-well:update') || !configuration || !isOpenWellStatus(configuration.status) || configuration.config_status !== 'draft'
+  const firstDrillingPlan = scope === 'drilling' && configuration?.sections.length === 0 && !well?.drilling_is_deleted
+  const mode = useWellboreRollout(open && !readOnly && scope === 'drilling')
+  const enhancedMode = wellboreManagementEnabled(mode.setting)
+  const wellId = well?.id
+  const [treeResult, setTreeResult] = useState<{ setting: typeof mode.setting; tree: PathTree | null; error: string } | null>(null)
+  const currentPathTree = treeResult?.setting === mode.setting && treeResult?.tree?.well_id === wellId ? treeResult?.tree : null
+  const hasEstablishedPaths = Boolean(currentPathTree?.paths.length)
+  const canChoosePaths = Boolean(firstDrillingPlan && enhancedMode && currentPathTree?.enhanced_writes && !hasEstablishedPaths)
+  const choosingEnhanced = firstDrillingPlan && (pathSelection === 'ph' || pathSelection === 'ph_mh')
+  // Legacy single-MH saves need no explicit path selection. Keep the occurrence IDs
+  // and omit the redundant path IDs only for the conventional geometry.
+  const conventional = Boolean(scope === 'drilling' && configuration?.sections.every(row => !row.path_id || row.path_code === 'MH-01')
+    && new Set(configuration.sections.map(row => row.path_id).filter(Boolean)).size <= 1)
+  const needsEnhancedMode = choosingEnhanced || (scope === 'drilling' && (!conventional || (currentPathTree?.paths.length ?? 0) > 1))
+  const modeBlocksSave = needsEnhancedMode && (!enhancedMode || (choosingEnhanced ? !canChoosePaths : !currentPathTree?.enhanced_writes))
+  const checkExistingPaths = scope === 'drilling' && Boolean(firstDrillingPlan || (configuration && !conventional))
+
+  useEffect(() => {
+    if (!checkExistingPaths || !enhancedMode || !wellId) return
+    let current = true
+    const setting = mode.setting
+    setTreeResult(null)
+    void getPathTree(wellId).then(tree => {
+      if (current) setTreeResult({ setting, tree, error: '' })
+    }).catch(caught => {
+      if (!current) return
+      const message = caught instanceof Error ? caught.message : 'The current paths could not be confirmed.'
+      setTreeResult({ setting, tree: null, error: message })
+      reportApiError(message, caught?.status)
+    })
+    return () => { current = false }
+  }, [checkExistingPaths, enhancedMode, wellId, mode.setting])
+
   const totalDays = useMemo(
     () => sections.reduce((total, section) => total + section.phases.reduce((sum, phase) => sum + numberValue(phase.days), 0), 0),
     [sections],
   )
-  const finalDepth = sections.length ? sections[sections.length - 1].to_depth : ''
+  const finalDepth = sections.reduce((deepest, row) => numberValue(row.to_depth) > numberValue(deepest) ? row.to_depth : deepest, sections[0]?.to_depth ?? '')
+  const changeDepthUnit = (next: 'm' | 'ft') => {
+    if (next === depthUnit) return
+    const converted = sections.map(row => ({
+      ...row,
+      from_depth: convertPlanDepthUnit(row.from_depth, depthUnit, next),
+      to_depth: convertPlanDepthUnit(row.to_depth, depthUnit, next),
+    }))
+    if (converted.some(row => row.from_depth === null || row.to_depth === null)) {
+      setError('Changing units would round one or more depths. Keep the current unit to preserve the exact geometry, or deliberately clear and re-enter those depths in the new unit.')
+      return
+    }
+    setSections(converted.map(row => ({ ...row, from_depth: row.from_depth!, to_depth: row.to_depth! })))
+    setDepthUnit(next); setDirty(true); setError('')
+  }
 
   useEffect(() => {
     if (!open || !well) return
@@ -208,8 +258,9 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
     const previousToByPath = new Map<string, number | null>()
     sections.forEach((section, index) => {
       const label = `Section ${index + 1}`
-      const pathKey = section.path_id ?? section.path_role ?? ''
+      const pathKey = firstDrillingPlan && pathSelection === 'ph_mh' ? section.path_role ?? 'PH' : section.path_id ?? ''
       if (!section.hole_section_id) problems.push(`${label}: choose a Hole Section.`)
+      if ((currentPathTree?.paths.length ?? 0) > 1 && !section.path_id && !section.instance_id) problems.push(`${label}: choose its existing drilling path.`)
       const intervalKey = `${pathKey}|${section.hole_section_id}|${section.from_depth}|${section.to_depth}`
       if (section.hole_section_id && seenSections.has(intervalKey)) problems.push(`${label}: this Hole Section already occupies this depth interval.`)
       if (section.hole_section_id) seenSections.add(intervalKey)
@@ -258,7 +309,7 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
   }
 
   const save = async () => {
-    if (!well || !configuration || (outcomeUnknown && !outcomeAcknowledged)) return
+    if (!well || !configuration || readOnly || loading || writing.current || modeBlocksSave || (outcomeUnknown && !outcomeAcknowledged)) return
     setError('')
     setOutcomeUnknown(false)
     setOutcomeReconciled(false)
@@ -268,6 +319,7 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
       setError(problems.join(' '))
       return
     }
+    writing.current = true
     setSaving(true)
     try {
       await api(`/rig-well/wells/${well.id}/configuration`, {
@@ -278,7 +330,7 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
           // First configuration of a drilling scope offers the path choice once
           // (conventional MH default, PH only, or PH with MH). A later save
           // never re-selects: the paths already exist.
-          ...(scope === 'drilling' && configuration.sections.length === 0 && pathSelection
+          ...(firstDrillingPlan && pathSelection
             ? { path_selection: pathSelection }
             : {}),
           sections: sections.map(section => ({
@@ -289,10 +341,10 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
             // Durable occurrence identity — the server keeps it through the
             // save cycle instead of re-deriving it from depths or order.
             ...(section.instance_id ? { instance_id: section.instance_id } : {}),
-            ...(section.path_id ? { path_id: section.path_id } : {}),
+            ...(section.path_id && (!conventional || enhancedMode) ? { path_id: section.path_id } : {}),
             ...(section.drilling_kind ? { drilling_kind: section.drilling_kind } : {}),
-            ...(pathSelection === 'ph_mh' && configuration.sections.length === 0 && section.path_role
-              ? { path_role: section.path_role }
+            ...(firstDrillingPlan && pathSelection === 'ph_mh'
+              ? { path_role: section.path_role ?? 'PH' }
               : {}),
             phases: section.phases.map(phase => ({
               phase_id: phase.phase_id,
@@ -308,7 +360,10 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
       setRevision(value => value + 1)
     } catch (caught) {
       const apiError = caught as Error & { code?: string }
-      setError(apiError.message || 'The well plan could not be saved')
+      const message = apiError.message || 'The well plan could not be saved'
+      setError(message)
+      reportApiError(message, (caught as { status?: number })?.status)
+      if (isRolloutGate(caught)) mode.refresh()
       if (apiError.code === 'write-outcome-unknown') {
         setOutcomeUnknown(true)
         setOutcomeReconciled(false)
@@ -316,6 +371,7 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
         await reconcileConfiguration()
       }
     } finally {
+      writing.current = false
       setSaving(false)
     }
   }
@@ -335,7 +391,7 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
     onSubmit={() => void save()}
     busy={saving}
     dirty={dirty}
-    submitDisabled={loading || readOnly || !can('rig-well:update') || (outcomeUnknown && !outcomeAcknowledged)}
+    submitDisabled={loading || readOnly || modeBlocksSave || (outcomeUnknown && !outcomeAcknowledged)}
     submitLabel="Save draft plan"
     maxWidth="lg"
   >
@@ -381,28 +437,38 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
       {options.hole_sections.length === 0 && <Alert severity="warning" action={can('master-data:read') ? <Button component={RouterLink} to="/master-data/records?module=hole-sections" size="small">Hole Sections</Button> : undefined}>No active Hole Sections are configured for this workspace yet.</Alert>}
       {options.phases.length === 0 && <Alert severity="warning" action={can('master-data:read') ? <Button component={RouterLink} to="/master-data/records?module=phases" size="small">Phases</Button> : undefined}>No active Phases are configured for this workspace yet.</Alert>}
 
-      {scope === 'drilling' && configuration && configuration.sections.length === 0 && !readOnly && (
+      {!readOnly && scope === 'drilling' && (mode.error || treeResult?.error) && <Box>
+        <ErrorMessage message={mode.error || treeResult?.error || ''}/>
+        <Button size="small" onClick={() => { setTreeResult(null); mode.refresh() }}>Retry wellbore checks</Button>
+      </Box>}
+      {modeBlocksSave && !firstDrillingPlan && <Alert severity="warning">Saving this branch-aware plan requires Wellbore Settings → Management enabled. The current assignments will be preserved.</Alert>}
+      {firstDrillingPlan && hasEstablishedPaths && !choosingEnhanced && <Typography color="text.secondary">This well already has registered drilling paths. Saving the plan does not select a new original path.</Typography>}
+      {firstDrillingPlan && !readOnly && (!hasEstablishedPaths || choosingEnhanced) && (
         <TextField
           select
           label="Drilling paths"
           value={pathSelection}
           onChange={event => { setDirty(true); setPathSelection(event.target.value as typeof pathSelection) }}
           helperText={
-            pathSelection === 'ph'
-              ? 'PH only — no Main Hole placeholder is created. You can add the MH later through Plan Adjustments once the decision is made.'
-              : pathSelection === 'ph_mh'
-                ? 'Both paths are planned from the start with distinct identities.'
-                : 'Conventional default: one Main Hole path (MH-01), exactly as before. Choose PH only before the first save if the main hole is not yet defined.'
+            !canChoosePaths
+              ? (mode.loading || (enhancedMode && !treeResult)
+                ? 'Checking enhanced choices. Conventional Main Hole remains available.'
+                : 'Pilot Hole choices require Management enabled and a confirmed empty path register. Conventional Main Hole does not require enhanced mode.')
+              : pathSelection === 'ph'
+                ? 'PH only — no Main Hole placeholder is created. Use Plan Adjustments to propose a later Main Hole.'
+                : pathSelection === 'ph_mh'
+                  ? 'Both paths are planned from the start. Assign each section to one of the two paths.'
+                  : 'Conventional default: one Main Hole path (MH-01).'
           }
         >
           <MenuItem value="">Main Hole — conventional default (MH-01)</MenuItem>
-          <MenuItem value="ph">Pilot Hole only (no MH placeholder)</MenuItem>
-          <MenuItem value="ph_mh">Pilot Hole with Main Hole (PH + MH)</MenuItem>
+          <MenuItem value="ph" disabled={!canChoosePaths}>Pilot Hole only (no MH placeholder)</MenuItem>
+          <MenuItem value="ph_mh" disabled={!canChoosePaths}>Pilot Hole with Main Hole (PH + MH)</MenuItem>
         </TextField>
       )}
 
       <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: '1fr 1fr 1fr' }} gap={1.5}>
-        <TextField select label="Depth unit" value={depthUnit} disabled={readOnly} onChange={event => { setDirty(true); setDepthUnit(event.target.value as 'm' | 'ft') }} helperText={depthUnit === 'ft' ? 'Standardized automatically to metres (ft × 0.3048 exact)' : 'Standard unit across all wells'}>
+        <TextField select label="Depth unit" value={depthUnit} disabled={readOnly} onChange={event => changeDepthUnit(event.target.value as 'm' | 'ft')} helperText={depthUnit === 'ft' ? 'Standardized automatically to metres (ft × 0.3048 exact)' : 'Choose the unit before entering depths where possible.'}>
           <MenuItem value="m">Metres (m)</MenuItem><MenuItem value="ft">Feet (ft)</MenuItem>
         </TextField>
         <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, px: 1.5, py: 1 }}>
@@ -438,6 +504,13 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
           <CardContent sx={{ p: '16px !important' }}>
             <Box display="flex" justifyContent="space-between" alignItems="center" gap={1} mb={1.5}>
               <Box display="flex" alignItems="center" gap={1}><Box className="table-icon" sx={{ width: 28, height: 28, fontSize: 11.5, fontWeight: 800 }}>{String(sectionIndex + 1).padStart(2, '0')}</Box><Typography fontWeight={800} fontSize={13}>Hole Section {sectionIndex + 1}{selectedSection ? ` · ${selectedSection.code}` : ''}</Typography><Tag>{phaseDays.toFixed(3)} days</Tag>
+                {scope === 'drilling' && currentPathTree && currentPathTree.paths.length > 1 && !section.instance_id && (
+                  <TextField select size="small" label="Existing drilling path" value={section.path_id ?? ''} disabled={readOnly || !enhancedMode}
+                    onChange={event => updateSection(section.key, { path_id: event.target.value })}>
+                    <MenuItem value="" disabled>Choose a path</MenuItem>
+                    {currentPathTree.paths.filter(path => path.status !== 'cancelled').map(path => <MenuItem key={path.id} value={path.id}>{path.path_code}</MenuItem>)}
+                  </TextField>
+                )}
                 {scope === 'drilling' && pathSelection === 'ph_mh' && !configuration?.sections.length && (
                   <TextField
                     select

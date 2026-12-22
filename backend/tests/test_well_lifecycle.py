@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 _db_path = tempfile.mktemp(suffix=".sqlite3")
@@ -28,6 +29,7 @@ from app.models import AuditLog, Organization, Permission, Role, User, Well
 from app.models.rig_well import rolled_up_plan, rolled_up_status
 from app.services import well_lifecycle
 from app.services.provisioning import CAPABILITIES
+from well_fixture_helpers import assign_scope_policy
 
 PASSWORD = "correct-password-123"
 PERMISSIONS = [
@@ -97,6 +99,7 @@ def make_well(client: TestClient, headers: dict[str, str], code: str = "WELL-01"
         "rig_id": rig["id"], "block_id": block["id"], "well_code": code, "well_name": f"Well {code}",
         "well_location": "North field", "objective": "Appraisal", "remarks": "",
     })
+    assign_scope_policy(client, headers, well["id"], scope="drilling")
     if plan:
         holes = client.get("/api/v1/master-data/hole-sections", headers=headers).json()
         hole = holes[0] if holes else _post(client, "/api/v1/master-data/hole-sections", headers, {"code": "17-1/2", "name": "Surface hole"})
@@ -515,10 +518,11 @@ def test_migration_moves_final_review_to_the_well_ladder_and_grants_rollback(tmp
     backend = Path(__file__).resolve().parents[1]
 
     def migrate(target: str, op: str = "upgrade") -> None:
-        subprocess.run(
+        result = subprocess.run(
             [sys.executable, "-m", "alembic", op, target], cwd=backend,
-            env=environment, check=True, capture_output=True, text=True,
+            env=environment, capture_output=True, text=True,
         )
+        assert result.returncode == 0, f"Alembic {op} {target} failed:\n{result.stdout}\n{result.stderr}"
 
     def wells(connection) -> dict[str, tuple[str, str, str, str]]:
         return {
@@ -537,7 +541,7 @@ def test_migration_moves_final_review_to_the_well_ladder_and_grants_rollback(tmp
         ("W-REVIEW", "active", "final_review", "active", "final_review"),
         ("W-DONE", "completed", "final_review", "completed", "configured"),
     ]
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("INSERT INTO organizations (id, slug, name, created_at) VALUES ('org', 'legacy', 'Legacy', CURRENT_TIMESTAMP)")
         connection.execute("INSERT INTO rigs (id, organization_id, rig_code, rig_name, created_at, updated_at) VALUES ('rig', 'org', 'R-1', 'Rig', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
@@ -565,7 +569,7 @@ def test_migration_moves_final_review_to_the_well_ladder_and_grants_rollback(tmp
         )
 
     migrate("head")
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         assert wells(connection) == {
             "W-PLAN": ("upcoming", "draft", "upcoming", "draft"),
             # Signed off but never started: still upcoming, on a configured plan.
@@ -596,7 +600,7 @@ def test_migration_moves_final_review_to_the_well_ladder_and_grants_rollback(tmp
     # Downgrade the lifecycle migration itself: `-1` would only step back over the
     # migration that happens to sit above it, so name the revision it revises.
     migrate("d7e3a91c4f60", op="downgrade")
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         assert wells(connection) == {
             "W-PLAN": ("upcoming", "draft", "upcoming", "draft"),
             "W-SIGNED": ("upcoming", "configured", "upcoming", "configured"),
@@ -606,6 +610,6 @@ def test_migration_moves_final_review_to_the_well_ladder_and_grants_rollback(tmp
         }
         assert connection.execute("SELECT COUNT(*) FROM permissions WHERE key = 'rig-well:rollback'").fetchone() == (0,)
     migrate("head")
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         assert wells(connection)["W-REVIEW"] == ("final_review", "completed", "final_review", "completed")
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []

@@ -5,9 +5,8 @@ Design decisions, and why they differ from a plain ``pg_dump``:
 * **Portable archives.** A backup is a gzip-compressed JSON-lines file written
   through SQLAlchemy from the workspace's own scoped tables. It restores on
   SQLite and on PostgreSQL alike, needs no PostgreSQL client tools on the API
-  host, and — because every tenant's rows are selected through the same
-  tenancy rules as the Database Browser — a **workspace** backup can never
-  contain another workspace's data.
+  host. Workspace backups use the Database Browser's tenant scopes as a
+  baseline, with a backup-only scope for the workflow task and event tables.
 * **Column-wise manifest.** Per-table row counts live in
   ``backup_job_tables`` / ``backup_validation_tables``; the file itself is the
   only place a per-row payload exists.
@@ -93,6 +92,11 @@ CREDENTIAL_TABLES = frozenset({
 })
 EXCLUDED_TABLES = frozenset({"alembic_version"}) | CREDENTIAL_TABLES
 EXCLUDED_PREFIXES = ("backup_",)
+WORKFLOW_TASKS = "workflow_tasks"
+WORKFLOW_TASK_EVENTS = "workflow_task_events"
+# Manifest scope label distinguishes an authoritative empty task set from the
+# zero rows written by old workspace archives using the Browser's personal filter.
+WORKFLOW_TASK_SCOPE = "workspace workflow tasks"
 # Replaced by neither the delete nor the insert phase of a restore:
 # * audit_logs — the trail of who did what must survive (and record) a restore;
 # * organizations — the tenant anchor itself. Restoring it would cascade-delete
@@ -470,6 +474,26 @@ def backup_plan(db: Session, scope: str, organization_id: str) -> dict[str, Plan
             if name in EXCLUDED_TABLES or name in PRESERVED_TABLES or name.startswith(EXCLUDED_PREFIXES):
                 continue
             plan[name] = PlanTable(name, browsable.table, browsable.scope, browsable.group, browsable.scope_label)
+        if task_plan := plan.get(WORKFLOW_TASKS):
+            # Backup is workspace-wide, not a personal Task Manager view. Keep
+            # all other Browser-derived scopes untouched.
+            tasks = task_plan.table
+
+            def task_scope(org):
+                return tasks.c.organization_id == org
+
+            task_plan.scope = task_scope
+            task_plan.scope_label = WORKFLOW_TASK_SCOPE
+            if event_plan := plan.get(WORKFLOW_TASK_EVENTS):
+                events = event_plan.table
+
+                def event_scope(org):
+                    return (events.c.organization_id == org) & events.c.task_id.in_(
+                        select(tasks.c.id).where(task_scope(org))
+                    )
+
+                event_plan.scope = event_scope
+                event_plan.scope_label = "organization_id + task_id → workflow_tasks"
         return plan
     if scope != "full":
         raise BackupError(422, "Backup scope must be workspace or full")
@@ -1008,6 +1032,22 @@ def _assert_archive_ownership(path: Path, scanned: dict, plan: dict[str, PlanTab
                     trusted.setdefault(name, set()).add(row[pk_name])
 
 
+def _assert_workflow_replacement_safe(db: Session, tasks, replaceable: dict[str, PlanTable], organization_id: str) -> None:
+    """Don't cascade task deletion into rows the archive will not replace."""
+    task_ids = select(tasks.c.id).where(tasks.c.organization_id == organization_id)
+    for table in tasks.metadata.tables.values():
+        if "organization_id" not in table.c:
+            continue
+        for fk in table.foreign_keys:
+            if fk.column is not tasks.c.id:
+                continue
+            referenced = fk.parent.in_(task_ids)
+            if table.name in replaceable:
+                referenced = referenced & (table.c.organization_id != organization_id)
+            if db.scalar(select(1).where(referenced).exists().select()):
+                raise BackupError(422, "Workflow tasks are referenced by rows outside this workspace restore.")
+
+
 def _replace_workspace_rows(
     db: Session,
     path: Path,
@@ -1019,11 +1059,18 @@ def _replace_workspace_rows(
     scanned = scan_archive(path)
     _validate_archive_plan(scanned, plan)
     _assert_archive_ownership(path, scanned, plan, organization_id, scope, db)
-    manifest_names = [entry.get("name") for entry in scanned["manifest"].get("tables") or []]
-    archive_names = set(manifest_names)
+    manifest_tables = {entry["name"]: entry for entry in scanned["manifest"]["tables"]}
+    if (scope == "workspace" and not scanned["counts"].get(WORKFLOW_TASKS)
+            and manifest_tables.get(WORKFLOW_TASKS, {}).get("scope") != WORKFLOW_TASK_SCOPE):
+        # An old empty task section did not actually cover the task set. Leave
+        # both tables alone; old archives with orphan events already fail above.
+        manifest_tables.pop(WORKFLOW_TASKS, None)
+        manifest_tables.pop(WORKFLOW_TASK_EVENTS, None)
     order = table_order(plan)
     replaceable = {name: plan[name] for name in order if name not in PRESERVED_TABLES
-                   and name not in {"workspace_storage_usage", "export_events"} and name in archive_names}
+                   and name not in {"workspace_storage_usage", "export_events"} and name in manifest_tables}
+    if scope == "workspace" and WORKFLOW_TASKS in replaceable:
+        _assert_workflow_replacement_safe(db, replaceable[WORKFLOW_TASKS].table, replaceable, organization_id)
     _defer_foreign_keys(db)
     # Children first on the way out.
     for name in reversed(order):
@@ -1036,11 +1083,7 @@ def _replace_workspace_rows(
         db.execute(statement)
 
     # Parents first on the way in; validation completed before the first delete.
-    insertion_order = [name for name in order if name in manifest_names and name in replaceable]
-    insertion_order += [name for name in manifest_names if name in replaceable and name not in insertion_order]
-
     inserted_rows = 0
-    inserted_tables = 0
     pending_self_references: list[tuple] = []
     try:
         with contextlib.closing(_archive_records(path)) as stream:
@@ -1073,7 +1116,6 @@ def _replace_workspace_rows(
                 if rows:
                     db.execute(plan_table.table.insert(), rows)
                     inserted_rows += len(rows)
-                    inserted_tables += 1
         # Apply the self-referencing values now that every row of the table exists.
         for plan_table, key_values, deferred in pending_self_references:
             condition = [plan_table.table.c[key] == value for key, value in key_values.items()]
@@ -1094,7 +1136,7 @@ def _replace_workspace_rows(
     # Keep current administrator caps. Recount restored and preserved attachments together.
     from app.services.storage_quota import reconcile
     reconcile(db, organization_id, apply=True)
-    return {"tables": len(insertion_order), "rows": inserted_rows}
+    return {"tables": len(replaceable), "rows": inserted_rows}
 
 
 def restore_archive(

@@ -414,7 +414,7 @@ class DailyCostEntry(Base):
     )
     # Section 5.6: the single path this sheet's sections attribute to. NULL
     # when the sheet spans two paths (or belongs to completion scope); set on
-    # save by _derive_entry_path and filtered by the register's ?path_id=.
+    # save from worksheet membership; retain legacy rows' stored path hints.
     path_id: Mapped[str | None] = mapped_column(
         ForeignKey("well_drilling_paths.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -478,6 +478,22 @@ class DailyCostEntry(Base):
         back_populates="entry", cascade="all, delete-orphan", order_by="DailyCostOtherExpenseLine.sort_order",
         lazy="selectin", passive_deletes=True,
     )
+
+
+class DailyCostCommonAllocation(Base):
+    """One share of the entry's Common cost, never a charge or commitment."""
+
+    __tablename__ = "daily_cost_common_allocations"
+    __table_args__ = (
+        UniqueConstraint("entry_id", "worksheet_id", name="uq_daily_cost_common_allocation_target"),
+        CheckConstraint("percent > 0 AND percent <= 100", name="ck_daily_cost_common_allocation_percent"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    entry_id: Mapped[str] = mapped_column(ForeignKey("daily_cost_entries.id", ondelete="CASCADE"), nullable=False)
+    worksheet_id: Mapped[str] = mapped_column(ForeignKey("daily_cost_path_worksheets.id", ondelete="CASCADE"), nullable=False, index=True)
+    percent: Mapped[Decimal] = mapped_column(Numeric(6, 3), nullable=False)
 
 
 class DailyCostLine(Base):

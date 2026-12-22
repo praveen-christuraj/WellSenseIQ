@@ -129,6 +129,126 @@ def _seed_legacy_database(engine: sa.Engine) -> dict[str, str]:
     return ids
 
 
+def test_sqlite_occurrence_downgrade_preserves_legacy_rows_and_constraints(tmp_path):
+    from alembic.runtime.environment import EnvironmentContext
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    config = Config()
+    config.set_main_option("script_location", str(MIGRATIONS.parent))
+    script = ScriptDirectory.from_config(config)
+    database = tmp_path / "occurrence-round-trip.sqlite3"
+    engine = sa.create_engine(sa.URL.create("sqlite", database=str(database)))
+
+    def migrate(target, *, downgrade=False):
+        revisions = script._downgrade_revs if downgrade else script._upgrade_revs
+        with engine.begin() as connection, EnvironmentContext(
+            config, script, fn=lambda current, _: revisions(target, current), destination_rev=target,
+        ) as env:
+            # Use the scratch connection directly, not env.py or application settings.
+            env.configure(connection=connection)
+            with env.begin_transaction():
+                env.run_migrations()
+            assert MigrationContext.configure(connection).get_current_heads() == (
+                script.get_current_head() if target == "head" else target,
+            )
+            assert connection.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+
+    try:
+        migrate("f3a9c1e24b78")
+        ids = _seed_legacy_database(engine)
+        migrate("head")
+        with engine.begin() as connection:
+            connection.execute(sa.text(
+                "INSERT INTO ops_plan_versions (id, organization_id, well_id, scope, version_no, label, basis, "
+                "status, planned_days, prepared_by, approved_by, notes, is_deleted, created_at, updated_at, "
+                "created_by, updated_by) VALUES ('plan', :org, :well, 'drilling', 1, 'Plan', 'engineer', "
+                "'draft', 1, '', '', '', false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '', '')"
+            ), ids)
+            connection.execute(sa.text(
+                "INSERT INTO ops_plan_survey_stations (id, organization_id, plan_version_id, md_m, inc_deg, "
+                "tool, source, source_file, source_sheet, path_id, section_instance_id) "
+                "SELECT 'station', organization_id, 'plan', 125.125, 1, 'MWD', 'import', 'plan.xlsx', 'Survey', "
+                "path_id, id FROM well_section_instances WHERE well_id = :well AND hole_section_id = :hole_a"
+            ), ids)
+            links = connection.exec_driver_sql(
+                "SELECT path_id, section_instance_id FROM ops_plan_survey_stations WHERE id = 'station'"
+            ).one()
+            assert all(links)
+            for statement in (
+                "INSERT INTO afes (id, organization_id, well_id, rig_id, afe_code, afe_name, afe_type, "
+                "created_at, updated_at) VALUES ('afe', :org, :well, :rig, 'AFE', 'Estimate', 'Drilling', "
+                "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                "INSERT INTO daily_cost_well_rate_baselines (id, organization_id, well_id, locked_at, created_at) "
+                "VALUES ('rate', :org, :well, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                "INSERT INTO daily_cost_baselines (id, organization_id, well_id, afe_id, rate_baseline_id, "
+                "afe_code_snapshot, afe_name_snapshot, standard_currency, locked_at, created_at) "
+                "VALUES ('baseline', :org, :well, 'afe', 'rate', 'AFE', 'Estimate', 'USD', "
+                "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                "INSERT INTO daily_cost_baseline_sections (id, organization_id, baseline_id, hole_section_id, "
+                "section_code_snapshot, section_name_snapshot, from_depth, to_depth, scope_key) VALUES "
+                "('original', :org, 'baseline', :hole_a, 'H1', 'Surface', 0, 125.125, 'fixture:original'), "
+                "('repeat', :org, 'baseline', :hole_a, 'H1', 'Surface', 0, 130, 'fixture:repeat')",
+            ):
+                connection.execute(sa.text(statement), ids)
+
+        migrate("c5d6e7f8a9b0", downgrade=True)
+        # Two records for one legacy key cannot be represented at the parent revision.
+        with pytest.raises(RuntimeError, match="multiple occurrences of the same hole section"):
+            migrate("b41f7c9d2e63", downgrade=True)
+        with engine.begin() as connection:
+            assert MigrationContext.configure(connection).get_current_heads() == ("c5d6e7f8a9b0",)
+            assert connection.exec_driver_sql(
+                "SELECT id, scope_key, to_depth FROM daily_cost_baseline_sections ORDER BY id"
+            ).all() == [("original", "fixture:original", 125.125), ("repeat", "fixture:repeat", 130)]
+            assert {"uq_daily_cost_baseline_section_scope"} == {
+                item["name"] for item in sa.inspect(connection).get_unique_constraints("daily_cost_baseline_sections")
+            }
+            # Remove only the synthetic conflict to exercise the representable path.
+            connection.exec_driver_sql("DELETE FROM daily_cost_baseline_sections WHERE id = 'repeat'")
+
+        migrate("b41f7c9d2e63", downgrade=True)
+        with engine.connect() as connection:
+            inspector = sa.inspect(connection)
+            for table in ("ops_activity_blocks", "ops_surveys", "ops_plan_survey_stations"):
+                assert {"path_id", "section_instance_id"}.isdisjoint(
+                    column["name"] for column in inspector.get_columns(table)
+                )
+                assert f"ix_{table}_path_id" not in {index["name"] for index in inspector.get_indexes(table)}
+            assert {"scope_key", "section_instance_id"}.isdisjoint(
+                column["name"] for column in inspector.get_columns("daily_cost_baseline_sections")
+            )
+            unique_columns = {
+                tuple(item["column_names"])
+                for item in inspector.get_unique_constraints("daily_cost_baseline_sections")
+            }
+            assert unique_columns == {("baseline_id", "hole_section_id")}
+            assert connection.exec_driver_sql(
+                "SELECT id, baseline_id, to_depth FROM daily_cost_baseline_sections"
+            ).all() == [("original", "baseline", 125.125)]
+            assert connection.exec_driver_sql(
+                "SELECT id, plan_version_id, md_m, source_file FROM ops_plan_survey_stations"
+            ).all() == [("station", "plan", 125.125, "plan.xlsx")]
+
+        migrate("head")
+        migrate("head")
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql(
+                "SELECT id, md_m, path_id, section_instance_id FROM ops_plan_survey_stations"
+            ).all() == [("station", 125.125, None, None)]
+            inspector = sa.inspect(connection)
+            assert {
+                (tuple(fk["constrained_columns"]), fk["referred_table"], fk["options"]["ondelete"])
+                for fk in inspector.get_foreign_keys("ops_plan_survey_stations")
+            } >= {
+                (("plan_version_id",), "ops_plan_versions", "CASCADE"),
+                (("path_id",), "well_drilling_paths", "SET NULL"),
+                (("section_instance_id",), "well_section_instances", "SET NULL"),
+            }
+    finally:
+        engine.dispose()
+
+
 @pytest.fixture(scope="module")
 def migrated_database():
     url = _database_url()

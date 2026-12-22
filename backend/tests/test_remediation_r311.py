@@ -133,7 +133,7 @@ def _well(client, headers, master, code="WELL-1"):
 
 
 def _enable_enhanced(client, headers):
-    response = client.put("/api/v1/rig-well/rollout", headers=headers, json={"enhanced_writes": True})
+    response = client.put("/api/v1/rig-well/rollout", headers=headers, json={"enhanced_writes": True, "enhanced_reporting": True})
     assert response.status_code == 200, response.text
 
 
@@ -205,10 +205,16 @@ def _ph_well(client, headers, master, code="WELL-PH"):
         _section(master, "hole_a", 0, 1000),
         _section(master, "hole_b", 1000, 3000),
     ], path_selection="ph")
-    client.post(f"/api/v1/rig-well/wells/{well['id']}/transition", headers=headers,
-                json={"action": "configure", "remarks": "checked"})
+    _start_ph(client, headers, well["id"], config["sections"][0]["path_id"])
     tree = _paths(client, headers, well["id"])
     return well, config, tree["paths"][0]
+
+
+def _start_ph(client, headers, well_id, path_id):
+    _post(client, f"/api/v1/rig-well/wells/{well_id}/transition", headers,
+          {"action": "configure", "remarks": "checked"}, status=200)
+    _post(client, f"/api/v1/rig-well/wells/{well_id}/paths/{path_id}/transition", headers,
+          {"status": "active"}, status=200)
 
 
 # --------------------------------------------------------------------------- #
@@ -333,8 +339,9 @@ def test_f06_partial_correction_converts_once_and_keeps_raw_input():
         # Mixed units on one interval: 1,000 ft to 500 m is 195.200 m.
         _enable_enhanced(client, headers)
         well_b = _well(client, headers, master, "WELL-MIX")
-        _configure(client, headers, well_b["id"], [_section(master, "hole_a", 0, 500)],
-                   path_selection="ph", depth_unit="m")
+        config_b = _configure(client, headers, well_b["id"], [_section(master, "hole_a", 0, 500)],
+                              path_selection="ph", depth_unit="m")
+        _start_ph(client, headers, well_b["id"], config_b["sections"][0]["path_id"])
         tree_b = _paths(client, headers, well_b["id"])
         mixed = _interval(client, headers, well_b["id"], {
             "path_id": tree_b["paths"][0]["id"], "from_md": "1000", "from_unit": "ft",
@@ -491,6 +498,7 @@ def _adjustment(client, headers, well_id, master, *, adds_path_type="MH", ranges
             {
                 "hole_section_id": master[hole_key]["id"],
                 "from_depth": str(from_depth), "to_depth": str(to_depth), "remarks": "",
+                "work_kind": "new_hole",
                 "phases": [{"phase_id": master["phase"]["id"], "days": "5", "remarks": ""}],
             }
             for hole_key, from_depth, to_depth in plan
@@ -542,8 +550,11 @@ def test_f09_late_mh_requires_a_real_approved_revision():
             f"/api/v1/rig-well/plan-adjustments/{revision['id']}/approve",
             headers=approver, json={"remarks": "approved"},
         ).status_code == 200
-        assert attempt(revision["id"]).status_code == 201
-        assert attempt(revision["id"]).status_code == 409
+        added = attempt(revision["id"])
+        replay = attempt(revision["id"])
+        assert added.status_code == replay.status_code == 201
+        assert added.json()["id"] == replay.json()["id"]
+        assert attempt(unrelated["id"]).status_code == 409
 
         tree = _paths(client, headers, well["id"])
         assert sorted(p["path_code"] for p in tree["paths"]) == ["MH-01", "PH-01"]
@@ -570,8 +581,9 @@ def test_f13_pending_proposal_is_reported_as_a_separate_delta():
         rollup = _meterage(client, headers, well["id"])
         # The approved plan is untouched; the proposal is a separate signed delta.
         assert Decimal(rollup["revised_planned_new_m"]) == Decimal("3000.000")
-        assert Decimal(rollup["pending_planned_new_m"]) == Decimal("1000.000")
-        assert Decimal(rollup["pending_delta_m"]) == Decimal("-2000.000")
+        # The late MH adds 1,000 m without proposing removal of the PH.
+        assert Decimal(rollup["pending_planned_new_m"]) == Decimal("4000.000")
+        assert Decimal(rollup["pending_delta_m"]) == Decimal("1000.000")
         assert rollup["pending_proposal_count"] == 1
 
         # Voiding the proposal clears the pending figure and leaves the plan.

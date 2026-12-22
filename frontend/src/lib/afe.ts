@@ -41,7 +41,7 @@ export const STATUS_ACTIONS: Record<AfeStatusAction, {
 }> = {
   submit: {
     label: 'Submit', title: 'Submit AFE for review?',
-    description: 'The estimate becomes read-only and the AFE moves to Submitted. Save the latest estimate before submitting.',
+    description: 'The estimate and any staged path coverage become read-only. Save the latest estimate and finish any funding assignment before submitting.',
     from: ['draft'], to: 'submitted', permission: 'afe:submit', remarksRequired: false,
   },
   review: {
@@ -51,12 +51,12 @@ export const STATUS_ACTIONS: Record<AfeStatusAction, {
   },
   approve: {
     label: 'Approve', title: 'Approve this AFE?',
-    description: 'Approval records the AFE as authorised. Add remarks that explain the approval.',
+    description: 'Approval authorises the AFE and any eligible path coverage. Add remarks that explain the approval.',
     from: ['review'], to: 'approval', permission: 'afe:approve', remarksRequired: true,
   },
   reopen: {
     label: 'Reopen as Draft', title: 'Reopen AFE as Draft?',
-    description: 'The estimate becomes editable again. Give the reason; it is recorded in the audit trail.',
+    description: 'The estimate becomes editable again. If this AFE was approved, reopening revokes its approved path coverage. Give a reason for the audit trail.',
     from: ['submitted', 'review', 'approval'], to: 'draft', permission: 'afe:reopen', remarksRequired: true,
   },
 }

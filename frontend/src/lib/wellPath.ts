@@ -1,4 +1,66 @@
-import type { OpsWellPathInterval, OpsWellPathStation } from './operations'
+import type { PathTree } from './drillingPaths'
+import type { OpsSurvey, OpsWellPath, OpsWellPathInterval, OpsWellPathStation } from './operations'
+
+export type SurveyPlacement = Pick<OpsSurvey, 'path_id' | 'section_instance_id'>
+
+export function surveyChoices(tree: PathTree | null, wellId: string) {
+  const paths = tree && tree.well_id === wellId ? tree.paths.filter(path => path.well_id === wellId
+    && !['cancelled', 'abandoned', 'field_decision'].includes(path.status)
+    && !(path.path_type === 'ST' && path.status === 'planned')) : []
+  const ids = new Set(paths.map(path => path.id))
+  const sections = tree?.sections.filter(section => section.well_id === wellId && ids.has(section.path_id)
+    && !['cancelled', 'abandoned'].includes(section.execution_state)) ?? []
+  return { paths, sections }
+}
+
+/** Occurrence is a permanent ID, not a master section or a separate run. */
+export function surveyPathId(station: SurveyPlacement, tree: PathTree | null) {
+  return station.path_id ?? tree?.sections.find(section => section.id === station.section_instance_id)?.path_id ?? null
+}
+
+/** Pydantic decimal equality at up to three places, without floating point collisions. */
+export function surveyStationKey(station: Pick<OpsSurvey, 'md_m'> & SurveyPlacement, tree: PathTree | null = null) {
+  const [whole, fraction = ''] = (station.md_m ?? '').trim().split('.')
+  const md = Number(station.md_m) === 0 ? '0.000'
+    : `${whole.replace(/^\+/, '').replace(/^0+(?=\d)/, '') || '0'}.${fraction.padEnd(3, '0')}`
+  return JSON.stringify([surveyPathId(station, tree), md])
+}
+
+type SurveyGeometryInput = Pick<OpsWellPath, 'curve' | 'survey_branches' | 'planned_trajectory'>
+
+/** A single valid unassigned run keeps the legacy linked displays. Any other
+ * identity/reference needs independent views, including runs without a curve. */
+export function hasSeparatedSurveyRuns(path: SurveyGeometryInput) {
+  const actual = path.survey_branches ?? []
+  const planned = path.planned_trajectory?.branches ?? []
+  return actual.length > 1 || planned.length > 1
+    || Boolean(actual.length && !path.curve.length || planned.length && !path.planned_trajectory?.curve.length)
+    || actual.some(run => run.path_id !== null || run.report_id !== null)
+    || planned.some(run => run.path_id !== null)
+}
+
+export function surveyTracks(path: SurveyGeometryInput, tree: PathTree | null = null) {
+  const labelFor = (id: string | null) => id ? tree?.paths.find(p => p.id === id)?.path_code || id : 'Unassigned'
+  const legacy = (kind: 'actual' | 'planned', curve: OpsWellPathStation[], anchor = '') => ({
+    id: `${kind}-legacy`, kind, label: kind === 'actual' ? 'Actual · Unassigned' : 'Planned · Unassigned',
+    path_id: null, parent_path_id: null, report_id: null, datum: null, anchor_basis: anchor, notes: [],
+    stations: [] as OpsSurvey[], intervals: [] as OpsWellPathInterval[], curve: usableTrajectory(curve),
+  })
+  const plan = path.planned_trajectory
+  const actual = path.survey_branches?.map((run, index) => ({ ...run, kind: 'actual' as const,
+    id: JSON.stringify(['actual', run.path_id, run.report_id, run.datum, run.stations[0]?.source_survey_id ?? index]),
+    label: `Actual ${index + 1} · ${labelFor(run.path_id)} · ${run.datum || 'datum not stated'}${run.report_id ? ` · report ${run.report_id}` : ''}`,
+    curve: usableTrajectory(run.curve),
+  })) ?? (path.curve.length ? [legacy('actual', path.curve)] : [])
+  const planned = plan?.branches?.map((run, index) => ({ ...run, kind: 'planned' as const,
+    id: JSON.stringify(['planned', plan.plan_version_id, run.path_id, index]),
+    label: `Planned ${index + 1} · ${labelFor(run.path_id)} · v${plan.version_no} (${plan.status})`, report_id: null, datum: null,
+    intervals: [] as OpsWellPathInterval[], curve: usableTrajectory(run.curve),
+  })) ?? (plan?.curve.length ? [legacy('planned', plan.curve, plan.anchor_basis)] : [])
+  return [...actual, ...planned]
+}
+
+export type SurveyTrack = ReturnType<typeof surveyTracks>[number]
 
 /**
  * Display arithmetic for the well-path visuals.

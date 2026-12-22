@@ -223,6 +223,17 @@ def test_services_soft_delete_restore_bulk_actions_and_audit_are_scoped():
         headers = login(client)
         first = create_service(client, headers, name="Rig Inspection")
         second = create_service(client, headers, name="Mud Logging")
+        south_headers = login(client, "south")
+        south_service = create_service(client, south_headers, name="Mud Logging")
+
+        def service_ids(headers, *, deleted=False):
+            suffix = "/deleted" if deleted else ""
+            response = client.get(f"/api/v1/master-data/services{suffix}", headers=headers)
+            assert response.status_code == 200, response.text
+            return sorted(row["id"] for row in response.json())
+
+        both = sorted([first["id"], second["id"]])
+        assert service_ids(headers) == both
 
         duplicate_ids = client.post(
             "/api/v1/master-data/services/bulk-delete",
@@ -239,8 +250,8 @@ def test_services_soft_delete_restore_bulk_actions_and_audit_are_scoped():
         removed = client.delete(f"/api/v1/master-data/services/{first['id']}", headers=headers)
         assert removed.status_code == 200, removed.text
         assert removed.json()["is_deleted"] is True
-        assert client.get("/api/v1/master-data/services", headers=headers).json()[0]["id"] == second["id"]
-        assert client.get("/api/v1/master-data/services/deleted", headers=headers).json()[0]["id"] == first["id"]
+        assert service_ids(headers) == [second["id"]]
+        assert service_ids(headers, deleted=True) == [first["id"]]
 
         restored = client.post(f"/api/v1/master-data/services/{first['id']}/restore", headers=headers)
         assert restored.status_code == 200, restored.text
@@ -253,6 +264,8 @@ def test_services_soft_delete_restore_bulk_actions_and_audit_are_scoped():
         )
         assert bulk.status_code == 200, bulk.text
         assert bulk.json()["affected_count"] == 2
+        assert service_ids(headers) == []
+        assert service_ids(headers, deleted=True) == both
         bulk_restore = client.post(
             "/api/v1/master-data/services/bulk-restore",
             headers=headers,
@@ -260,6 +273,8 @@ def test_services_soft_delete_restore_bulk_actions_and_audit_are_scoped():
         )
         assert bulk_restore.status_code == 200
         assert bulk_restore.json()["affected_count"] == 2
+        assert service_ids(headers) == both
+        assert service_ids(headers, deleted=True) == []
 
         # Only a deleted row can be purged.
         assert client.delete(
@@ -281,9 +296,14 @@ def test_services_soft_delete_restore_bulk_actions_and_audit_are_scoped():
         )
         assert export.status_code == 204, export.text
 
-        overview = client.get("/api/v1/master-data/overview", headers=headers).json()
-        assert overview["module_count"] == 13
-        services_stat = next(item for item in overview["modules"] if item["key"] == "services")
+        assert service_ids(headers) == [second["id"]]
+        assert service_ids(headers, deleted=True) == []
+        assert service_ids(south_headers) == [south_service["id"]]
+        assert service_ids(south_headers, deleted=True) == []
+
+        overview = client.get("/api/v1/master-data/overview", headers=headers)
+        assert overview.status_code == 200, overview.text
+        services_stat, = [item for item in overview.json()["modules"] if item["key"] == "services"]
         assert services_stat["active_count"] == 1
         assert services_stat["deleted_count"] == 0
 

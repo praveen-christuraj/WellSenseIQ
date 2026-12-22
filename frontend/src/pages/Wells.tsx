@@ -9,11 +9,13 @@ import { Caution, RestoreCautions } from '../components/ui/Caution'
 import { ImportDialog } from '../components/ImportDialog'
 import { PlanAdjustmentDialog } from '../components/PlanAdjustmentDialog'
 import WellPathsDialog from '../components/WellPathsDialog'
+import WellboreAnnualDialog from '../components/WellboreAnnualDialog'
 import { WellConfigurationDialog } from '../components/WellConfigurationDialog'
 import { CasingPolicyAssignDialog, type PolicyAssignTarget } from '../components/CasingPolicyAssignDialog'
 import { PlanStatusTag, WellStatusTag, WellTransitionDialog } from '../components/WellLifecycle'
 import { useAuth } from '../context/AuthContext'
 import { api, body } from '../lib/api'
+import { rolloutSessionKey } from '../lib/drillingPaths'
 import type { ImportRow } from '../lib/export'
 import {
   emptyWellForm,
@@ -226,6 +228,12 @@ function scopePresetValue(scopes: WellConfigurationScope[]): string {
 const CAUTION_PAGE = 'wells'
 
 export default function Wells() {
+  const { user } = useAuth()
+  const sessionKey = rolloutSessionKey(user)
+  return sessionKey ? <WellsRegister key={sessionKey} sessionKey={sessionKey}/> : null
+}
+
+function WellsRegister({ sessionKey }: { sessionKey: string }) {
   const { can } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
@@ -252,10 +260,11 @@ export default function Wells() {
   const [deleteError, setDeleteError] = useState('')
   const [deleting, setDeleting] = useState(false)
   const [configurationTarget, setConfigurationTarget] = useState<ScopeRow | null>(null)
-  const [adjustTarget, setAdjustTarget] = useState<ScopeRow | null>(null)
-  const [pathsTarget, setPathsTarget] = useState<ScopeRow | null>(null)
-  const [pathsInitialTab, setPathsInitialTab] = useState(0)
-  const restoreFilterPending = useRef(false)
+  const [adjustTarget, setAdjustTarget] = useState<(ScopeRow & { intent?: 'add-main-hole' }) | null>(null)
+  const [pathsTarget, setPathsTarget] = useState<(ScopeRow & { tab?: number }) | null>(null)
+  const [annualOpen, setAnnualOpen] = useState(false)
+  const loadedBlock = useRef<string | null>(null)
+  const loadGeneration = useRef(0)
   const [transitionTarget, setTransitionTarget] = useState<ScopeRow | null>(null)
   const [transitionOption, setTransitionOption] = useState<WellTransitionOption | null>(null)
   const [policies, setPolicies] = useState<CasingPolicyOption[]>([])
@@ -263,6 +272,8 @@ export default function Wells() {
   const [assignOpen, setAssignOpen] = useState(false)
 
   const load = useCallback(async () => {
+    const generation = ++loadGeneration.current
+    loadedBlock.current = null
     setLoading(true)
     setError('')
     try {
@@ -274,20 +285,21 @@ export default function Wells() {
         // Policies are Master Data; a viewer without master-data:read still sees the register.
         api<CasingPolicyOption[]>('/master-data/casing-policies?include_deleted=false').catch(() => [] as CasingPolicyOption[]),
       ])
+      if (generation !== loadGeneration.current) return
+      loadedBlock.current = blockFilter
       setRows(wellRows)
       setRigs(rigOptions)
       setBlocks(blockOptions)
       setPolicies(policyOptions)
       setSelectedRows([])
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Wells could not be loaded')
+      if (generation === loadGeneration.current) setError(caught instanceof Error ? caught.message : 'Wells could not be loaded')
     } finally {
-      setLoading(false)
-      if (restoreFilterPending.current) restoreFilterPending.current = false
+      if (generation === loadGeneration.current) setLoading(false)
     }
   }, [blockFilter])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { void load(); return () => { loadGeneration.current += 1 } }, [load])
 
   const scopeRows = useMemo<ScopeRow[]>(() => rows.flatMap(well => {
     const out: ScopeRow[] = []
@@ -297,15 +309,14 @@ export default function Wells() {
   }), [rows])
 
   useEffect(() => {
-    const state = location.state as { reopenWellId?: string; reopenScope?: WellConfigurationScope; reopenPathsTab?: number; blockFilter?: string } | null
-    if (!state?.reopenWellId || loading) return
+    const state = location.state as { reopenWellId?: string; reopenScope?: WellConfigurationScope; reopenPathsTab?: number; blockFilter?: string; policyFilter?: string; sessionKey?: string } | null
+    if (!state?.reopenWellId || state.sessionKey !== sessionKey || loading) return
     const desiredBlock = state.blockFilter ?? ''
     if (blockFilter !== desiredBlock) {
-      restoreFilterPending.current = true
       setBlockFilter(desiredBlock)
       return
     }
-    if (restoreFilterPending.current || error) return
+    if (loadedBlock.current !== blockFilter || error) return
     const target = scopeRows.find(row => row.well.id === state.reopenWellId && row.scope === state.reopenScope)
       ?? scopeRows.find(row => row.well.id === state.reopenWellId)
     if (!target) {
@@ -313,10 +324,11 @@ export default function Wells() {
       navigate(`${location.pathname}${location.search}`, { replace: true, state: null })
       return
     }
-    setPathsInitialTab(Number.isInteger(state.reopenPathsTab) ? Math.max(0, Math.min(2, state.reopenPathsTab!)) : 0)
-    setPathsTarget(target)
+    const tab = Number.isInteger(state.reopenPathsTab) ? Math.max(0, Math.min(3, state.reopenPathsTab!)) : 0
+    setPathsTarget({ ...target, tab })
+    setPolicyFilter(state.policyFilter ?? '')
     navigate(`${location.pathname}${location.search}`, { replace: true, state: null })
-  }, [location, loading, blockFilter, error, scopeRows, navigate])
+  }, [location, loading, blockFilter, error, scopeRows, navigate, sessionKey])
 
   const tabRows = useMemo<ScopeRow[]>(
     () => scopeRows.filter(row => scopeState(row.well, row.scope).status === active),
@@ -594,6 +606,7 @@ export default function Wells() {
         title="Wells"
         subtitle="Every well belongs to one active rig. Each well tracks its Drilling and Completion scopes separately. A scope has a well status (Upcoming, Active, Final review, Completed) and a plan status (Draft, Configured, Completed); every status move can be rolled back one step from the Status menu."
         action={<Box display="flex" gap={1} flexWrap="wrap">
+          {can('rig-well:read') && <Button variant="outlined" onClick={() => setAnnualOpen(true)}>Annual wellbore counts</Button>}
           <Button component={RouterLink} to="/rig-well/wellbore-settings" variant="outlined">Wellbore Settings</Button>
           <Button component={RouterLink} to="/rig-well/deleted" variant="outlined" startIcon={<DeleteOutlineRounded/>}>Deleted entries</Button>
           {can('rig-well:create') && <Button variant="contained" startIcon={<AddRounded/>} onClick={openCreate} disabled={!rigs.length || !blocks.length}>Add well</Button>}
@@ -832,39 +845,47 @@ export default function Wells() {
         onSaved={() => { setNotice('Scoped well configuration updated.'); void load() }}
       />
 
+      {annualOpen && can('rig-well:read') && <WellboreAnnualDialog onClose={() => setAnnualOpen(false)}/>}
       {adjustTarget && <PlanAdjustmentDialog
+        key={`${adjustTarget.well.id}:${adjustTarget.scope}:${adjustTarget.intent ?? ''}`}
         open={!!adjustTarget}
         well={adjustTarget.well}
         initialScope={adjustTarget.scope}
+        intent={adjustTarget.intent}
         onClose={() => setAdjustTarget(null)}
         onChanged={() => { setNotice('Plan adjustment recorded.'); void load() }}
       />}
 
       <WellPathsDialog
+        key={pathsTarget ? `${pathsTarget.well.id}:${pathsTarget.scope}` : 'closed'}
         open={!!pathsTarget}
         well={pathsTarget
           ? {
               id: pathsTarget.well.id,
               code: pathsTarget.well.well_code,
               name: pathsTarget.well.well_name,
+              conventionalPlanTdM: !pathsTarget.well.drilling_is_deleted ? pathsTarget.well.total_depth_m : null,
+              engineeringReady: pathsTarget.well.config_status === 'configured' && pathsTarget.well.section_count > 0,
               scopeEligible: pathsTarget.scope === 'drilling'
                 && !pathsTarget.well.drilling_is_deleted
                 && !['final_review', 'completed'].includes(scopeState(pathsTarget.well, pathsTarget.scope).status),
             }
           : null}
-        initialTab={pathsInitialTab}
+        initialTab={pathsTarget?.tab ?? 0}
         onOpenSettings={tab => navigate('/rig-well/wellbore-settings', { state: {
           returnTo: `${location.pathname}${location.search}`,
           wellId: pathsTarget?.well.id,
           scope: pathsTarget?.scope,
           tab,
           blockFilter,
+          policyFilter,
+          sessionKey,
         } })}
         onAddMainHoleRevision={() => {
           if (pathsTarget) {
             const target = pathsTarget
             setPathsTarget(null)
-            setAdjustTarget(target)
+            setAdjustTarget({ ...target, intent: 'add-main-hole' })
           }
         }}
         onConfigureInitialPaths={() => {

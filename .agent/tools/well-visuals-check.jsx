@@ -17,6 +17,11 @@ globalThis.ResizeObserver = class {
   disconnect() {}
 }
 window.ResizeObserver = globalThis.ResizeObserver
+window.HTMLCanvasElement.prototype.getContext = () => ({ measureText: text => ({ width: String(text).length * 7 }) })
+Object.defineProperties(window.HTMLElement.prototype, {
+  clientWidth: { configurable: true, get: () => 620 }, clientHeight: { configurable: true, get: () => 400 },
+})
+window.HTMLElement.prototype.getBoundingClientRect = () => new window.DOMRect(0, 0, 620, 400)
 window.matchMedia = window.matchMedia || (() => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, media: '', dispatchEvent: () => false }))
 
 const { act } = await import('react')
@@ -24,6 +29,10 @@ const { MemoryRouter } = await import('react-router-dom')
 const { createRoot } = await import('react-dom/client')
 const { AuthProvider } = await import('../../frontend/src/context/AuthContext')
 const { default: WellPathPage } = await import('../../frontend/src/pages/operations/WellPath')
+const { getRegisteredChartOption } = await import('../../frontend/src/lib/chartExport')
+const { surveyTracks } = await import('../../frontend/src/lib/wellPath')
+const { buildSurveyRunOption, buildWellTrajectoryOption } = await import('../../frontend/src/lib/operationsCharts')
+const { surveyRunTables } = await import('../../frontend/src/lib/wellBundlePdf')
 
 const station = (md, inc, azi, dls, extra = {}) => ({
   md_m: md, inc_deg: inc, azi_deg: azi, tvd_m: md * 0.98, ns_m: md * 0.02, ew_m: md * 0.01, vsec_m: md * 0.021,
@@ -91,12 +100,27 @@ const payload = {
   generated_at: '2026-11-20T10:00:00+00:00',
 }
 
+const anchor = { is_anchor: true, interval_valid: false }
+const run = (path_id, report_id, datum, shift, parent_path_id = null) => ({
+  path_id, parent_path_id, report_id, datum, notes: [],
+  anchor_basis: shift === null ? 'Unresolved tie-in: first-station coordinates required. No verified connection to the parent is drawn.' : 'Recorded first station; no parent tie-in inferred',
+  curve: shift === null ? [] : [station(400, 20, 90, null, { ...anchor, tvd_m: 380, vsec_m: shift }), station(410, 20, 90, 0, { tvd_m: 390, vsec_m: shift + 4 })],
+  intervals: shift === null ? [] : [{ ...payload.intervals[0], from_md_m: 400, to_md_m: 410, delta_md_m: 10, recorded_dls_deg_per_30m: shift }],
+  stations: (shift === null ? [400] : [400, 410]).map(md => ({ source_survey_id: `${path_id}-${report_id}-${md}`,
+    path_id, section_instance_id: `wb-${path_id}`, report_id, station_no: 1, md_m: String(md), tvd_m: shift === null ? null : '380',
+    inc_deg: '20', azi_deg: '90', source: 'recorded workbook', source_page: 4, confidence: '1.000' })),
+})
+const branchPayload = { ...payload, curve: [], intervals: [], survey_stations: [], is_surveyed: false, comparable: false,
+  comparison_basis: 'Branch or reference selection must be confirmed before comparing planned and actual positions.',
+  survey_branches: [run('ph', 'r1', 'KB', 1), run('st', 'r1', 'KB', 80, 'ph'), run('st', 'r2', 'RT', null, 'ph')] }
+let reading = payload
+
 globalThis.fetch = async (path) => {
   const url = String(path)
   if (url === '/api/v1/auth/refresh') return Response.json({ access_token: 'test' })
   if (url === '/api/v1/auth/me') return Response.json({ is_owner: false, permission_keys: ['ops-report:read', 'ops-dashboard:read', 'ops-analytics:read'] })
   if (url === '/api/v1/operations/scope-reference') return Response.json({ document_types: [], rigs: [], wells: [{ id: 'w1', display_name: 'OGUALI-19WD', rig_id: '', rig_code: '', rig_name: '', block_code: '', drilling_available: true, completion_available: false }] })
-  if (url.startsWith('/api/v1/operations/well-path')) return Response.json(payload)
+  if (url.startsWith('/api/v1/operations/well-path')) return Response.json(reading)
   throw new Error(`Unexpected request: ${url}`)
 }
 
@@ -199,6 +223,51 @@ assertLaneApart(denseLane.map(row => row.y).sort((a, b) => a - b), 'dense lane l
 await act(async () => denseRoot.unmount())
 
 await act(async () => root.unmount())
+
+reading = branchPayload
+const branchRoot = createRoot(document.getElementById('root'))
+await act(async () => branchRoot.render(<AuthProvider><MemoryRouter initialEntries={['/operations/well-path?well=w1&scope=drilling']}><WellPathPage /></MemoryRouter></AuthProvider>))
+has('Separate survey runs', 'the separate run explorer is available')
+assert.ok(!text().includes('No survey has been recorded'))
+assert.equal(document.querySelector('svg[aria-label*="well construction on measured depth"]').textContent.includes('Last station'), false)
+const runChoice = label => [...document.querySelectorAll('select')].find(node => node.labels?.[0]?.textContent === label)
+const chooseRun = async (label, index) => {
+  const select = runChoice(label)
+  assert.equal(select.options.length, 3)
+  await act(async () => { select.selectedIndex = index; select.dispatchEvent(new window.Event('change', { bubbles: true })) })
+}
+const projectedData = () => {
+  const charts = document.querySelectorAll('[data-chart-key="survey-run-geometry"] [data-chart-precision]')
+  const option = getRegisteredChartOption(charts[1])
+  assert.equal(option.series.length, 1, 'At equal MD, only the chosen run supplies the series and no report marker is attached')
+  return option.series[0].data.map(row => row.value)
+}
+assert.deepEqual(projectedData(), [[1, 380], [5, 390]])
+await chooseRun('Survey run', 1)
+assert.deepEqual(projectedData(), [[80, 380], [84, 390]])
+assert.ok(document.querySelector('svg[aria-label="Dogleg severity by survey interval"]'))
+await chooseRun('Survey run', 2)
+has('Unresolved tie-in', 'the unresolved run is named')
+has('recorded station evidence', 'unresolved evidence stays visible')
+assert.ok(!document.querySelector('[data-chart-key="survey-run-geometry"]'), 'no line for the unresolved run')
+await chooseRun('Diagram survey run', 1)
+const branchSection = document.querySelector('svg[aria-label*="vertical section on true vertical depth"]')
+assert.equal(branchSection.querySelectorAll('polyline').length, 1, 'diagram draws one run, not a parent segment')
+assert.ok(!branchSection.textContent.includes('unsurveyed'), 'whole-well report depth is not attached to a selected branch')
+await chooseRun('Diagram survey run', 2)
+assert.ok(!document.querySelector('svg[aria-label*="vertical section on true vertical depth"]'))
+
+const tracks = surveyTracks(branchPayload)
+assert.equal(new Set(tracks.map(track => track.id)).size, 3)
+assert.equal(buildWellTrajectoryOption(branchPayload), null, 'bundle cannot fall back to a whole-well chart for separate runs')
+assert.deepEqual(tracks.map(track => buildSurveyRunOption(track)?.series[0].data ?? []), [[[1, 380], [5, 390]], [[80, 380], [84, 390]], []])
+const tables = tracks.map(track => surveyRunTables('drilling', track))
+assert.equal(tables[2].length, 1, 'unresolved run exports recorded evidence, not calculated geometry')
+assert.ok(tables[2][0].title.includes('RT · report r2'))
+assert.equal(tables[2][0].body[0][1], '—')
+assert.ok(tables[2][0].body[0].includes('wb-st'))
+assert.ok(tables[2][0].body[0].at(-1).includes('st-r2-400'))
+await act(async () => branchRoot.unmount())
 window.close()
 console.log('Well visuals: marker/survey separation, interval severity, two axis-labelled drawings, non-overlapping lane labels, snapshot and source drawer passed.')
 process.exit(0)

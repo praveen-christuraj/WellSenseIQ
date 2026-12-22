@@ -1,6 +1,7 @@
 import os
 import tempfile
 from decimal import Decimal
+from io import BytesIO
 
 _db_path = tempfile.mktemp(suffix=".sqlite3")
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{_db_path}"
@@ -8,11 +9,13 @@ os.environ["SECRET_KEY"] = "test-only-secret-do-not-deploy-12345"
 
 import pytest
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 
 from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
 from app.main import app
 from app.models import AuditLog, Organization, Permission, Role, User
+from app.schemas.invoice_processing import InvoiceApprovalCategoryOut, InvoiceApprovalQueueItem, InvoiceDetailOut
 
 CAPABILITIES = [
     *(f"master-data:{action}" for action in ("read", "create", "update", "delete", "restore", "permanent-delete", "import", "export")),
@@ -217,6 +220,15 @@ def login_workspace_user(client, organization_slug, email):
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
 
+def workspace_owner(client, headers):
+    # Both workspaces deliberately have an owner with the same email.
+    response = client.get("/api/v1/auth/me", headers=headers)
+    assert response.status_code == 200, response.text
+    owner = response.json()
+    assert owner["is_owner"] is True and owner["email"] == "owner@example.com"
+    return owner
+
+
 def create_approval_categories(client, headers, role_users=None, designations=None):
     """Configure one member per stage; the owner may legitimately hold all four."""
     role_users = role_users or {}
@@ -224,19 +236,19 @@ def create_approval_categories(client, headers, role_users=None, designations=No
         "prepared": "Cost Engineer", "checked": "Senior Cost Analyst",
         "verified": "Finance Manager", "approved": "Country Manager",
     }
-    with SessionLocal() as db:
-        owner = db.query(User).join(User.roles).filter(
-            User.email == "owner@example.com", Role.is_owner.is_(True),
-        ).first()
-        owner_id = owner.id
+    owner_id = workspace_owner(client, headers)["id"]
     people = {}
     for role in DIGITAL_PERMISSIONS:
+        user_id = role_users.get(role, owner_id)
         response = client.put(f"{APPROVAL_CATEGORY_BASE}/{role}", headers=headers, json={"members": [{
-            "user_id": role_users.get(role, owner_id),
+            "user_id": user_id,
             "designation": designations.get(role, ""),
             "is_active": True,
         }]})
         assert response.status_code == 200, response.text
+        category = InvoiceApprovalCategoryOut.model_validate(response.json())
+        assert category.signoff_role == role
+        assert [member.user_id for member in category.members] == [user_id]
         people[role] = response.json()["members"][0]
     return people
 
@@ -248,22 +260,36 @@ def all_approvals(people):
     } for role in DIGITAL_PERMISSIONS]
 
 
+def invoice_detail(response, invoice_id, status_code=200):
+    assert response.status_code == status_code, response.text
+    payload = response.json()
+    detail = InvoiceDetailOut.model_validate(payload)
+    assert detail.id == invoice_id
+    return payload
+
+
+def approval_queue(client, headers, scope="pending"):
+    response = client.get(f"/api/v1/invoice-processing/approvals?scope={scope}", headers=headers)
+    assert response.status_code == 200, response.text
+    return [InvoiceApprovalQueueItem.model_validate(item) for item in response.json()]
+
+
 def complete_digital_approval(client, headers, invoice_id):
-    detail = client.get(f"/api/v1/invoice-processing/invoices/{invoice_id}", headers=headers)
-    assert detail.status_code == 200, detail.text
-    submitted = client.post(f"/api/v1/invoice-processing/invoices/{invoice_id}/approval", headers=headers, json={
-        "action": "submit", "expected_revision": detail.json()["revision"], "remarks": "Prepared",
-    })
-    assert submitted.status_code == 200, submitted.text
-    current = submitted.json()
-    assert current["approval_status"] == "pending_check"
-    for expected in ("pending_verification", "pending_approval", "approved"):
-        current = client.post(f"/api/v1/invoice-processing/invoices/{invoice_id}/approval", headers=headers, json={
-            "action": "approve", "expected_revision": current["revision"], "remarks": expected,
+    url = f"/api/v1/invoice-processing/invoices/{invoice_id}"
+    current = invoice_detail(client.get(url, headers=headers), invoice_id)
+    for action, expected in (
+        ("submit", "pending_check"),
+        ("approve", "pending_verification"),
+        ("approve", "pending_approval"),
+        ("approve", "approved"),
+    ):
+        revision = current["revision"]
+        response = client.post(f"{url}/approval", headers=headers, json={
+            "action": action, "expected_revision": revision, "remarks": expected,
         })
-        assert current.status_code == 200, current.text
-        assert current.json()["approval_status"] == expected
-    return current.json()
+        current = invoice_detail(response, invoice_id)
+        assert current["approval_status"] == expected and current["revision"] == revision + 1
+    return current
 
 
 def test_idvs_calculations_workflow_documents_dashboard_and_tenant_isolation():
@@ -304,18 +330,8 @@ def test_idvs_calculations_workflow_documents_dashboard_and_tenant_isolation():
         assert client.post(f"/api/v1/invoice-processing/invoices/{row['id']}/workflow", headers=north, json={
             "action": "submit", "action_date": "2026-01-04", "remarks": "Too early",
         }).status_code == 409
-        approved = complete_digital_approval(client, north, row["id"])
-        assert approved["approval_status"] == "approved"
-        assert {item["role"]: item["user_id"] for item in approved["approvals"]} == {
-            role: people[role]["user_id"] for role in DIGITAL_PERMISSIONS
-        }
-        assert approved["signatures"][0]["name"] == "Test Owner"
-        row = {**payload, "expected_revision": approved["revision"]}
-        approved_locked = client.put(f"/api/v1/invoice-processing/invoices/{approved['id']}", headers=north, json=row)
-        assert approved_locked.status_code == 409
-
-        # A Draft remains editable, including replacement of its unique-per-invoice
-        # payment split rows; the revision guard protects concurrent sessions.
+        # A draft remains editable before approval, including replacement of its
+        # unique-per-invoice payment split rows; the revision guard still applies.
         draft_update = {**payload, "service_description": "Corrected completion equipment", "expected_revision": row["revision"]}
         updated = client.put(f"/api/v1/invoice-processing/invoices/{row['id']}", headers=north, json=draft_update)
         assert updated.status_code == 200, updated.text
@@ -324,13 +340,26 @@ def test_idvs_calculations_workflow_documents_dashboard_and_tenant_isolation():
         assert len(row["payment_splits"]) == 2
         stale = client.put(f"/api/v1/invoice-processing/invoices/{row['id']}", headers=north, json={**draft_update, "expected_revision": 0})
         assert stale.status_code == 409
-        reopened = client.post(f"/api/v1/invoice-processing/invoices/{row['id']}/approval", headers=north, json={
-            "action": "reopen", "expected_revision": row["revision"], "remarks": "Correct source detail",
+        invoice_url = f"/api/v1/invoice-processing/invoices/{row['id']}"
+        approved = complete_digital_approval(client, north, row["id"])
+        assert {item["role"]: item["user_id"] for item in approved["approval_assignments"]} == {
+            role: people[role]["user_id"] for role in DIGITAL_PERMISSIONS
+        }
+        assert approved["signatures"][0]["name"] == "Test Owner"
+        approved_locked = client.put(invoice_url, headers=north, json={**draft_update, "expected_revision": approved["revision"]})
+        assert approved_locked.status_code == 409, approved_locked.text
+        reopened = client.post(f"{invoice_url}/approval", headers=north, json={
+            "action": "reopen", "expected_revision": approved["revision"], "remarks": "Correct source detail",
         })
-        assert reopened.status_code == 200, reopened.text
-        row = reopened.json()
-        assert row["approval_status"] == "draft" and row["approval_cycle"] == 2
+        row = invoice_detail(reopened, approved["id"])
+        assert row["approval_status"] == "returned" and row["approval_cycle"] == 1
         assert [event["action"] for event in row["approval_events"]] == ["submitted", "checked", "verified", "approved", "reopened"]
+        blocked = client.post(f"{invoice_url}/workflow", headers=north, json={
+            "action": "submit", "action_date": "2026-01-04", "remarks": "Approval was reopened",
+        })
+        assert blocked.status_code == 409, blocked.text
+        row = complete_digital_approval(client, north, row["id"])
+        assert row["approval_cycle"] == 2
 
         # Cross-tenant identifiers never resolve, and workflow order is server-enforced.
         assert client.get(f"/api/v1/invoice-processing/invoices/{row['id']}", headers=south).status_code == 404
@@ -372,13 +401,21 @@ def test_idvs_calculations_workflow_documents_dashboard_and_tenant_isolation():
         assert opened.status_code == 200
         assert opened.headers["content-disposition"].startswith("inline")
         assert opened.content.startswith(b"%PDF")
+        workbook = Workbook()
+        workbook.active.append(["Item", "Quantity"])
+        workbook.active.append(["Packers", 2])
+        with BytesIO() as stream:
+            workbook.save(stream)
+            workbook_bytes = stream.getvalue()
         spreadsheet = client.post(f"/api/v1/invoice-processing/invoices/{row['id']}/attachments", headers=north,
-            files={"files": ("support.xlsx", b"workbook bytes", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            files={"files": ("support.xlsx", workbook_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
         )
-        assert spreadsheet.status_code == 201
+        assert spreadsheet.status_code == 201, spreadsheet.text
         assert spreadsheet.json()[0]["is_pdf"] is False and spreadsheet.json()[0]["can_inline"] is False
         downloaded = client.get(f"/api/v1/invoice-processing/attachments/{spreadsheet.json()[0]['id']}/content?inline=true", headers=north)
+        assert downloaded.status_code == 200, downloaded.text
         assert downloaded.headers["content-disposition"].startswith("attachment")
+        assert downloaded.content == workbook_bytes
         oversized = client.post(
             f"/api/v1/invoice-processing/invoices/{row['id']}/attachments", headers=north,
             files={"files": ("too-large.pdf", b"x" * (25 * 1024 * 1024 + 1), "application/pdf")},
@@ -397,16 +434,22 @@ def test_idvs_calculations_workflow_documents_dashboard_and_tenant_isolation():
         assert {row["currency_code"] for row in data["ageing_rows"]} == {"USD"}
         assert data["recent_activity"][0]["action_label"] == "Paid date recorded"
         assert data["recent_activity"][0]["invoice_id"] == row["id"]
-        assert data["approval_approved_count"] == 1 and data["approval_pending_check_count"] == 1
-        assert data["approval_status_counts"][-2]["status"] == "approved"
+        assert data["approval_approved_count"] == 1 and data["approval_pending_check_count"] == 0
+        approval_counts = {item["status"]: item["count"] for item in data["approval_status_counts"]}
+        assert approval_counts["approved"] == 1 and sum(approval_counts.values()) == 1
         assert data["approval_awaiting_me_count"] == 0
         assert data["approval_awaiting_me_rows"] == []
-        assert len(data["recent_approval_activity"]) == 6
-        approval_queue = client.get("/api/v1/invoice-processing/approvals", headers=north).json()
-        assert len(approval_queue) == 1 and approval_queue[0]["current_role"] == "checked"
-        register = client.get("/api/v1/invoice-processing/invoices", headers=north).json()
-        assert register[0]["approval_status"] == "draft"
-        assert register[0]["current_approval_assignee"] == "Test Owner"
+        events = [item for item in reversed(data["recent_approval_activity"]) if item["invoice_id"] == row["id"]]
+        assert [(event["cycle"], event["action"]) for event in events] == [
+            (1, "submitted"), (1, "checked"), (1, "verified"), (1, "approved"), (1, "reopened"),
+            (2, "submitted"), (2, "checked"), (2, "verified"), (2, "approved"),
+        ]
+        assert approval_queue(client, north) == []
+        register = client.get("/api/v1/invoice-processing/invoices", headers=north)
+        assert register.status_code == 200, register.text
+        assert [(item["id"], item["approval_status"], item["current_approval_assignee"]) for item in register.json()] == [
+            (row["id"], "approved", ""),
+        ]
         assert client.post("/api/v1/invoice-processing/export-audit", headers=north, json={
             "module": "idvs", "format": "pdf", "record_count": 1, "detail": row["idvs_number"],
         }).status_code == 204
@@ -518,23 +561,33 @@ def test_idvs_day_count_digital_approval_categories_and_shared_signers():
         location, category, term = create_configuration(client, headers, vendor, block)
         people = create_approval_categories(client, headers)
         # Creator memberships default each stage to the owner; any role may be changed to another eligible workspace user.
-        with SessionLocal() as db:
-            owner_id = db.query(User).join(User.roles).filter(User.email == "owner@example.com", Role.is_owner.is_(True)).one().id
-        assert [item["members"][0]["user_id"] for item in client.get(APPROVAL_CATEGORY_BASE, headers=headers).json()] == [owner_id] * 4
+        owner = workspace_owner(client, headers)
+        assert owner["organization_slug"] == "north"
+        owner_id = owner["id"]
+        configuration = client.get("/api/v1/invoice-processing/configuration", headers=headers)
+        assert configuration.status_code == 200, configuration.text
+        assert {
+            category.signoff_role: [member.user_id for member in category.members]
+            for category in map(InvoiceApprovalCategoryOut.model_validate, configuration.json()["approval_categories"])
+        } == {role: [owner_id] for role in DIGITAL_PERMISSIONS}
         duplicate = client.put(f"{APPROVAL_CATEGORY_BASE}/prepared", headers=headers, json={"members": [{
             "user_id": owner_id, "designation": "Cost Engineer", "is_active": True,
         }, {"user_id": owner_id, "designation": "Duplicate", "is_active": True}]})
         assert duplicate.status_code == 422, duplicate.text
         assert client.put(f"{APPROVAL_CATEGORY_BASE}/not-a-role", headers=headers, json={"members": []}).status_code == 404
-        cross_tenant = client.put(f"{APPROVAL_CATEGORY_BASE}/checked", headers=login(client, "south"), json={"members": [{
+        south = login(client, "south")
+        south_owner = workspace_owner(client, south)
+        assert south_owner["organization_slug"] == "south" and south_owner["id"] != owner_id
+        cross_tenant = client.put(f"{APPROVAL_CATEGORY_BASE}/checked", headers=south, json={"members": [{
             "user_id": owner_id, "designation": "Outside workspace", "is_active": True,
         }]})
         assert cross_tenant.status_code == 422, cross_tenant.text
-        references = client.get("/api/v1/invoice-processing/reference", headers=headers).json()
-        assert len(references["approval_categories"]) == 4
-        assert references["approval_categories"][0]["members"][0]["full_name"] == "Test Owner"
-        configuration = client.get("/api/v1/invoice-processing/configuration", headers=headers).json()
-        assert len(configuration["approval_categories"]) == 4
+        reference = client.get("/api/v1/invoice-processing/reference", headers=headers)
+        assert reference.status_code == 200, reference.text
+        assert {
+            category.signoff_role: [(member.user_id, member.full_name) for member in category.members]
+            for category in map(InvoiceApprovalCategoryOut.model_validate, reference.json()["approval_categories"])
+        } == {role: [(owner_id, "Test Owner")] for role in DIGITAL_PERMISSIONS}
 
         # Days are ignored (stored as 1) while the IDVS day count is off, so totals keep the qty × price pattern.
         payload = invoice_payload(vendor, order, block, rig, well, location, category, term)
@@ -546,6 +599,8 @@ def test_idvs_day_count_digital_approval_categories_and_shared_signers():
         created = client.post("/api/v1/invoice-processing/invoices", headers=headers, json=payload)
         assert created.status_code == 201, created.text
         row = created.json()
+        InvoiceDetailOut.model_validate(row)
+        invoice_url = f"/api/v1/invoice-processing/invoices/{row['id']}"
         assert row["day_count_enabled"] is False
         line = row["lines"][0]
         assert Decimal(line["invoice_days"]) == Decimal("1") and Decimal(line["verified_days"]) == Decimal("1")
@@ -555,17 +610,27 @@ def test_idvs_day_count_digital_approval_categories_and_shared_signers():
         assert signatures["approved"]["user_id"] == people["approved"]["user_id"]
         assert signatures["prepared"]["status"] == "pending"
         # Shared users are valid, but every sign-off remains unsigned until its own action.
-        assert len({item["user_id"] for item in row["approvals"]}) == 1
+        assert {item["role"]: item["user_id"] for item in row["approval_assignments"]} == dict.fromkeys(DIGITAL_PERMISSIONS, owner_id)
         assert all(item["status"] == "pending" and item["signed_at"] is None for item in row["signatures"])
+        other = create_workspace_user("north", "prepare-only-member@example.com", "Other Preparer", [
+            DIGITAL_PERMISSIONS["prepared"], DIGITAL_PERMISSIONS["checked"],
+        ])
+        prepared_category = client.put(f"{APPROVAL_CATEGORY_BASE}/prepared", headers=headers, json={"members": [
+            {"user_id": owner_id, "designation": "Cost Engineer"}, {"user_id": other},
+        ]})
+        assert prepared_category.status_code == 200, prepared_category.text
         wrong_role = {**payload, "expected_revision": row["revision"], "approvals": [
-            {"role": "checked", "user_id": people["prepared"]["user_id"]},
+            {"role": "checked", "user_id": other},
         ]}
-        assert client.put(f"/api/v1/invoice-processing/invoices/{row['id']}", headers=headers, json=wrong_role).status_code == 422
+        wrong_role_response = client.put(invoice_url, headers=headers, json=wrong_role)
+        assert wrong_role_response.status_code == 422, wrong_role_response.text
+        assert "not configured under Checked By" in wrong_role_response.json()["detail"]
         repeated = {**payload, "expected_revision": row["revision"], "approvals": [
-            {"role": "prepared", "user_id": people["prepared"]["user_id"]},
-            {"role": "prepared", "user_id": people["checked"]["user_id"]},
+            {"role": "prepared", "user_id": owner_id}, {"role": "prepared", "user_id": other},
         ]}
-        assert client.put(f"/api/v1/invoice-processing/invoices/{row['id']}", headers=headers, json=repeated).status_code == 422
+        duplicate_assignment = client.put(invoice_url, headers=headers, json=repeated)
+        assert duplicate_assignment.status_code == 422, duplicate_assignment.text
+        assert "Each sign-off role can be assigned only once" in duplicate_assignment.text
 
         # With the day count on, total = qty × days × unit price on both sides.
         payload.update({"day_count_enabled": True, "expected_revision": row["revision"]})
@@ -588,20 +653,39 @@ def test_idvs_day_count_digital_approval_categories_and_shared_signers():
         assert client.put(f"/api/v1/invoice-processing/invoices/{row['id']}", headers=headers, json={**payload, "expected_revision": row["revision"] + 1}).status_code == 422
         payload["lines"][0]["invoice_days"] = "3"
 
-        # Every unsigned stage must be present before submission; a shared user still signs sequentially.
-        incomplete = client.post(f"/api/v1/invoice-processing/invoices/{row['id']}/approval", headers=headers, json={
-            "action": "submit", "expected_revision": row["revision"], "remarks": "Incomplete chain",
+        # An incomplete assignment list can be saved as a draft, but it cannot be submitted.
+        current = invoice_detail(defaulted, row["id"])
+        for omitted_role, expected_code, message in (
+            ("prepared", 403, "Only the assigned Prepared By user"),
+            ("checked", 422, "Assign Checked By"),
+        ):
+            saved = client.put(invoice_url, headers=headers, json={
+                **payload, "expected_revision": current["revision"],
+                "approvals": [item for item in all_approvals(people) if item["role"] != omitted_role],
+            })
+            current = invoice_detail(saved, row["id"])
+            blocked = client.post(f"{invoice_url}/approval", headers=headers, json={
+                "action": "submit", "expected_revision": current["revision"], "remarks": "Incomplete chain",
+            })
+            assert blocked.status_code == expected_code, blocked.text
+            assert message in blocked.json()["detail"]
+            unchanged = invoice_detail(client.get(invoice_url, headers=headers), row["id"])
+            assert unchanged["approval_status"] == "draft" and unchanged["approval_events"] == []
+            assert unchanged["revision"] == current["revision"]
+        saved = client.put(invoice_url, headers=headers, json={**payload, "expected_revision": current["revision"]})
+        current = invoice_detail(saved, row["id"])
+        submitted = client.post(f"{invoice_url}/approval", headers=headers, json={
+            "action": "submit", "expected_revision": current["revision"], "remarks": "Complete chain",
         })
-        assert incomplete.status_code == 200, incomplete.text
-        current = incomplete.json()
+        current = invoice_detail(submitted, row["id"])
         assert current["approval_status"] == "pending_check"
-        assert current["signatures"][0]["status"] == "signed"
         assert [item["status"] for item in current["signatures"]] == ["signed", "pending", "pending", "pending"]
-        assert current["signatures"][0]["acted_at"] is not None
+        assert current["signatures"][0]["signed_at"] is not None
         for expected in ("pending_verification", "pending_approval", "approved"):
-            current = client.post(f"/api/v1/invoice-processing/invoices/{row['id']}/approval", headers=headers, json={
+            response = client.post(f"{invoice_url}/approval", headers=headers, json={
                 "action": "approve", "expected_revision": current["revision"], "remarks": expected,
-            }).json()
+            })
+            current = invoice_detail(response, row["id"])
             assert current["approval_status"] == expected
         assert all(item["status"] == "signed" for item in current["signatures"])
         assert [event["action"] for event in current["approval_events"]] == ["submitted", "checked", "verified", "approved"]
@@ -633,32 +717,33 @@ def test_idvs_day_count_digital_approval_categories_and_shared_signers():
             "action": "approve", "expected_revision": current["revision"] - 1, "remarks": "Stale",
         })
         assert stale_action.status_code == 409, stale_action.text
-        rejected = client.post(f"/api/v1/invoice-processing/invoices/{row['id']}/approval", headers=headers, json={
-            "action": "return", "expected_revision": current["revision"], "remarks": "Check the rate",
-        })
-        assert rejected.status_code == 422, rejected.text
-        returned_stage = client.post(f"/api/v1/invoice-processing/invoices/{row['id']}/approval", headers=headers, json={
-            "action": "return", "expected_revision": current["revision"], "remarks": "Check the rate",
-        })
-        assert returned_stage.status_code == 200, returned_stage.text
-        current = returned_stage.json()
-        assert current["approval_status"] == "returned" and current["current_approval_role"] == "prepared"
-        empty_return = client.post(f"/api/v1/invoice-processing/invoices/{row['id']}/approval", headers=headers, json={
+        empty_return = client.post(f"{invoice_url}/approval", headers=headers, json={
             "action": "return", "expected_revision": current["revision"], "remarks": "  ",
         })
         assert empty_return.status_code == 422, empty_return.text
-        missing_prepared = {**payload, "expected_revision": current["revision"], "approvals": [
-            {"role": role, "user_id": people[role]["user_id"]} for role in ("checked", "verified", "approved")
-        ]}
-        assert client.put(f"/api/v1/invoice-processing/invoices/{row['id']}", headers=headers, json=missing_prepared).status_code == 422
+        returned_stage = client.post(f"{invoice_url}/approval", headers=headers, json={
+            "action": "return", "expected_revision": current["revision"], "remarks": "Check the rate",
+        })
+        current = invoice_detail(returned_stage, row["id"])
+        assert current["approval_status"] == "returned" and current["current_approval_role"] == "prepared"
+        assert current["approval_events"][-1]["remarks"] == "Check the rate"
+        repeated_return = client.post(f"{invoice_url}/approval", headers=headers, json={
+            "action": "return", "expected_revision": current["revision"], "remarks": "Already returned",
+        })
+        assert repeated_return.status_code == 409, repeated_return.text
 
-        # Configuring an inactive membership prevents new assignments without changing signed snapshots.
-        client.put(f"{APPROVAL_CATEGORY_BASE}/approved", headers=headers, json={"members": [{
-            **people["approved"], "is_active": False,
+        # Configuring an inactive membership prevents new assignments without changing the stored ones.
+        inactivated = client.put(f"{APPROVAL_CATEGORY_BASE}/approved", headers=headers, json={"members": [{
+            "user_id": owner_id, "designation": people["approved"]["designation"], "is_active": False,
         }]})
-        current = client.get(f"/api/v1/invoice-processing/invoices/{row['id']}", headers=headers).json()
-        assert current["signatures"][-1]["name"] == "Test Owner"
-        assert current["signatures"][-1]["status"] == "pending"
+        assert inactivated.status_code == 200, inactivated.text
+        denied = client.post("/api/v1/invoice-processing/invoices", headers=headers, json={**payload, "invoice_number": "INV-INACTIVE"})
+        assert denied.status_code == 422, denied.text
+        assert "not configured under Approved By" in denied.json()["detail"]
+        stored = invoice_detail(client.get(invoice_url, headers=headers), row["id"])
+        assert stored["revision"] == current["revision"] and stored["signatures"] == current["signatures"]
+        assert stored["signatures"][-1]["name"] == "Test Owner"
+        assert stored["signatures"][-1]["status"] == "pending"
         with SessionLocal() as db:
             audited = {(entry.action, entry.entity_type) for entry in db.query(AuditLog).all()}
             assert {("approval_submit", "invoice_idvs"), ("approval_checked", "invoice_idvs"),
@@ -670,9 +755,6 @@ def test_digital_approval_roles_access_reassignment_and_return():
         headers = login(client)
         vendor, order, block, rig, well = create_commercial_scope(client, headers)
         location, category, term = create_configuration(client, headers, vendor, block)
-        people = create_approval_categories(client, headers)
-        with SessionLocal() as db:
-            owner_id = db.query(User).join(User.roles).filter(User.email == "owner@example.com", Role.is_owner.is_(True)).one().id
         role_users = {}
         for role, permission in DIGITAL_PERMISSIONS.items():
             role_users[role] = create_workspace_user("north", f"{role}@example.com", f"{role.title()} User", [permission])
@@ -695,11 +777,13 @@ def test_digital_approval_roles_access_reassignment_and_return():
         submitted = client.post(f"{invoice_url}/approval", headers=role_headers["prepared"], json={
             "action": "submit", "expected_revision": 0, "remarks": "Ready for checking",
         })
-        assert submitted.status_code == 200, submitted.text
-        current = submitted.json()
-        pending = client.get("/api/v1/invoice-processing/approvals?scope=pending", headers=role_headers["checked"]).json()
-        assert len(pending) == 1 and pending[0]["is_current"] is True
-        assert client.get("/api/v1/invoice-processing/approvals?scope=pending", headers=role_headers["verified"]).json() == []
+        current = invoice_detail(submitted, invoice_id)
+        assert current["approval_status"] == "pending_check" and current["revision"] == 1
+        pending = approval_queue(client, role_headers["checked"])
+        assert [(item.invoice_id, item.assignment_role, item.current_role, item.is_current) for item in pending] == [
+            (invoice_id, "checked", "checked", True),
+        ]
+        assert approval_queue(client, role_headers["verified"]) == []
         assert client.get("/api/v1/invoice-processing/approvals?scope=invalid", headers=role_headers["checked"]).status_code == 422
         assert client.post(f"{invoice_url}/approval", headers=role_headers["prepared"], json={
             "action": "approve", "expected_revision": current["revision"], "remarks": "Wrong stage",
@@ -753,25 +837,32 @@ def test_digital_approval_roles_access_reassignment_and_return():
             "action": "reassign", "role": "approved", "user_id": new_approver,
             "designation": "Country Manager", "expected_revision": current["revision"], "remarks": "Approver on leave",
         })
-        assert replaced.status_code == 200, replaced.text
-        current = replaced.json()
-        assert current["approval_status"] == "pending_approval"
+        previous_revision = current["revision"]
+        current = invoice_detail(replaced, invoice_id)
+        assert current["approval_status"] == "pending_approval" and current["revision"] == previous_revision + 1
         assert [item["status"] for item in current["signatures"]] == ["signed", "signed", "signed", "pending"]
         assert current["signatures"][-1]["name"] == "New Approver"
         assert current["approval_events"][-1]["action"] == "reassigned"
         assert current["can_reassign_approval"] is True
         assert client.get(invoice_url, headers=role_headers["approved"]).status_code == 403
-        assert client.get(f"/api/v1/invoice-processing/approvals?scope=pending", headers=role_headers["approved"]).json() == []
+        assert approval_queue(client, role_headers["approved"]) == []
         new_approver_headers = login_workspace_user(client, "north", "new-approver@example.com")
-        assert len(client.get("/api/v1/invoice-processing/approvals?scope=pending", headers=new_approver_headers).json()) == 1
+        assert [(item.invoice_id, item.assignment_role) for item in approval_queue(client, new_approver_headers)] == [
+            (invoice_id, "approved"),
+        ]
         completed = client.post(f"{invoice_url}/approval", headers=new_approver_headers, json={
             "action": "approve", "expected_revision": current["revision"], "remarks": "Approved",
         })
-        assert completed.status_code == 200, completed.text
-        current = completed.json()
+        current = invoice_detail(completed, invoice_id)
         assert current["approval_status"] == "approved" and current["approval_completed_at"]
-        assert len(client.get("/api/v1/invoice-processing/approvals?scope=completed", headers=new_approver_headers).json()) == 1
-        assert client.get(f"/api/v1/invoice-processing/approvals?scope=pending", headers=new_approver_headers).json() == []
+        approval_time = next(item.acted_at for item in InvoiceDetailOut.model_validate(current).approval_assignments
+                             if item.role == "approved")
+        assert approval_time is not None and approval_time.utcoffset() is not None
+        assert [(item.invoice_id, item.assignment_role, item.assignment_status, item.acted_at)
+                for item in approval_queue(client, new_approver_headers, "completed")] == [
+            (invoice_id, "approved", "signed", approval_time),
+        ]
+        assert approval_queue(client, new_approver_headers) == []
 
         # Milestones are independent and still require their own capability plus digital approval.
         assert client.post(f"{invoice_url}/workflow", headers=role_headers["approved"], json={
@@ -1023,22 +1114,61 @@ def test_invoice_classification_filters_and_digital_assignment_snapshots():
             assert len(result.json()) == expected
         assert client.get('/api/v1/invoice-processing/invoices?block_category=jv', headers=south).json() == []
         assert client.get('/api/v1/invoice-processing/invoices?block_category=invalid', headers=north).status_code == 422
-        client.put(f"{APPROVAL_CATEGORY_BASE}/prepared", headers=north, json={"members": [{
-            **people['prepared'], "designation": "Senior Engineer", "is_active": True,
+        url = f"/api/v1/invoice-processing/invoices/{invoice['id']}"
+        owner_id = people['prepared']['user_id']
+        # The category's current designation is not the saved assignment override.
+        configured = client.put(f"{APPROVAL_CATEGORY_BASE}/prepared", headers=north, json={"members": [{
+            "user_id": owner_id, "designation": "Senior Engineer", "is_active": True,
         }]})
-        assert client.get(f"/api/v1/invoice-processing/invoices/{invoice['id']}", headers=north).json()['signatures'][0]['designation'] == 'Cost Engineer'
-        payload.update(expected_revision=invoice['revision'], block_category='own', approvals=all_approvals(people))
-        updated = client.put(f"/api/v1/invoice-processing/invoices/{invoice['id']}", headers=north, json=payload)
-        assert updated.status_code == 200, updated.text
-        assert updated.json()['signatures'][0]['designation'] == 'Senior Engineer'
-        assert updated.json()['block_category'] == 'own'
-        payload.pop('expected_revision')
-        payload.update(invoice_number='INV-SECOND', idvs_number='', block_category='jv')
-        second = client.post('/api/v1/invoice-processing/invoices', headers=north, json=payload)
+        assert configured.status_code == 200, configured.text
+        category_update = InvoiceApprovalCategoryOut.model_validate(configured.json())
+        assert category_update.signoff_role == 'prepared'
+        assert [(member.user_id, member.designation) for member in category_update.members] == [(owner_id, 'Senior Engineer')]
+        old = invoice_detail(client.get(url, headers=north), invoice['id'])
+        assert old['revision'] == invoice['revision']
+        assert {item['role']: item['designation'] for item in old['signatures']}['prepared'] == 'Cost Engineer'
+        updated = invoice_detail(client.put(url, headers=north, json={
+            **payload, 'expected_revision': old['revision'], 'block_category': 'own',
+        }), invoice['id'])
+        assert updated['block_category'] == 'own' and updated['revision'] == old['revision'] + 1
+        assert {item['role']: item['designation'] for item in updated['signatures']}['prepared'] == 'Cost Engineer'
+        signed = complete_digital_approval(client, north, invoice['id'])
+        signed_preparer = {item['role']: item for item in signed['signatures']}['prepared']
+        assert (signed_preparer['user_id'], signed_preparer['name'], signed_preparer['designation']) == (
+            owner_id, 'Test Owner', 'Cost Engineer',
+        )
+        assert signed_preparer['status'] == 'signed' and signed_preparer['signed_at'] is not None
+        assert all(item.signed_at is not None and item.signed_at.utcoffset() is not None
+                   for item in InvoiceDetailOut.model_validate(signed).signatures)
+
+        # The account profile has a live name; job title lives on the stage category.
+        with SessionLocal() as db:
+            organization = db.query(Organization).filter_by(slug='north').one()
+            profile = db.query(User).filter_by(id=owner_id, organization_id=organization.id).one()
+            profile.full_name = 'Renamed Owner'
+            db.commit()
+        live_profile = workspace_owner(client, north)
+        assert live_profile['id'] == owner_id and live_profile['full_name'] == 'Renamed Owner'
+        stored = invoice_detail(client.get(url, headers=north), invoice['id'])
+        assert stored['revision'] == signed['revision'] and stored['approval_status'] == 'approved'
+        assert {item['role']: item for item in stored['signatures']}['prepared'] == signed_preparer
+        assert stored['approval_events'] == signed['approval_events']
+
+        people['prepared'] = configured.json()['members'][0]
+        second = client.post('/api/v1/invoice-processing/invoices', headers=north, json={
+            **payload, 'invoice_number': 'INV-SECOND', 'idvs_number': '', 'approvals': all_approvals(people),
+        })
         assert second.status_code == 201, second.text
-        dashboard = client.get('/api/v1/invoice-processing/dashboard', headers=north).json()
-        assert dashboard['own_block_count'] == dashboard['jv_block_count'] == 1
-        assert {row['block_category'] for row in dashboard['block_rows']} == {'own', 'jv'}
+        second_detail = InvoiceDetailOut.model_validate(second.json())
+        new_preparer = {item.role: item for item in second_detail.signatures}['prepared']
+        assert (new_preparer.user_id, new_preparer.name, new_preparer.designation) == (
+            owner_id, 'Renamed Owner', 'Senior Engineer',
+        )
+        assert new_preparer.status == 'pending' and new_preparer.signed_at is None
+        dashboard = client.get('/api/v1/invoice-processing/dashboard', headers=north)
+        assert dashboard.status_code == 200, dashboard.text
+        assert dashboard.json()['own_block_count'] == dashboard.json()['jv_block_count'] == 1
+        assert {row['block_category'] for row in dashboard.json()['block_rows']} == {'own', 'jv'}
         deleted = client.post('/api/v1/invoice-processing/invoices/bulk-delete', headers=north, json={"ids": [invoice['id']]})
         assert deleted.status_code == 200
         assert len(client.get('/api/v1/invoice-processing/invoices/deleted?block_category=own', headers=north).json()) == 1

@@ -107,10 +107,8 @@ export type DailyCostCatalogueOption = {
   item_code: string; item_name: string; description: string; uom: string; captured_rate: string
   currency: string; revision_number: number; effective_date: string | null; display_name: string
   /**
-   * Section 5.5 eligibility: a live master item whose catalogue price is
-   * effective on or before today can be priced without an override (the
-   * server resolves and freezes the rate at save time). Baseline snapshot
-   * rows omit the flag and read as available.
+   * Reference availability as of today, not a quote for a sheet date.
+   * Do not use this flag or the current master price to accept/reject a charge.
    */
   rate_available?: boolean
   /** Master-data detail shown while adding a line; live reference rows only (baseline snapshots omit it). */
@@ -131,6 +129,17 @@ export type DailyCostReference = {
   charge_bases: ChargingBasis[]; quantity_units: DailyQuantityUnit[]; classifications: CostClassification[]
   consumable_categories: ConsumableCategory[]
   other_expense_types: DailyCostOtherExpenseTypeOption[]
+}
+
+/** An active item is a candidate, not a dated quote. Blank currency lets the
+ * server derive the price currency and FX from the AFE, lock or dated catalogue.
+ * Neither a current master rate nor a category allowance is a unit quote. */
+export const DAILY_CATALOGUE_AUTO_PRICE = {
+  currency: '', exchange_rate: null, override_rate: null, override_reason: '',
+} as const
+
+export function dailyCatalogueKey(kind: DailyCostCatalogueOption['item_kind'], id: string): string {
+  return `${kind}:${id}`
 }
 
 export type DailyCostRateOption = {
@@ -255,6 +264,7 @@ export type ConsumableScopeAssignment = {
   sub_activity_id: string
   /** `'keep'` keeps each line's section; otherwise one baseline section for all (consumables always carry a section). */
   section: 'keep' | string
+  section_instance_id?: string | null
   /** `'keep'` keeps each line's phase; `null` applies the whole section. */
   phase: 'keep' | string | null
   /** `'keep'` keeps each line's depth; `null` records no depth. */
@@ -272,7 +282,11 @@ export type DailyCostOtherExpenseInput = DailyCostLineBase & {
   expense_type: OtherExpenseType; expense_description: string
   quantity_unit: OtherExpenseUnit; unit_rate: string
 }
+export type DailyCostCommonAllocation = { worksheet_id: string; percent: string }
+
 export type DailyCostSavePayload = {
+  /** Omit to keep the saved split; an empty list explicitly clears it. */
+  common_allocations?: DailyCostCommonAllocation[]
   remarks: string
   usd_exchange_rate?: string | null
   lead_lag_kind: DailyLeadLagKind
@@ -409,6 +423,12 @@ export type DailyCostWellMudOverviewItem = {
   // Mud Chemicals on unplanned sections, already inside actual_mud_chemicals.
   unplanned_mud_chemicals?: string
 }
+export type DailyCostAttributionAmount = {
+  native_by_currency: Record<string, string>
+  standard_amount: string
+  amount_usd: string
+}
+
 /** One path worksheet (or the explicit Common bucket) under a sheet header. */
 export type DailyCostWorksheet = {
   id: string
@@ -422,16 +442,72 @@ export type DailyCostWorksheet = {
   line_count: number
   amount: string
   amount_usd: string
+  // Older servers omitted the normalized amount; never label native amounts as AFE currency.
+  standard_amount?: string
+  allocation_percent?: string
+  /** Common received by a path, or the undistributed residual on the Common row. */
+  distributed_amount?: DailyCostAttributionAmount
+  attributed_amount?: DailyCostAttributionAmount
   created_at: string | null
   updated_at: string | null
+}
+
+export const MAX_COMMON_ALLOCATION_TARGETS = 100
+
+/** Work in thousandths of one percentage point; no float rounding in validation. */
+export function commonAllocationUnits(percent: string): number | null {
+  const value = percent.trim()
+  if (!/^(?:\d{1,3}|\d{0,3}\.\d{1,3})$/.test(value)) return null
+  const [whole, fraction = ''] = value.split('.')
+  const units = Number(whole) * 1000 + Number(fraction.padEnd(3, '0'))
+  return units > 0 && units <= 100_000 ? units : null
+}
+
+export function commonAllocationPercent(units: number): string {
+  return (units / 1000).toFixed(3)
+}
+
+export function savedCommonAllocations(worksheets: DailyCostWorksheet[]): DailyCostCommonAllocation[] {
+  return worksheets.flatMap(sheet => {
+    const units = commonAllocationUnits(String(sheet.allocation_percent ?? ''))
+    return sheet.path_id && !sheet.is_common && units !== null
+      ? [{ worksheet_id: sheet.id, percent: commonAllocationPercent(units) }]
+      : []
+  })
+}
+
+export function validateCommonAllocations(
+  rows: DailyCostCommonAllocation[], eligibleIds: ReadonlySet<string>, saved: DailyCostCommonAllocation[],
+) {
+  const savedById = new Map(saved.map(row => [row.worksheet_id, commonAllocationUnits(row.percent)]))
+  const seen = new Set<string>()
+  let total = 0
+  let validShares = true
+  const errors = rows.map(row => {
+    const units = commonAllocationUnits(row.percent)
+    if (units === null) validShares = false
+    else total += units
+    const duplicate = seen.has(row.worksheet_id)
+    seen.add(row.worksheet_id)
+    if (duplicate) return 'Choose a different path. Each path can receive only one share.'
+    if (!eligibleIds.has(row.worksheet_id) && (!savedById.has(row.worksheet_id) || savedById.get(row.worksheet_id) !== units)) {
+      return 'This path is no longer eligible. Remove this rule or discard your changes.'
+    }
+    return units === null ? 'Enter 0.001 to 100.000 with at most three decimal places.' : ''
+  })
+  const totalError = rows.length > MAX_COMMON_ALLOCATION_TARGETS ? 'Use at most 100 path worksheets.'
+    : total > 100_000 ? 'The combined share cannot exceed 100.000%.' : ''
+  return { total: validShares ? total : null, errors, totalError, valid: !totalError && !errors.some(Boolean) }
 }
 
 export type DailyCostDay = {
   entry: DailyCostEntry; services: DailyCostServiceLine[]; consumables: DailyCostConsumableLine[]
   tangibles: DailyCostTangibleLine[]; other_expenses: DailyCostOtherExpenseLine[]
   comparison: DailyCostComparison; warnings: DailyCostWarning[]
-  /** Per-path cost columns for the printed sheet; empty until worksheets exist. */
+  /** Persisted worksheets and server-resolved open choices for this exact sheet date. */
   worksheets?: DailyCostWorksheet[]
+  worksheet_paths?: DailyCostPathOption[]
+  can_open_common_worksheet?: boolean
   progress: WellProgressScope | null
 }
 export type DailyCostPreview = {
@@ -441,6 +517,7 @@ export type DailyCostPreview = {
   total_cost: string; upa_total: string; npt_total: string
   total_cost_usd?: string; actual_depth?: string | null; depth_unit?: 'm'; section_depths?: DailyCostSectionDepth[]
   warnings: DailyCostWarning[]
+  worksheets?: DailyCostWorksheet[]
   /** Values of the unsaved sheet that look mistyped. Advice only; see `lib/entryChecks`. */
   entry_checks?: EntryCheck[]
 }

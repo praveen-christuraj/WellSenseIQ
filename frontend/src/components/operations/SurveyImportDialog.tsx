@@ -20,6 +20,44 @@ import {
 import { DeleteOutlineRounded, UploadRounded } from '@mui/icons-material'
 import { FormDialog } from '../Common'
 import { previewPlannedSurvey, previewSurvey, type OpsSurvey, type OpsSurveyPreview } from '../../lib/operations'
+import { occurrenceName, pathName, pathOption } from '../../lib/operationsAttribution'
+import { surveyChoices, surveyPathId, type SurveyPlacement } from '../../lib/wellPath'
+import type { PathTree } from '../../lib/drillingPaths'
+
+export function SurveyPlacementFields({ value, tree, wellId, disabled, prefix, onChange }: {
+  value: SurveyPlacement; tree: PathTree | null; wellId: string; disabled: boolean; prefix?: string
+  onChange: (value: SurveyPlacement) => void
+}) {
+  const { paths, sections } = surveyChoices(tree, wellId)
+  const path = surveyPathId(value, tree) ?? ''
+  const occurrence = value.section_instance_id ?? ''
+  const options = sections.filter(section => !path || section.path_id === path)
+  if (!paths.length && !path && !occurrence) return null
+  const label = (text: string) => prefix ? `${prefix} ${text.toLowerCase()}` : text
+  const select = { select: { native: true } } as const
+  return <Stack direction={prefix ? 'column' : { xs: 'column', sm: 'row' }} gap={1}>
+    <TextField size="small" select label={label('Drilling path')} value={path} slotProps={select} fullWidth
+      disabled={disabled || !paths.length} onChange={event => {
+        const id = event.target.value
+        if (!id || paths.some(row => row.id === id)) onChange({ path_id: id || null, section_instance_id: null })
+      }}>
+      <option value="">Unassigned</option>
+      {path && !paths.some(row => row.id === path) && <option value={path} disabled>{pathName(tree, path)} (saved)</option>}
+      {paths.map(row => <option key={row.id} value={row.id}>{pathOption(row)}</option>)}
+    </TextField>
+    <TextField size="small" select label={label('Permanent occurrence')} value={occurrence} slotProps={select} fullWidth
+      disabled={disabled || (!options.length && !paths.some(row => row.id === path))} onChange={event => {
+        const id = event.target.value
+        const selected = options.find(row => row.id === id)
+        if (selected) onChange({ path_id: selected.path_id, section_instance_id: selected.id })
+        else if (!id) onChange({ path_id: path || null, section_instance_id: null })
+      }}>
+      <option value="">No occurrence</option>
+      {occurrence && !options.some(row => row.id === occurrence) && <option value={occurrence} disabled>{occurrenceName(tree, occurrence)} (saved)</option>}
+      {options.map(row => <option key={row.id} value={row.id}>{pathName(tree, row.path_id)} · {row.wb_code}</option>)}
+    </TextField>
+  </Stack>
+}
 
 const FIELDS: { key: keyof OpsSurvey; label: string; width: number }[] = [
   { key: 'md_m', label: 'MD (m)', width: 96 },
@@ -49,6 +87,7 @@ export function SurveyImportDialog({
   reportId,
   planId,
   existingCount,
+  placement,
   busy,
   onClose,
   onApply,
@@ -57,6 +96,7 @@ export function SurveyImportDialog({
   reportId?: string
   planId?: string
   existingCount: number
+  placement?: { tree: PathTree | null; wellId: string }
   busy: boolean
   onClose: () => void
   onApply: (stations: OpsSurvey[], mode: 'append' | 'replace', preview: OpsSurveyPreview) => void
@@ -71,6 +111,7 @@ export function SurveyImportDialog({
   const [edited, setEdited] = useState(false)
   const [confirmPreview, setConfirmPreview] = useState<{ file: File; sheet: string } | null>(null)
   const [mode, setMode] = useState<'append' | 'replace'>('append')
+  const [target, setTarget] = useState<SurveyPlacement>({})
   const inputRef = useRef<HTMLInputElement | null>(null)
 
   const reset = () => {
@@ -81,6 +122,7 @@ export function SurveyImportDialog({
     setPage(0)
     setError('')
     setMode('append')
+    setTarget({})
   }
   const close = () => {
     reset()
@@ -95,6 +137,7 @@ export function SurveyImportDialog({
       setEdited(false)
       setPage(0)
       setPreview(result)
+      setTarget({})
       setRows(result.stations.map(({ md_m, inc_deg, azi_deg, tvd_m, ns_m, ew_m, vsec_m, dls_deg_per_30m, tool, source, survey_at }) =>
         ({ md_m, inc_deg, azi_deg, tvd_m, ns_m, ew_m, vsec_m, dls_deg_per_30m, tool, source, survey_at })))
       setMode(existingCount > 0 ? 'append' : 'replace')
@@ -105,7 +148,7 @@ export function SurveyImportDialog({
     }
   }
   const requestStudy = (file: File, sheet = '') => {
-    if (edited) setConfirmPreview({ file, sheet })
+    if (edited || target.path_id || target.section_instance_id) setConfirmPreview({ file, sheet })
     else void study(file, sheet)
   }
   const change = (idx: number, patch: Partial<OpsSurvey>) => {
@@ -136,7 +179,7 @@ export function SurveyImportDialog({
       subtitle={`Choose a CSV, Excel workbook or supported text PDF. Review the extracted stations before applying them. Nothing is written until you ${planId ? "save the planned survey" : "save the report"}.`}
       onSubmit={() => {
         if (!rows?.length || !preview || busy || busyStudy || invalidRow !== null) return
-        onApply(rows, mode, preview)
+         onApply(placement ? rows.map(row => ({ ...row, ...target })) : rows, mode, preview)
         close()
       }}
       onClose={close}
@@ -191,6 +234,11 @@ export function SurveyImportDialog({
 
         {rows && (
           <>
+            {placement && (surveyChoices(placement.tree, placement.wellId).paths.length > 0 ? <Stack spacing={0.5}>
+              <Typography variant="subtitle2">Assign this import</Typography>
+              <SurveyPlacementFields {...placement} value={target} disabled={busy || busyStudy} onChange={setTarget} />
+              <Typography variant="body2" color="text.secondary">Applies to all imported rows. File and sheet names do not assign a path. You can adjust individual stations in the draft.</Typography>
+            </Stack> : <Typography variant="body2" color="text.secondary">No eligible paths are available here. Applying leaves the stations unassigned.</Typography>)}
             <Box sx={{ maxHeight: 380, overflow: 'auto' }}>
               <Table size="small" stickyHeader>
                 <TableHead>
@@ -248,7 +296,7 @@ export function SurveyImportDialog({
               aria-label="How to apply the imported stations"
             >
               <FormControlLabel value="append" control={<Radio size="small" />} label={`Append to the ${existingCount} existing station(s)`} />
-              <FormControlLabel value="replace" control={<Radio size="small" />} label="Replace the existing stations" />
+              <FormControlLabel value="replace" control={<Radio size="small" />} label={planId ? 'Replace all draft stations, across every path' : 'Replace the existing stations'} />
             </RadioGroup>
             <Typography variant="caption" color="text.secondary">
               Applying only stages the stations. Press “{planId ? "Save planned survey" : "Save report"}” to write them. Feet from the file have already been converted to metres.

@@ -11,13 +11,14 @@ from app.models.operations import OpsPlanSurveyStation
 from app.services.audit import record as audit_record
 from app.services.operations import plans
 from app.services.operations.scope import resolve
+from app.services.operations.survey_stations import validate_batch
 
 
 def rows_for_plan(db, plan):
     return list(db.scalars(select(OpsPlanSurveyStation).where(
         OpsPlanSurveyStation.organization_id == plan.organization_id,
         OpsPlanSurveyStation.plan_version_id == plan.id,
-    ).order_by(OpsPlanSurveyStation.md_m)).all())
+    ).order_by(OpsPlanSurveyStation.path_id.asc().nulls_first(), OpsPlanSurveyStation.md_m)).all())
 
 
 def survey_detail(db, plan):
@@ -49,17 +50,21 @@ def replace(db, org, plan_id, data, user, request):
     plan = draft_plan(db, org, plan_id, lock=True)
     if utc(plan.updated_at) != utc(data.expected_updated_at):
         raise HTTPException(409, "This plan changed after you opened it. Reopen Planned survey to load the latest saved version.")
-    ordered = sorted(enumerate(data.stations, 1), key=lambda pair: pair[1].md_m)
-    previous = None
-    for idx, station in ordered:
-        if station.azi_deg is None and station.inc_deg >= 1:
-            raise HTTPException(422, f"Station {idx}: a deviated station needs an azimuth.")
-        point = geometry_station(station)
-        if previous:
-            interval = dogleg_interval(previous.md_m, previous.inc_deg, previous.azi_deg, point.md_m, point.inc_deg, point.azi_deg)
-            if not interval.valid:
-                raise HTTPException(422, f"Station {idx} ({station.md_m} m MD): {interval.issue}")
-        previous = point
+    groups = validate_batch(db, org, plan.well_id, plan.scope, data.stations)
+    # One design run per path per version: sheet/file names identify evidence, not a run or datum.
+    prepared = []
+    for path, group in groups.items():
+        previous = None
+        for idx, station in sorted(group, key=lambda pair: pair[1].md_m):
+            if station.azi_deg is None and station.inc_deg >= 1:
+                raise HTTPException(422, f"Station {idx}: a deviated station needs an azimuth.")
+            point = geometry_station(station)
+            if previous:
+                interval = dogleg_interval(previous.md_m, previous.inc_deg, previous.azi_deg, point.md_m, point.inc_deg, point.azi_deg)
+                if not interval.valid:
+                    raise HTTPException(422, f"Station {idx} ({station.md_m} m MD): {interval.issue}")
+            previous = point
+            prepared.append(station.model_dump() | {"path_id": path})
     old_count = db.scalar(select(func.count()).select_from(OpsPlanSurveyStation).where(
         OpsPlanSurveyStation.organization_id == org, OpsPlanSurveyStation.plan_version_id == plan.id,
     )) or 0
@@ -68,16 +73,16 @@ def replace(db, org, plan_id, data, user, request):
         OpsPlanSurveyStation.plan_version_id == plan.id,
     ))
     db.add_all(
-        OpsPlanSurveyStation(organization_id=org, plan_version_id=plan.id, **station.model_dump())
-        for _, station in ordered
+        OpsPlanSurveyStation(organization_id=org, plan_version_id=plan.id, **station)
+        for station in prepared
     )
-    plan.survey_shared_reference = bool(ordered) and data.shared_reference
+    plan.survey_shared_reference = bool(prepared) and data.shared_reference
     plan.updated_at = datetime.now(UTC)
     plan.updated_by = user.email or ""
     audit_record(
-        db, organization_id=org, actor=user, action="import" if any(s.source_file for _, s in ordered) else "update",
+        db, organization_id=org, actor=user, action="import" if any(s["source_file"] for s in prepared) else "update",
         entity_type="ops_plan", entity_id=plan.id, entity_label=plan.label,
-        summary=f"Saved planned directional survey: {old_count} → {len(ordered)} stations; "
+        summary=f"Saved planned directional survey: {old_count} → {len(prepared)} stations; "
                 f"shared reference {'confirmed' if plan.survey_shared_reference else 'not confirmed'}",
         request=request,
     )

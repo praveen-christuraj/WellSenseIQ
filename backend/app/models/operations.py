@@ -23,6 +23,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy import false as sa_false
+from sqlalchemy import text as sa_text
 from sqlalchemy import true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -1014,7 +1015,9 @@ class OpsPlanSurveyStation(Base):
 
     __tablename__ = "ops_plan_survey_stations"
     __table_args__ = (
-        UniqueConstraint("plan_version_id", "md_m", name="uq_ops_plan_survey_md"),
+        UniqueConstraint("plan_version_id", "path_id", "md_m", name="uq_ops_plan_survey_path_md"),
+        Index("uq_ops_plan_survey_unassigned_md", "plan_version_id", "md_m", unique=True,
+              sqlite_where=sa_text("path_id IS NULL"), postgresql_where=sa_text("path_id IS NULL")),
         Index("ix_ops_plan_survey_org_plan", "organization_id", "plan_version_id"),
     )
 
@@ -1113,6 +1116,8 @@ class OpsDailyReportRevision(Base):
     )
     revision_no: Mapped[int] = mapped_column(Integer, nullable=False)
     status_snapshot: Mapped[str] = mapped_column(String(20), nullable=False)
+    # NULL means the revision predates survey capture, not that it had no stations.
+    survey_datum_snapshot: Mapped[str | None] = mapped_column(String(100), nullable=True)
     report_type: Mapped[str] = mapped_column(String(10), default="DDR", nullable=False)
     report_date: Mapped[date] = mapped_column(Date, nullable=False)
     scope: Mapped[str] = mapped_column(String(20), default="drilling", nullable=False)
@@ -1172,6 +1177,9 @@ class OpsDailyReportRevisionBlock(Base):
     ended_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
     hole_section_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # Captured IDs, not live foreign keys: a later purge must not change a signed snapshot.
+    path_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    section_instance_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     phase_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     sub_phase_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     activity_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
@@ -1203,3 +1211,30 @@ class OpsDailyReportRevisionBlock(Base):
     split_group_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     split_part: Mapped[int | None] = mapped_column(Integer, nullable=True)
     split_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class OpsDailyReportRevisionSurvey(Base):
+    """As-signed survey evidence; copied IDs survive later draft edits or reassignment."""
+
+    __tablename__ = "ops_report_revision_surveys"
+    __table_args__ = (Index("ix_ops_revision_survey_org_revision", "organization_id", "revision_id"),)
+
+    revision_id: Mapped[str] = mapped_column(ForeignKey("ops_report_revisions.id", ondelete="CASCADE"), primary_key=True)
+    source_survey_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    path_id: Mapped[str | None] = mapped_column(String(36))
+    section_instance_id: Mapped[str | None] = mapped_column(String(36))
+    station_no: Mapped[int | None] = mapped_column(Integer)
+    md_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES))
+    inc_deg: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES))
+    azi_deg: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES))
+    tvd_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES))
+    ns_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES))
+    ew_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES))
+    vsec_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES))
+    dls_deg_per_30m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES))
+    tool: Mapped[str] = mapped_column(String(100), nullable=False)
+    source: Mapped[str] = mapped_column(String(20), nullable=False)
+    source_page: Mapped[int | None] = mapped_column(Integer)
+    confidence: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=False)
+    survey_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

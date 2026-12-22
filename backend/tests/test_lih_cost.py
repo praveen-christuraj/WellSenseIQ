@@ -15,6 +15,7 @@ from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
 from app.main import app
 from app.models import AuditLog, LihCostEntry, LihCostLine, Organization, Permission, Role, User
+from well_fixture_helpers import assign_scope_policy
 
 
 PERMISSIONS = [
@@ -136,6 +137,7 @@ def setup_well(client, headers, *, with_daily_sheet: bool = True) -> dict:
     }
     if not with_daily_sheet:
         return setup
+    assign_scope_policy(client, headers, well["id"], scope="drilling")
     created = _post(client, "/api/v1/daily-cost/entries", headers, {
         "well_id": well["id"], "afe_id": afe["id"], "cost_date": "2026-10-10", "remarks": "Night shift",
     })

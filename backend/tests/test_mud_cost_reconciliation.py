@@ -181,10 +181,12 @@ def seed_daily_cost(
         )
         db.add(baseline)
         db.flush()
-        # The frozen section snapshots and allowances the cost report plans against.
+        # These historical snapshots have no occurrence link. Keep the migrated
+        # legacy key per master section; the linked AFE supplies the drilling scope.
         for index, hole in enumerate(scope["holes"]):
             db.add(DailyCostBaselineSection(
                 organization_id=org.id, baseline_id=baseline.id, hole_section_id=hole["id"],
+                scope_key=f"legacy:{hole['id']}",
                 section_code_snapshot=hole["code"], section_name_snapshot=hole["name"],
                 from_depth=Decimal("0"), to_depth=Decimal("1000") if index == 0 else Decimal("2500"),
                 total_days=Decimal("5") if index == 0 else Decimal("10"), sort_order=index,

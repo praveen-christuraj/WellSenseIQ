@@ -548,6 +548,8 @@ export type OpsReportRevisionBlock = {
   id: string
   revision_id: string
   source_block_id: string | null
+  path_id?: string | null
+  section_instance_id?: string | null
   sequence_no: number
   started_at: string
   ended_at: string
@@ -982,6 +984,31 @@ export type OpsWellPathSnapshot = {
   label: string
 }
 
+export type OpsSurveyRunGeometry = {
+  path_id: string | null
+  parent_path_id: string | null
+  anchor_basis: string
+  curve: OpsWellPathStation[]
+  notes: string[]
+}
+
+export type OpsRecordedSurveyStation = OpsSurvey & {
+  source_survey_id: string
+  station_no: number | null
+  source_page: number | null
+  confidence: string
+  report_id: string | null
+}
+
+export type OpsActualSurveyRun = OpsSurveyRunGeometry & {
+  report_id: string | null
+  datum: string | null
+  stations: OpsRecordedSurveyStation[]
+  intervals: OpsWellPathInterval[]
+}
+
+export type OpsPlannedSurveyRun = OpsSurveyRunGeometry & { stations: OpsPlanSurveyStation[] }
+
 /** Trajectory, casing schematic and provenance for one well and scope. */
 export type OpsPlannedTrajectory = {
   plan_version_id: string
@@ -992,6 +1019,7 @@ export type OpsPlannedTrajectory = {
   shared_reference: boolean
   anchor_basis: string
   sources: string[]
+  branches?: OpsPlannedSurveyRun[]
 }
 
 export type OpsTrajectoryComparison = {
@@ -999,10 +1027,11 @@ export type OpsTrajectoryComparison = {
   planned_trajectory: OpsPlannedTrajectory | null
   curve: OpsWellPathStation[]
   survey_stations: OpsWellPathSurveyStation[]
+  survey_branches?: OpsActualSurveyRun[]
   comparable?: boolean
   comparison_basis?: string
   actual_visible?: boolean
-  position?: Pick<OpsWellPathPosition, 'report_depth_md_m'>
+  position?: Pick<OpsWellPathPosition, 'report_depth_md_m'> & Partial<Pick<OpsWellPathPosition, 'gap_m'>>
 }
 
 export type OpsWellPath = {
@@ -1017,6 +1046,7 @@ export type OpsWellPath = {
   intervals: OpsWellPathInterval[]
   /** Recorded provenance per drawn station: the source drawer reads these. */
   survey_stations: OpsWellPathSurveyStation[]
+  survey_branches?: OpsActualSurveyRun[]
   survey: OpsWellPathSurvey
   position: OpsWellPathPosition
   snapshot: OpsWellPathSnapshot
@@ -2551,6 +2581,8 @@ export type OpsSummaryActivity = {
   report_type: string
   report_status: string
   scope: string
+  path_id?: string | null
+  section_instance_id?: string | null
   day_number: number | null
   hole_section: string
   hole_section_label: string
@@ -2671,6 +2703,8 @@ export type OpsSummaryBreakdown = {
 
 export type OpsSummaryPhase = {
   id: string
+  path_id?: string | null
+  section_instance_id?: string | null
   phase: string
   hole_section: string
   events: number
@@ -2687,6 +2721,9 @@ export type OpsSummaryPhase = {
 }
 
 export type OpsSummarySurvey = {
+  station_no?: number
+  path_id?: string | null
+  section_instance_id?: string | null
   report_id: string
   report_date: string
   report_no: string
@@ -2719,6 +2756,9 @@ export type OpsWellSummary = {
   datum: string
   scope?: string
   scope_label: string
+  path_id?: string | null
+  section_instance_id?: string | null
+  path_breakdown?: { scope: string; path_id: string | null; logged_minutes: number; logged_hours: number; logged_days: number }[]
   scopes_present?: string[]
   scope_sections?: {
     scope: string
@@ -2839,9 +2879,13 @@ export function getWellOperationSummary(params: {
   from?: string
   to?: string
   include_drafts?: boolean
+  path_id?: string
+  section_instance_id?: string
 }) {
   const q = new URLSearchParams({ well_id: params.well_id })
   if (params.scope) q.set('scope', params.scope)
+  if (params.path_id) q.set('path_id', params.path_id)
+  if (params.section_instance_id) q.set('section_instance_id', params.section_instance_id)
   if (params.from) q.set('from', params.from)
   if (params.to) q.set('to', params.to)
   q.set('include_drafts', String(params.include_drafts ?? false))

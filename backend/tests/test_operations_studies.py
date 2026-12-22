@@ -118,7 +118,8 @@ def test_timeline_csv_units_round_after_conversion():
     preview = timeline_preview('programme.csv', b'Description,Duration minutes,Target depth (ft)\nWiper trip,150.501,1312.3419\n')
     row = preview['items'][0]
     assert row['planned_hours'] == Decimal('2.508')
-    assert row['target_depth_m'] == Decimal('399.982')
+    # 1,312.3419 ft × 0.3048 = 400.001809120 m before rounding.
+    assert row['target_depth_m'] == Decimal('400.002')
 
 
 def test_legacy_evidence_retains_code_and_its_meaning():

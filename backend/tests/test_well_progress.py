@@ -21,6 +21,7 @@ from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
 from app.main import app
 from app.models import AuditLog, Organization, Permission, Role, User
+from well_fixture_helpers import assign_scope_policy, create_scope_policy
 
 
 PERMISSIONS = [
@@ -72,7 +73,7 @@ def _post(client, path, headers, payload, status=201):
     return response.json()
 
 
-def setup_well(client, headers, *, scope="drilling", days="10"):
+def setup_well(client, headers, *, scope="drilling", days="10", with_policy=True):
     """One rig, one configured well (with a completion mirror scope) and one AFE."""
     hole = _post(client, "/api/v1/master-data/hole-sections", headers, {"code": "17-1/2", "name": "Surface hole"})
     hole_c = _post(client, "/api/v1/master-data/hole-sections", headers, {"code": "8-1/2", "name": "Production hole"})
@@ -93,6 +94,10 @@ def setup_well(client, headers, *, scope="drilling", days="10"):
         "rig_id": rig["id"], "block_id": block["id"], "well_code": "WELL-01", "well_name": "Well One",
         "well_location": "North field", "objective": "Development", "remarks": "",
     })
+    if with_policy:
+        assign_scope_policy(client, headers, well["id"], scope="drilling")
+        if scope == "completion":
+            assign_scope_policy(client, headers, well["id"], scope="completion")
     sections = [
         {
             "hole_section_id": hole["id"], "from_depth": "0", "to_depth": "1000", "remarks": "",
@@ -132,6 +137,32 @@ def setup_well(client, headers, *, scope="drilling", days="10"):
     })
     assert estimate.status_code == 200, estimate.text
     return well, afe, service, hole, phase
+
+
+def test_spud_requires_a_casing_policy_for_the_drilling_scope():
+    with TestClient(app) as client:
+        headers = login(client)
+        well, *_ = setup_well(client, headers, with_policy=False)
+        well_path = f"/api/v1/rig-well/wells/{well['id']}"
+        progress_path = f"/api/v1/daily-cost/wells/{well['id']}/progress"
+        spud = {"scope": "drilling", "spud_at": "2026-10-19T10:00:00"}
+
+        missing = client.put(progress_path, headers=headers, json=spud)
+        assert missing.status_code == 409, missing.text
+        assert "casing policy" in missing.json()["detail"]
+
+        completion = create_scope_policy(client, headers, scope="completion")
+        wrong = client.patch(well_path, headers=headers, json={"drilling_casing_policy_id": completion["id"]})
+        assert wrong.status_code == 422, wrong.text
+        assert "needs a Drilling policy" in wrong.json()["detail"]
+        progress = client.get(progress_path, headers=headers)
+        assert progress.status_code == 200, progress.text
+        assert progress.json()["scopes"][0]["spud_at"] is None
+
+        assign_scope_policy(client, headers, well["id"], scope="drilling")
+        saved = client.put(progress_path, headers=headers, json=spud)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["scopes"][0]["spud_at"].startswith(spud["spud_at"])
 
 
 def test_spud_sets_fractional_actual_days_from_the_spud_instant():
@@ -189,7 +220,7 @@ def test_browser_utc_instants_are_normalized_to_wat_for_progress():
     """The datetime-local UI submits UTC ISO instants; progress stores WAT wall time."""
     with TestClient(app) as client:
         headers = login(client)
-        well, *_ = setup_well(client)
+        well, *_ = setup_well(client, headers)
         path = f"/api/v1/daily-cost/wells/{well['id']}/progress"
 
         saved = client.put(path, headers=headers, json={

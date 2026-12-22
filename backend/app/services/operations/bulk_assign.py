@@ -38,6 +38,7 @@ from app.models.operations import (
 )
 from app.models.vendor_master import Vendor
 from app.services.audit import record as audit_record
+from app.services.operations.scope import validate_activity_attribution
 
 EDITABLE = ("draft", "in_review", "rejected")
 
@@ -354,6 +355,26 @@ def _describe(values: dict) -> str:
     return " · ".join(filter(None, parts))
 
 
+def _validate_occurrence_sections(db: Session, org: str, reports, blocks, values: dict) -> None:
+    section = values.get("hole_section_id")
+    if section is None:
+        return
+    by_id = {r.id: r for r in reports}
+    checked: set[tuple] = set()
+    for block in blocks:
+        if block.section_instance_id is None:
+            continue
+        report = by_id[block.report_id]
+        key = (report.well_id, report.scope, block.path_id, block.section_instance_id)
+        if key in checked:
+            continue
+        label = f"Block {block.sequence_no} ({report.report_date}): "
+        master_id = validate_activity_attribution(db, org, *key, label=label)
+        if section.id != master_id:
+            raise HTTPException(422, f"{label}Change the permanent occurrence and hole section together on the report.")
+        checked.add(key)
+
+
 def preview(db: Session, organization_id: str, data) -> dict:
     values, _labels = _resolve_values(db, organization_id, data)
     if not any(
@@ -366,6 +387,7 @@ def preview(db: Session, organization_id: str, data) -> dict:
     if not blocks:
         raise HTTPException(422, "No activity blocks match this selection.")
     picks, skipped = _targets(db, organization_id, blocks, data)
+    _validate_occurrence_sections(db, organization_id, reports, picks, values)
     _validate_activity_causes(picks, values)
     changes = []
     for block in picks:
@@ -424,6 +446,7 @@ def apply(db: Session, organization_id: str, data, user: User, request=None) -> 
     if not blocks:
         raise HTTPException(422, "No activity blocks match this selection.")
     picks, skipped = _targets(db, organization_id, blocks, data)
+    _validate_occurrence_sections(db, organization_id, reports, picks, values)
     _validate_activity_causes(picks, values)
     now = datetime.now(UTC)
     changed = 0

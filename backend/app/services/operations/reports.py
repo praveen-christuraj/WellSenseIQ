@@ -44,6 +44,7 @@ from app.models.operations import (
     OpsDailyReport,
     OpsDailyReportRevision,
     OpsDailyReportRevisionBlock,
+    OpsDailyReportRevisionSurvey,
     OpsDocument,
     OpsExtractionJob,
     OpsOperation,
@@ -60,9 +61,10 @@ from app.models.rig_well import HoleSection, Phase, Well
 from app.models.vendor_master import Vendor
 from app.services.audit import record as audit_record
 from app.services.operations import scope
-from app.services.operations import sequence_policy
+from app.services.operations import sequence_policy, survey_stations
 from app.services.operations.report_labels import report_labels
 from app.services.operations.plans import active_plan
+from app.services.operations.scope import report_has_attributed_activity, validate_activity_attribution
 
 
 #: The workspace operating zone the daily reports are printed in. The saved
@@ -1516,16 +1518,12 @@ def get_report(
     report._unaccounted_minutes = period_balance(
         report.report_type, report.period_minutes, report._total_block_minutes
     )
-    survey_count = db.scalar(select(func.count(OpsSurvey.id)).where(
-        OpsSurvey.organization_id == organization_id,
-        OpsSurvey.report_id == report.id,
-        OpsSurvey.is_deleted.is_(False),
-    )) or 0
-    survey_query = select(OpsSurvey).where(
-        OpsSurvey.organization_id == organization_id,
-        OpsSurvey.report_id == report.id,
-        OpsSurvey.is_deleted.is_(False),
-    ).order_by(OpsSurvey.station_no)
+    survey_filter = (
+        OpsSurvey.organization_id == organization_id, OpsSurvey.report_id == report.id,
+        OpsSurvey.is_deleted.is_(False), OpsSurvey.is_current.is_(True),
+    )
+    survey_count = db.scalar(select(func.count(OpsSurvey.id)).where(*survey_filter)) or 0
+    survey_query = select(OpsSurvey).where(*survey_filter).order_by(OpsSurvey.station_no, OpsSurvey.id)
     if survey_limit is not None:
         survey_query = survey_query.limit(survey_limit)
     report._surveys = db.scalars(survey_query).all()
@@ -1600,10 +1598,21 @@ def list_reports(
     current_only: bool = False,
     include_blocks: bool = True,
     include_auxiliary: bool = True,
+    *,
+    path_id: str | None = None,
+    section_instance_id: str | None = None,
 ):
     if limit is not None and not 1 <= limit <= 500:
         raise HTTPException(422, "Report result limit must be between 1 and 500")
     q = select(OpsDailyReport).where(OpsDailyReport.organization_id == organization_id)
+    if path_id is not None or section_instance_id is not None:
+        if not well_id:
+            raise HTTPException(422, "Choose a well before filtering reports by path or occurrence.")
+        validate_activity_attribution(db, organization_id, well_id, scope, path_id, section_instance_id)
+        scope = "drilling"
+        # Filter header membership only. Return the whole report, not an editable
+        # partial block list that could remove work on other paths on the next save.
+        q = q.where(report_has_attributed_activity(organization_id, path_id, section_instance_id))
     if not include_deleted:
         q = q.where(OpsDailyReport.is_deleted.is_(False))
     if current_only:
@@ -1672,6 +1681,50 @@ def list_reports(
     return rows
 
 
+def _merge_activity_attribution(db: Session, report: OpsDailyReport, blocks) -> tuple[list[dict], int]:
+    """Resolve submitted rows by their stable IDs before normalization or splitting."""
+    existing = {b.id: b for b in report._blocks}
+    seen: set[str] = set()
+    validated: dict[tuple[str | None, str | None], str | None] = {}
+    rows: list[dict] = []
+    changes = 0
+    for row_no, block in enumerate(blocks, 1):
+        values = block.model_dump()
+        provided = block.model_fields_set
+        ident = block.block_id
+        previous = existing.get(ident)
+        label = f"Block {row_no}: "
+        if ident is not None:
+            if previous is None or ident in seen:
+                raise HTTPException(422, f"{label}The selected activity block is not in this draft or is duplicated.")
+            seen.add(ident)
+        previous_pair = (previous.path_id, previous.section_instance_id) if previous else (None, None)
+        for field, old in zip(("path_id", "section_instance_id"), previous_pair):
+            if field not in provided:
+                values[field] = old
+            elif values[field] is None and old is not None:
+                raise HTTPException(422, f"{label}Clearing {field} is not supported; select a valid reassignment.")
+
+        # Work with no supplied or saved attribution is unassigned. Do not guess
+        # a path from a master hole section, the day's position, or the latest plan.
+        pair = (values["path_id"], values["section_instance_id"])
+        if pair[1] is not None and pair[0] is None:
+            raise HTTPException(422, f"{label}Provide path_id when assigning section_instance_id.")
+        if pair not in validated:
+            validated[pair] = scope.validate_activity_attribution(
+                db, report.organization_id, report.well_id, report.scope, *pair, label=label
+            )
+        master_id = validated[pair]
+        if master_id is not None:
+            if "hole_section_id" not in provided:
+                values["hole_section_id"] = (previous.hole_section_id if previous else None) or master_id
+            if values["hole_section_id"] != master_id:
+                raise HTTPException(422, f"{label}hole_section_id does not match the selected section_instance_id.")
+        changes += pair != previous_pair
+        rows.append(values)
+    return rows, changes
+
+
 def save_report(
     db: Session, organization_id: str, report_id: str, data, user: User, request=None, *, may_review=False
 ):
@@ -1683,6 +1736,11 @@ def save_report(
         raise HTTPException(409, "This draft changed since it was opened. Reload before applying corrections.")
     if data.confirm_review and not may_review:
         raise HTTPException(403, "Confirming source review needs ops-report:review.")
+    prepared_surveys = (survey_stations.prepare_report_surveys(db, report, data.surveys)
+                        if data.surveys is not None else None)
+    raw_dicts, attribution_changes = (
+        _merge_activity_attribution(db, report, data.blocks) if data.blocks is not None else ([], 0)
+    )
     # Update header fields
     upd = data.report
     if not report.baseline_plan_id:
@@ -1800,7 +1858,6 @@ def save_report(
     allow_spill = bool(cfg_row.allow_block_spill) if cfg_row is not None else True
     if data.blocks is not None:
         # Validate and split forward cross-boundary blocks before bounds checks
-        raw_dicts = [b.model_dump() if hasattr(b, "model_dump") else dict(b) for b in data.blocks]
         raw_client_durations = [bd.get("duration_minutes") for bd in raw_dicts]
         clock_notes, raw_norm_indices = _normalise_printed_closes(
             raw_dicts,
@@ -2162,23 +2219,8 @@ def save_report(
 
     if data.blocks is None and report.current_extraction_id and (upd.model_fields_set or data.surveys is not None):
         report.extraction_status = "needs_review"
-    if data.surveys is not None:
-        db.execute(
-            delete(OpsSurvey).where(OpsSurvey.organization_id == organization_id, OpsSurvey.report_id == report.id)
-        )
-        db.add_all(
-            [
-                OpsSurvey(
-                    report_id=report.id,
-                    organization_id=organization_id,
-                    well_id=report.well_id,
-                    scope=report.scope,
-                    station_no=i,
-                    **station.model_dump(),
-                )
-                for i, station in enumerate(data.surveys, 1)
-            ]
-        )
+    if prepared_surveys is not None:
+        survey_stations.replace_report_surveys(db, report, prepared_surveys)
     # Route cross-boundary spill segments to editable target drafts or quarantine safely.
     spill_reports: dict[date, OpsDailyReport] = {}
     if pending_spills and data.blocks is not None:
@@ -2357,6 +2399,8 @@ def save_report(
     _suggest_comparison(db, report)
 
     summary = "Confirmed source review" if data.confirm_review else "Updated daily report"
+    if attribution_changes:
+        summary += f"; assigned or reassigned path/occurrence on {attribution_changes} block(s)"
     if sp_changes:
         summary += "; slow progress " + ", ".join(sp_changes)
     if clock_notes:
@@ -2700,6 +2744,15 @@ def submit_refusals(db: Session, report: OpsDailyReport, blocks: list[OpsActivit
         refusals.append(
             SubmitRefusal("Review the suggested blocks and save the draft before submitting." + detail)
         )
+    # Raw extraction may contain duplicates; retain source evidence but never sign it as a reviewed run.
+    try:
+        rows = list(db.scalars(select(OpsSurvey).where(
+            OpsSurvey.organization_id == report.organization_id, OpsSurvey.report_id == report.id,
+            OpsSurvey.is_current.is_(True), OpsSurvey.is_deleted.is_(False),
+        ).order_by(OpsSurvey.station_no, OpsSurvey.id)))
+        survey_stations.validate_batch(db, report.organization_id, report.well_id, report.scope, rows)
+    except HTTPException as exc:
+        refusals.append(SubmitRefusal(str(exc.detail), exc.status_code))
     total = sum(b.duration_minutes for b in blocks)
     max_minutes = min(settings.max_daily_hours if settings else MAX_DAILY_HOURS, MAX_DAILY_HOURS) * 60
     if not measurement_only and total > max_minutes:
@@ -3050,6 +3103,7 @@ def _snapshot_report_revision(
         report_id=report.id,
         revision_no=snap_rev_no,
         status_snapshot=report.status,
+        survey_datum_snapshot=report.datum or "",
         report_type=report.report_type or "DDR",
         report_date=report.report_date,
         scope=report.scope,
@@ -3099,6 +3153,8 @@ def _snapshot_report_revision(
                 ended_at=b.ended_at,
                 duration_minutes=b.duration_minutes,
                 hole_section_id=b.hole_section_id,
+                path_id=b.path_id,
+                section_instance_id=b.section_instance_id,
                 phase_id=b.phase_id,
                 sub_phase_id=b.sub_phase_id,
                 activity_id=b.activity_id,
@@ -3132,6 +3188,12 @@ def _snapshot_report_revision(
             for b in sorted(blocks, key=lambda blk: blk.sequence_no)
         ]
     )
+    db.add_all(OpsDailyReportRevisionSurvey(
+        revision_id=rev.id, organization_id=report.organization_id, **survey_stations.recorded_evidence(row),
+    ) for row in db.scalars(select(OpsSurvey).where(
+        OpsSurvey.organization_id == report.organization_id, OpsSurvey.report_id == report.id,
+        OpsSurvey.is_current.is_(True), OpsSurvey.is_deleted.is_(False),
+    )))
     return rev
 
 
@@ -3330,6 +3392,12 @@ def list_revisions(db: Session, organization_id: str, report_id: str) -> list[di
         .order_by(OpsDailyReportRevisionBlock.revision_id, OpsDailyReportRevisionBlock.sequence_no)
     ).all():
         blocks_by_rev[blk.revision_id].append(blk)
+    surveys_by_rev: dict[str, list[OpsDailyReportRevisionSurvey]] = {rid: [] for rid in rev_ids}
+    for row in db.scalars(select(OpsDailyReportRevisionSurvey).where(
+        OpsDailyReportRevisionSurvey.organization_id == organization_id,
+        OpsDailyReportRevisionSurvey.revision_id.in_(rev_ids),
+    ).order_by(OpsDailyReportRevisionSurvey.station_no, OpsDailyReportRevisionSurvey.source_survey_id)):
+        surveys_by_rev[row.revision_id].append(row)
     out: list[dict[str, Any]] = []
     for r in revs:
         out.append(
@@ -3373,7 +3441,9 @@ def list_revisions(db: Session, organization_id: str, report_id: str) -> list[di
                 "reopen_reason": r.reopen_reason,
                 "captured_at": r.captured_at,
                 "captured_by": r.captured_by,
-                "blocks": blocks_by_rev.get(r.id, []),
+                "blocks": blocks_by_rev[r.id],
+                "survey_datum_snapshot": r.survey_datum_snapshot,
+                "surveys": surveys_by_rev[r.id],
             }
         )
     return out

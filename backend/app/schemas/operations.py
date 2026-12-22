@@ -320,7 +320,7 @@ class OpsActivityBlockIn(_Strict):
     # Review order: Hole Section -> Phase -> Sub-phase -> Activity -> Allocation
     # -> Cause -> Operations -> Agency / service vendor -> Responsible agency label.
     hole_section_id: str | None = None
-    # Path and permanent occurrence this line's work belongs to (section 10).
+    # Draft saves distinguish omitted fields from explicit null (not a clear action).
     path_id: str | None = Field(default=None, max_length=36)
     section_instance_id: str | None = Field(default=None, max_length=36)
     phase_id: str | None = None
@@ -562,7 +562,7 @@ class OpsReportOut(_Strict):
     engineer: str = ""
     uwi: str = ""
     block_text: str = ""
-    surveys: list["OpsSurveyIn"] = []
+    surveys: list["OpsReportSurveyIn"] = []
     extraction_notes: str = ""
     sources: list[dict[str, str]] = []
     id: str
@@ -714,6 +714,23 @@ class OpsSurveyIn(_Strict):
     survey_at: datetime | None = None
 
 
+class OpsReportSurveyIn(OpsSurveyIn):
+    # Echoed by the editor on resave to retain source page/confidence and attribution.
+    id: str | None = Field(default=None, max_length=36)
+
+
+class OpsRecordedSurveyStation(OpsSurveyIn):
+    """Source evidence, not eligibility to save or plot a new station."""
+
+    source_survey_id: str
+    station_no: int | None = None
+    inc_deg: Decimal3 | None = None
+    azi_deg: Decimal3 | None = None
+    source_page: int | None = None
+    confidence: Decimal3
+    report_id: str | None = None
+
+
 class OpsPlanSurveyStationIn(OpsSurveyIn):
     md_m: Decimal3 = Field(ge=0)
     inc_deg: Decimal3 = Field(ge=0, le=180)
@@ -776,7 +793,7 @@ class OpsReportSaveIn(_Strict):
     confirm_review: bool = False
     report: OpsReportUpdate
     blocks: list[OpsActivityBlockIn] | None = Field(default=None, max_length=2000)
-    surveys: list[OpsSurveyIn] | None = Field(default=None, max_length=200)
+    surveys: list[OpsReportSurveyIn] | None = Field(default=None, max_length=200)
 
 
 class OpsReportSubmitIn(_Strict):
@@ -788,6 +805,8 @@ class OpsReportSubmitIn(_Strict):
 class OpsReportRevisionBlockOut(_Strict):
     id: str
     source_block_id: str | None = None
+    path_id: str | None = None
+    section_instance_id: str | None = None
     sequence_no: int
     started_at: datetime
     ended_at: datetime
@@ -856,6 +875,8 @@ class OpsReportRevisionOut(_Strict):
     captured_at: datetime
     captured_by: str = ""
     blocks: list[OpsReportRevisionBlockOut] = Field(default_factory=list)
+    survey_datum_snapshot: str | None = None
+    surveys: list[OpsRecordedSurveyStation] = Field(default_factory=list)
     model_config = ConfigDict(from_attributes=True, extra="forbid")
 
 
@@ -1893,6 +1914,26 @@ class OpsWellPathPlan(_Strict):
     items: int = 0
 
 
+class OpsSurveyRunGeometry(_Strict):
+    path_id: str | None = None
+    parent_path_id: str | None = None
+    # No parent segment is drawn: a branch may have local coordinates but no verified parent tie-in.
+    anchor_basis: str
+    curve: list[OpsWellPathStation]
+    notes: list[str] = Field(default_factory=list)
+
+
+class OpsActualSurveyRun(OpsSurveyRunGeometry):
+    report_id: str | None = None
+    datum: str | None = None
+    stations: list[OpsRecordedSurveyStation]
+    intervals: list[OpsWellPathInterval]
+
+
+class OpsPlannedSurveyRun(OpsSurveyRunGeometry):
+    stations: list[OpsPlanSurveyStationIn]
+
+
 class OpsPlannedTrajectory(_Strict):
     plan_version_id: str
     label: str
@@ -1902,6 +1943,7 @@ class OpsPlannedTrajectory(_Strict):
     shared_reference: bool
     anchor_basis: str
     sources: list[str] = Field(default_factory=list)
+    branches: list[OpsPlannedSurveyRun] = Field(default_factory=list)
 
 
 class OpsTrajectoryComparison(_Strict):
@@ -1909,6 +1951,7 @@ class OpsTrajectoryComparison(_Strict):
     planned_trajectory: OpsPlannedTrajectory
     curve: list[OpsWellPathStation]
     survey_stations: list[OpsWellPathSurveyStation]
+    survey_branches: list[OpsActualSurveyRun] = Field(default_factory=list)
     comparison_basis: str = ""
     comparable: bool = False
     actual_visible: bool
@@ -1934,6 +1977,7 @@ class OpsWellPathOut(_Strict):
     intervals: list[OpsWellPathInterval] = []
     #: Recorded provenance for each drawn station: the source drawer reads these.
     survey_stations: list[OpsWellPathSurveyStation] = []
+    survey_branches: list[OpsActualSurveyRun] = Field(default_factory=list)
     survey: OpsWellPathSurvey = OpsWellPathSurvey()
     position: OpsWellPathPosition = OpsWellPathPosition()
     snapshot: OpsWellPathSnapshot = OpsWellPathSnapshot()
@@ -2150,6 +2194,14 @@ class OpsAiReviewOut(_Strict):
     ai_error_code: AiErrorCode = ""
 
 
+class OpsSummaryPathTimeOut(_Strict):
+    scope: str
+    path_id: str | None = Field(description="Null means the work has no stored path attribution.")
+    logged_minutes: int
+    logged_hours: float
+    logged_days: float
+
+
 class OpsWellSummaryOut(_Strict):
     generated_at: datetime
     timezone: str = "Africa/Lagos"
@@ -2166,6 +2218,9 @@ class OpsWellSummaryOut(_Strict):
     datum: str = ""
     scope: str = ""
     scope_label: str = ""
+    path_id: str | None = None
+    section_instance_id: str | None = None
+    path_breakdown: list[OpsSummaryPathTimeOut] = Field(default_factory=list)
     scopes_present: list[str] = Field(default_factory=list)
     scope_sections: list[dict[str, Any]] = Field(default_factory=list)
     include_drafts: bool = False

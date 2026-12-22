@@ -27,6 +27,7 @@ import {
 } from '../AdvancedItemSelector'
 import { groupServiceOptions } from '../../lib/serviceGroups'
 import {
+  DAILY_CATALOGUE_AUTO_PRICE,
   DAILY_CONSUMABLE_CATEGORIES,
   DAILY_ONE_TIME_CATEGORIES,
   OTHER_EXPENSE_MIN_REMARKS,
@@ -70,6 +71,8 @@ type Props = {
   reference: DailyCostReference
   wellId: string
   scope?: 'drilling' | 'completion'
+  /** A selected path worksheet already fixes the path of new lines. */
+  scopedPath?: boolean
   /** Live unplanned sections of this well and scope; offered for Service and Consumable lines only. */
   unplannedSections?: DailyCostUnplannedSection[]
   onClose: () => void
@@ -157,32 +160,10 @@ function optionsForKind(
   baseline: DailyCostBaseline,
   initialId: string | null,
 ): DailyCostCatalogueOption[] {
-  const active = reference.catalogue_items.filter(item => item.item_kind === kind)
-  const snapshots = baseline.catalogue_rates.filter(item => item.item_kind === kind)
-  const merged = new Map<string, DailyCostCatalogueOption>()
-  // Snapshot rows win on identity and price, but they predate the master-data
-  // detail (description, PO rate, manufacturer, category) — overlay it from the
-  // live reference item so locked-catalogue items still show their details.
-  for (const snapshot of snapshots) {
-    const live = active.find(item => item.id === snapshot.id)
-    merged.set(snapshot.id, live ? {
-      ...snapshot,
-      description: live.description || snapshot.description,
-      unit_rate: live.unit_rate ?? snapshot.unit_rate,
-      po_number: live.po_number ?? snapshot.po_number,
-      manufacturer_name: live.manufacturer_name ?? snapshot.manufacturer_name,
-      category_name: live.category_name ?? snapshot.category_name,
-      subcategory_name: live.subcategory_name ?? snapshot.subcategory_name,
-    } : snapshot)
-  }
-  for (const item of active) {
-    // Section 5.5: a live master price that is not yet effective cannot price
-    // a line (the server would refuse with a dated message), so the picker
-    // never offers it. Locked snapshot rows above still qualify — they were
-    // frozen when they were effective.
-    if (item.rate_available === false && item.effective_date) continue
-    if (!merged.has(item.id)) merged.set(item.id, item)
-  }
+  const merged = new Map(reference.catalogue_items.filter(item => item.item_kind === kind).map(item => [item.id, item]))
+  // Keep a historical selection readable without offering inactive items for new use.
+  const saved = baseline.catalogue_rates.find(item => item.item_kind === kind && item.id === initialId)
+  if (saved && !merged.has(saved.id)) merged.set(saved.id, saved)
   if (initialId && !merged.has(initialId)) {
     merged.set(initialId, {
       id: initialId,
@@ -202,14 +183,6 @@ function optionsForKind(
   return [...merged.values()].sort((a, b) => a.item_code.localeCompare(b.item_code))
 }
 
-function itemSnapshot(
-  item: DailyCostCatalogueOption | undefined,
-  baseline: DailyCostBaseline,
-): DailyCostCatalogueOption | undefined {
-  if (!item) return undefined
-  return baseline.catalogue_rates.find(rate => rate.item_kind === item.item_kind && rate.id === item.id) ?? item
-}
-
 export function DailyCostLineDialog({
   open,
   kind,
@@ -222,6 +195,7 @@ export function DailyCostLineDialog({
   reference,
   wellId,
   scope = 'drilling',
+  scopedPath = false,
   unplannedSections = [],
   onClose,
   onSave,
@@ -387,11 +361,11 @@ export function DailyCostLineDialog({
       }
       setNonServiceForm(null)
     } else if (initialLine) {
-      const cur = (initialLine.currency || baseline.standard_currency || 'USD').toUpperCase()
+      const cur = initialLine.currency.toUpperCase()
       setNonServiceForm({
         ...initialLine,
         currency: cur,
-        exchange_rate: initialLine.exchange_rate || defaultUsdRateForCurrency(cur, baseline),
+        exchange_rate: initialLine.exchange_rate || (cur ? defaultUsdRateForCurrency(cur, baseline) : null),
       })
     } else if (kind === 'other') {
       const expType = (reference.other_expense_types?.[0]?.code ?? OTHER_EXPENSE_TYPES[0].code) as OtherExpenseType
@@ -417,8 +391,6 @@ export function DailyCostLineDialog({
       })
     } else if (kind === 'tangible') {
       const item = reference.catalogue_items.find(option => option.item_kind === 'tangible')
-      const snapshot = baseline.catalogue_rates.find(option => option.item_kind === 'tangible' && option.id === item?.id)
-      const cur = (snapshot?.currency || item?.currency || baseline.standard_currency || 'USD').toUpperCase()
       setNonServiceForm({
         id: null,
         activity_id: initialActivity,
@@ -428,18 +400,13 @@ export function DailyCostLineDialog({
         vendor_id: null,
         party_name: initialClassification === 'Planned' ? 'Not Applicable' : initialSub?.responsible_party || '',
         quantity: '1',
-        currency: cur,
-        exchange_rate: defaultUsdRateForCurrency(cur, baseline),
-        override_rate: null,
-        override_reason: '',
+        ...DAILY_CATALOGUE_AUTO_PRICE,
         remarks: '',
         tangible_id: item?.id ?? '',
       })
     } else {
       const cat: ConsumableCategory = 'Mud Chemicals'
       const item = reference.catalogue_items.find(option => option.item_kind === KIND_BY_CATEGORY[cat])
-      const snapshot = baseline.catalogue_rates.find(option => option.item_kind === item?.item_kind && option.id === item?.id)
-      const cur = (snapshot?.currency || item?.currency || baseline.standard_currency || 'USD').toUpperCase()
       setNonServiceForm({
         id: null,
         activity_id: initialActivity,
@@ -449,10 +416,7 @@ export function DailyCostLineDialog({
         vendor_id: null,
         party_name: initialClassification === 'Planned' ? 'Not Applicable' : initialSub?.responsible_party || '',
         quantity: '1',
-        currency: cur,
-        exchange_rate: defaultUsdRateForCurrency(cur, baseline),
-        override_rate: null,
-        override_reason: '',
+        ...DAILY_CATALOGUE_AUTO_PRICE,
         remarks: '',
         category: cat,
         item_kind: KIND_BY_CATEGORY[cat],
@@ -464,7 +428,8 @@ export function DailyCostLineDialog({
     setError('')
     setSubmitted(false)
     setSaving(false)
-  }, [open, kind, initialLine, baseline, wellId, serviceIds])
+  // Reinitialize for a different line or opening, not for refreshed choices.
+  }, [open, kind, initialLine, wellId, serviceIds])
 
   useEffect(() => {
     if (open && baselineState === '') {
@@ -531,37 +496,6 @@ export function DailyCostLineDialog({
   // Unplanned sections are a Services / Consumables choice only (D7).
   const offerUnplanned = (kind === 'service' || kind === 'consumable') && unplannedSections.length > 0
   const selectedUnplanned = commonUnplannedId ? unplannedSections.find(item => item.id === commonUnplannedId) ?? null : null
-  // An item can be priced without an override when the well's locked rate
-  // snapshot covers it — or, for tangibles and drill bits, when the AFE carries
-  // an allowance for it. Anything else needs a justified daily rate override.
-  const hasLockedRate = (itemKind: ConsumableKind | 'tangible', itemId: string | null | undefined) => {
-    if (!itemId) return false
-    if (baseline.catalogue_rates.some(rate => rate.item_kind === itemKind && rate.id === itemId)) return true
-    if (itemKind === 'tangible') {
-      if (baseline.budget_lines.some(row => row.cost_group === 'Tangibles' && row.budget_kind === 'tangible' && row.item_key === itemId)) return true
-    } else if (itemKind === 'drill_bit') {
-      if (baseline.budget_lines.some(row => row.budget_kind === 'drill_bit' && row.item_key === itemId)) return true
-    }
-    // Section 5.5: a live master item whose catalogue price is effective today
-    // prices itself at save time — the server resolves it and freezes a
-    // supplemental snapshot, so no override is needed.
-    return reference.catalogue_items.some(
-      item => item.id === itemId && item.item_kind === itemKind && item.rate_available === true,
-    )
-  }
-
-  /** Why this item cannot be priced without an override (section 5.5 wording). */
-  const pricingProblem = (itemKind: ConsumableKind | 'tangible', itemId: string | null | undefined): string => {
-    const live = reference.catalogue_items.find(item => item.id === itemId && item.item_kind === itemKind)
-    if (live && live.rate_available === false && live.effective_date) {
-      return `The master price for ${live.display_name} is effective from ${live.effective_date}; this sheet cannot use it yet.`
-    }
-    if (live && live.rate_available === false) {
-      return `${live.display_name} has no catalogue price yet — enter the master price or use a justified daily rate override.`
-    }
-    return 'This item has no locked rate on this AFE — enter a justified daily rate override to price it.'
-  }
-
   // An unplanned section with no declared phases takes any Master Data phase.
   useEffect(() => {
     if (!open || !selectedUnplanned || selectedUnplanned.phases.length || masterPhases.length) return
@@ -578,19 +512,15 @@ export function DailyCostLineDialog({
     [reference.sub_activities, wellId, commonActivityId, scope, initialLine?.sub_activity_id],
   )
   const derivedClassification = deriveClassification(reference.activities.find(item => item.id === commonActivityId))
-  const advancedItems = kind === 'consumable'
-    ? optionsForKind('mud_chemical', reference, baseline, null)
-    : kind === 'tangible'
-      ? optionsForKind('tangible', reference, baseline, null)
-      : []
+  const advancedKind = kind === 'tangible' ? 'tangible'
+    : nonServiceForm && isConsumable(nonServiceForm) ? nonServiceForm.item_kind : 'mud_chemical'
+  const advancedItems = kind === 'consumable' || kind === 'tangible'
+    ? optionsForKind(advancedKind, reference, baseline, null)
+    : []
   // The selector works on plain rows so the same component serves the AFE estimate.
   const advancedSelectorItems: AdvancedSelectorItem[] = advancedItems.map(item => {
-    const snapshot = itemSnapshot(item, baseline) ?? item
-    const rowCurrency = snapshot.currency || baseline.standard_currency
-    // Tangibles also surface their PO rate beside the priced catalogue rate the
-    // Unit price column shows (final cost = rate as per PO × uplift ÷ 100).
     const poRate = item.item_kind === 'tangible' && item.unit_rate != null && item.unit_rate !== ''
-      ? `Rate as per PO ${rowCurrency} ${item.unit_rate}`
+      ? `Current PO rate ${item.currency} ${item.unit_rate}`
       : ''
     return {
       id: item.id,
@@ -603,8 +533,7 @@ export function DailyCostLineDialog({
         poRate,
       ].filter(Boolean).join(' · '),
       uom: item.uom,
-      rate: snapshot.captured_rate,
-      currency: rowCurrency,
+      rate: '—',
     }
   })
   // The one-by-one tangible picker's detail card: short description, PO rate,
@@ -700,8 +629,11 @@ export function DailyCostLineDialog({
         // Changing the service replaces its cost items wholesale: the locked
         // rates belong to the previous service and must never be carried over.
         const costs = baseline.service_rates.filter(r => r.service_id === patch.service_id && r.is_current !== false)
-        const rate = costs[0]
-        updated.item_rate_ids = rate ? [rate.id] : []
+         const rate = costs[0]
+         updated.item_rate_ids = rate ? [rate.id] : []
+         updated.override_rate = null
+         updated.override_reason = ''
+         updated.cost_items = []
         if (rate) {
           updated.baseline_service_rate_id = rate.id
           updated.charging_basis = rate.charging_basis
@@ -839,7 +771,7 @@ export function DailyCostLineDialog({
         }
 
         const subId = commonSubActivityId || ''
-        const sectionId = row.customScope ? row.custom_hole_section_id : commonHoleSectionId
+
         // Identity is the occurrence, not the master: PH and MH sharing one
         // master size are two different scopes, never a duplicate row (F04).
         const occurrenceId = row.customScope
@@ -872,7 +804,7 @@ export function DailyCostLineDialog({
         const existingSameService = serviceLines.filter((saved, savedIndex) =>
           savedIndex !== lineIndex && saved.service_id === row.service_id
           && saved.activity_id === commonActivityId && (saved.sub_activity_id || '') === subId
-          && saved.hole_section_id === sectionId && saved.phase_id === phaseId)
+           && (saved.section_instance_id || saved.hole_section_id) === occurrenceId && saved.phase_id === phaseId)
         if (!allocations.length && existingSameService.length) {
           const savedRateIds = new Set(existingSameService.flatMap(saved =>
             saved.rate_items?.length ? saved.rate_items.map(item => item.baseline_service_rate_id).filter(Boolean) : [saved.baseline_service_rate_id].filter(Boolean)))
@@ -883,20 +815,14 @@ export function DailyCostLineDialog({
           }
         }
 
-        const plannedRow = allocations.length
-          ? allocations.some(item => deriveClassification(reference.activities.find(activity => activity.id === item.activity_id)) === 'Planned')
-          : derivedClassification === 'Planned'
-        if (plannedRow && !rowRates(row).length) {
-          problems.push(`${rowLabel} (${sName}): Select at least one cost item from the AFE, or record the service under a UPA/NPT Activity with a justified rate.`)
-        }
-
-        if (!row.baseline_service_rate_id && row.override_rate === null) {
-          problems.push(`${rowLabel} (${sName}): Unplanned service requires a manual override rate and reason.`)
+        if (!selectedRates.length) {
+          if (row.override_rate === null) problems.push(`${rowLabel} (${sName}): Enter a daily override rate and reason when no AFE cost item applies.`)
+          if (!row.charging_basis) problems.push(`${rowLabel} (${sName}): Select a charging basis for the manual rate.`)
         }
 
         if (row.override_rate !== null) {
           const ovNum = Number(row.override_rate)
-          if (isNaN(ovNum) || ovNum < 0) problems.push(`${rowLabel}: Enter a valid daily override rate.`)
+          if (!row.override_rate.trim() || !Number.isFinite(ovNum) || ovNum < 0) problems.push(`${rowLabel}: Enter a valid daily override rate.`)
           if (row.override_reason.trim().length < 3) problems.push(`${rowLabel}: Explain the rate override (at least 3 characters).`)
         }
 
@@ -913,8 +839,8 @@ export function DailyCostLineDialog({
         }
       })
     } else if (nonServiceForm) {
-      const cur = (nonServiceForm.currency || 'USD').toUpperCase()
-      if (cur !== 'USD') {
+      const cur = nonServiceForm.currency.toUpperCase()
+      if (cur && cur !== 'USD' && (isOther(nonServiceForm) || nonServiceForm.override_rate !== null || nonServiceForm.exchange_rate)) {
         const fxVal = Number(nonServiceForm.exchange_rate)
         if (!nonServiceForm.exchange_rate || !Number.isFinite(fxVal) || fxVal <= 0) {
           problems.push(`Enter the USD conversion rate (1 ${cur} = ? USD) so USD totals remain standardized across all wells.`)
@@ -936,38 +862,38 @@ export function DailyCostLineDialog({
       } else if (isConsumable(nonServiceForm)) {
         if (!commonHoleSectionId) problems.push('Select a hole section for this consumable line.')
         if (!nonServiceForm.item_id) problems.push('Select a consumable item.')
-        else if (
-          !hasLockedRate(nonServiceForm.item_kind, nonServiceForm.item_id)
-          && !(Number(nonServiceForm.override_rate) > 0)
-        ) {
-          problems.push(pricingProblem(nonServiceForm.item_kind, nonServiceForm.item_id))
-        }
-      } else {
-        if (!('tangible_id' in nonServiceForm) || !nonServiceForm.tangible_id) problems.push('Select a tangible item.')
-        else if (
-          !hasLockedRate('tangible', nonServiceForm.tangible_id)
-          && !(Number(nonServiceForm.override_rate) > 0)
-        ) {
-          problems.push(pricingProblem('tangible', nonServiceForm.tangible_id))
-        }
+      } else if (!('tangible_id' in nonServiceForm) || !nonServiceForm.tangible_id) {
+        problems.push('Select a tangible item.')
       }
     }
 
     return problems
   }
 
+  const updateCatalogueOverride = (value: string) => {
+    setNonServiceForm(previous => {
+      if (!previous || isOther(previous)) return previous
+      if (!value) return { ...previous, ...DAILY_CATALOGUE_AUTO_PRICE }
+      const currency = previous.currency || baseline.standard_currency || 'USD'
+      return {
+        ...previous, currency, override_rate: value,
+        exchange_rate: previous.exchange_rate ?? defaultUsdRateForCurrency(currency, baseline),
+      }
+    })
+  }
+
   const openAdvancedSelector = () => {
     const problems: string[] = []
     if (!allocations.length && !commonActivityId) problems.push('Select a Master Data Activity before opening the advanced selector.')
     if (!allocations.length && !commonSubActivityId) problems.push('Select a well sub activity before opening the advanced selector.')
-    if (kind === 'consumable' && !commonHoleSectionId) problems.push('Select a hole section before adding mud chemicals.')
+    if (kind === 'consumable' && !commonHoleSectionId) problems.push('Select a hole section before adding consumables.')
     if (commonActualDepth.trim() && (!Number.isFinite(Number(commonActualDepth)) || Number(commonActualDepth) < 0)) {
       problems.push('Enter a valid non-negative actual depth before opening the advanced selector.')
     }
     if (!allocations.length && derivedClassification !== 'Planned' && !commonVendorId && !commonPartyName.trim()) {
       problems.push('UPA and NPT lines require a responsible vendor or party.')
     }
-    if (!advancedItems.length) problems.push(`No ${kind === 'consumable' ? 'mud chemicals' : 'tangibles'} are available in the locked catalogue.`)
+    if (!advancedItems.length) problems.push('No active items are available in this catalogue category. Refresh references and try again.')
     if (problems.length) {
       setSubmitted(true)
       setError(problems[0])
@@ -984,18 +910,7 @@ export function DailyCostLineDialog({
     for (const { item, quantity } of rows) {
       const option = advancedItems.find(candidate => candidate.id === item.id)
       if (!option) {
-        return `${item.name} is no longer available in the locked catalogue. Refresh the sheet and retry.`
-      }
-      // The collector has no rate override input: an item the well's locked
-      // rates cannot price must be added individually with a justified override.
-      if (!hasLockedRate(kind === 'tangible' ? 'tangible' : 'mud_chemical', option.id)) {
-        return `${option.display_name} has no locked rate on this AFE. Add it individually to enter a justified daily rate override.`
-      }
-      const snapshot = itemSnapshot(option, baseline) ?? option
-      const currency = (snapshot.currency || option.currency || baseline.standard_currency || 'USD').toUpperCase()
-      const exchangeRate = defaultUsdRateForCurrency(currency, baseline)
-      if (currency !== 'USD' && !exchangeRate) {
-        return `No USD conversion rate is available for ${option.display_name}. Add it individually to enter the conversion rate.`
+        return `${item.name} is no longer active in the catalogue. Review your selection before adding it.`
       }
       const common = {
         id: null,
@@ -1012,15 +927,12 @@ export function DailyCostLineDialog({
         vendor_id: derivedClassification === 'Planned' ? null : commonVendorId,
         party_name: derivedClassification === 'Planned' ? 'Not Applicable' : commonPartyName.trim(),
         quantity,
-        currency,
-        exchange_rate: currency === 'USD' ? null : exchangeRate,
-        override_rate: null,
-        override_reason: '',
+        ...DAILY_CATALOGUE_AUTO_PRICE,
         remarks: '',
       }
-      prepared.push(kind === 'consumable'
-        ? { ...common, category: 'Mud Chemicals', item_kind: 'mud_chemical', item_id: option.id }
-        : { ...common, tangible_id: option.id })
+      prepared.push(option.item_kind === 'tangible'
+        ? { ...common, tangible_id: option.id }
+        : { ...common, category: CATEGORY_BY_KIND[option.item_kind], item_kind: option.item_kind, item_id: option.id })
     }
     onSave([...queuedLines, ...prepared])
     return null
@@ -1069,6 +981,7 @@ export function DailyCostLineDialog({
             quantity: qty,
             quantity_unit: unit,
             service_id: row.service_id,
+            worksheet_id: initialLine?.worksheet_id,
             remarks: row.remarks.trim(),
           }
           const chosen = costs.length ? costs : [null]
@@ -1080,8 +993,8 @@ export function DailyCostLineDialog({
               : basis === 'Per Section Rate'
                 ? 'section'
                 : rate && rateIsOneTime(rate) ? 'unit' : unit
-            const carriesOverride = Boolean(rate && row.override_rate !== null && rate.id === row.baseline_service_rate_id)
-            const currency = (rate?.currency || row.currency || baseline.standard_currency || 'USD').toUpperCase()
+            const carriesOverride = row.override_rate !== null && (!rate || rate.id === row.baseline_service_rate_id)
+            const currency = ((carriesOverride ? row.currency : rate?.currency) || row.currency || baseline.standard_currency || 'USD').toUpperCase()
             const component: DailyCostServiceInput = {
               ...shared,
               quantity: rate && rateIsOneTime(rate) ? '1' : qty,
@@ -1101,13 +1014,13 @@ export function DailyCostLineDialog({
             for (const allocated of allocationsForComponent) {
               // Each allocation line carries the occurrence of the section it
               // actually bills to (the matrix can differ from the common row).
-              allocated.section_instance_id = !allocated.hole_section_id
-                ? null
-                : (allocated.hole_section_id === commonHoleSectionId
-                    ? instanceIdOfKey(commonSectionKey)
-                    : sections.find(sec => sec.hole_section_id === allocated.hole_section_id)?.instance_id ?? null)
-              const key = [allocated.service_id, allocated.activity_id, allocated.sub_activity_id ?? '',
-                allocated.hole_section_id ?? '', allocated.phase_id ?? '', allocated.currency.toUpperCase()].join(':')
+               if (allocations.length) {
+                 const matches = sections.filter(sec => sec.hole_section_id === allocated.hole_section_id)
+                 if (matches.length > 1) throw new Error('This hole section has several wellbore occurrences. Enter lines separately and select the exact occurrence.')
+                 allocated.section_instance_id = matches[0]?.instance_id ?? null
+               }
+               const key = [allocated.service_id, allocated.activity_id, allocated.sub_activity_id ?? '',
+                 allocated.section_instance_id ?? allocated.hole_section_id ?? '', allocated.phase_id ?? '', allocated.currency.toUpperCase()].join(':')
               const existing = byIdentity.get(key)
               if (!rate) {
                 if (existing) throw new Error('A service without an AFE cost item can only be entered once per activity and scope.')
@@ -1147,7 +1060,7 @@ export function DailyCostLineDialog({
         }))
         onSave(lines)
       } else if (nonServiceForm) {
-        const cur = (nonServiceForm.currency || baseline.standard_currency || 'USD').toUpperCase()
+        const cur = nonServiceForm.currency.toUpperCase()
         const prepared: EditableDailyCostLine = {
           ...nonServiceForm,
           activity_id: commonActivityId,
@@ -1194,7 +1107,7 @@ export function DailyCostLineDialog({
       : 'Add line'
 
   const sectionLabel = (sec: typeof sections[number]) =>
-    `${sec.section_code} · ${sec.section_name} (${Number(sec.from_depth).toFixed(0)}–${Number(sec.to_depth).toFixed(0)} m)`
+     `${sec.section_code} · ${sec.section_name}${sec.wb_code ? ` · ${sec.wb_code}` : sec.instance_id ? ` · ${sec.instance_id.slice(0, 8)}` : ''} (${Number(sec.from_depth).toFixed(0)}–${Number(sec.to_depth).toFixed(0)} m)`
 
   const depthHelperText = commonActualDepth.trim()
     ? commonDepthUnit === 'ft'
@@ -1219,7 +1132,7 @@ export function DailyCostLineDialog({
           onSubActivityCreated(item)
           if (item.activity_id === commonActivityId) { setCommonSubActivityId(item.id); if (derivedClassification !== 'Planned') setCommonPartyName(item.responsible_party) }
         }}/>}
-        {kind === 'service' && <ActivityAllocationEditor value={allocations} onChange={setAllocations} baseline={baseline} reference={reference} wellId={wellId} scope={scope} timeBased={timeBased}/>}
+        {kind === 'service' && !scopedPath && <ActivityAllocationEditor value={allocations} onChange={setAllocations} baseline={baseline} reference={reference} wellId={wellId} scope={scope} timeBased={timeBased}/>}
         {/* COMMON CRITERIA SECTION */}
         {!allocations.length && <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, bgcolor: 'background.paper' }}>
           <Box display="flex" justifyContent="space-between" alignItems="center" mb={1.2}>
@@ -1459,8 +1372,7 @@ export function DailyCostLineDialog({
 
             <Box display="grid" gap={1.8}>
               {serviceRows.map((row, index) => {
-                const sObj = reference.services.find(s => s.id === row.service_id)
-                const rate = baseline.service_rates.find(r => r.id === row.baseline_service_rate_id)
+                 const rate = baseline.service_rates.find(r => r.id === row.baseline_service_rate_id)
                 const rateMatches = baseline.service_rates.filter(r => r.service_id === row.service_id && (r.is_current !== false || rowItemRateIds(row).includes(r.id)))
                 const selectedRates = rowRates(row)
                 const rowCurrency = (row.currency || 'USD').toUpperCase()
@@ -1522,15 +1434,9 @@ export function DailyCostLineDialog({
                             )}
                           </Box>
                           {rateMatches.length === 0 ? (
-                            derivedClassification === 'Planned' ? (
-                              <Alert severity="error" sx={{ py: 0.2 }}>
-                                No locked AFE rate found for {sObj?.service_code || 'this service'} under this scope.
-                              </Alert>
-                            ) : (
-                              <Alert severity="warning" sx={{ py: 0.2 }}>
-                                No locked AFE rate for this unplanned service. Enter a daily rate override below.
-                              </Alert>
-                            )
+                            <Typography variant="body2" color="text.secondary">
+                              No matching AFE cost item. Enter a charging basis, daily rate and reason below. The selected Activity still determines classification.
+                            </Typography>
                           ) : (
                             <Box display="grid" gap={.75}>
                               {rateMatches.map(item => {
@@ -1585,8 +1491,16 @@ export function DailyCostLineDialog({
                         </Box>
                       )}
 
-                      <Box sx={{ gridColumn: '1 / -1' }} display="grid" gap={1}>
-                        <Typography fontWeight={700}>Actual cost breakdown (optional)</Typography>
+                       {!selectedRates.length && <TextField
+                         select size="small" label="Charging basis" required
+                         value={row.charging_basis ?? ''}
+                         onChange={event => updateServiceRow(row.id, { charging_basis: (event.target.value || null) as ChargingBasis | null })}
+                         error={submitted && !row.charging_basis}
+                       >
+                         {(['Day Rate', 'Per Service Rate', 'Per Section Rate'] as const).map(basis => <MenuItem key={basis} value={basis}>{basis}</MenuItem>)}
+                       </TextField>}
+                       <Box sx={{ gridColumn: '1 / -1' }} display="grid" gap={1}>
+                         <Typography fontWeight={700}>Actual cost breakdown (optional)</Typography>
                         <Typography color="text.secondary" fontSize={12}>{selectedRates.length > 1
                           ? 'Manual actual-cost breakdowns replace rate pricing, so remove this breakdown before combining multiple AFE cost items.'
                           : `Amounts are in ${row.currency}. Their total replaces the rate-based charge; descriptions are retained for reference.`}</Typography>
@@ -1856,16 +1770,13 @@ export function DailyCostLineDialog({
                     const cat = e.target.value as ConsumableCategory
                     const nextKind = KIND_BY_CATEGORY[cat]
                     const first = optionsForKind(nextKind, reference, baseline, null)[0]
-                    const snap = itemSnapshot(first, baseline)
-                    const cur = (snap?.currency || first?.currency || baseline.standard_currency || 'USD').toUpperCase()
-                    setNonServiceForm(prev => (prev && isConsumable(prev) ? {
-                      ...prev,
-                      category: cat,
-                      item_kind: nextKind,
-                      item_id: first?.id ?? '',
-                      currency: cur,
-                      exchange_rate: defaultUsdRateForCurrency(cur, baseline),
-                    } : prev))
+                     setNonServiceForm(prev => (prev && isConsumable(prev) && prev.category !== cat ? {
+                       ...prev,
+                       ...DAILY_CATALOGUE_AUTO_PRICE,
+                       category: cat,
+                       item_kind: nextKind,
+                       item_id: first?.id ?? '',
+                     } : prev))
                   }}
                 >
                   {(reference.consumable_categories?.length ? reference.consumable_categories : DAILY_CONSUMABLE_CATEGORIES).map(cat => (
@@ -1882,15 +1793,12 @@ export function DailyCostLineDialog({
                   required
                   value={nonServiceForm.item_id}
                   onChange={e => {
-                    const item = reference.catalogue_items.find(opt => opt.id === e.target.value)
-                    const snap = itemSnapshot(item, baseline)
-                    const cur = (snap?.currency || item?.currency || baseline.standard_currency || 'USD').toUpperCase()
-                    setNonServiceForm(prev => (prev && isConsumable(prev) ? {
-                      ...prev,
-                      item_id: e.target.value,
-                      currency: cur,
-                      exchange_rate: defaultUsdRateForCurrency(cur, baseline),
-                    } : prev))
+                     const itemId = e.target.value
+                     setNonServiceForm(prev => (prev && isConsumable(prev) && prev.item_id !== itemId ? {
+                       ...prev,
+                       ...DAILY_CATALOGUE_AUTO_PRICE,
+                       item_id: itemId,
+                     } : prev))
                   }}
                 >
                   {optionsForKind(nonServiceForm.item_kind, reference, baseline, nonServiceForm.item_id).map(opt => (
@@ -1914,7 +1822,7 @@ export function DailyCostLineDialog({
                   label="Daily rate override (optional)"
                   type="number"
                   value={nonServiceForm.override_rate ?? ''}
-                  onChange={e => setNonServiceForm(prev => (prev ? { ...prev, override_rate: e.target.value === '' ? null : e.target.value } : prev))}
+                  onChange={e => updateCatalogueOverride(e.target.value)}
                 />
 
                 {nonServiceForm.override_rate !== null && (
@@ -1932,18 +1840,19 @@ export function DailyCostLineDialog({
                   select
                   size="small"
                   label="Currency (USD standard)"
-                  value={(nonServiceForm.currency || 'USD').toUpperCase()}
-                  disabled={nonServiceForm.override_rate === null}
+                  value={nonServiceForm.currency.toUpperCase()}
+                  slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
                   onChange={e => {
                     const nextCur = e.target.value.toUpperCase()
                     setNonServiceForm(prev => (prev ? {
                       ...prev,
                       currency: nextCur,
-                      exchange_rate: defaultUsdRateForCurrency(nextCur, baseline),
+                      exchange_rate: nextCur ? defaultUsdRateForCurrency(nextCur, baseline) : null,
                     } : prev))
                   }}
-                  helperText={nonServiceForm.override_rate !== null ? 'USD is the default & standard currency.' : 'Matches locked catalogue currency unless rate is overridden.'}
+                  helperText={nonServiceForm.override_rate !== null ? 'Currency of the entered override.' : 'Use the dated rate currency, or specify that currency to enter a missing USD conversion.'}
                 >
+                  {nonServiceForm.override_rate === null && <MenuItem value="">Resolve in preview</MenuItem>}
                   {currencyChoices.map(c => (
                     <MenuItem key={c} value={c}>
                       {c === 'USD' ? 'USD (Default Standard)' : c}
@@ -1983,15 +1892,12 @@ export function DailyCostLineDialog({
                   required
                   value={'tangible_id' in nonServiceForm ? nonServiceForm.tangible_id : ''}
                   onChange={e => {
-                    const item = reference.catalogue_items.find(opt => opt.id === e.target.value)
-                    const snap = itemSnapshot(item, baseline)
-                    const cur = (snap?.currency || item?.currency || baseline.standard_currency || 'USD').toUpperCase()
-                    setNonServiceForm(prev => (prev && 'tangible_id' in prev ? {
-                      ...prev,
-                      tangible_id: e.target.value,
-                      currency: cur,
-                      exchange_rate: defaultUsdRateForCurrency(cur, baseline),
-                    } : prev))
+                     const itemId = e.target.value
+                     setNonServiceForm(prev => (prev && 'tangible_id' in prev && prev.tangible_id !== itemId ? {
+                       ...prev,
+                       ...DAILY_CATALOGUE_AUTO_PRICE,
+                       tangible_id: itemId,
+                     } : prev))
                   }}
                   sx={{ gridColumn: '1 / -1' }}
                 >
@@ -2026,16 +1932,6 @@ export function DailyCostLineDialog({
                   </Box>
                 )}
 
-                {'tangible_id' in nonServiceForm && nonServiceForm.tangible_id &&
-                  !hasLockedRate('tangible', nonServiceForm.tangible_id) &&
-                  !(Number(nonServiceForm.override_rate) > 0) && (
-                    <Typography fontSize={11.5} color="warning.dark" sx={{ gridColumn: '1 / -1' }}>
-                      No locked rate for this item on this AFE — a justified daily rate override is required to price it.
-                      Tangibles are whole-well items compared against the AFE by lump sum, so the actual item does not
-                      have to match an AFE line.
-                    </Typography>
-                  )}
-
                 <TextField
                   size="small"
                   label="Quantity"
@@ -2050,7 +1946,7 @@ export function DailyCostLineDialog({
                   label="Daily rate override (optional)"
                   type="number"
                   value={nonServiceForm.override_rate ?? ''}
-                  onChange={e => setNonServiceForm(prev => (prev ? { ...prev, override_rate: e.target.value === '' ? null : e.target.value } : prev))}
+                  onChange={e => updateCatalogueOverride(e.target.value)}
                 />
 
                 {nonServiceForm.override_rate !== null && (
@@ -2068,18 +1964,19 @@ export function DailyCostLineDialog({
                   select
                   size="small"
                   label="Currency (USD standard)"
-                  value={(nonServiceForm.currency || 'USD').toUpperCase()}
-                  disabled={nonServiceForm.override_rate === null}
+                  value={nonServiceForm.currency.toUpperCase()}
+                  slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
                   onChange={e => {
                     const nextCur = e.target.value.toUpperCase()
                     setNonServiceForm(prev => (prev ? {
                       ...prev,
                       currency: nextCur,
-                      exchange_rate: defaultUsdRateForCurrency(nextCur, baseline),
+                      exchange_rate: nextCur ? defaultUsdRateForCurrency(nextCur, baseline) : null,
                     } : prev))
                   }}
-                  helperText={nonServiceForm.override_rate !== null ? 'USD is the default & standard currency.' : 'Matches locked catalogue currency unless rate is overridden.'}
+                  helperText={nonServiceForm.override_rate !== null ? 'Currency of the entered override.' : 'Use the dated rate currency, or specify that currency to enter a missing USD conversion.'}
                 >
+                  {nonServiceForm.override_rate === null && <MenuItem value="">Resolve in preview</MenuItem>}
                   {currencyChoices.map(c => (
                     <MenuItem key={c} value={c}>
                       {c === 'USD' ? 'USD (Default Standard)' : c}
@@ -2135,12 +2032,12 @@ export function DailyCostLineDialog({
     </FormDialog>
     <AdvancedSelectorDialog
       open={advancedOpen && !initialLine && (kind === 'consumable' || kind === 'tangible')}
-      title={`Advanced selector — ${kind === 'consumable' ? 'Mud chemicals' : 'Tangibles'}`}
+      title={`Advanced selector — ${advancedKind === 'tangible' ? 'Tangibles' : CATEGORY_BY_KIND[advancedKind]}`}
       subtitle="Select several items and enter each quantity. Every selected item becomes a separate draft line using the common operational criteria from the entry dialog. Use Show selected only to review your ticks."
-      itemNoun={kind === 'consumable' ? 'mud chemical' : 'tangible'}
+      itemNoun={advancedKind === 'tangible' ? 'tangible' : 'consumable'}
       items={advancedSelectorItems}
-      rateText={item => dailyMoney(item.rate, item.currency || baseline.standard_currency)}
-      footerNote="Unit prices come from the locked daily-cost catalogue snapshot. Save the daily sheet to commit the added lines."
+      rateText={() => 'Priced in preview'}
+      footerNote="The sheet preview resolves the rate and currency for the cost date. Quantities stay in the draft if a price or conversion needs review."
       onClose={() => setAdvancedOpen(false)}
       onAdd={addAdvancedItems}
     />

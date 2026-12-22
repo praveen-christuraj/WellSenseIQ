@@ -325,25 +325,24 @@ def _user_options(db: Session, organization_id: str) -> list[InvoiceUserOption]:
     ]
 
 
+def _approval_timestamp(timestamp: datetime) -> datetime:
+    """SQLite reloads UTC timestamps without their offset; preserve the instant in API output."""
+    return timestamp.replace(tzinfo=timezone.utc) if timestamp.tzinfo is None else timestamp
+
+
 def _assignment_out(row: InvoiceApprovalAssignment) -> InvoiceApprovalAssignmentOut:
     return InvoiceApprovalAssignmentOut(
         id=row.id, role=row.signoff_role, user_id=row.user_id, name=row.user_name,
         email=row.user_email, designation=row.designation, status=row.status,
-        remarks=row.remarks, acted_at=row.acted_at,
+        remarks=row.remarks, acted_at=_approval_timestamp(row.acted_at) if row.acted_at is not None else None,
     )
-
-
-def _event_timestamp(row: InvoiceApprovalEvent) -> datetime:
-    """SQLite reloads as naive; WAT-facing output needs an aware timestamp."""
-    timestamp = row.created_at
-    return timestamp.replace(tzinfo=timezone.utc) if timestamp.tzinfo is None else timestamp
 
 
 def _event_out(row: InvoiceApprovalEvent) -> InvoiceApprovalEventOut:
     return InvoiceApprovalEventOut(
         id=row.id, invoice_id=row.invoice_id, cycle=row.cycle, action=row.action,
         signoff_role=row.signoff_role, from_status=row.from_status, to_status=row.to_status,
-        actor_name=row.actor_name, remarks=row.remarks, created_at=_event_timestamp(row),
+        actor_name=row.actor_name, remarks=row.remarks, created_at=_approval_timestamp(row.created_at),
     )
 
 
@@ -1136,13 +1135,13 @@ def _summary_out(row: Invoice) -> InvoiceSummaryOut:
 
 def _detail_out(row: Invoice, user: User | None = None) -> InvoiceDetailOut:
     values = _summary_out(row).model_dump()
-    assignment_rows = sorted(row.approval_assignments, key=lambda item: item.sort_order)
-    if assignment_rows:
+    assignments = [_assignment_out(item) for item in sorted(row.approval_assignments, key=lambda item: item.sort_order)]
+    if assignments:
         signatures = [InvoiceSignatureOut(
-            role=item.signoff_role, signatory_id=None, user_id=item.user_id,
-            name=item.user_name, designation=item.designation, status=item.status,
+            role=item.role, signatory_id=None, user_id=item.user_id,
+            name=item.name, designation=item.designation, status=item.status,
             signed_at=item.acted_at, remarks=item.remarks,
-        ) for item in assignment_rows]
+        ) for item in assignments]
     else:
         # Legacy IDVS rows keep their manually selected printed snapshots.
         signatures = [InvoiceSignatureOut(
@@ -1199,9 +1198,9 @@ def _detail_out(row: Invoice, user: User | None = None) -> InvoiceDetailOut:
             remarks=item.remarks, actor_name=item.actor_name, created_at=item.created_at,
         ) for item in row.history],
         attachments=[_attachment_out(item) for item in row.attachments],
-        approval_assignments=[_assignment_out(item) for item in assignment_rows],
+        approval_assignments=assignments,
         approval_events=[_event_out(item) for item in sorted(
-            row.approval_events, key=lambda event: (_event_timestamp(event), event.id),
+            row.approval_events, key=lambda event: (_approval_timestamp(event.created_at), event.id),
         )],
         can_edit=can_edit,
         can_submit_approval=can_submit,
@@ -1916,7 +1915,8 @@ def approval_queue(
             approval_status=invoice.approval_status, current_role=current_role,
             current_assignee=current.user_name if current else "",
             assignment_role=assignment.signoff_role, assignment_status=assignment.status,
-            assignment_remarks=assignment.remarks, acted_at=assignment.acted_at,
+            assignment_remarks=assignment.remarks,
+            acted_at=_approval_timestamp(assignment.acted_at) if assignment.acted_at is not None else None,
             is_current=is_current, created_at=invoice.created_at,
         ))
     return items

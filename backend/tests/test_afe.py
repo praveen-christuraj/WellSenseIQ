@@ -8,6 +8,7 @@ _db_path = tempfile.mktemp(suffix=".sqlite3")
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{_db_path}"
 os.environ["SECRET_KEY"] = "test-only-secret-do-not-deploy-12345"
 
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -16,9 +17,12 @@ from sqlalchemy import select
 
 from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
+from app.core.time import as_utc
 from app.domain import afe_costing as engine_rules
 from app.main import app
-from app.models import AuditLog, Organization, Permission, Role, User
+from app.models import AfePathAssignment, AuditLog, Organization, Permission, Role, User, WellDrillingPath, WellSectionInstance
+from app.services import afe as afe_service
+from well_fixture_helpers import assign_scope_policy
 
 
 AFE_PERMISSIONS = [
@@ -29,9 +33,33 @@ MASTER_PERMISSIONS = ["master-data:read", "master-data:create", "master-data:upd
 RIG_WELL_PERMISSIONS = ["rig-well:read", "rig-well:create", "rig-well:update", "rig-well:delete"]
 
 
+def _drop_fixture_schema():
+    with engine.connect() as connection:
+        sqlite = connection.dialect.name == "sqlite"
+        if sqlite:
+            # The predecessor FK is RESTRICT, including during DROP TABLE's
+            # implicit row deletes. Relax it only on this fixture DDL connection.
+            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        try:
+            Base.metadata.drop_all(bind=connection)
+            connection.commit()
+        finally:
+            if sqlite:
+                connection.rollback()
+                connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+                assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
+
+
+@pytest.fixture(scope="module", autouse=True)
+def clean_funding_fixture_database():
+    yield
+    # Do not leave self-referencing rows for the next test module's reset.
+    _drop_fixture_schema()
+
+
 @pytest.fixture(autouse=True)
 def fresh_database():
-    Base.metadata.drop_all(bind=engine)
+    _drop_fixture_schema()
     Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
         for slug in ("north", "south"):
@@ -869,6 +897,9 @@ def test_scoped_plans_keep_rows_units_days_and_lifecycles_independent():
             response = client.post(f"{url}/transition", headers=headers, json={"scope": scope, "action": action, "remarks": "Checked scope"})
             assert response.status_code == 200, response.text
 
+        # Each scope needs its own casing policy before it can start.
+        assign_scope_policy(client, headers, well["id"], scope="drilling")
+        assign_scope_policy(client, headers, well["id"], scope="completion")
         # Each scope walks its own ladders: Upcoming -> Active -> Final review -> Completed.
         for action in ("start", "final_review", "complete"):
             transition("drilling", action)
@@ -905,6 +936,8 @@ def test_afe_prices_and_validates_only_the_selected_configuration_scope():
         assert client.put(f"{url}/configuration", headers=headers, json=plan).status_code == 200
         assert client.post("/api/v1/afe/afes", headers=headers, json=afe_body).status_code == 422
         assert client.post(f"{url}/transition", headers=headers, json={"scope": "completion", "action": "configure", "remarks": "Checked"}).status_code == 200
+        assign_scope_policy(client, headers, well["id"], scope="drilling")
+        assign_scope_policy(client, headers, well["id"], scope="completion")
         for action in ("start", "final_review", "complete"):
             moved = client.post(f"{url}/transition", headers=headers, json={"scope": "drilling", "action": action, "remarks": "Drilling finished"})
             assert moved.status_code == 200, moved.text
@@ -1208,3 +1241,371 @@ def test_day_rate_scope_rows_reject_duplicates_unknown_sections_and_one_time_day
 def _detail_list(response) -> list[str]:
     detail = response.json().get("detail", [])
     return detail if isinstance(detail, list) else [str(detail)]
+
+
+@pytest.fixture
+def funding_clock(monkeypatch):
+    # Use fixed WAT dates and distinct approval instants, including microseconds.
+    def set_day(day: int):
+        instant = datetime(2026, 4, day, 10, 23, 45, 123456, tzinfo=timezone.utc)
+        monkeypatch.setattr(afe_service, "_now", lambda: instant)
+        monkeypatch.setattr(afe_service, "wat_today", lambda: date(2026, 4, day))
+        return instant
+
+    set_day(1)
+    return set_day
+
+
+def _funding_path(db, well_id, path_type, master_id, *, number, status="planned", parent=None):
+    from app.models import Well
+
+    well = db.get(Well, well_id)
+    # The conventional configuration may already have materialized its MH.
+    path = db.scalar(select(WellDrillingPath).where(
+        WellDrillingPath.well_id == well.id, WellDrillingPath.path_type == path_type,
+    ))
+    if path is None:
+        path = WellDrillingPath(
+            organization_id=well.organization_id, well_id=well.id, path_type=path_type,
+            path_number=1, path_code=f"{path_type}-01", status=status, parent_path_id=parent,
+            origin="unplanned_field_decision" if path_type == "ST" else "original",
+        )
+        db.add(path)
+        db.flush()
+    occurrence = db.scalar(select(WellSectionInstance).where(
+        WellSectionInstance.path_id == path.id, WellSectionInstance.hole_section_id == master_id,
+    ))
+    if occurrence is None:
+        occurrence = WellSectionInstance(
+            organization_id=well.organization_id, well_id=well.id, path_id=path.id,
+            hole_section_id=master_id, wb_number=number, wb_code=f"WB-{number:03d}",
+            origin="field_decision" if path_type == "ST" else "original",
+        )
+        db.add(occurrence)
+        db.flush()
+    return path.id, occurrence.id
+
+
+def _funding_setup(client, headers):
+    master, rig, well, original = _setup(client, headers)
+    # Boundaries of the AFE test: use real stable well/path/section IDs, without
+    # depending on the drilling-path write rollout or incident proposal workflow.
+    with SessionLocal() as db:
+        ph, ph_section = _funding_path(db, well["id"], "PH", master["hole_1"], number=91)
+        mh, mh_section = _funding_path(db, well["id"], "MH", master["hole_1"], number=92)
+        st, _ = _funding_path(db, well["id"], "ST", master["hole_1"], number=93, status="field_decision", parent=mh)
+        db.commit()
+    return master, rig, well, original, (ph, ph_section), (mh, mh_section), st
+
+
+def _stage_funding(client, headers, afe_id, path, **terms):
+    return client.post(f"/api/v1/afe/afes/{afe_id}/path-assignments", headers=headers, json={"path_id": path, **terms})
+
+
+def _price_funding(client, headers, afe_id, master, amount, currency="USD"):
+    saved = client.put(f"/api/v1/afe/afes/{afe_id}/estimate", headers=headers, json={"consumables": [{
+        "category": "Mud Chemicals", "hole_section_id": master["hole_1"], "estimated_amount": str(amount),
+        "currency": currency,
+    }]})
+    assert saved.status_code == 200, saved.text
+    assert Decimal(saved.json()["summary"]["total"]) == Decimal(amount)
+
+
+def _new_funding_afe(client, headers, rig, well, code):
+    created = client.post("/api/v1/afe/afes", headers=headers, json={
+        "rig_id": rig["id"], "well_id": well["id"], "afe_code": code, "afe_name": code, "afe_type": "Drilling",
+    })
+    assert created.status_code == 200, created.text
+    return created.json()["id"]
+
+
+def _funding_status(client, headers, afe_id, action):
+    return client.post(f"/api/v1/afe/afes/{afe_id}/status", headers=headers, json={
+        "action": action, "remarks": "Funding reviewed",
+    })
+
+
+def _review_funding(client, headers, afe_id):
+    for action in ("submit", "review"):
+        response = _funding_status(client, headers, afe_id, action)
+        assert response.status_code == 200, response.text
+
+
+def _approve_funding(client, headers, afe_id):
+    _review_funding(client, headers, afe_id)
+    approved = _funding_status(client, headers, afe_id, "approve")
+    assert approved.status_code == 200, approved.text
+    return approved.json()
+
+
+def _funding_get(client, headers, well, day):
+    res = client.get("/api/v1/afe/funding", headers=headers, params={
+        "well_id": well["id"], "cost_date": f"2026-04-{day:02d}",
+    })
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def _funding_totals(payload):
+    return {row["currency"]: Decimal(row["amount"]) for row in payload["totals_by_currency"]}
+
+
+def _signed_coverage(db, afe_id):
+    # Revocation changes the decision; draft revisions change active membership.
+    # Neither may change the recorded scope, terms, lineage, or signature.
+    return {
+        row.id: (row.organization_id, row.afe_id, row.path_id, row.section_instance_id,
+                 row.funding_kind, row.coverage_from, row.coverage_to, row.predecessor_assignment_id,
+                 as_utc(row.created_at), as_utc(row.approved_at), row.approved_by)
+        for row in db.scalars(select(AfePathAssignment).where(
+            AfePathAssignment.afe_id == afe_id, AfePathAssignment.approved_at.is_not(None),
+        ))
+    }
+
+
+@pytest.mark.parametrize("kind,amount", [("supplementary", 1_500_000), ("replacement", 9_500_000)])
+def test_dated_shared_and_successor_funding_count_each_award_once(funding_clock, kind, amount):
+    with TestClient(app) as client:
+        headers = login(client)
+        master, rig, well, original, ph, mh, _ = _funding_setup(client, headers)
+        orig_id = original["id"]
+        with SessionLocal() as db:
+            path = db.get(WellDrillingPath, mh[0])
+            repeat = WellSectionInstance(
+                organization_id=path.organization_id, well_id=well["id"], path_id=mh[0],
+                hole_section_id=master["hole_1"], wb_number=94, wb_code="WB-094", origin="original",
+            )
+            db.add(repeat)
+            db.flush()
+            mh_sections = [mh[1], repeat.id]
+            db.commit()
+        _price_funding(client, headers, orig_id, master, 8_000_000)
+        stage = _stage_funding(client, headers, orig_id, ph[0], section_instance_ids=[ph[1]])
+        assert stage.status_code == 200, stage.text
+        predecessor_id = stage.json()[0]["assignments"][0]["id"]
+        stage = _stage_funding(client, headers, orig_id, mh[0], section_instance_ids=mh_sections)
+        assert stage.status_code == 200, stage.text
+        assert {row["approval"] for row in stage.json()} == {"pending"}
+        assert _funding_totals(_funding_get(client, headers, well, 1)) == {}
+
+        approval_instant = funding_clock(1)
+        original_approval = _approve_funding(client, headers, orig_id)
+        initial = _funding_get(client, headers, well, 1)
+        assert _funding_totals(initial) == {"USD": Decimal(8_000_000)}
+        assert len(initial["awards"]) == 1 and initial["awards"][0]["coverage_mode"] == "shared"
+        assert {section_id for row in initial["awards"][0]["assignments"] for section_id in row["section_instance_ids"]} == {ph[1], *mh_sections}
+        assert as_utc(datetime.fromisoformat(original_approval["status_changed_at"])) == approval_instant
+        assert datetime.fromisoformat(initial["awards"][0]["approval_revision"]) == approval_instant
+        assert all(datetime.fromisoformat(row["approved_at"]) == approval_instant for row in initial["awards"][0]["assignments"])
+        original_coverage_url = f"/api/v1/afe/afes/{orig_id}/path-assignments"
+        assert _stage_funding(client, headers, orig_id, mh[0]).status_code == 409
+        assert client.delete(f"{original_coverage_url}/{ph[0]}", headers=headers).status_code == 409
+        assert client.get(original_coverage_url, headers=headers).json() == initial["awards"][0]["assignments"]
+
+        funding_clock(2)
+        successor = _new_funding_afe(client, headers, rig, well, "SUCCESSOR")
+        _price_funding(client, headers, successor, master, amount)
+        terms = dict(funding_kind=kind, predecessor_assignment_id=predecessor_id,
+                     coverage_from="2026-04-05", coverage_to="2026-04-25")
+        for path_id, section_ids in ((ph[0], [ph[1]]), (mh[0], mh_sections)):
+            response = _stage_funding(client, headers, successor, path_id, section_instance_ids=section_ids, **terms)
+            assert response.status_code == 200, response.text
+            staged = next(row for row in response.json() if row["path_id"] == path_id)
+            repeated = _stage_funding(client, headers, successor, path_id, section_instance_ids=section_ids, **terms)
+            assert repeated.status_code == 200, repeated.text
+            assert next(row for row in repeated.json() if row["path_id"] == path_id) == staged
+            reloaded = client.get(f"/api/v1/afe/afes/{successor}/path-assignments", headers=headers)
+            assert reloaded.status_code == 200, reloaded.text
+            assert reloaded.json() == repeated.json()
+        _review_funding(client, headers, successor)
+        assert _funding_totals(_funding_get(client, headers, well, 5)) == {"USD": Decimal(8_000_000)}
+        approved = _funding_status(client, headers, successor, "approve")
+        assert approved.status_code == 200, approved.text
+
+        funding_clock(5)
+        assert _funding_totals(_funding_get(client, headers, well, 4)) == {"USD": Decimal(8_000_000)}
+        effective = _funding_get(client, headers, well, 5)
+        assert _funding_totals(effective) == {"USD": Decimal(9_500_000)}
+        assert {row["afe_id"] for row in effective["awards"]} == ({successor, orig_id} if kind == "supplementary" else {successor})
+        overview = client.get("/api/v1/afe/overview", headers=headers)
+        assert overview.status_code == 200, overview.text
+        assert {row["currency"]: Decimal(row["amount"]) for row in overview.json()["approved_by_currency"]} == {"USD": Decimal(9_500_000)}
+        assert _funding_totals(_funding_get(client, headers, well, 25)) == {"USD": Decimal(9_500_000)}
+        assert _funding_totals(_funding_get(client, headers, well, 26)) == {"USD": Decimal(8_000_000)}
+
+        with SessionLocal() as db:
+            signed_original = _signed_coverage(db, orig_id)
+            signed_successor = _signed_coverage(db, successor)
+        assert len(signed_original) == len(signed_successor) == 3
+        revoked = _funding_status(client, headers, successor, "reopen")
+        assert revoked.status_code == 200, revoked.text
+        assert _funding_totals(_funding_get(client, headers, well, 5)) == {"USD": Decimal(8_000_000)}
+        with SessionLocal() as db:
+            rows = db.scalars(select(AfePathAssignment).where(AfePathAssignment.afe_id == successor)).all()
+            # Retries didn't create duplicates; reopening preserved the signed IDs and stamp.
+            assert len(rows) == 3 and all(row.approval == "revoked" and row.approved_at for row in rows)
+            actions = db.scalars(select(AuditLog.action).where(
+                AuditLog.entity_id == successor, AuditLog.entity_type == "afe_path_assignment",
+            )).all()
+            assert actions.count("path_assignment.update") == 2
+            assert {"path_assignment.approved", "path_assignment.revoked"}.issubset(actions)
+
+        # Changing or removing draft coverage after reopening cannot overwrite
+        # signed terms, reuse a signed row, or delete the AFE's approval history.
+        restaged = _stage_funding(client, headers, successor, ph[0], section_instance_ids=[ph[1]], **terms)
+        assert restaged.status_code == 200, restaged.text
+        revised = next(row for row in restaged.json() if row["path_id"] == ph[0])
+        assert revised["approval"] == "pending" and revised["approved_at"] is None
+        assert revised["assignments"][0]["id"] not in signed_successor
+        base = f"/api/v1/afe/afes/{successor}"
+        for path_id in (ph[0], mh[0]):
+            removed = client.delete(f"{base}/path-assignments/{path_id}", headers=headers)
+            assert removed.status_code == 200, removed.text
+        assert removed.json() == []
+        _review_funding(client, headers, successor)
+        refused = _funding_status(client, headers, successor, "approve")
+        assert refused.status_code == 409 and "Confirm the draft path coverage" in refused.text
+        assert _funding_status(client, headers, successor, "reopen").status_code == 200
+        assert client.delete(base, headers=headers).status_code == 200
+        purge = client.delete(f"{base}/permanent", headers=headers)
+        assert purge.status_code == 409 and "funding approval history" in purge.text
+        assert _funding_totals(_funding_get(client, headers, well, 5)) == {"USD": Decimal(8_000_000)}
+        with SessionLocal() as db:
+            assert _signed_coverage(db, orig_id) == signed_original
+            assert _signed_coverage(db, successor) == signed_successor
+
+
+def test_assignment_rejects_invalid_identity_terms_and_unapproved_predecessor(funding_clock):
+    with TestClient(app) as client:
+        headers = login(client)
+        master, rig, well, original, ph, mh, st = _funding_setup(client, headers)
+        orig_id = original["id"]
+        url = f"/api/v1/afe/afes/{orig_id}/path-assignments"
+        other = create_well(client, headers, rig["id"], "OTHER-WELL")
+        with SessionLocal() as db:
+            other_path, _ = _funding_path(db, other["id"], "MH", master["hole_1"], number=90)
+            north = db.scalar(select(Organization).where(Organization.slug == "north"))
+            read = db.scalar(select(Permission).where(Permission.organization_id == north.id, Permission.key == "afe:read"))
+            estimate = db.scalar(select(Permission).where(Permission.organization_id == north.id, Permission.key == "afe:estimate"))
+            role = Role(organization_id=north.id, name="Estimator", permissions=[read, estimate])
+            db.add(User(organization_id=north.id, email="estimate@example.com", full_name="Estimator",
+                        password_hash=hash_password("correct-password-123"), roles=[role]))
+            db.commit()
+        estimator = login(client, email="estimate@example.com")
+        south = login(client, organization="south")
+        assert client.get(url, headers=south).status_code == 404
+        assert client.get("/api/v1/afe/funding", headers=south, params={"well_id": well["id"]}).status_code == 404
+        bad_inputs = [
+            {"path_id": other_path}, {"path_id": "not-a-path"},
+            {"path_id": ph[0], "section_instance_ids": [mh[1]]},
+            {"path_id": ph[0], "section_instance_ids": []},
+            {"path_id": ph[0], "section_instance_ids": [ph[1], ph[1]]},
+            {"path_id": ph[0], "coverage_from": "2026-04-05", "coverage_to": "2026-04-03"},
+            {"path_id": ph[0], "funding_kind": "unknown"},
+            {"path_id": ph[0], "approval": "approved"},
+            {"path_id": ph[0], "funding_kind": "supplementary"},
+        ]
+        for data in bad_inputs:
+            response = client.post(url, headers=headers, json=data)
+            assert response.status_code == 422, (data, response.text)
+        staged = _stage_funding(client, estimator, orig_id, ph[0])
+        assert staged.status_code == 200, staged.text
+        assert staged.json()[0]["approval"] == "pending"
+        assert _funding_status(client, estimator, orig_id, "approve").status_code == 403
+        prior_id = staged.json()[0]["assignments"][0]["id"]
+        successor = _new_funding_afe(client, headers, rig, well, "NOT-APPROVED")
+        refused = _stage_funding(client, headers, successor, ph[0], funding_kind="replacement",
+                                 predecessor_assignment_id=prior_id, coverage_from="2026-04-10")
+        assert refused.status_code == 409, refused.text
+        assert _stage_funding(client, headers, successor, st).status_code == 200
+        _price_funding(client, headers, successor, master, 5_000)
+        _review_funding(client, headers, successor)
+        not_yet_eligible = _funding_status(client, headers, successor, "approve")
+        assert not_yet_eligible.status_code == 409 and "field decision" in not_yet_eligible.text
+        assert _funding_totals(_funding_get(client, headers, well, 10)) == {}
+        assert client.patch(f"/api/v1/afe/afes/{orig_id}", headers=headers, json={"well_id": other["id"]}).status_code == 409
+        removed = client.delete(f"{url}/{ph[0]}", headers=estimator)
+        assert removed.status_code == 200 and removed.json() == []
+        assert client.get(url, headers=headers).json() == []
+        assert client.delete(f"/api/v1/afe/afes/{orig_id}", headers=headers).status_code == 200
+        assert client.delete(f"/api/v1/afe/afes/{orig_id}/permanent", headers=headers).status_code == 204
+
+
+def test_approval_rechecks_overlapping_original_and_partial_or_stale_replacement(funding_clock):
+    with TestClient(app) as client:
+        headers = login(client)
+        master, rig, well, original, ph, mh, _ = _funding_setup(client, headers)
+        orig_id = original["id"]
+        stage = _stage_funding(client, headers, orig_id, ph[0])
+        prior_id = stage.json()[0]["assignments"][0]["id"]
+        assert _stage_funding(client, headers, orig_id, mh[0]).status_code == 200
+        duplicate = _new_funding_afe(client, headers, rig, well, "CONFLICTING-ORIGINAL")
+        assert _stage_funding(client, headers, duplicate, mh[0], section_instance_ids=[mh[1]]).status_code == 200
+        _price_funding(client, headers, orig_id, master, 8_000_000)
+        _price_funding(client, headers, duplicate, master, 5_000)
+        _review_funding(client, headers, duplicate)
+        _approve_funding(client, headers, orig_id)
+        refused = _funding_status(client, headers, duplicate, "approve")
+        assert refused.status_code == 409 and "overlaps" in refused.text
+
+        funding_clock(2)
+        partial = _new_funding_afe(client, headers, rig, well, "PARTIAL-REPLACEMENT")
+        terms = dict(funding_kind="replacement", predecessor_assignment_id=prior_id, coverage_from="2026-04-05")
+        assert _stage_funding(client, headers, partial, ph[0], **terms).status_code == 200
+        _price_funding(client, headers, partial, master, 9_500_000)
+        _review_funding(client, headers, partial)
+        refused = _funding_status(client, headers, partial, "approve")
+        assert refused.status_code == 409 and "all of the predecessor" in refused.text
+        assert _funding_status(client, headers, partial, "reopen").status_code == 200
+        assert _stage_funding(client, headers, partial, mh[0], **terms).status_code == 200
+        _review_funding(client, headers, partial)
+        assert _funding_status(client, headers, orig_id, "reopen").status_code == 200
+        refused = _funding_status(client, headers, partial, "approve")
+        assert refused.status_code == 409 and "approved predecessor" in refused.text
+        assert _funding_totals(_funding_get(client, headers, well, 5)) == {}
+
+
+def test_replacement_chain_excludes_all_superseded_awards_and_keeps_currencies_separate(funding_clock):
+    with TestClient(app) as client:
+        headers = login(client)
+        master, rig, well, original, ph, _, _ = _funding_setup(client, headers)
+        assert client.post("/api/v1/master-data/currencies", headers=headers,
+                           json={"code": "EUR", "name": "Euro", "symbol": "EUR"}).status_code == 201
+        legacy_id = _new_funding_afe(client, headers, rig, well, "LEGACY")
+        _price_funding(client, headers, legacy_id, master, 10_000, currency="EUR")
+        _approve_funding(client, headers, legacy_id)
+
+        orig_id = original["id"]
+        staged = _stage_funding(client, headers, orig_id, ph[0])
+        assert staged.status_code == 200, staged.text
+        original_ref = staged.json()[0]["assignments"][0]["id"]
+        _price_funding(client, headers, orig_id, master, 8_000_000)
+        _approve_funding(client, headers, orig_id)
+
+        funding_clock(2)
+        first = _new_funding_afe(client, headers, rig, well, "REPLACE-1")
+        second = _new_funding_afe(client, headers, rig, well, "REPLACE-2")
+        direct = dict(funding_kind="replacement", predecessor_assignment_id=original_ref, coverage_from="2026-04-02")
+        staged = _stage_funding(client, headers, first, ph[0], **direct)
+        assert staged.status_code == 200, staged.text
+        first_ref = staged.json()[0]["assignments"][0]["id"]
+        # Competing drafts can be entered, but cannot both be approved.
+        assert _stage_funding(client, headers, second, ph[0], **direct).status_code == 200
+        _price_funding(client, headers, first, master, 9_500_000)
+        _price_funding(client, headers, second, master, 10_000_000)
+        _review_funding(client, headers, second)
+        _approve_funding(client, headers, first)
+        conflict = _funding_status(client, headers, second, "approve")
+        assert conflict.status_code == 409 and "approved replacement" in conflict.text
+        assert _funding_status(client, headers, second, "reopen").status_code == 200
+        chain = dict(direct, predecessor_assignment_id=first_ref, coverage_from="2026-04-03")
+        assert _stage_funding(client, headers, second, ph[0], **chain).status_code == 200
+        funding_clock(3)
+        _approve_funding(client, headers, second)
+        assert _funding_totals(_funding_get(client, headers, well, 2)) == {"USD": Decimal(9_500_000), "EUR": Decimal(10_000)}
+        current = _funding_get(client, headers, well, 3)
+        assert _funding_totals(current) == {"USD": Decimal(10_000_000), "EUR": Decimal(10_000)}
+        assert {row["afe_id"]: row["coverage_mode"] for row in current["awards"]} == {
+            second: "separate", legacy_id: "legacy_unassigned",
+        }
+        assert current["unresolved_afe_ids"] == []

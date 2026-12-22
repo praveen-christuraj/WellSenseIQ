@@ -20,21 +20,26 @@ from __future__ import annotations
 import threading
 import uuid
 from collections.abc import Iterable, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException, Request
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
-from app.core.units import depth_to_meters
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session, joinedload, lazyload, selectinload
 
+from app.core.time import WAT, as_utc, wat_today
+from app.core.units import depth_to_meters
 from app.domain import afe_costing as engine
 from app.domain.service_groups import service_group_rank
-from app.models import AuditLog, DailyCostBaseline, DailyCostEntry, Rig, Well, WellSection
+from app.models import (
+    AfePathAssignment, AuditLog, DailyCostBaseline, DailyCostEntry, Rig, Well,
+    WellDrillingPath, WellSection, WellSectionInstance,
+)
 from app.models.afe import (
     AFE_STATUSES,
     Afe,
@@ -52,7 +57,11 @@ from app.models.catalogue import CatalogueOption, DrillBit, Tangible
 from app.models.master_data import HoleSection, Phase
 from app.models.service_master import Service
 from app.schemas.afe import (
+    AfeCoverageRef,
     AfeEstimateOut,
+    AfeFundingApproval,
+    AfeFundingAward,
+    AfeFundingOut,
     AfePathAssignmentIn,
     AfePathAssignmentOut,
     CurrencySetupOut,
@@ -101,7 +110,7 @@ AFE_STATUS_LABELS = {
     "review": "Review",
     "approval": "Approval",
 }
-AUDIT_TYPES = ("afe", "afe_estimate", "afe_export")
+AUDIT_TYPES = ("afe", "afe_estimate", "afe_export", "afe_path_assignment")
 MAX_ERRORS = 50
 
 # Status moves: (current status, action) -> next status.
@@ -1199,7 +1208,9 @@ def _well_scope_out(well: Well, configuration_scope: str = "drilling") -> WellSc
     )
 
 
-def _effective_sow_map(db: Session, organization_id: str, afe_ids: list[str]) -> dict[str, Any]:
+def _effective_sow_map(
+    db: Session, organization_id: str, afe_ids: list[str], *, cutoff: datetime | None = None,
+) -> dict[str, Any]:
     """Latest approved SOW adjustment per AFE, keyed by AFE id.
 
     Queried directly (not via the sow_adjustment service) to keep this module
@@ -1218,11 +1229,14 @@ def _effective_sow_map(db: Session, organization_id: str, afe_ids: list[str]) ->
                     AfeSowAdjustment.organization_id == organization_id,
                     AfeSowAdjustment.afe_id.in_(afe_ids),
                     AfeSowAdjustment.status == "approved",
+                    *([AfeSowAdjustment.approved_at <= cutoff] if cutoff is not None else []),
                 )
                 .order_by(AfeSowAdjustment.afe_id, AfeSowAdjustment.revision_number.desc())
             ).all()
         )
-    except Exception:  # noqa: BLE001 - unmigrated database has no adjustment tables yet
+    except Exception:  # noqa: BLE001 - retained only for legacy estimate displays
+        if cutoff is not None:
+            raise  # Do not publish misleading funding totals after a SOW lookup failure.
         return {}
     effective: dict[str, Any] = {}
     for row in rows:
@@ -1410,12 +1424,14 @@ def search_afes(
     return _outs_for(db, organization_id, rows[:limit]), truncated
 
 
-def _outs_for(db: Session, organization_id: str, afes: Sequence[Afe]) -> list[AfeOut]:
+def _outs_for(
+    db: Session, organization_id: str, afes: Sequence[Afe], *, include_sow: bool = True,
+) -> list[AfeOut]:
     if not afes:
         return []
     wells = _wells_by_id(db, organization_id, [afe.well_id for afe in afes])
     lookups = _lookups_for_afes(db, organization_id, afes)
-    sow_map = _effective_sow_map(db, organization_id, [afe.id for afe in afes])
+    sow_map = _effective_sow_map(db, organization_id, [afe.id for afe in afes]) if include_sow else {}
     return [
         _afe_out(
             afe,
@@ -1515,6 +1531,12 @@ def update_afe(
     rig_id = changes.get("rig_id", afe.rig_id) or afe.rig_id
     well_id = changes.get("well_id", afe.well_id) or afe.well_id
     configuration_scope = changes.get("configuration_scope") or afe.configuration_scope
+    if well_id != afe.well_id or configuration_scope != afe.configuration_scope:
+        if db.scalar(select(AfePathAssignment.id).where(
+            AfePathAssignment.organization_id == organization_id, AfePathAssignment.afe_id == afe.id,
+            or_(AfePathAssignment.is_active.is_(True), AfePathAssignment.approved_at.is_not(None)),
+        ).limit(1)):
+            raise HTTPException(status_code=409, detail="An AFE with current coverage or approval history cannot be moved to another well or scope.")
     if rig_id != afe.rig_id or well_id != afe.well_id or configuration_scope != afe.configuration_scope:
         if configuration_scope != afe.configuration_scope and (afe.service_lines or afe.consumable_lines or afe.tangible_lines):
             raise HTTPException(status_code=409, detail="Clear the saved estimate before changing its configuration scope.")
@@ -1531,13 +1553,6 @@ def update_afe(
     _commit(db)
     db.refresh(afe)
     return afe_out_for(db, organization_id, afe)
-
-
-def _active_afe(db: Session, organization_id: str, afe_id: str) -> Afe:
-    afe = afe_or_404(db, afe_id, organization_id)
-    if afe.is_deleted:
-        raise HTTPException(status_code=404, detail="AFE not found in this workspace")
-    return afe
 
 
 def _daily_cost_dependency_counts(
@@ -1596,7 +1611,9 @@ def _soft_delete(db: Session, organization_id: str, afe: Afe, user: User, reques
 
 
 def delete_afe(db: Session, organization_id: str, afe_id: str, user: User, request: Request | None) -> AfeOut:
-    afe = _active_afe(db, organization_id, afe_id)
+    afe = afe_or_404(db, afe_id, organization_id, lock=True)
+    if afe.is_deleted:
+        raise HTTPException(status_code=404, detail="AFE not found in this workspace")
     _soft_delete(db, organization_id, afe, user, request)
     _commit(db)
     db.refresh(afe)
@@ -1605,7 +1622,8 @@ def delete_afe(db: Session, organization_id: str, afe_id: str, user: User, reque
 
 def bulk_delete(db: Session, organization_id: str, data: AfeIDs, user: User, request: Request | None) -> int:
     afes = list(
-        db.scalars(select(Afe).where(Afe.organization_id == organization_id, Afe.id.in_(data.ids), Afe.is_deleted.is_(False))).all()
+        db.scalars(select(Afe).where(Afe.organization_id == organization_id, Afe.id.in_(data.ids), Afe.is_deleted.is_(False))
+                   .order_by(Afe.id).with_for_update()).all()
     )
     if len(afes) != len(set(data.ids)):
         raise HTTPException(status_code=404, detail="Some selected AFEs were not found or are already deleted")
@@ -1679,7 +1697,8 @@ def bulk_restore(db: Session, organization_id: str, data: AfeIDs, user: User, re
 def permanently_delete(db: Session, organization_id: str, afe_ids: Iterable[str], user: User, request: Request | None) -> int:
     ids = list(set(afe_ids))
     afes = list(
-        db.scalars(select(Afe).where(Afe.organization_id == organization_id, Afe.id.in_(ids))).all()
+        db.scalars(select(Afe).where(Afe.organization_id == organization_id, Afe.id.in_(ids))
+                   .order_by(Afe.id).with_for_update()).all()
     )
     if len(afes) != len(ids):
         raise HTTPException(status_code=404, detail="Some selected AFEs were not found")
@@ -1709,6 +1728,21 @@ def permanently_delete(db: Session, organization_id: str, afe_ids: Iterable[str]
                 "Open Daily Cost Management → Deleted entries and choose Delete forever on those sheets."
             )
         raise HTTPException(status_code=409, detail=f"{reason} Only then can the AFE and its locked baseline be purged.")
+
+    # Unissued proposals belong to the deleted draft. Never purge approved
+    # coverage (including obsolete/revoked coverage) or a retained predecessor.
+    scope_rows = db.execute(select(AfePathAssignment.id, AfePathAssignment.approved_at, AfePathAssignment.approval).where(
+        AfePathAssignment.organization_id == organization_id, AfePathAssignment.afe_id.in_(afe_id_list),
+    )).all()
+    if scope_rows:
+        if any(stamp is not None or approval == "approved" for _, stamp, approval in scope_rows):
+            raise HTTPException(status_code=409, detail="This AFE is retained by its funding approval history.")
+        coverage_ids = [row_id for row_id, _, _ in scope_rows]
+        if db.scalar(select(AfePathAssignment.id).where(AfePathAssignment.predecessor_assignment_id.in_(coverage_ids)).limit(1)):
+            raise HTTPException(status_code=409, detail="This AFE is retained by a successor's funding history.")
+        db.execute(delete(AfePathAssignment).where(
+            AfePathAssignment.organization_id == organization_id, AfePathAssignment.id.in_(coverage_ids),
+        ))
 
     # Any other module that still holds the AFE is named explicitly, so the user
     # never has to interpret a database integrity error.
@@ -1745,7 +1779,14 @@ def permanently_delete(db: Session, organization_id: str, afe_ids: Iterable[str]
 def change_status(
     db: Session, organization_id: str, afe_id: str, action: str, remarks: str, user: User, request: Request | None
 ) -> AfeOut:
-    afe = afe_or_404(db, afe_id, organization_id, lock=True)
+    with _funding_write_guard(db):
+        return _change_status(db, organization_id, afe_id, action, remarks, user, request)
+
+
+def _change_status(
+    db: Session, organization_id: str, afe_id: str, action: str, remarks: str, user: User, request: Request | None
+) -> AfeOut:
+    afe = _lock_funding_afe(db, organization_id, afe_id)
     if afe.is_deleted:
         raise HTTPException(status_code=409, detail="Restore this AFE before changing its status.")
     granted_keys = {permission.key for role in user.roles for permission in role.permissions}
@@ -1774,10 +1815,33 @@ def change_status(
         if priced.result.total <= 0:
             raise HTTPException(status_code=409, detail="The saved estimate has no cost. Price the AFE before submitting.")
     previous = afe.status
+    transition_at = _now()
+    coverage_rows: list[AfePathAssignment] = []
+    if action == "approve":
+        coverage_rows = _validate_funding_approval(db, afe, transition_at)
+        if coverage_rows:
+            well = _wells_by_id(db, organization_id, [afe.well_id]).get(afe.well_id)
+            priced = _stored_priced(afe, well, _lookups_for_afes(db, organization_id, [afe]))
+            if not priced.result.currency.standard_currency or priced.result.total is None or priced.result.total <= 0:
+                raise HTTPException(status_code=409, detail="A funding award needs a positive saved estimate and a complete currency conversion.")
+            for row in coverage_rows:
+                row.approval = "approved"
+                row.approved_at = transition_at
+                row.approved_by = _actor_name(user)
+    elif action == "reopen" and previous == "approval":
+        coverage_rows = _funding_state(db, organization_id, [afe]).rows.get(afe.id, [])
+        for row in coverage_rows:
+            row.approval = "revoked"
+
     afe.status = next_status
     afe.status_remarks = remarks
-    afe.status_changed_at = _now()
+    afe.status_changed_at = transition_at
     afe.status_changed_by = _actor_name(user)
+    if coverage_rows:
+        decision = "Approved" if action == "approve" else "Revoked"
+        _record_audit(db, user=user, action=f"path_assignment.{decision.lower()}", entity_type="afe_path_assignment",
+                      record_id=afe_id, entity_label=afe.afe_code, request=request,
+                      summary=f"{decision} {len(coverage_rows)} coverage assignment(s) for AFE {afe.afe_code} via its status workflow.")
     _record_audit(
         db, user=user, action=action, entity_type="afe", record_id=afe.id, entity_label=afe.afe_code,
         summary=f"AFE {afe.afe_code} {ACTION_LABELS[action]} ({previous} → {next_status})" + (f": {remarks}" if remarks else ""),
@@ -2165,6 +2229,10 @@ def overview(db: Session, organization_id: str, user: User) -> AfeOverview:
     outs = _outs_for(db, organization_id, active)
     totals: dict[str, Decimal] = {}
     approved_totals: dict[str, Decimal] = {}
+    cost_date = wat_today()
+    cutoff = _funding_cutoff(cost_date)
+    funded, _ = _effective_awards(_funding_state(db, organization_id, active), cost_date, cutoff)
+    sows = _effective_sow_map(db, organization_id, list(funded), cutoff=cutoff)
     well_totals: dict[str, dict[str, Decimal]] = {}
     well_labels: dict[str, str] = {}
     conversion_pending = 0
@@ -2176,10 +2244,11 @@ def overview(db: Session, organization_id: str, user: User) -> AfeOverview:
         elif out.standard_currency and out.total_cost:
             code, amount = out.standard_currency, out.total_cost
             totals[code] = totals.get(code, Decimal("0")) + amount
-            if afe.status == "approval":
-                approved_totals[code] = approved_totals.get(code, Decimal("0")) + amount
             bucket = well_totals.setdefault(afe.well_id, {})
             bucket[code] = bucket.get(code, Decimal("0")) + amount
+        if afe.id in funded and (funding := _funding_amount(afe, out, sows.get(afe.id))) is not None:
+            code, amount, _ = funding
+            approved_totals[code] = approved_totals.get(code, Decimal("0")) + amount
         well_labels[afe.well_id] = _label(out.well_code, out.well_name)
 
     top_wells: list[AfeOverviewWell] = []
@@ -2358,180 +2427,445 @@ def record_print(db: Session, organization_id: str, afe_id: str, user: User, req
     _commit(db)
 
 
-# --------------------------------------------------------------------------- #
-# F03 — one path per AFE: separate approved funding on one physical well
-# --------------------------------------------------------------------------- #
+# ---------------------------------------------------------------------------
+# Dated path funding. Coverage rows grant access to an award; they are not
+# amounts. With no stored monetary split, a replacement must cover the entire
+# predecessor award. Never prorate a shared estimate by its assignment count.
+# ---------------------------------------------------------------------------
 
 
-def _path_assignment_out(row: Any) -> AfePathAssignmentOut:
-    return AfePathAssignmentOut(
-        path_id=row.path_id,
-        hole_section_ids=[],
-        section_instance_ids=[row.section_instance_id] if row.section_instance_id else [],
-        scope_id=getattr(row, "scope_id", None),
-        source=getattr(row, "funding_kind", "original"),
-        created_at=row.created_at,
-        updated_at=getattr(row, "updated_at", None),
-        created_by=getattr(row, "approved_by", "") or None,
-    )
+@dataclass
+class FundingState:
+    afes: dict[str, Afe]
+    rows: dict[str, list[AfePathAssignment]]
+    managed: set[str]
+    paths: dict[str, WellDrillingPath]
+    sections: dict[str, WellSectionInstance]
+
+    def owns(self, afe: Afe, path_id: str, section_id: str | None) -> bool:
+        path = self.paths.get(path_id)
+        if (afe.configuration_scope != "drilling" or path is None
+                or (path.organization_id, path.well_id) != (afe.organization_id, afe.well_id)):
+            return False
+        if section_id is None:
+            return True
+        section = self.sections.get(section_id)
+        return section is not None and (section.organization_id, section.well_id, section.path_id) == (
+            afe.organization_id, afe.well_id, path_id,
+        )
+
+
+def _funding_state(db: Session, organization_id: str, afes: Sequence[Afe]) -> FundingState:
+    state = FundingState({afe.id: afe for afe in afes if afe.organization_id == organization_id}, {}, set(), {}, {})
+    if not state.afes:
+        return state
+    assignments = db.scalars(select(AfePathAssignment).where(
+        AfePathAssignment.organization_id == organization_id,
+        AfePathAssignment.afe_id.in_(list(state.afes)),
+        or_(AfePathAssignment.is_active.is_(True), AfePathAssignment.approved_at.is_not(None)),
+    )).all()
+    path_ids, section_ids = set(), set()
+    for row in assignments:
+        state.managed.add(row.afe_id)
+        if row.is_active:
+            state.rows.setdefault(row.afe_id, []).append(row)
+            path_ids.add(row.path_id)
+            if row.section_instance_id:
+                section_ids.add(row.section_instance_id)
+    state.paths = _funding_targets(db, WellDrillingPath, organization_id, path_ids)
+    state.sections = _funding_targets(db, WellSectionInstance, organization_id, section_ids)
+    return state
+
+
+def _funding_targets(db: Session, model: Any, organization_id: str, ids: set[str]) -> dict[str, Any]:
+    if not ids:
+        return {}
+    return {row.id: row for row in db.scalars(select(model).options(lazyload("*")).where(
+        model.organization_id == organization_id, model.id.in_(ids),
+    )).all()}
+
+
+def _assignment_approval(afe: Afe, row: AfePathAssignment) -> AfeFundingApproval:
+    if row.approval == "revoked" or not row.is_active:
+        return "revoked"
+    if row.approval == "pending" and row.approved_at is None and afe.status != "approval":
+        return "pending"
+    # A timestamp from the old assignment endpoint is not financial approval.
+    if (row.approval == "approved" and afe.status == "approval" and not afe.is_deleted
+            and row.approved_at is not None and as_utc(row.approved_at) == as_utc(afe.status_changed_at)):
+        return "approved"
+    return "stale"
+
+
+def _assignment_views(state: FundingState, afe: Afe) -> list[AfePathAssignmentOut]:
+    grouped: dict[tuple, list[AfePathAssignment]] = {}
+    for row in sorted(state.rows.get(afe.id, []), key=lambda r: (r.path_id, r.section_instance_id or "", r.id)):
+        if state.owns(afe, row.path_id, row.section_instance_id):
+            grouped.setdefault((row.path_id, row.funding_kind, row.coverage_from, row.coverage_to,
+                                 _assignment_approval(afe, row), as_utc(row.approved_at), row.approved_by), []).append(row)
+    views = []
+    for (path_id, kind, start, end, decision, approved_at, approved_by), rows in grouped.items():
+        sections = [r.section_instance_id for r in rows if r.section_instance_id is not None]
+        views.append(AfePathAssignmentOut(
+            path_id=path_id, path_code=state.paths[path_id].path_code,
+            hole_section_ids=list(dict.fromkeys(state.sections[s].hole_section_id for s in sections)),
+            section_instance_ids=sections, source=kind, funding_kind=kind, approval=decision,
+            coverage_from=start, coverage_to=end, approved_at=approved_at, approved_by=approved_by,
+            created_at=min(as_utc(row.created_at) for row in rows),
+            assignments=[AfeCoverageRef(id=r.id, section_instance_id=r.section_instance_id,
+                                        predecessor_assignment_id=r.predecessor_assignment_id) for r in rows],
+        ))
+    return views
 
 
 def list_path_assignments(db: Session, organization_id: str, afe_id: str) -> list[AfePathAssignmentOut]:
-    """Active path coverage recorded for this AFE (empty when never assigned)."""
-    from app.models import AfePathAssignment, WellSectionInstance
+    afe = afe_or_404(db, afe_id, organization_id)
+    return _assignment_views(_funding_state(db, organization_id, [afe]), afe)
 
-    afe_or_404(db, afe_id, organization_id)
-    rows = (
-        db.scalars(
-            select(AfePathAssignment)
-            .where(
-                AfePathAssignment.organization_id == organization_id,
-                AfePathAssignment.afe_id == afe_id,
-                AfePathAssignment.is_active.is_(True),
-            )
-            .order_by(AfePathAssignment.path_id, AfePathAssignment.section_instance_id)
-        )
-        .all()
+
+def _terms(row: AfePathAssignment) -> tuple[str, date | None, date | None]:
+    return row.funding_kind, row.coverage_from, row.coverage_to
+
+
+def _coverage_key(row: AfePathAssignment) -> tuple[str, str | None]:
+    return row.path_id, row.section_instance_id
+
+
+def _window(row: AfePathAssignment) -> tuple[date, date]:
+    return row.coverage_from or date.min, row.coverage_to or date.max
+
+
+def _scope_key(afe: Afe) -> tuple[str, str]:
+    return afe.well_id, afe.configuration_scope
+
+
+def _check_award(
+    state: FundingState, afe: Afe, rows: list[AfePathAssignment],
+    approved: dict[str, list[AfePathAssignment]], *, partial_draft: bool = False,
+    approved_assignment_owners: dict[str, str] | None = None,
+) -> str | None:
+    """Check one award against already validated, scheduled authorities."""
+    kind, start, _ = _terms(rows[0])
+    first_day, last_day = _window(rows[0])
+    if kind not in {"original", "supplementary", "replacement"} or last_day < first_day:
+        raise ValueError("Enter a valid funding kind and effective date window.")
+    keys = {_coverage_key(row) for row in rows}
+    whole_paths = {path for path, section in keys if section is None}
+    if (len(keys) != len(rows) or any(section is not None and path in whole_paths for path, section in keys)
+            or any(not state.owns(afe, *key) for key in keys)):
+        raise ValueError("Coverage must use distinct paths or occurrences on this AFE's drilling scope.")
+    if any(_terms(row) != _terms(rows[0]) for row in rows):
+        raise ValueError("All paths funded by one AFE must use the same funding kind and dates.")
+
+    parent_id = None
+    if kind == "original":
+        if any(row.predecessor_assignment_id is not None for row in rows):
+            raise ValueError("Original funding cannot have a predecessor.")
+    else:
+        owners = approved_assignment_owners if approved_assignment_owners is not None else {
+            row.id: owner for owner, group in approved.items() for row in group
+        }
+        parents = {owners.get(row.predecessor_assignment_id or "") for row in rows}
+        if start is None or None in parents or len(parents) != 1:
+            raise ValueError("Select one current approved predecessor award and an effective start date.")
+        parent_id = next(iter(parents))
+        if parent_id is None or parent_id == afe.id or _scope_key(state.afes[parent_id]) != _scope_key(afe):
+            raise ValueError("The predecessor must be a different AFE on this well and scope.")
+        prior = approved[parent_id]
+        prior_first, prior_last = _window(prior[0])
+        signed = as_utc(prior[0].approved_at)
+        if (first_day < prior_first or last_day > prior_last or signed is None
+                or first_day < signed.astimezone(WAT).date()):
+            raise ValueError("Funding dates must fall within the predecessor's approved coverage window.")
+        if kind == "replacement":
+            prior_by_key = {_coverage_key(row): row.id for row in prior}
+            if ((not partial_draft and keys != prior_by_key.keys()) or any(
+                prior_by_key.get(_coverage_key(row)) != row.predecessor_assignment_id for row in rows
+            )):
+                raise ValueError("Replacement must match all of the predecessor's coverage; a partial monetary replacement needs an approved split.")
+
+    if kind != "supplementary":
+        sections_by_path: dict[str, set[str | None]] = {}
+        for path, section in keys:
+            sections_by_path.setdefault(path, set()).add(section)
+        predecessor_ids = {r.predecessor_assignment_id for r in rows}
+        for other_id, others in approved.items():
+            if _scope_key(state.afes[other_id]) != _scope_key(afe) or others[0].funding_kind != kind:
+                continue
+            other_first, other_last = _window(others[0])
+            if first_day > other_last or other_first > last_day:
+                continue
+            if kind == "replacement":
+                if any(r.predecessor_assignment_id in predecessor_ids for r in others):
+                    raise ValueError("An approved replacement already covers this predecessor in the selected dates.")
+            else:
+                for other in others:
+                    sections = sections_by_path.get(other.path_id)
+                    if sections and (None in sections or other.section_instance_id is None or other.section_instance_id in sections):
+                        raise ValueError("Original funding overlaps another approved original on this path or occurrence.")
+    return parent_id
+
+
+def _approved_awards(state: FundingState) -> tuple[dict[str, list[AfePathAssignment]], dict[str, str]]:
+    """Resolve valid award chains in financial approval order, never by record name.
+
+    A successor must follow its predecessor's approval. Missing or stale
+    predecessors, including cycles, cannot authorize a successor.
+    """
+    approved: dict[str, list[AfePathAssignment]] = {}
+    successors: dict[str, str] = {}
+    owners: dict[str, str] = {}
+    by_scope: dict[tuple[str, str], dict[str, list[AfePathAssignment]]] = {}
+    ordered = sorted(state.rows, key=lambda key: (as_utc(state.afes[key].status_changed_at) or datetime.min.replace(tzinfo=timezone.utc), key))
+    for afe_id in ordered:
+        afe, rows = state.afes[afe_id], state.rows[afe_id]
+        if any(_assignment_approval(afe, row) != "approved" for row in rows):
+            continue
+        # Enforce strictly earlier approval even if timestamp precision ties.
+        predecessor_owners = {owner for row in rows if (owner := owners.get(row.predecessor_assignment_id or ""))}
+        if any(as_utc(state.afes[p].status_changed_at) == as_utc(afe.status_changed_at) for p in predecessor_owners):
+            continue
+        scope_awards = by_scope.setdefault(_scope_key(afe), {})
+        try:
+            predecessor_id = _check_award(state, afe, rows, scope_awards, approved_assignment_owners=owners)
+        except ValueError:
+            continue  # Untrustworthy legacy/import rows cannot contribute or suppress another award.
+        scope_awards[afe_id] = approved[afe_id] = rows
+        owners.update((row.id, afe_id) for row in rows)
+        if rows[0].funding_kind == "replacement" and predecessor_id:
+            successors[afe_id] = predecessor_id
+    return approved, successors
+
+
+def _effective_awards(state: FundingState, cost_date: date, cutoff: datetime) -> tuple[set[str], set[str]]:
+    approved, replaces = _approved_awards(state)
+    effective = {
+        afe_id for afe_id, rows in approved.items()
+        if _window(rows[0])[0] <= cost_date <= _window(rows[0])[1]
+        and (stamp := as_utc(rows[0].approved_at)) is not None and stamp <= cutoff
+    }
+    # Use all effective links, including an intermediate award that itself is
+    # replaced. Otherwise A would reappear in a valid A -> B -> C chain.
+    resolved = effective - {replaces[key] for key in effective if key in replaces}
+    unresolved = set()
+    for afe in state.afes.values():
+        if afe.is_deleted or afe.status != "approval":
+            continue
+        stamp = as_utc(afe.status_changed_at)
+        if stamp is not None and stamp > cutoff:
+            continue
+        if stamp is None or (afe.id in state.managed and afe.id not in approved):
+            unresolved.add(afe.id)
+        elif afe.id not in state.managed:
+            resolved.add(afe.id)  # Conventional legacy AFE: no inferred path mapping.
+    return resolved, unresolved
+
+
+def _funding_well_afes(
+    db: Session, organization_id: str, well_id: str, scope: str, *, load_estimates: bool = True,
+) -> list[Afe]:
+    statement = select(Afe).where(
+        Afe.organization_id == organization_id, Afe.well_id == well_id,
+        Afe.configuration_scope == scope, Afe.is_deleted.is_(False),
     )
-    grouped: dict[str, AfePathAssignmentOut] = {}
-    for row in rows:
-        out = grouped.get(row.path_id)
-        if out is None:
-            grouped[row.path_id] = out = _path_assignment_out(row)
-        if row.section_instance_id and row.section_instance_id not in out.section_instance_ids:
-            out.section_instance_ids.append(row.section_instance_id)
-    instance_ids = {instance_id for out in grouped.values() for instance_id in out.section_instance_ids}
-    section_rows = db.execute(
-        select(WellSectionInstance.id, WellSectionInstance.hole_section_id).where(
-            WellSectionInstance.id.in_(instance_ids),
-            WellSectionInstance.well_id == afe_or_404(db, afe_id, organization_id).well_id,
-        )
-    ).all() if instance_ids else []
-    sections_by_instance = {instance_id: section_id for instance_id, section_id in section_rows}
-    for out in grouped.values():
-        out.hole_section_ids = list(dict.fromkeys(
-            sections_by_instance[instance_id] for instance_id in out.section_instance_ids
-            if instance_id in sections_by_instance
+    if not load_estimates:
+        statement = statement.options(lazyload("*"))
+    return list(db.scalars(statement).all())
+
+
+def _funding_cutoff(cost_date: date) -> datetime:
+    return min(_now(), datetime.combine(cost_date, time.max, WAT)).astimezone(timezone.utc)
+
+
+def _funding_amount(afe: Afe, out: AfeOut, sow: Any | None) -> tuple[str, Decimal, int | None] | None:
+    if sow is not None and (sow.well_id, sow.configuration_scope) == _scope_key(afe) and sow.standard_currency:
+        return sow.standard_currency, Decimal(sow.adjusted_total), sow.revision_number
+    if out.standard_currency and out.total_cost is not None:
+        return out.standard_currency, out.total_cost, None
+    return None
+
+
+def resolve_funding(
+    db: Session, organization_id: str, well_id: str, scope: str, cost_date: date | None = None,
+) -> AfeFundingOut:
+    """Effective AFE authority as of a WAT cost date, before actuals/allocations."""
+    if db.scalar(select(Well.id).where(Well.id == well_id, Well.organization_id == organization_id)) is None:
+        raise HTTPException(status_code=404, detail="Well not found in this workspace.")
+    cost_date = cost_date or wat_today()
+    cutoff = _funding_cutoff(cost_date)
+    afes = _funding_well_afes(db, organization_id, well_id, scope)
+    state = _funding_state(db, organization_id, afes)
+    funded, unresolved = _effective_awards(state, cost_date, cutoff)
+    eligible = sorted(funded, key=lambda key: state.afes[key].afe_code)
+    selected = [state.afes[key] for key in eligible]
+    sows = _effective_sow_map(db, organization_id, eligible, cutoff=cutoff)
+    totals: dict[str, Decimal] = {}
+    awards = []
+    for afe, out in zip(selected, _outs_for(db, organization_id, selected, include_sow=False), strict=True):
+        priced = _funding_amount(afe, out, sows.get(afe.id))
+        if priced is None:
+            unresolved.add(afe.id)
+            continue
+        currency, amount, revision = priced
+        assignments = _assignment_views(state, afe)
+        awards.append(AfeFundingAward(
+            afe_id=afe.id, afe_code=afe.afe_code, funding_kind=assignments[0].funding_kind if assignments else "original",
+            coverage_mode=("legacy_unassigned" if not assignments else "shared" if len(assignments) > 1 else "separate"),
+            approval_revision=as_utc(afe.status_changed_at), estimate_saved_at=as_utc(afe.estimate_saved_at),
+            sow_revision=revision, currency=currency, amount=amount, assignments=assignments,
         ))
-    return list(grouped.values())
+        totals[currency] = totals.get(currency, Decimal("0")) + amount
+    return AfeFundingOut(
+        well_id=well_id, configuration_scope=scope, cost_date=cost_date, awards=awards,
+        totals_by_currency=[CurrencyTotalOut(currency=c, amount=engine.money(a)) for c, a in sorted(totals.items())],
+        unresolved_afe_ids=sorted(unresolved),
+    )
+
+
+def _funding_write_guard(db: Session):
+    # PostgreSQL uses the row locks below. SQLite needs a process-level lock
+    # shared with estimate saves because it ignores SELECT FOR UPDATE.
+    return _SAVE_LOCK if db.get_bind().dialect.name == "sqlite" else nullcontext()
+
+
+def _lock_funding_afe(db: Session, organization_id: str, afe_id: str) -> Afe:
+    # Match engineering's well-first ordering. The well lock serializes competing
+    # awards for different AFEs; an AFE-only lock cannot prevent double coverage.
+    well_id = db.scalar(select(Afe.well_id).where(Afe.id == afe_id, Afe.organization_id == organization_id))
+    if well_id is None:
+        raise HTTPException(status_code=404, detail="AFE not found in this workspace")
+    if db.scalar(select(Well.id).where(Well.id == well_id, Well.organization_id == organization_id).with_for_update()) is None:
+        raise HTTPException(status_code=409, detail="The AFE's well is unavailable.")
+    afe = afe_or_404(db, afe_id, organization_id, lock=True)
+    if afe.well_id != well_id:
+        raise HTTPException(status_code=409, detail="The AFE changed wells. Reload before retrying.")
+    return afe
+
+
+def _funding_state_for_afe(db: Session, afe: Afe) -> FundingState:
+    afes = _funding_well_afes(db, afe.organization_id, afe.well_id, afe.configuration_scope, load_estimates=False)
+    return _funding_state(db, afe.organization_id, afes)
+
+
+def _check_eligible_paths(db: Session, afe: Afe, state: FundingState, rows: list[AfePathAssignment], *, approving: bool) -> None:
+    from app.models.sow_adjustment import WellPlanAdjustment
+
+    well = _wells_by_id(db, afe.organization_id, [afe.well_id]).get(afe.well_id)
+    if well is None or well.is_deleted or well.scope_is_deleted(afe.configuration_scope):
+        raise HTTPException(status_code=409, detail="Restore this well and scope before assigning funding.")
+    if afe.configuration_scope != "drilling":
+        raise HTTPException(status_code=422, detail="Drilling path coverage is unavailable for completion AFEs.")
+    paths_checked = set()
+    for row in rows:
+        if not state.owns(afe, row.path_id, row.section_instance_id):
+            raise HTTPException(status_code=422, detail="Choose a path and occurrences on this AFE's well and drilling scope.")
+        path = state.paths[row.path_id]
+        section = state.sections.get(row.section_instance_id or "")
+        if path.status == "cancelled" or (section is not None and section.execution_state == "cancelled"):
+            raise HTTPException(status_code=409, detail="Cancelled paths or occurrences cannot receive new funding.")
+        if approving and path.status == "field_decision":
+            raise HTTPException(status_code=409, detail="A field decision can have draft funding, but approval requires an eligible drilling path.")
+        if path.id in paths_checked:
+            continue
+        paths_checked.add(path.id)
+        if path.origin == "added_by_revision" and db.scalar(select(WellPlanAdjustment.id).where(
+            WellPlanAdjustment.id == path.plan_adjustment_id, WellPlanAdjustment.organization_id == afe.organization_id,
+            WellPlanAdjustment.well_id == afe.well_id, WellPlanAdjustment.configuration_scope == "drilling",
+            WellPlanAdjustment.status == "approved",
+        )) is None:
+            raise HTTPException(status_code=409, detail="This path does not have an approved engineering revision.")
+
+
+def _validate_funding_approval(db: Session, afe: Afe, approval_at: datetime) -> list[AfePathAssignment]:
+    state = _funding_state_for_afe(db, afe)
+    rows = state.rows.get(afe.id, [])
+    if not rows and afe.id not in state.managed:
+        return []  # Legacy AFE workflow remains unchanged when no coverage was recorded.
+    if not rows or any(_assignment_approval(afe, row) != "pending" for row in rows):
+        raise HTTPException(status_code=409, detail="Confirm the draft path coverage before approval.")
+    if rows[0].coverage_to and rows[0].coverage_to < wat_today():
+        raise HTTPException(status_code=409, detail="The proposed funding coverage has already ended.")
+    _check_eligible_paths(db, afe, state, rows, approving=True)
+    approved, _ = _approved_awards(state)
+    try:
+        predecessor_id = _check_award(state, afe, rows, approved)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    if predecessor_id:
+        prior_approval = as_utc(approved[predecessor_id][0].approved_at)
+        if prior_approval is None or prior_approval >= approval_at:
+            raise HTTPException(status_code=409, detail="The predecessor must have been approved before this award.")
+    return rows
 
 
 def set_path_assignment(
-    db: Session,
-    organization_id: str,
-    afe_id: str,
-    data: AfePathAssignmentIn,
-    user: User,
-    request: Request | None,
+    db: Session, organization_id: str, afe_id: str, data: AfePathAssignmentIn,
+    user: User, request: Request | None,
 ) -> list[AfePathAssignmentOut]:
-    """Attach this AFE's approved funding to one path and its selected scope.
+    with _funding_write_guard(db):
+        afe = _lock_funding_afe(db, organization_id, afe_id)
+        if afe.is_deleted:
+            raise HTTPException(status_code=409, detail="Restore this AFE before assigning coverage.")
+        _require_draft(afe, "edit funding coverage")
+        state = _funding_state_for_afe(db, afe)
+        state.paths.update(_funding_targets(db, WellDrillingPath, organization_id, {data.path_id}))
+        state.sections.update(_funding_targets(db, WellSectionInstance, organization_id, set(data.section_instance_ids or [])))
+        approved, _ = _approved_awards(state)
+        parent_group = next((rows for rows in approved.values() if any(r.id == data.predecessor_assignment_id for r in rows)), [])
+        prior_by_key = {_coverage_key(r): r.id for r in parent_group}
+        wanted = [AfePathAssignment(
+            organization_id=organization_id, afe_id=afe_id, path_id=data.path_id, section_instance_id=section,
+            coverage_from=data.coverage_from, coverage_to=data.coverage_to, funding_kind=data.funding_kind,
+            predecessor_assignment_id=(prior_by_key.get((data.path_id, section)) if data.funding_kind == "replacement"
+                                       else data.predecessor_assignment_id),
+            approval="pending", is_active=True,
+        ) for section in data.section_instance_ids or [None]]
+        _check_eligible_paths(db, afe, state, wanted, approving=False)
+        existing = state.rows.get(afe_id, [])
+        try:
+            _check_award(state, afe, [r for r in existing if r.path_id != data.path_id] + wanted, approved, partial_draft=True)
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
 
-    An AFE may cover several paths, and one path may have distinct AFE
-    assignments. Replacing scope only deactivates stale coverage on this path;
-    assignments to other paths are preserved. When ``section_instance_ids`` is
-    supplied, funding is limited to those wellbore occurrences. Every write is
-    audited with the AFE and path identities.
-    """
-    from app.models import AfePathAssignment, WellDrillingPath, WellSectionInstance
+        previous = [row for row in existing if row.path_id == data.path_id]
+        def fingerprint(row: AfePathAssignment) -> tuple:
+            return (*_coverage_key(row), *_terms(row), row.predecessor_assignment_id)
 
-    afe = afe_or_404(db, afe_id, organization_id, lock=True)
-    path = db.scalar(
-        select(WellDrillingPath).where(
-            WellDrillingPath.id == data.path_id,
-            WellDrillingPath.well_id == afe.well_id,
-            WellDrillingPath.organization_id == organization_id,
-        )
-    )
-    if path is None:
-        raise HTTPException(
-            status_code=422,
-            detail="The selected path does not belong to this AFE's well.",
-        )
-
-    instance_rows: list[WellSectionInstance] = []
-    if data.section_instance_ids:
-        instance_rows = list(
-            db.scalars(
-                select(WellSectionInstance).where(
-                    WellSectionInstance.id.in_(set(data.section_instance_ids)),
-                    WellSectionInstance.well_id == afe.well_id,
-                )
-            ).all()
-        )
-        found = {row.id for row in instance_rows}
-        missing = [value for value in set(data.section_instance_ids) if value not in found]
-        if missing:
-            raise HTTPException(
-                status_code=422,
-                detail="Some selected wellbore occurrences do not exist on this well.",
-            )
-        wrong_path = [row.wb_code for row in instance_rows if row.path_id != path.id]
-        if wrong_path:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "Occurrence(s) " + ", ".join(sorted(wrong_path))
-                    + " are not on the selected path."
-                ),
-            )
-
-    existing = list(
-        db.scalars(
-            select(AfePathAssignment).where(
-                AfePathAssignment.organization_id == organization_id,
-                AfePathAssignment.afe_id == afe_id,
-                AfePathAssignment.is_active.is_(True),
-            ).with_for_update()
-        ).all()
-    )
-    wanted = (
-        [(row.id, row.hole_section_id) for row in instance_rows]
-        if data.section_instance_ids
-        else [(None, None)]
-    )
-    path_existing = [row for row in existing if row.path_id == path.id]
-    have = {(row.section_instance_id, row.path_id) for row in path_existing}
-    wanted_ids = {key[0] for key in wanted}
-    stale = {
-        row.section_instance_id
-        for row in path_existing
-        if row.section_instance_id not in wanted_ids
-    }
-    for row in path_existing:
-        if row.section_instance_id in stale:
+        if (all(_assignment_approval(afe, row) == "pending" for row in previous)
+                and {fingerprint(row) for row in previous} == {fingerprint(row) for row in wanted}):
+            return _assignment_views(state, afe)  # An unchanged retry keeps the original IDs/audit event.
+        for row in previous:
             row.is_active = False
-    added: list[str] = []
-    for instance_id, master_id in wanted:
-        if (instance_id, path.id) in have:
-            continue
-        db.add(
-            AfePathAssignment(
-                organization_id=organization_id,
-                afe_id=afe_id,
-                path_id=path.id,
-                section_instance_id=instance_id,
-                funding_kind="original",
-                approval="approved",
-                approved_by=f"{user.email} — {user.full_name}".strip(" —"),
-                approved_at=datetime.now(timezone.utc),
-                is_active=True,
-            )
+        db.flush()  # Release the partial unique key before inserting a new draft version.
+        db.add_all(wanted)
+        _record_audit(
+            db, user=user, action="path_assignment.update", entity_type="afe_path_assignment",
+            record_id=afe_id, entity_label=afe.afe_code, request=request,
+            summary=(f"Staged {data.funding_kind} coverage on {state.paths[data.path_id].path_code} "
+                     f"({data.path_id}), {data.coverage_from or 'open'} to {data.coverage_to or 'open'}; "
+                     f"occurrences: {', '.join(data.section_instance_ids or ['whole path'])}; "
+                     f"predecessor: {data.predecessor_assignment_id or 'none'}"),
         )
-        added.append(instance_id or "(whole path)")
-    db.flush()
-    _record_audit(
-        db,
-        user=user,
-        action="path_assignment.update",
-        entity_type="afe_path_assignment",
-        record_id=afe_id,
-        entity_label=afe.afe_code,
-        summary=(
-            f"AFE {afe.afe_code} funding set on path {path.path_code} for "
-            + (", ".join(added) if added else "no new coverage")
-            + ("; detached: " + ", ".join(sorted(stale)) if stale else "")
-        ),
-        request=request,
-    )
-    _commit(db)
-    return list_path_assignments(db, organization_id, afe_id)
+        _commit(db)
+        return list_path_assignments(db, organization_id, afe_id)
+
+
+def remove_path_assignment(
+    db: Session, organization_id: str, afe_id: str, path_id: str, user: User, request: Request | None,
+) -> list[AfePathAssignmentOut]:
+    with _funding_write_guard(db):
+        afe = _lock_funding_afe(db, organization_id, afe_id)
+        if afe.is_deleted:
+            raise HTTPException(status_code=409, detail="Restore this AFE before removing coverage.")
+        _require_draft(afe, "remove funding coverage")
+        state = _funding_state(db, organization_id, [afe])
+        rows = [r for r in state.rows.get(afe_id, []) if r.path_id == path_id]
+        if not rows:
+            return _assignment_views(state, afe)
+        for row in rows:
+            row.is_active = False
+        _record_audit(db, user=user, action="path_assignment.remove", entity_type="afe_path_assignment",
+                      record_id=afe_id, entity_label=afe.afe_code, request=request,
+                      summary=f"Removed draft coverage on path {path_id} from AFE {afe.afe_code}.")
+        _commit(db)
+        return list_path_assignments(db, organization_id, afe_id)

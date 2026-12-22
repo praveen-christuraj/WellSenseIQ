@@ -1,3 +1,5 @@
+import csv
+from io import StringIO
 import os
 import tempfile
 
@@ -215,25 +217,38 @@ def test_full_csv_download_is_scoped_audited_and_safe():
         assert response.headers["content-type"].startswith("text/csv")
         assert 'filename="users.csv"' in response.headers["content-disposition"]
         body = response.content.decode("utf-8-sig")
-        lines = body.strip().splitlines()
-        assert "password_hash" not in lines[0]
-        assert "owner@example.com" in body and "colleague@example.com" in body
+        reader = csv.DictReader(StringIO(body))
+        rows = list(reader)
+        assert "password_hash" not in reader.fieldnames
+        assert sorted(row["email"] for row in rows) == ["colleague@example.com", "owner@example.com"]
         assert "other@example.com" not in body and "South Person" not in body
-        exports = [entry for entry in audit_actions() if entry.action == "export" and entry.entity_label == "users"]
-        assert exports and "Downloaded full table users as CSV" in exports[-1].summary
-        assert exports[-1].actor_email == "owner@example.com"
+        export, = audit_actions()
+        assert (export.action, export.entity_label, export.actor_email) == ("export", "users", "owner@example.com")
+        # Unlike the browser receipt, the server counted the rows it actually delivered.
+        assert export.summary == f"Downloaded full table users as CSV ({len(rows)} rows)"
 
 
 def test_export_audit_records_grid_structure_and_catalogue_exports():
     with TestClient(app) as client:
         headers = login(client)
-        assert client.post("/api/v1/database-browser/export-audit", headers=headers, json={"scope": "rows", "format": "xlsx", "record_count": 1, "table": "users"}).status_code == 204
-        assert client.post("/api/v1/database-browser/export-audit", headers=headers, json={"scope": "structure", "format": "pdf", "record_count": 5, "table": "users"}).status_code == 204
-        assert client.post("/api/v1/database-browser/export-audit", headers=headers, json={"scope": "catalogue", "format": "csv", "record_count": 9}).status_code == 204
-        summaries = [entry.summary for entry in audit_actions()]
-        assert "Exported 1 row of users as XLSX (rows)" in summaries
-        assert "Exported 5 columns of users as PDF (structure)" in summaries
-        assert "Exported 9 tables of Table catalogue as CSV (catalogue)" in summaries
+        # The reported grid count is not an assertion about the full scoped table.
+        preview = client.get("/api/v1/database-browser/tables/users/rows", headers=headers)
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["total"] == 1
+        for payload, label, description in (
+            ({"scope": "rows", "format": "xlsx", "record_count": 7, "table": "users"},
+             "users", "Exported 7 rows of users as XLSX (rows)"),
+            ({"scope": "structure", "format": "pdf", "record_count": 5, "table": "users"},
+             "users", "Exported 5 columns of users as PDF (structure)"),
+            ({"scope": "catalogue", "format": "csv", "record_count": 9},
+             "Table catalogue", "Exported 9 tables of Table catalogue as CSV (catalogue)"),
+        ):
+            before = {entry.id for entry in audit_actions()}
+            response = client.post("/api/v1/database-browser/export-audit", headers=headers, json=payload)
+            assert response.status_code == 204, response.text
+            entry, = [entry for entry in audit_actions() if entry.id not in before]
+            assert (entry.action, entry.entity_label, entry.actor_email) == ("export", label, "owner@example.com")
+            assert entry.summary == f"[client_generated, client-reported count] {description}"
 
 
 def test_export_audit_rejects_bad_input_and_unknown_tables():
@@ -247,6 +262,7 @@ def test_export_audit_rejects_bad_input_and_unknown_tables():
         assert unknown.status_code == 404
         no_table = client.post("/api/v1/database-browser/export-audit", headers=headers, json={"scope": "rows", "format": "csv", "record_count": 1})
         assert no_table.status_code == 422
+        assert audit_actions() == []
 
 
 def test_export_limit_is_enforced_before_streaming(monkeypatch):

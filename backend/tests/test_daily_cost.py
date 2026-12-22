@@ -7,13 +7,14 @@ _db_path = tempfile.mktemp(suffix=".sqlite3")
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{_db_path}"
 os.environ["SECRET_KEY"] = "test-only-secret-do-not-deploy-12345"
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import event
+from sqlalchemy import event, func, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 
@@ -24,7 +25,10 @@ from app.models import (
     AuditLog, DailyCostBaseline, DailyCostEntry, DailyCostWellRateBaseline, Organization,
     Permission, Role, User,
 )
-from app.services import daily_cost as daily_cost_service
+from app.services import afe as afe_service, daily_cost as daily_cost_service
+from app.models.daily_cost import DailyCostCommonAllocation
+from app.models.drilling_path import AfePathAssignment, DailyCostPathWorksheet, WellDrillingPath, WellSectionInstance
+from well_fixture_helpers import assign_scope_policy
 
 
 PERMISSIONS = [
@@ -47,8 +51,22 @@ PERMISSIONS = [
 
 @pytest.fixture(autouse=True)
 def fresh_database():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
+    engine.dispose()
+    with engine.connect() as connection:
+        sqlite = connection.dialect.name == "sqlite"
+        if sqlite:
+            # The ST child references its parent in the same table. Disable
+            # enforcement only during test schema teardown, never during tests.
+            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        try:
+            Base.metadata.drop_all(bind=connection)
+            Base.metadata.create_all(bind=connection)
+            connection.commit()
+        finally:
+            if sqlite:
+                connection.rollback()
+                connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+                assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
     with SessionLocal() as db:
         for slug in ("north", "south"):
             organization = Organization(slug=slug, name=f"{slug.title()} Energy")
@@ -83,7 +101,7 @@ def _post(client, path, headers, payload, status=201):
     return response.json()
 
 
-def _setup_daily_sheet(client, headers, *, with_sub_activities=True, create_entry=True):
+def _setup_daily_sheet(client, headers, *, with_sub_activities=True, create_entry=True, path_selection=None):
     assert client.post("/api/v1/master-data/currencies", headers=headers, json={
         "code": "USD", "name": "US Dollar", "symbol": "$",
     }).status_code == 201
@@ -118,8 +136,17 @@ def _setup_daily_sheet(client, headers, *, with_sub_activities=True, create_entr
         "rig_id": rig["id"], "block_id": block["id"], "well_code": "WELL-01", "well_name": "Well One",
         "well_location": "North field", "objective": "Development", "remarks": "",
     })
+    assign_scope_policy(client, headers, well["id"], scope="drilling")
+    if path_selection:
+        rollout_url = "/api/v1/rig-well/rollout"
+        rollout = client.get(rollout_url, headers=headers).json()
+        enabled = client.put(rollout_url, headers=headers, json={
+            "enhanced_writes": True, "enhanced_reporting": True, "expected_updated_at": rollout["updated_at"],
+        })
+        assert enabled.status_code == 200, enabled.text
     config = client.put(f"/api/v1/rig-well/wells/{well['id']}/configuration", headers=headers, json={
         "depth_unit": "m",
+        **({"path_selection": path_selection} if path_selection else {}),
         "sections": [{
             "hole_section_id": hole["id"], "from_depth": "0", "to_depth": "1000", "remarks": "",
             "phases": [{"phase_id": phase["id"], "days": "10", "remarks": ""}],
@@ -666,7 +693,9 @@ def test_well_cost_summary_reports_daily_and_factor_views():
         assert sorted(row["name"] for row in factors["rate_source"]["rows"]) == [
             "Daily override (justified)", "Locked AFE rate",
         ]
-        assert sorted(row["name"] for row in factors["item"]["rows"]) == ["Barite", "Mud logging"]
+        assert {row["name"]: Decimal(row["amount"]) for row in factors["item"]["rows"]} == {
+            "Barite": Decimal("300"), "Mud logging · Operation": Decimal("100"),
+        }
         section = factors["section"]["rows"][0]
         assert section["code"] == "17-1/2" and Decimal(section["planned"]) == Decimal("5000.00")
         assert Decimal(factors["cost_group"]["total"]) == Decimal("6000.00")
@@ -1905,8 +1934,13 @@ def test_current_afe_rates_are_versioned_without_repricing_history():
         result = client.put(f'/api/v1/daily-cost/entries/{entry_id}', headers=headers, json={'services': allocations})
         assert result.status_code == 200, result.text
         assert Decimal(result.json()['entry']['services_total']) == 740
-        assert [Decimal(row['amount']) for row in result.json()['services']] == [100, 110, 30, 500]
-        assert all(row['baseline_budget_line_id'] for row in result.json()['services'])
+        service_rows = result.json()['services']
+        assert [Decimal(row['amount']) for row in service_rows] == [600, 110, 30]
+        assert service_rows[0]['id'] == old_id
+        assert [(row['baseline_service_rate_id'], Decimal(row['amount'])) for row in service_rows[0]['rate_items']] == [
+            (operation['id'], Decimal(100)), (mob['id'], Decimal(500)),
+        ]
+        assert all(row['baseline_budget_line_id'] for row in service_rows)
         assert len({row['budget_key'] for row in result.json()['services']}) == 1
         assert Decimal(result.json()['entry']['npt_total']) == 110
         assert Decimal(result.json()['entry']['upa_total']) == 30
@@ -2480,3 +2514,488 @@ def test_responsible_party_separates_booked_cost_from_npt_upa_liability():
         assert Decimal(out_of_scope["amount"]) == Decimal(out_of_scope["unbudgeted"]) + Decimal(
             out_of_scope["other_expenses"]
         )
+
+
+def _managed_daily_worksheets(client, headers, monkeypatch, *, split_st=False, original_budget=None):
+    # Exercise actual award staging, pricing and approval; seed the engineering
+    # paths (including an already eligible ST) independently of E2 approval.
+    monkeypatch.setattr(afe_service, "_now", lambda: datetime(2026, 10, 8, 12, tzinfo=timezone.utc))
+    monkeypatch.setattr(afe_service, "wat_today", lambda: date(2026, 10, 8))
+    setup = _setup_daily_sheet(client, headers, create_entry=False)
+    well_id = setup["well"]["id"]
+    afe_path = f"/api/v1/afe/afes/{setup['afe']['id']}"
+    with SessionLocal() as db:
+        mh = db.scalar(select(WellDrillingPath).where(WellDrillingPath.well_id == well_id))
+        mh_occurrence = db.scalar(select(WellSectionInstance).where(WellSectionInstance.path_id == mh.id)).id
+        ph = WellDrillingPath(organization_id=mh.organization_id, well_id=well_id, path_type="PH",
+                              path_number=1, path_code="PH-01", origin="original", status="active")
+        st = WellDrillingPath(organization_id=mh.organization_id, well_id=well_id, path_type="ST",
+                              path_number=1, path_code="ST-01", origin="unplanned_field_decision", status="active",
+                              parent_path_id=mh.id, decision_at=datetime(2026, 10, 9, tzinfo=timezone.utc))
+        cancelled = WellDrillingPath(organization_id=mh.organization_id, well_id=well_id, path_type="MH",
+                                     path_number=2, path_code="MH-02", origin="original", status="cancelled")
+        db.add_all([ph, st, cancelled])
+        db.flush()
+        path_ids = {row.path_type: row.id for row in (ph, mh, st)}
+        cancelled_id = cancelled.id
+        db.commit()
+    funded_paths = {kind: path_id for kind, path_id in path_ids.items() if not (split_st and kind == "ST")}
+    if split_st or original_budget is not None:
+        _worksheet_fixture_estimate(client, headers, setup, afe_path, original_budget if original_budget is not None else 7_000_000)
+    for path_id in funded_paths.values():
+        _post(client, f"{afe_path}/path-assignments", headers, {
+            "path_id": path_id, "coverage_from": "2026-10-10", "coverage_to": "2026-10-12",
+        }, status=200)
+    make = {"well_id": well_id, "afe_id": setup["afe"]["id"], "cost_date": "2026-10-10"}
+    entries = "/api/v1/daily-cost/entries"
+    pending = client.post(entries, headers=headers, json=make)
+    assert pending.status_code == 409 and "effective approved coverage" in pending.text
+    for action in ("submit", "review", "approve"):
+        _post(client, f"{afe_path}/status", headers, {"action": action, "remarks": "Fixture signed"}, status=200)
+    expired = client.post(entries, headers=headers, json={**make, "cost_date": "2026-10-13"})
+    assert expired.status_code == 409 and "2026-10-13" in expired.text
+    day = _post(client, entries, headers, make)
+    url = f"{entries}/{day['entry']['id']}"
+    assert day["worksheets"] == []
+    assert {path["id"] for path in day["worksheet_paths"]} == set(funded_paths.values())
+    assert client.get(f"{url}/worksheets", headers=headers).json() == []
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count(DailyCostPathWorksheet.id))) == 0
+    worksheets = {}
+    for kind, path_id in funded_paths.items():
+        rows = _post(client, f"{url}/worksheets", headers, {"path_id": path_id}, status=200)
+        assert [row["path_id"] for row in rows].count(path_id) == 1
+        worksheets[kind] = next(row["id"] for row in rows if row["path_id"] == path_id)
+    rows = _post(client, f"{url}/worksheets", headers, {"common": True}, status=200)
+    worksheets["Common"] = next(row["id"] for row in rows if row["is_common"])
+    assert _post(client, f"{url}/worksheets", headers, {"common": True}, status=200) == rows
+    assert client.post(f"{url}/worksheets", headers=headers, json={"path_id": cancelled_id}).status_code == 409
+    assert client.get(f"{url}/worksheets", headers=login(client, "south")).status_code == 404
+    return setup, make, url, path_ids, worksheets, mh_occurrence
+
+
+def _worksheet_fixture_estimate(client, headers, setup, afe_path, amount):
+    response = client.put(f"{afe_path}/estimate", headers=headers, json={"consumables": [{
+        "category": "Mud Chemicals", "hole_section_id": setup["hole"]["id"],
+        "phase_id": setup["phase"]["id"], "estimated_amount": str(amount), "currency": "USD",
+    }]})
+    assert response.status_code == 200, response.text
+    assert Decimal(response.json()["summary"]["total"]) == amount
+
+
+def _read_worksheets(day):
+    return {"Common" if row["is_common"] else row["path_type"]: row for row in day["worksheets"]}
+
+
+def test_managed_worksheets_a09_a10_separate_st_award_and_completion_reconcile(monkeypatch):
+    with TestClient(app) as client:
+        headers = login(client)
+        setup, make, url, paths, tabs, mh_occurrence = _managed_daily_worksheets(client, headers, monkeypatch, split_st=True)
+        # An eligible engineering path does not borrow another AFE's funding.
+        assert client.post(f"{url}/worksheets", headers=headers, json={"path_id": paths["ST"]}).status_code == 409
+        well_id = make["well_id"]
+        well_url = f"/api/v1/rig-well/wells/{well_id}"
+        fees = _other_line(setup, expense_type="MISC", quantity="1", unit_rate="850000", hole_section_id=None, phase_id=None)
+        ph = {**fees, "worksheet_id": tabs["PH"]}
+        mh = {**fees, "worksheet_id": tabs["MH"], "unit_rate": "5250000", "hole_section_id": setup["hole"]["id"],
+              "phase_id": setup["phase"]["id"], "section_instance_id": mh_occurrence}
+        lost = {**mh, "expense_type": "LIH", "unit_rate": "400000"}
+        shared = client.put(url, headers=headers, json={"other_expenses": [ph, mh, lost]})
+        assert shared.status_code == 200, shared.text
+        assert Decimal(shared.json()["entry"]["total_cost"]) == Decimal("6500000")
+        _post(client, f"{url}/submit", headers, {"remarks": "PH/MH signed"}, status=200)
+
+        def create_afe(code, amount, scope):
+            afe = _post(client, "/api/v1/afe/afes", headers, {
+                "rig_id": setup["rig"]["id"], "well_id": well_id, "afe_code": code, "afe_name": code,
+                "afe_type": "Drilling" if scope == "drilling" else "Completion", "configuration_scope": scope,
+            }, status=200)
+            afe_url = f"/api/v1/afe/afes/{afe['id']}"
+            _worksheet_fixture_estimate(client, headers, setup, afe_url, amount)
+            return afe["id"], afe_url
+
+        def approve(afe_url):
+            for action in ("submit", "review", "approve"):
+                _post(client, f"{afe_url}/status", headers, {"action": action, "remarks": "Fixture signed"}, status=200)
+
+        st_id, st_afe = create_afe("AFE-ST", 2_000_000, "drilling")
+        _post(client, f"{st_afe}/path-assignments", headers, {"path_id": paths["ST"], "coverage_from": "2026-10-10"}, status=200)
+        approve(st_afe)
+        st_day = _post(client, "/api/v1/daily-cost/entries", headers, {**make, "afe_id": st_id})
+        st_url = f"/api/v1/daily-cost/entries/{st_day['entry']['id']}"
+        st_tab = _post(client, f"{st_url}/worksheets", headers, {"path_id": paths["ST"]}, status=200)[0]["id"]
+        st = client.put(st_url, headers=headers, json={"other_expenses": [{**fees, "worksheet_id": st_tab, "unit_rate": "1550000"}]})
+        assert st.status_code == 200, st.text
+        summary_url = f"/api/v1/daily-cost/wells/{well_id}/cost-summary"
+        submitted_only = client.get(summary_url, headers=headers, params={"include_draft": False}).json()
+        assert Decimal(submitted_only["totals"]["raw_actual"]) == Decimal("6500000")
+        _post(client, f"{st_url}/submit", headers, {"remarks": "ST signed"}, status=200)
+        drilling_response = client.get(summary_url, headers=headers, params={"include_draft": False})
+        assert drilling_response.status_code == 200, drilling_response.text
+        drilling = drilling_response.json()
+        assert {row["afe_id"]: Decimal(row["raw_actual"]) for row in drilling["afes"]} == {
+            make["afe_id"]: Decimal("6500000"), st_id: Decimal("1550000"),
+        }
+        assert Decimal(drilling["totals"]["raw_actual"]) == Decimal("8050000")
+        assert Decimal(drilling["totals"]["balance"]) == Decimal("950000")
+        assert Decimal(drilling["totals"]["raw_actual_including_lih"]) == Decimal("8050000")
+
+        assign_scope_policy(client, headers, well_id, scope="completion")
+        completion_plan = client.put(f"{well_url}/configuration", headers=headers, json={
+            "scope": "completion", "depth_unit": "m", "sections": [{"hole_section_id": setup["hole"]["id"], "from_depth": "0", "to_depth": "1000",
+            "phases": [{"phase_id": setup["phase"]["id"], "days": "1"}]}],
+        })
+        assert completion_plan.status_code == 200, completion_plan.text
+        _post(client, f"{well_url}/transition", headers, {"scope": "completion", "action": "configure", "remarks": "Completion ready"}, status=200)
+        completion_sub = _post(client, "/api/v1/rig-well/sub-activities", headers, {
+            "well_id": well_id, "scope": "completion", "sub_activity_code": "SA-C1", "sub_activity_name": "Completion cost",
+            "activity_id": setup["activity_npt"]["id"], "responsible_party": "Operations", "description": "Completion incident",
+        })
+        completion_id, completion_afe = create_afe("AFE-COMP", 1_200_000, "completion")
+        approve(completion_afe)
+        completion = _post(client, "/api/v1/daily-cost/entries", headers, {**make, "afe_id": completion_id})
+        completion_url = f"/api/v1/daily-cost/entries/{completion['entry']['id']}"
+        assert completion["worksheet_paths"] == []
+        saved = client.put(completion_url, headers=headers, json={"other_expenses": [
+            {**fees, "sub_activity_id": completion_sub["id"], "unit_rate": "1200000"},
+        ]})
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["unassigned_line_count"] == 1
+        _post(client, f"{completion_url}/submit", headers, {"remarks": "Completion signed"}, status=200)
+        lifecycle = client.get(summary_url, headers=headers, params={"include_draft": False})
+        assert lifecycle.status_code == 200, lifecycle.text
+        assert len(lifecycle.json()["afes"]) == 3
+        assert Decimal(lifecycle.json()["totals"]["raw_actual"]) == Decimal("9250000")
+
+
+def test_managed_worksheets_preserve_occurrence_on_save_import_and_late_amendment(monkeypatch):
+    with TestClient(app) as client:
+        headers = login(client)
+        setup, make, url, paths, tabs, occurrence = _managed_daily_worksheets(client, headers, monkeypatch)
+        cost_day = _post(client, "/api/v1/daily-cost/entries", headers, {**make, "cost_date": "2026-10-11"})
+        other_url = f"/api/v1/daily-cost/entries/{cost_day['entry']['id']}"
+        second_rows = _post(client, f"{other_url}/worksheets", headers, {"common": True}, status=200)
+        cross_sheet = second_rows[0]["id"]
+        mh = _other_line(setup, worksheet_id=tabs["MH"], section_instance_id=occurrence, quantity="1", unit_rate="5650000")
+        ph = _other_line(setup, worksheet_id=tabs["PH"], hole_section_id=None, phase_id=None, quantity="1", unit_rate="850000")
+        st = {**ph, "worksheet_id": tabs["ST"], "unit_rate": "1550000"}
+        for invalid in ({**mh, "worksheet_id": tabs["PH"]}, {**ph, "worksheet_id": cross_sheet}):
+            refused = client.put(url, headers=headers, json={"other_expenses": [invalid]})
+            assert refused.status_code == 422, refused.text
+        assert client.get(url, headers=headers).json()["other_expenses"] == []
+        # In this variant all three paths share one header and one AFE allowance.
+        data = client.put(url, headers=headers, json={"other_expenses": [ph, mh, st]}).json()
+        assert Decimal(data["entry"]["total_cost"]) == Decimal("8050000")
+        assert set(_read_worksheets(data)) == set(tabs)
+        duplicate = client.post("/api/v1/daily-cost/entries", headers=headers, json=make)
+        assert duplicate.status_code == 409
+        assert client.patch(f"{url}/date", headers=headers, json={"cost_date": "2026-10-13"}).status_code == 409
+        for path in paths.values():
+            listed = client.get("/api/v1/daily-cost/entries", headers=headers, params={"path_id": path}).json()
+            assert [row["id"] for row in listed] == [data["entry"]["id"]]
+        old_ids = [row["id"] for row in data["other_expenses"]]
+        imported = _post(client, f"{url}/import", headers, {"rows": [{
+            "line_type": "other", "activity_code": "NPT", "sub_activity_code": "SA-N1", "vendor_code": "VEND-01",
+            "expense_type": "LIH", "quantity": "1", "unit_rate": "1", "currency": "USD",
+            "remarks": "Imported incident cost", "worksheet_id": tabs["Common"],
+        }]}, status=200)
+        assert imported["success"] and imported["imported_count"] == 1, imported
+        submitted = _post(client, f"{url}/submit", headers, {"remarks": "Signed"}, status=200)
+        assert all(row["status"] == "submitted" for row in submitted["worksheets"])
+        assert client.put(url, headers=headers, json={"other_expenses": []}).status_code == 409
+        assert [row["id"] for row in submitted["other_expenses"][:3]] == old_ids
+        assert _read_worksheets(submitted)["Common"]["line_count"] == 1
+        with SessionLocal() as db:
+            # Simulate a later authority change; no historical charge is moved.
+            for assignment in db.scalars(select(AfePathAssignment).where(AfePathAssignment.afe_id == make["afe_id"])):
+                assignment.approval = "revoked"
+                assignment.is_active = False
+            db.commit()
+        signed = client.get(url, headers=headers).json()
+        assert signed["worksheets"] == submitted["worksheets"]
+        _post(client, f"{url}/reopen", headers, {"remarks": "Amend remarks only"}, status=200)
+        lines = [{**line, "id": line_id} for line, line_id in zip((ph, mh, st), old_ids, strict=True)]
+        import_line = {**ph, "id": submitted["other_expenses"][3]["id"], "unit_rate": "1", "remarks": "Imported incident cost"}
+        lines.append(import_line)
+        for legacy in lines:
+            legacy.pop("worksheet_id", None)
+            legacy.pop("section_instance_id", None)
+        changed = client.put(url, headers=headers, json={"other_expenses": [{**lines[0], "unit_rate": "850001"}, *lines[1:]]})
+        assert changed.status_code == 409, changed.text
+        unchanged = client.put(url, headers=headers, json={"other_expenses": lines})
+        assert unchanged.status_code == 200, unchanged.text
+        resubmitted = _post(client, f"{url}/submit", headers, {"remarks": "Verified amendment"}, status=200)
+        assert [line["worksheet_id"] for line in resubmitted["other_expenses"]] == [tabs[k] for k in ("PH", "MH", "ST", "Common")]
+        assert resubmitted["other_expenses"][1]["section_instance_id"] == occurrence
+        assert Decimal(resubmitted["entry"]["total_cost"]) == Decimal("8050001")
+
+
+def test_common_worksheet_distribution_reconciles_header_native_standard_and_usd(monkeypatch):
+    with TestClient(app) as client:
+        headers = login(client)
+        setup, _, url, _, tabs, _ = _managed_daily_worksheets(client, headers, monkeypatch)
+        line = _other_line(setup, worksheet_id=tabs["Common"], hole_section_id=None, phase_id=None,
+                           expense_type="MISC", quantity="1", unit_rate="300000")
+        shares = [{"worksheet_id": tabs[kind], "percent": weight} for kind, weight in zip(("PH", "MH", "ST"), (20, 60, 20), strict=True)]
+        initial = {"other_expenses": [line], "common_allocations": shares}
+        preview = client.put(f"{url}/preview", headers=headers, json=initial)
+        assert preview.status_code == 200, preview.text
+        p = _read_worksheets(preview.json())
+        assert [Decimal(p[k]["attributed_amount"]["standard_amount"]) for k in ("PH", "MH", "ST", "Common")] == [60000, 180000, 60000, 0]
+        with SessionLocal() as db:
+            assert db.scalar(select(func.count(DailyCostCommonAllocation.id))) == 0
+        saved = client.put(url, headers=headers, json=initial)
+        assert saved.status_code == 200, saved.text
+        day = saved.json()
+        assert Decimal(day["entry"]["total_cost"]) == Decimal("300000")
+        assert Decimal(day["comparison"]["actual_to_date"]) == Decimal("300000")
+        assert _read_worksheets(day)["Common"]["line_count"] == 1
+        summary_url = f"/api/v1/daily-cost/wells/{setup['well']['id']}/cost-summary"
+        summary = client.get(summary_url, headers=headers, params={"include_draft": True})
+        assert summary.status_code == 200, summary.text
+        assert Decimal(summary.json()["totals"]["raw_actual"]) == Decimal("300000")
+        assert len(summary.json()["afes"]) == 1
+        assert Decimal(summary.json()["afes"][0]["raw_actual"]) == Decimal("300000")
+        partial = [{"worksheet_id": tabs[k], "percent": p} for k, p in (("PH", "33.333"), ("MH", "33.333"), ("ST", "33.333"))]
+        mixed = {"other_expenses": [
+            {**line, "id": day["other_expenses"][0]["id"], "unit_rate": "0.007"},
+            {**line, "currency": "EUR", "exchange_rate": "1.25", "unit_rate": "0.003"},
+        ], "common_allocations": partial, "expected_updated_at": day["entry"]["updated_at"]}
+        saved = client.put(url, headers=headers, json=mixed)
+        assert saved.status_code == 200, saved.text
+        mixed_day = saved.json()
+        ws = _read_worksheets(mixed_day)
+        assert ws["Common"]["amount_currency"] == "USD"
+        assert {k: Decimal(v) for k, v in ws["Common"]["native_by_currency"].items()} == {"EUR": Decimal("0.003"), "USD": Decimal("0.007")}
+        assert sum(Decimal(row["attributed_amount"]["standard_amount"]) for row in ws.values()) == Decimal("0.011")
+        assert sum(Decimal(row["attributed_amount"]["amount_usd"]) for row in ws.values()) == Decimal(mixed_day["entry"]["total_cost_usd"])
+        assert sum(Decimal(row["attributed_amount"]["native_by_currency"].get("EUR", "0")) for row in ws.values()) == Decimal("0.003")
+        assert client.put(url, headers=headers, json=mixed).status_code == 409  # stale replacement
+        # Define a real residual; an invalid total cannot persist any changes.
+        latest_lines = [{**item, "id": row["id"]} for item, row in zip(mixed["other_expenses"], mixed_day["other_expenses"], strict=True)]
+        too_much = client.put(url, headers=headers, json={"other_expenses": [], "common_allocations": [*shares, {"worksheet_id": tabs["PH"], "percent": 1}]})
+        assert too_much.status_code == 422
+        assert client.get(url, headers=headers).json()["worksheets"] == mixed_day["worksheets"]
+        residual = client.put(url, headers=headers, json={"other_expenses": latest_lines, "common_allocations": shares[:1]})
+        assert residual.status_code == 200, residual.text
+        assert Decimal(_read_worksheets(residual.json())["Common"]["attributed_amount"]["standard_amount"]) == Decimal("0.009")
+        # Omission/retry preserves the same target shares; no duplicate rules or charges.
+        retry = client.put(url, headers=headers, json={"other_expenses": latest_lines})
+        assert retry.status_code == 200, retry.text
+        assert _read_worksheets(retry.json()) == _read_worksheets(residual.json())
+        with SessionLocal() as db:
+            assert db.scalar(select(func.count(DailyCostCommonAllocation.id))) == 1
+
+
+@pytest.mark.parametrize("kind,budget", [("supplementary", 1_500_000), ("replacement", 9_500_000)])
+def test_managed_worksheets_a12_dated_successor_and_equal_actuals(monkeypatch, kind, budget):
+    with TestClient(app) as client:
+        headers = login(client)
+        setup, make, url, paths, tabs, _ = _managed_daily_worksheets(client, headers, monkeypatch, original_budget=8_000_000)
+        charge = _other_line(setup, expense_type="MISC", quantity="1", unit_rate="100", hole_section_id=None, phase_id=None)
+        signed_lines = [{**charge, "worksheet_id": tabs[path]} for path in ("PH", "MH")]
+        saved = client.put(url, headers=headers, json={"other_expenses": signed_lines})
+        assert saved.status_code == 200, saved.text
+        signed = _post(client, f"{url}/submit", headers, {"remarks": "Original charge signed"}, status=200)
+        assert [Decimal(line["amount"]) for line in signed["other_expenses"]] == [100, 100]
+        assert Decimal(signed["comparison"]["planned_total"]) == Decimal(8_000_000)
+        assert Decimal(signed["entry"]["total_cost"]) == 200
+        original_url = f"/api/v1/afe/afes/{make['afe_id']}"
+        previous = client.get(f"{original_url}/path-assignments", headers=headers).json()
+        predecessors = {row["path_id"]: row["assignments"][0]["id"] for row in previous}
+        monkeypatch.setattr(afe_service, "_now", lambda: datetime(2026, 10, 10, 18, tzinfo=timezone.utc))
+        successor = _post(client, "/api/v1/afe/afes", headers, {
+            "rig_id": setup["rig"]["id"], "well_id": make["well_id"],
+            "afe_type": "Drilling", "afe_code": "AFE-LATER", "afe_name": "Later funding",
+        }, status=200)
+        successor_url = f"/api/v1/afe/afes/{successor['id']}"
+        _worksheet_fixture_estimate(client, headers, setup, successor_url, budget)
+        for path_id in paths.values():
+            _post(client, f"{successor_url}/path-assignments", headers, {
+                "path_id": path_id, "funding_kind": kind, "coverage_from": "2026-10-11", "coverage_to": "2026-10-12",
+                "predecessor_assignment_id": predecessors[path_id],
+            }, status=200)
+        for action in ("submit", "review", "approve"):
+            _post(client, f"{successor_url}/status", headers, {"action": action, "remarks": "Later funding reviewed"}, status=200)
+        before = client.get("/api/v1/afe/funding", headers=headers, params={"well_id": make["well_id"], "cost_date": "2026-10-10"}).json()
+        after = client.get("/api/v1/afe/funding", headers=headers, params={"well_id": make["well_id"], "cost_date": "2026-10-11"}).json()
+        assert {row["currency"]: Decimal(row["amount"]) for row in before["totals_by_currency"]} == {"USD": Decimal(8_000_000)}
+        assert {row["currency"]: Decimal(row["amount"]) for row in after["totals_by_currency"]} == {"USD": Decimal(9_500_000)}
+        original_next = client.post("/api/v1/daily-cost/entries", headers=headers, json={**make, "cost_date": "2026-10-11"})
+        assert original_next.status_code == (409 if kind == "replacement" else 201), original_next.text
+        next_day = _post(client, "/api/v1/daily-cost/entries", headers, {**make, "cost_date": "2026-10-11", "afe_id": successor["id"]})
+        assert {choice["id"] for choice in next_day["worksheet_paths"]} == set(paths.values())
+        reloaded = client.get(url, headers=headers).json()
+        assert reloaded["worksheets"] == signed["worksheets"]
+        assert reloaded["other_expenses"] == signed["other_expenses"]
+
+
+def test_a46_dated_sow_changes_allowance_not_signed_occurrence_coverage(monkeypatch):
+    from app.services import sow_adjustment
+
+    monkeypatch.setattr(afe_service, "_now", lambda: datetime(2026, 10, 8, 12, tzinfo=timezone.utc))
+    with SessionLocal.begin() as db:
+        org_id = db.scalar(select(Organization.id).where(Organization.slug == "north"))
+        role = Role(organization_id=org_id, name="Independent approver", permissions=[
+            Permission(organization_id=org_id, key=key, description=key)
+            for key in ("rig-well:plan-approve", "afe:sow-approve")
+        ])
+        db.add(User(organization_id=org_id, email="approver@example.com", full_name="Approver",
+                    password_hash=hash_password("correct-password-123"), roles=[role]))
+    with closing(TestClient(app)) as client:
+        headers = login(client)
+        token = _post(client, "/api/v1/auth/login", {}, {
+            "organization": "north", "email": "approver@example.com", "password": "correct-password-123",
+        }, status=200)["access_token"]
+        approver = {"Authorization": f"Bearer {token}"}
+        setup = _setup_daily_sheet(client, headers, create_entry=False, path_selection="ph")
+        well_id, afe_id = setup["well"]["id"], setup["afe"]["id"]
+        well_url, afe_url = f"/api/v1/rig-well/wells/{well_id}", f"/api/v1/afe/afes/{afe_id}"
+        entries = "/api/v1/daily-cost/entries"
+        phase_id, ph_size = setup["phase"]["id"], setup["hole"]["id"]
+
+        def get(url, **params):
+            response = client.get(url, headers=headers, params=params)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        def sign_afe(url):
+            for action in ("submit", "review", "approve"):
+                _post(client, f"{url}/status", headers, {"action": action, "remarks": "Approved scope"}, status=200)
+
+        def open_day(award_id, day):
+            entry = _post(client, entries, headers, {"well_id": well_id, "afe_id": award_id, "cost_date": day})
+            return f"{entries}/{entry['entry']['id']}"
+
+        def mud_budget(size, amount):
+            return {"category": "Mud Chemicals", "hole_section_id": size, "phase_id": phase_id,
+                    "quantity": "1", "estimated_amount": str(amount), "currency": "USD"}
+
+        def mud_use(size, occurrence, chemical, quantity):
+            return {"category": "Mud Chemicals", "item_kind": "mud_chemical", "item_id": chemical,
+                    "hole_section_id": size, "section_instance_id": occurrence, "phase_id": phase_id,
+                    "activity_id": setup["activity"]["id"], "sub_activity_id": setup["sub1"]["id"],
+                    "quantity": str(quantity), "currency": "USD"}
+
+        def funding(day):
+            return get("/api/v1/afe/funding", well_id=well_id, cost_date=day)["awards"]
+
+        ph, = get(f"{well_url}/paths")["paths"]
+        ph_section, = get(f"{well_url}/paths")["sections"]
+        assert ph["path_type"] == "PH"
+        _worksheet_fixture_estimate(client, headers, setup, afe_url, 1000)
+        _post(client, f"{afe_url}/path-assignments", headers, {
+            "path_id": ph["id"], "section_instance_ids": [ph_section["id"]],
+        }, status=200)
+        sign_afe(afe_url)
+        signed_assignments = get(f"{afe_url}/path-assignments")
+        saved_estimate = get(f"{afe_url}/estimate")
+        before, on = "2026-10-10", "2026-10-11"
+        ph_url = open_day(afe_id, before)
+        booked = client.put(ph_url, headers=headers, json={"consumables": [
+            mud_use(ph_size, ph_section["id"], setup["chemical"]["id"], 20),
+        ]})
+        assert booked.status_code == 200, booked.text
+        signed_ph = _post(client, f"{ph_url}/submit", headers, {"remarks": "PH costs closed"}, status=200)
+        assert Decimal(signed_ph["entry"]["total_cost"]) == 200
+        ph_baseline = get(f"{ph_url}/baseline")
+        _post(client, f"{well_url}/paths/{ph['id']}/transition", headers, {
+            "status": "active", "reason": "PH drilling underway",
+        }, status=200)
+
+        mh_size = _post(client, "/api/v1/master-data/hole-sections", headers, {"code": "12-1/4", "name": "Main hole"})["id"]
+        plan = _post(client, f"{well_url}/plan-adjustments", headers, {
+            "adds_path_type": "MH", "reason": "Late main hole", "sections": [{
+                "hole_section_id": mh_size, "from_depth": "1000", "to_depth": "3000",
+                "work_kind": "new_hole", "phases": [{"phase_id": phase_id, "days": "5"}],
+            }],
+        })
+        assert {p["path_type"] for p in get(f"{well_url}/paths")["paths"]} == {"PH"}
+        with monkeypatch.context() as clock:
+            clock.setattr(sow_adjustment, "_now", lambda: datetime(2026, 10, 10, 20, tzinfo=timezone.utc))
+            _post(client, f"/api/v1/rig-well/plan-adjustments/{plan['id']}/approve", approver, {}, status=200)
+        worked_scope = get(f"{well_url}/paths")
+        mh, = [p for p in worked_scope["paths"] if p["path_type"] == "MH"]
+        occurrence, = [s["id"] for s in worked_scope["sections"] if s["path_id"] == mh["id"]]
+        current_estimate = get(f"{afe_url}/estimate")
+        assert occurrence in {s["instance_id"] for s in current_estimate["well"]["sections"]}
+        assert current_estimate["consumables"] == saved_estimate["consumables"]
+
+        revision = _post(client, f"{afe_url}/sow-adjustments", headers, {
+            "reason": "Price MH engineering scope", "consumables": [mud_budget(ph_size, 1000), mud_budget(mh_size, 400)],
+        })
+        assert Decimal(revision["adjusted_total"]) == 1400
+        monkeypatch.setattr(afe_service, "_now", lambda: datetime(2026, 10, 11, 12, tzinfo=timezone.utc))
+        assert Decimal(funding(on)[0]["amount"]) == 1000
+        unfunded_url = open_day(afe_id, on)
+        assert get(unfunded_url)["comparison"]["adjusted_planned_total"] is None
+        approval_url = f"/api/v1/afe/sow-adjustments/{revision['id']}"
+        assert client.post(f"{approval_url}/approve", headers=login(client, "south"), json={}).status_code == 404
+        with monkeypatch.context() as clock:
+            # Midnight 11 October WAT is still the 10th in UTC.
+            clock.setattr(sow_adjustment, "_now", lambda: datetime(2026, 10, 10, 23, tzinfo=timezone.utc))
+            _post(client, f"{approval_url}/approve", approver, {"remarks": "Adjusted allowance"}, status=200)
+
+        assert Decimal(funding(before)[0]["amount"]) == 1000
+        award, = funding(on)
+        assert Decimal(award["amount"]) == 1400 and award["sow_revision"] == 1
+        assert award["assignments"] == get(f"{afe_url}/path-assignments") == signed_assignments
+        assert client.post(f"{afe_url}/path-assignments", headers=headers, json={"path_id": mh["id"]}).status_code == 409
+        assert get(ph_url)["comparison"] == signed_ph["comparison"]
+        assert get(ph_url)["consumables"] == signed_ph["consumables"]
+        assert get(f"{ph_url}/baseline") == ph_baseline
+        comparison = get(unfunded_url)["comparison"]
+        assert Decimal(comparison["planned_total"]) == 1000
+        assert Decimal(comparison["adjusted_planned_total"]) == 1400
+        assert Decimal(comparison["adjusted_balance"]) == 1200
+
+        late = _post(client, "/api/v1/master-data/mud-chemicals", headers, {
+            "chemical_code": "LATE-MH", "chemical_name": "Late MH chemical", "group_id": setup["chemical"]["group_id"],
+            "uom": "MT", "unit_rate": "12.50", "currency": "USD", "effective_date": before,
+        })["id"]
+        charge = {"consumables": [mud_use(mh_size, occurrence, late, 8)]}
+        assert client.post(f"{unfunded_url}/worksheets", headers=headers, json={"path_id": mh["id"]}).status_code == 409
+        assert client.put(unfunded_url, headers=headers, json=charge).status_code == 422
+        assert get(unfunded_url)["worksheets"] == get(unfunded_url)["consumables"] == []
+
+        # The existing alternative is a separate award, not the SOW amount plus
+        # another award for the same work. Void the unused fixture revision first.
+        _post(client, f"{approval_url}/void", headers, {"remarks": "Fund MH through a separate award"}, status=200)
+        assert get(unfunded_url)["comparison"]["adjusted_planned_total"] is None
+        successor = _post(client, "/api/v1/afe/afes", headers, {
+            "rig_id": setup["rig"]["id"], "well_id": well_id, "afe_type": "Drilling",
+            "afe_code": "AFE-MH", "afe_name": "Main hole authorization",
+        }, status=200)
+        mh_afe_url = f"/api/v1/afe/afes/{successor['id']}"
+        priced = client.put(f"{mh_afe_url}/estimate", headers=headers, json={"consumables": [mud_budget(mh_size, 400)]})
+        assert priced.status_code == 200, priced.text
+        _post(client, f"{mh_afe_url}/path-assignments", headers, {
+            "path_id": mh["id"], "section_instance_ids": [occurrence],
+        }, status=200)
+        assert client.post(entries, headers=headers, json={
+            "well_id": well_id, "afe_id": successor["id"], "cost_date": on,
+        }).status_code == 409
+        sign_afe(mh_afe_url)
+        mh_url = open_day(successor["id"], on)
+        tab, = _post(client, f"{mh_url}/worksheets", headers, {"path_id": mh["id"]}, status=200)
+        saved = client.put(mh_url, headers=headers, json=charge)
+        assert saved.status_code == 200, saved.text
+        signed_mh = _post(client, f"{mh_url}/submit", headers, {"remarks": "MH costs closed"}, status=200)
+        line, = signed_mh["consumables"]
+        assert (line["worksheet_id"], line["section_instance_id"]) == (tab["id"], occurrence)
+        assert line["rate_source"] == "supplemental_rate_snapshot"
+        assert Decimal(line["amount"]) == 100 and Decimal(signed_mh["comparison"]["balance"]) == 300
+        assert sum(Decimal(a["amount"]) for a in funding(on)) == 1400
+        assert get(f"{afe_url}/path-assignments") == signed_assignments
+
+
+@pytest.mark.parametrize("amount,shares,expected", [
+    ("0.001", [50, 50, 0], ["0.001", "0", "0"]),
+    ("-0.001", [50, 50, 0], ["-0.001", "0", "0"]),
+    ("-300000", [20, 60, 20], ["-60000", "-180000", "-60000"]),
+    ("300000", [20, 60, 0, 20], ["60000", "180000", "0", "60000"]),
+])
+def test_common_split_uses_largest_remainder_with_deterministic_signed_thousandths(amount, shares, expected):
+    values = daily_cost_service._split_common_units(Decimal(amount), [Decimal(p) for p in shares])
+    assert values == [Decimal(v) for v in expected]
+    assert sum(values) == Decimal(amount)

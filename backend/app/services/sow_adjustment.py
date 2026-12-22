@@ -24,6 +24,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.core.time import as_utc
+from app.core.units import depth_to_meters
 from app.domain import afe_costing as engine
 from app.models import (
     Afe,
@@ -35,7 +37,8 @@ from app.models import (
     Well,
     WellSection,
 )
-from app.models.drilling_path import WellDrillingPath, WellSectionInstance
+from app.models.drilling_path import WellDrillingPath, WellOccurrenceEvent, WellPathOrigin, WellSectionInstance
+from app.models.rig_well import WellPhase
 from app.models.entities import User
 from app.models.sow_adjustment import (
     AfeSowAdjustment,
@@ -316,6 +319,8 @@ def _validate_plan_grid(
     sections: Sequence[PlanSectionIn],
     *,
     well: Well | None = None,
+    adds_main_hole: bool = False,
+    scope: str = "drilling",
 ) -> None:
     """Validate the revised grid per drilling path (F14).
 
@@ -334,9 +339,7 @@ def _validate_plan_grid(
         return record
 
     configured_paths: dict[str, str] = {}
-    if well is not None:
-        from app.models.rig_well import WellSection
-
+    if well is not None and scope == "drilling":
         for row in db.execute(
             select(WellSection.hole_section_id, WellSection.path_id, WellSection.scope).where(
                 WellSection.organization_id == organization_id,
@@ -355,11 +358,13 @@ def _validate_plan_grid(
     seen_occurrences: set[str] = set()
     previous_by_path: dict[str, Decimal] = {}
     for section_index, section_input in enumerate(sections, start=1):
+        if scope != "drilling" and (section_input.path_id or section_input.section_instance_id):
+            raise HTTPException(status_code=422, detail="Drilling path and occurrence IDs are only valid in a drilling plan.")
         section = record_or_422(HoleSection, section_input.hole_section_id, "Hole Section")
         path_key = section_input.path_id or ""
         if section_input.path_id:
             path_or_422 = db.scalar(
-                select(WellDrillingPath.id).where(
+                select(WellDrillingPath).where(
                     WellDrillingPath.id == section_input.path_id,
                     WellDrillingPath.organization_id == organization_id,
                     WellDrillingPath.well_id == well.id if well is not None else True,
@@ -370,6 +375,9 @@ def _validate_plan_grid(
                     status_code=422,
                     detail=f"Section {section_index}: drilling path not found on this well",
                 )
+            if (path_or_422.path_type == "ST" and not section_input.section_instance_id
+                    and section_input.work_kind is None):
+                raise HTTPException(status_code=422, detail="A new sidetrack occurrence needs an explicit work_kind.")
         if section_input.section_instance_id:
             if section_input.section_instance_id in seen_occurrences:
                 raise HTTPException(
@@ -393,6 +401,8 @@ def _validate_plan_grid(
                         status_code=422,
                         detail=f"Section {section_index}: wellbore occurrence not found on this well",
                     )
+                if instance.hole_section_id != section.id:
+                    raise HTTPException(status_code=422, detail=f"Section {section_index}: occurrence belongs to a different hole section")
                 if instance.path_id and section_input.path_id and instance.path_id != section_input.path_id:
                     raise HTTPException(
                         status_code=422,
@@ -403,9 +413,9 @@ def _validate_plan_grid(
                     )
                 if instance.path_id and not section_input.path_id:
                     path_key = instance.path_id
-        elif section_input.path_id is None:
-            # A row without an explicit occurrence inherits the configured path
-            # of its master when exactly one path was configured for it.
+        elif section_input.path_id is None and not adds_main_hole:
+            # In a conventional revision, a legacy unlinked row can inherit
+            # its configured path. A late-MH row is a new occurrence instead.
             path_key = configured_paths.get(section.id, "")
         interval_key = (
             section.id,
@@ -439,11 +449,47 @@ def _validate_plan_grid(
             seen_phases.add(phase.id)
 
 
+# The event ties a signed grid to its publication and records its input unit.
+# An old signed adjustment without this event is not a published recovery.
+RECOVERY_AUTHORITIES = {unit: f"drilling_recovery_plan:{unit}" for unit in ("m", "ft")}
+
+
+def published_recovery_plans(
+    db: Session, organization_id: str, well_id: str, *, cutoff: datetime | None = None,
+) -> list[tuple[WellPlanAdjustment, str, str]]:
+    """Published (revision, input unit, ST anchor) in revision order."""
+    filters = [
+        WellPlanAdjustment.organization_id == organization_id,
+        WellPlanAdjustment.well_id == well_id,
+        WellPlanAdjustment.configuration_scope == "drilling",
+        WellPlanAdjustment.status == "approved",
+        WellPlanAdjustment.approved_at == WellOccurrenceEvent.effective_at,
+        WellOccurrenceEvent.organization_id == organization_id,
+        WellOccurrenceEvent.well_id == well_id,
+        WellOccurrenceEvent.event_type == "verify",
+        WellOccurrenceEvent.authority.in_(tuple(RECOVERY_AUTHORITIES.values())),
+        WellDrillingPath.organization_id == organization_id,
+        WellDrillingPath.well_id == well_id,
+        WellDrillingPath.path_type == "ST",
+    ]
+    if cutoff is not None:
+        filters.append(WellPlanAdjustment.approved_at <= cutoff)
+    rows = db.execute(
+        select(WellPlanAdjustment, WellOccurrenceEvent.authority, WellOccurrenceEvent.path_id)
+        .join(WellOccurrenceEvent, WellOccurrenceEvent.evidence_ref == WellPlanAdjustment.id)
+        .join(WellDrillingPath, WellDrillingPath.id == WellOccurrenceEvent.path_id)
+        .where(*filters).order_by(WellPlanAdjustment.revision_number)
+    )
+    unit_by_authority = {authority: unit for unit, authority in RECOVERY_AUTHORITIES.items()}
+    return [(revision, unit_by_authority[authority], path_id) for revision, authority, path_id in rows]
+
+
 def _before_plan_rows(
-    well: Well, scope: str, organization_id: str, adjustment_id: str
+    well: Well, scope: str, organization_id: str, adjustment_id: str,
+    *, source: Sequence[WellPlanAdjustmentSection] | None = None,
 ) -> list[WellPlanAdjustmentSection]:
     rows: list[WellPlanAdjustmentSection] = []
-    sections = sorted(well.sections_for_scope(scope), key=lambda row: row.sort_order)
+    sections = sorted(well.sections_for_scope(scope) if source is None else source, key=lambda row: row.sort_order)
     for section_index, section in enumerate(sections):
         row = WellPlanAdjustmentSection(
             organization_id=organization_id,
@@ -452,8 +498,8 @@ def _before_plan_rows(
             pair_key=f"s{section_index}",
             hole_section_id=section.hole_section_id,
             path_id=getattr(section, "path_id", None),
-            section_instance_id=getattr(section, "instance_id", None),
-            work_kind=getattr(section, "drilling_kind", None) or "new_hole",
+            section_instance_id=section.instance_id if source is None else section.section_instance_id,
+            work_kind=(section.drilling_kind if source is None else section.work_kind) or "new_hole",
             from_depth=section.from_depth,
             to_depth=section.to_depth,
             remarks=section.remarks or "",
@@ -483,12 +529,19 @@ def _after_plan_rows(
     adjustment_id: str,
 ) -> list[WellPlanAdjustmentSection]:
     before_section_keys = {row.pair_key for row in before_rows}
+    before_by_instance = {row.section_instance_id: row for row in before_rows if row.section_instance_id}
     before_phase_keys = {
         phase.pair_key for row in before_rows for phase in row.phases
     }
-    section_keys = _assign_pair_keys(sections, "s", before_section_keys, "section")
+    priors = [before_by_instance.get(payload.section_instance_id) for payload in sections]
+    keyed_sections = [
+        payload.model_copy(update={"pair_key": prior.pair_key if prior else f"new-s{i}"})
+        if not payload.pair_key and payload.section_instance_id else payload
+        for i, (payload, prior) in enumerate(zip(sections, priors, strict=True))
+    ]
+    section_keys = _assign_pair_keys(keyed_sections, "s", before_section_keys, "section")
     rows: list[WellPlanAdjustmentSection] = []
-    for section_index, (payload, section_key) in enumerate(zip(sections, section_keys, strict=True)):
+    for section_index, (payload, section_key, prior) in enumerate(zip(sections, section_keys, priors, strict=True)):
         phase_keys = _assign_pair_keys(payload.phases, f"p{section_index}-", before_phase_keys, "phase")
         row = WellPlanAdjustmentSection(
             organization_id=organization_id,
@@ -496,9 +549,9 @@ def _after_plan_rows(
             plan_side="after",
             pair_key=section_key,
             hole_section_id=payload.hole_section_id,
-            path_id=payload.path_id,
+            path_id=payload.path_id or (prior.path_id if prior else None),
             section_instance_id=payload.section_instance_id,
-            work_kind=payload.work_kind or "new_hole",
+            work_kind=payload.work_kind or (prior.work_kind if prior else None) or "new_hole",
             from_depth=Decimal(payload.from_depth),
             to_depth=Decimal(payload.to_depth),
             remarks=payload.remarks or "",
@@ -523,6 +576,214 @@ def _after_plan_rows(
     return rows
 
 
+def _plan_geometry(row: Any) -> tuple[Any, ...]:
+    """Business values of a plan row, independent of side or pairing key."""
+    return (
+        row.hole_section_id, row.from_depth, row.to_depth, row.remarks or "",
+        tuple((phase.phase_id, phase.days, phase.remarks or "") for phase in row.phases),
+    )
+
+
+def _late_mh_after_rows(
+    sections: Sequence[PlanSectionIn], well: Well, revision: WellPlanAdjustment,
+    before: Sequence[WellPlanAdjustmentSection],
+) -> list[WellPlanAdjustmentSection]:
+    # An addition does not alter any existing path. Existing rows may be absent
+    # from an addition payload or round-tripped unchanged with their identity.
+    by_instance = {s.section_instance_id: s for s in before if s.section_instance_id}
+    before_keys = {s.pair_key for s in before}
+    additions = []
+    for section in sections:
+        if section.path_id or section.section_instance_id:
+            prior = by_instance.get(section.section_instance_id)
+            if (prior is None or (section.path_id is not None and section.path_id != prior.path_id)
+                    or _plan_geometry(section) != _plan_geometry(prior)
+                    or (section.work_kind is not None and section.work_kind != prior.work_kind)):
+                raise HTTPException(status_code=422, detail="Adding a Main Hole cannot change existing path rows. Send only new MH sections or keep existing occurrences unchanged.")
+            continue
+        if section.pair_key in before_keys or section.work_kind is None or section.from_depth >= section.to_depth:
+            raise HTTPException(status_code=422, detail="Each new Main Hole section needs its own positive depth range and explicit work_kind; do not pair it with an existing occurrence.")
+        additions.append(section.model_copy(update={
+            "pair_key": None, "phases": [phase.model_copy(update={"pair_key": None}) for phase in section.phases],
+        }))
+    if not additions:
+        raise HTTPException(status_code=422, detail="Specify at least one new Main Hole section.")
+    carried = _before_plan_rows(well, revision.configuration_scope, revision.organization_id, revision.id)
+    for section in carried:
+        section.plan_side = "after"
+        for phase in section.phases:
+            phase.plan_side = "after"
+    extra = _after_plan_rows(additions, before, revision.organization_id, revision.id)
+    for i, section in enumerate(extra, start=len(carried)):
+        section.sort_order = i
+        section.pair_key = f"new-mh-s{i}"
+        for j, phase in enumerate(section.phases):
+            phase.pair_key = f"new-mh-p{i}-{j}"
+    return [*carried, *extra]
+
+
+def _materialize_main_hole(db: Session, well: Well, revision: WellPlanAdjustment, user: User) -> WellDrillingPath:
+    """Publish a typed additive MH projection without modifying existing rows."""
+    from app.core.time import as_utc
+    from app.services.drilling_paths import _next_wb_number, paths_for_well, require_enhanced_writes
+
+    org = revision.organization_id
+    require_enhanced_writes(db, org)
+    _validate_adds_path_type(db, org, well, revision.adds_path_type, revision.configuration_scope)
+    paths = paths_for_well(db, org, well.id)
+    if not any(path.path_type == "PH" and path.status == "active" for path in paths):
+        raise HTTPException(status_code=409, detail="A late Main Hole requires an active Pilot Hole.")
+
+    before = [s for s in revision.sections if s.plan_side == "before"]
+    current = well.sections_for_scope("drilling")
+    proposal_time = as_utc(revision.created_at)
+    if (len(before) != len(current) or any(
+        _plan_geometry(old) != _plan_geometry(live) or old.path_id != live.path_id
+        or old.section_instance_id != live.instance_id or old.work_kind != live.drilling_kind
+        or as_utc(live.updated_at) > proposal_time
+        for old, live in zip(before, current)
+    )):
+        raise HTTPException(status_code=409, detail="The configured drilling plan changed after this proposal. Void it and re-propose against the current plan.", headers={"X-Error-Code": "PLAN_SUPERSEDED"})
+    additions = [s for s in revision.sections if s.plan_side == "after" and s.pair_key.startswith("new-mh-s")]
+    if not additions or any(s.organization_id != org or s.path_id or s.section_instance_id for s in additions):
+        raise HTTPException(status_code=422, detail="This proposal lacks unambiguous Main Hole geometry. Re-save it with explicitly classified new MH sections before approval.")
+    td = max(s.to_depth for s in additions)
+    path = WellDrillingPath(
+        organization_id=org, well_id=well.id, path_type="MH", path_number=1, path_code="MH-01",
+        programme_order=max(p.programme_order for p in paths) + 1,
+        origin="added_by_revision", status="planned", plan_adjustment_id=revision.id,
+        planned_td_m=depth_to_meters(td, well.depth_unit, quant=None),
+        planned_td_input=td, planned_td_unit=well.depth_unit,
+        remarks=f"Main Hole authorized by plan adjustment Rev {revision.revision_number}",
+        created_by=_actor_name(user),
+    )
+    db.add(path)
+    db.flush()
+    wb = _next_wb_number(db, org, well.id)
+    order = max((s.sort_order for s in current), default=-1) + 1
+    for i, proposed in enumerate(additions):
+        _publish_occurrence(db, well, path, proposed, wb + i, order + i, "added_by_revision")
+    db.flush()
+    return path
+
+
+def _publish_occurrence(
+    db: Session, well: Well, path: WellDrillingPath, proposed: WellPlanAdjustmentSection,
+    wb: int, order: int, origin: str,
+) -> None:
+    instance = WellSectionInstance(
+        organization_id=well.organization_id, well_id=well.id, path_id=path.id,
+        hole_section_id=proposed.hole_section_id, wb_number=wb, wb_code=f"WB-{wb:03d}", origin=origin,
+    )
+    db.add(instance)
+    db.flush()
+    # Seed the configuration-side identity for consumers that require a section
+    # and phases. Later revisions change the signed grid, not this base row.
+    section = WellSection(
+        organization_id=well.organization_id, well_id=well.id, scope="drilling", path_id=path.id,
+        instance_id=instance.id, hole_section_id=proposed.hole_section_id,
+        from_depth=proposed.from_depth, to_depth=proposed.to_depth,
+        drilling_kind=proposed.work_kind, remarks=proposed.remarks, sort_order=order,
+    )
+    section.phases = [WellPhase(
+        organization_id=well.organization_id, phase_id=phase.phase_id, days=phase.days,
+        remarks=phase.remarks, sort_order=phase.sort_order,
+    ) for phase in proposed.phases]
+    db.add(section)
+    proposed.path_id = path.id
+    proposed.section_instance_id = instance.id
+
+
+def _publish_recovery_plan(
+    db: Session, well: Well, revision: WellPlanAdjustment, user: User, approved_at: datetime,
+) -> bool:
+    """Publish a full recovery grid without rewriting earlier configuration or approvals."""
+    from app.services.drilling_paths import _flush, _next_wb_number, paths_for_well, require_enhanced_writes
+
+    if revision.configuration_scope != "drilling":
+        return False
+    org = revision.organization_id
+    after = [row for row in revision.sections if row.plan_side == "after"]
+    paths = {path.id: path for path in paths_for_well(db, org, well.id)}
+    st_ids = {row.path_id for row in after if row.path_id in paths and paths[row.path_id].path_type == "ST"}
+    history = published_recovery_plans(db, org, well.id)
+    if not st_ids and not history:
+        return False  # Conventional planned-days adjustments retain their existing behavior.
+    require_enhanced_writes(db, org)
+    unit = well.scope_value("drilling", "depth_unit")
+    current = well.sections_for_scope("drilling")
+    live_before = _before_plan_rows(
+        well, "drilling", org, revision.id,
+        source=[s for s in history[-1][0].sections if s.plan_side == "after"] if history else None,
+    )
+    before = [row for row in revision.sections if row.plan_side == "before"]
+
+    def signature(row: WellPlanAdjustmentSection) -> tuple[Any, ...]:
+        return (row.path_id, row.section_instance_id, row.work_kind, _plan_geometry(row))
+
+    if ([signature(row) for row in before] != [signature(row) for row in live_before]
+            or (history and unit != history[-1][1])
+            or (not history and any(as_utc(s.updated_at) > as_utc(revision.created_at) for s in current))):
+        raise HTTPException(409, "The drilling plan changed after this proposal. Void it and submit a new full recovery grid.",
+                            headers={"X-Error-Code": "PLAN_SUPERSEDED"})
+
+    origins = {row.path_id: row for row in db.scalars(select(WellPathOrigin).where(
+        WellPathOrigin.organization_id == org, WellPathOrigin.path_id.in_(st_ids),
+    ))}
+    instances = {row.id: row for row in db.scalars(select(WellSectionInstance).where(
+        WellSectionInstance.organization_id == org, WellSectionInstance.well_id == well.id,
+    ))}
+    configured_ids = {row.instance_id for row in current if row.organization_id == org}
+    before_by_pair = {row.pair_key: row for row in before}
+    seen: set[str] = set()
+    additions: list[WellPlanAdjustmentSection] = []
+    if not after:
+        raise HTTPException(422, "A recovery plan requires a full occurrence-aware drilling grid.")
+    _validate_plan_grid(db, org, [PlanSectionIn.model_validate(row, from_attributes=True) for row in after], well=well)
+    for row in after:
+        path = paths.get(row.path_id)
+        if row.organization_id != org or path is None or row.work_kind not in ("new_hole", "enlargement", "other"):
+            raise HTTPException(422, "Every recovery section needs a path on this well and an explicit work kind.")
+        prior = before_by_pair.get(row.pair_key)
+        if prior is not None and prior.section_instance_id != row.section_instance_id:
+            raise HTTPException(422, "A recovery revision cannot replace an existing occurrence's identity. Use a new row for an addition.")
+        if row.section_instance_id:
+            instance = instances.get(row.section_instance_id)
+            if (instance is None or instance.id not in configured_ids or instance.path_id != path.id
+                    or instance.hole_section_id != row.hole_section_id or instance.id in seen):
+                raise HTTPException(422, "A recovery row must keep its own drilling path and section occurrence on this well.")
+            seen.add(instance.id)
+        elif path.path_type != "ST" or path.status not in ("field_decision", "active", "suspended") or row.from_depth >= row.to_depth:
+            raise HTTPException(422, "Only an open sidetrack can add an occurrence, with a positive depth range. Keep existing path occurrence IDs.")
+        else:
+            if any(s.path_id == path.id and s.from_depth < row.to_depth and row.from_depth < s.to_depth for s in current):
+                raise HTTPException(422, "This sidetrack range overlaps a known occurrence. Keep its existing ID rather than adding a replacement.")
+            additions.append(row)
+        if path.path_type == "ST":
+            origin = origins.get(path.id)
+            parent = instances.get(origin.parent_section_instance_id) if origin else None
+            if (origin is None or origin.approval not in ("pending", "approved") or origin.depth_reference != "MD"
+                    or origin.kickoff_md_m is None or origin.parent_path_id != path.parent_path_id
+                    or origin.parent_path_id not in paths or parent is None or parent.path_id != origin.parent_path_id):
+                raise HTTPException(409, "The sidetrack has no eligible recorded field decision and parent occurrence.")
+            if row.work_kind == "new_hole" and depth_to_meters(row.from_depth, unit, quant=None) < origin.kickoff_md_m:
+                raise HTTPException(422, "A sidetrack's new-hole range cannot begin above its recorded kick-off.")
+
+    anchor = min(st_ids) if st_ids else history[-1][2]
+    if additions:
+        wb = _next_wb_number(db, org, well.id)
+        order = max((s.sort_order for s in current), default=-1) + 1
+        for i, row in enumerate(additions):
+            _publish_occurrence(db, well, paths[row.path_id], row, wb + i, order + i, "field_decision")
+    db.add(WellOccurrenceEvent(
+        organization_id=org, well_id=well.id, path_id=anchor, event_type="verify",
+        effective_at=approved_at, actor=_actor_name(user), authority=RECOVERY_AUTHORITIES[unit],
+        evidence_ref=revision.id, reason=revision.reason,
+    ))
+    _flush(db, "publishing the drilling recovery plan")
+    return True
+
+
 def _plan_grid_totals(rows: Sequence[WellPlanAdjustmentSection]) -> tuple[Decimal, int]:
     days = sum(
         (Decimal(phase.days) for row in rows for phase in row.phases),
@@ -542,7 +803,9 @@ def _plan_labels(
     return lookups.hole_sections, lookups.phases
 
 
-def _plan_out(db: Session, row: WellPlanAdjustment, well: Well | None = None) -> WellPlanAdjustmentOut:
+def _plan_out(
+    db: Session, row: WellPlanAdjustment, well: Well | None = None, *, signed_unit: str | None = None,
+) -> WellPlanAdjustmentOut:
     before_rows = sorted(
         (section for section in row.sections if section.plan_side == "before"),
         key=lambda section: section.sort_order,
@@ -655,7 +918,7 @@ def _plan_out(db: Session, row: WellPlanAdjustment, well: Well | None = None) ->
         section_count_after=row.section_count_after,
         sections_before=build("before"),
         sections_after=build("after"),
-        depth_unit=(well.scope_value(row.configuration_scope, "depth_unit") if well else "m"),
+        depth_unit=signed_unit or (well.scope_value(row.configuration_scope, "depth_unit") if well else "m"),
         well_code=well.well_code if well else "",
         well_name=well.well_name if well else "",
         # The approved revision's path authority (MH only) so the register can
@@ -680,7 +943,8 @@ def list_well_plan_adjustments(
     if scope:
         statement = statement.where(WellPlanAdjustment.configuration_scope == scope)
     rows = list(db.scalars(statement.order_by(WellPlanAdjustment.revision_number.desc())).all())
-    return [_plan_out(db, row, well) for row in rows]
+    signed_units = {revision.id: unit for revision, unit, _ in published_recovery_plans(db, organization_id, well_id)} if scope != "completion" else {}
+    return [_plan_out(db, row, well, signed_unit=signed_units.get(row.id)) for row in rows]
 
 
 def effective_well_plan_adjustment(
@@ -707,7 +971,10 @@ def create_well_plan_adjustment(
     user: User,
     request: Request | None,
 ) -> WellPlanAdjustmentOut:
+    from app.services.drilling_paths import lock_well
+
     well = _well_or_404(db, well_id, organization_id)
+    lock_well(db, well)
     # An adjustment revises a signed-off plan that is still being executed. A
     # draft plan is simply edited; a scope in final review or completed has a
     # closed plan and must be returned to Active first.
@@ -733,7 +1000,8 @@ def create_well_plan_adjustment(
             status_code=409,
             detail=f"Revision {open_draft} for {well.well_code} ({data.configuration_scope}) is still a draft. Approve or void it before starting another.",
         )
-    _validate_plan_grid(db, organization_id, data.sections, well=well)
+    _validate_plan_grid(db, organization_id, data.sections, well=well,
+                        adds_main_hole=data.adds_path_type == "MH", scope=data.configuration_scope)
     _validate_adds_path_type(db, organization_id, well, data.adds_path_type, data.configuration_scope)
     revision = int(
         db.scalar(
@@ -759,8 +1027,13 @@ def create_well_plan_adjustment(
     )
     db.add(row)
     db.flush()
-    before_rows = _before_plan_rows(well, data.configuration_scope, organization_id, row.id)
-    after_rows = _after_plan_rows(data.sections, before_rows, organization_id, row.id)
+    history = published_recovery_plans(db, organization_id, well.id) if data.configuration_scope == "drilling" else []
+    before_rows = _before_plan_rows(
+        well, data.configuration_scope, organization_id, row.id,
+        source=[section for section in history[-1][0].sections if section.plan_side == "after"] if history else None,
+    )
+    after_rows = (_late_mh_after_rows(data.sections, well, row, before_rows)
+                  if row.adds_path_type == "MH" else _after_plan_rows(data.sections, before_rows, organization_id, row.id))
     for section in [*before_rows, *after_rows]:
         db.add(section)
     before_days, before_count = _plan_grid_totals(before_rows)
@@ -784,6 +1057,24 @@ def create_well_plan_adjustment(
     return _plan_out(db, row, well)
 
 
+def _lock_well_plan_adjustment(
+    db: Session, organization_id: str, adjustment_id: str,
+) -> tuple[Well, WellPlanAdjustment]:
+    from app.services.drilling_paths import lock_well
+
+    scope = (WellPlanAdjustment.id == adjustment_id, WellPlanAdjustment.organization_id == organization_id)
+    well_id = db.scalar(select(WellPlanAdjustment.well_id).where(*scope))
+    if well_id is None:
+        raise HTTPException(status_code=404, detail="Plan adjustment not found in this workspace")
+    well = _well_or_404(db, well_id, organization_id)
+    lock_well(db, well)
+    revision = db.scalar(select(WellPlanAdjustment).where(*scope).with_for_update()
+                         .execution_options(populate_existing=True))
+    if revision is None:
+        raise HTTPException(status_code=404, detail="Plan adjustment not found in this workspace")
+    return well, revision
+
+
 def update_well_plan_adjustment(
     db: Session,
     organization_id: str,
@@ -792,14 +1083,7 @@ def update_well_plan_adjustment(
     user: User,
     request: Request | None,
 ) -> WellPlanAdjustmentOut:
-    row = db.scalar(
-        select(WellPlanAdjustment).where(
-            WellPlanAdjustment.id == adjustment_id,
-            WellPlanAdjustment.organization_id == organization_id,
-        )
-    )
-    if row is None:
-        raise HTTPException(status_code=404, detail="Plan adjustment not found in this workspace")
+    well, row = _lock_well_plan_adjustment(db, organization_id, adjustment_id)
     if row.status != "draft":
         raise HTTPException(status_code=409, detail="Only a draft plan adjustment can be edited. Record a new revision instead.")
     payload = data.model_dump(exclude_unset=True)
@@ -809,23 +1093,24 @@ def update_well_plan_adjustment(
             setattr(row, field, payload[field])
             changed.append(field)
     if "adds_path_type" in payload:
-        well_for_validation = db.get(Well, row.well_id)
-        _validate_adds_path_type(
-            db, organization_id, well_for_validation, data.adds_path_type, row.configuration_scope
-        )
+        _validate_adds_path_type(db, organization_id, well, data.adds_path_type, row.configuration_scope)
         if data.adds_path_type != row.adds_path_type:
+            if data.sections is None:
+                raise HTTPException(status_code=422, detail="Changing Main Hole authority requires a replacement plan grid.")
             from app.services.drilling_paths import require_enhanced_writes
 
             require_enhanced_writes(db, organization_id)
             row.adds_path_type = data.adds_path_type
             changed.append("added path authority")
     if data.sections is not None:
-        _validate_plan_grid(db, organization_id, data.sections, well=db.get(Well, row.well_id))
+        _validate_plan_grid(db, organization_id, data.sections, well=well,
+                            adds_main_hole=row.adds_path_type == "MH", scope=row.configuration_scope)
         before_rows = [section for section in row.sections if section.plan_side == "before"]
         for stale in [section for section in row.sections if section.plan_side == "after"]:
             db.delete(stale)
         db.flush()
-        after_rows = _after_plan_rows(data.sections, before_rows, organization_id, row.id)
+        after_rows = (_late_mh_after_rows(data.sections, well, row, before_rows)
+                      if row.adds_path_type == "MH" else _after_plan_rows(data.sections, before_rows, organization_id, row.id))
         for section in after_rows:
             db.add(section)
         after_days, after_count = _plan_grid_totals(after_rows)
@@ -854,89 +1139,40 @@ def _set_well_plan_status(
     request: Request | None,
     remarks: str = "",
 ) -> WellPlanAdjustmentOut:
-    row = db.scalar(
-        select(WellPlanAdjustment).where(
-            WellPlanAdjustment.id == adjustment_id,
-            WellPlanAdjustment.organization_id == organization_id,
-        )
-    )
-    if row is None:
-        raise HTTPException(status_code=404, detail="Plan adjustment not found in this workspace")
-    well = db.get(Well, row.well_id)
-    label = f"{well.well_code if well else row.well_id} {row.configuration_scope} Rev {row.revision_number}"
+    well, row = _lock_well_plan_adjustment(db, organization_id, adjustment_id)
+    label = f"{well.well_code} {row.configuration_scope} Rev {row.revision_number}"
     if status == "approved":
-        # Serialize approval activation with path creation and other approvals
-        # on this well. Re-read the revision after acquiring the well lock so
-        # concurrent approvers cannot each observe a draft and mint identities.
-        if well is not None:
-            db.scalar(select(Well.id).where(Well.id == well.id, Well.organization_id == organization_id).with_for_update())
-            row = db.scalar(
-                select(WellPlanAdjustment)
-                .where(WellPlanAdjustment.id == adjustment_id, WellPlanAdjustment.organization_id == organization_id)
-                .execution_options(populate_existing=True)
-                .with_for_update()
-            )
-            if row is None:
-                raise HTTPException(status_code=404, detail="Plan adjustment not found in this workspace")
-            well = db.get(Well, row.well_id)
         is_owner = any(role.is_owner for role in user.roles)
         creator_id = row.created_by_user_id
         is_creator = creator_id == user.id if creator_id else row.created_by == _actor_name(user)
-        if is_creator and not is_owner:
+        if is_creator and (not is_owner or row.adds_path_type == "MH"):
             raise HTTPException(status_code=403, detail="The person who created this plan adjustment cannot approve it.")
+        if row.adds_path_type == "MH" and row.status == "approved":
+            from app.services.drilling_paths import _resolve_mh_authority
+
+            _resolve_mh_authority(db, organization_id, well, row.id)
+            if not any(s.plan_side == "after" and s.pair_key.startswith("new-mh-s")
+                       and s.path_id and s.section_instance_id for s in row.sections):
+                raise HTTPException(status_code=409, detail="The previously approved Main Hole has unresolved geometry. It requires a reviewed repair, not a replay.")
+            return _plan_out(db, row, well)
         if row.status != "draft":
             raise HTTPException(status_code=409, detail="Only a draft plan adjustment can be approved")
-        # Approval is the moment the revision becomes the effective plan, so the
-        # scope must still be open on a configured plan *now* — not only when the
-        # draft was recorded. Voiding stays possible in any state.
-        if well is not None:
-            blocker = well_lifecycle.planning_blocker(well, row.configuration_scope, "approving a plan adjustment")
-            if blocker:
-                raise HTTPException(status_code=409, detail=blocker)
+        blocker = well_lifecycle.planning_blocker(well, row.configuration_scope, "approving a plan adjustment")
+        if blocker:
+            raise HTTPException(status_code=409, detail=blocker)
+        activation_note = ""
+        current = effective_well_plan_adjustment(db, organization_id, well.id, row.configuration_scope)
+        if current is not None and current.revision_number > row.revision_number:
+            raise HTTPException(status_code=409, detail="A newer approved plan supersedes this proposal.", headers={"X-Error-Code": "PLAN_SUPERSEDED"})
+        if row.adds_path_type == "MH":
+            mh = _materialize_main_hole(db, well, row, user)
+            activation_note = f" Main Hole {mh.path_code} and its sections authorized by this revision."
+        approved_at = _now()
+        if not row.adds_path_type and _publish_recovery_plan(db, well, row, user, approved_at):
+            activation_note = " Published the authorized recovery ranges and any new sidetrack occurrences."
         row.status = "approved"
         row.approved_by = _actor_name(user)
-        row.approved_at = _now()
-        activation_note = ""
-        # F09/F11: the approval transaction is the single activation point for
-        # a late Main Hole. The path is created here — atomically with the
-        # approval, at most once, and keyed to this revision — so a concurrent
-        # retry or a later replay can never activate a second MH or modify PH.
-        if row.adds_path_type == "MH" and row.configuration_scope == "drilling" and well is not None:
-            from app.services.drilling_paths import paths_for_well, require_enhanced_writes
-
-            require_enhanced_writes(db, organization_id)
-            existing_paths = paths_for_well(db, organization_id, well.id)
-            if not any(path.path_type == "MH" for path in existing_paths):
-                from uuid import uuid4
-
-                from app.models.drilling_path import WellDrillingPath
-
-                number = max(
-                    (path.path_number for path in existing_paths if path.path_type == "MH"),
-                    default=0,
-                ) + 1
-                mh_path = WellDrillingPath(
-                    id=str(uuid4()),
-                    organization_id=organization_id,
-                    well_id=well.id,
-                    path_type="MH",
-                    path_number=number,
-                    path_code=f"MH-{number:02d}",
-                    programme_order=max(
-                        (path.programme_order for path in existing_paths), default=0
-                    )
-                    + 1,
-                    origin="added_by_revision",
-                    status="planned",
-                    plan_adjustment_id=row.id,
-                    remarks=f"Main Hole activated by approved plan adjustment Rev {row.revision_number}",
-                    created_by=_actor_name(user),
-                )
-                db.add(mh_path)
-                db.flush()
-                activation_note = f" Main Hole {mh_path.path_code} activated by this revision."
-            else:
-                activation_note = " Main Hole already active under an earlier application of this revision."
+        row.approved_at = approved_at
         action, summary = "approve", (
             f"Approved {row.configuration_scope} plan adjustment Rev {row.revision_number} for well "
             f"{well.well_code if well else ''}: {Decimal(row.planned_days_after):,.3f} days"
@@ -944,6 +1180,12 @@ def _set_well_plan_status(
             + (f". {remarks.strip()}" if remarks.strip() else "")
         )
     else:
+        if row.status == "approved" and row.adds_path_type == "MH":
+            raise HTTPException(status_code=409, detail="An authorized Main Hole must be resolved through a reviewed successor plan; void cannot orphan its occurrences.")
+        if (row.status == "approved" and row.configuration_scope == "drilling" and any(
+            revision.id == row.id for revision, _, _ in published_recovery_plans(db, organization_id, well.id)
+        )):
+            raise HTTPException(409, "A published recovery plan requires a reviewed successor; void cannot remove its signed authority.")
         if row.status == "void":
             raise HTTPException(status_code=409, detail="This plan adjustment is already void")
         row.status = "void"

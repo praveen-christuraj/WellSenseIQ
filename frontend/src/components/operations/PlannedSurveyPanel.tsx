@@ -10,8 +10,12 @@ import { downloadTemplate } from '../../lib/export'
 import { auditExport, getPlannedSurvey, planTrajectory, savePlannedSurvey,
   type OpsPlan, type OpsPlannedTrajectory, type OpsPlanSurvey, type OpsPlanSurveyStation, type OpsTrajectoryComparison } from '../../lib/operations'
 import { NONNEGATIVE_DECIMAL } from '../../lib/precision'
-import { SurveyImportDialog } from './SurveyImportDialog'
-import { TrajectoryComparisonPanel } from './TrajectoryComparison'
+import { SurveyImportDialog, SurveyPlacementFields } from './SurveyImportDialog'
+import { SeparatedSurveyPanel, TrajectoryComparisonPanel } from './TrajectoryComparison'
+import { PathLookupStatus, useOperationsPathTree } from './ActivityAttribution'
+import { occurrenceName, pathName } from '../../lib/operationsAttribution'
+import { hasSeparatedSurveyRuns, surveyChoices, surveyStationKey } from '../../lib/wellPath'
+import type { PathTree } from '../../lib/drillingPaths'
 
 const NUMERIC = [
   ['md_m', 'MD (m)'], ['inc_deg', 'Inclination (°)'], ['azi_deg', 'Azimuth (°)'],
@@ -25,8 +29,8 @@ let nextRow = 0
 const draftRow = (station: OpsPlanSurveyStation) => ({ key: ++nextRow, station })
 const MAX_STATIONS = 5000
 
-function validate(rows: OpsPlanSurveyStation[]) {
-  const seen = new Set<number>()
+function validate(rows: OpsPlanSurveyStation[], tree: PathTree | null) {
+  const seen = new Set<string>()
   const messages = new Map<number, string>()
   rows.forEach((row, index) => {
     const md = Number(row.md_m), inc = Number(row.inc_deg), az = Number(row.azi_deg)
@@ -37,19 +41,24 @@ function validate(rows: OpsPlanSurveyStation[]) {
         return
       }
     }
+    const key = surveyStationKey(row, tree)
     const message = !row.md_m?.trim() || md < 0 ? 'Enter a non-negative MD.'
       : !row.inc_deg?.trim() || inc < 0 || inc > 180 ? 'Inclination must be between 0° and 180°.'
       : inc >= 1 && !row.azi_deg?.trim() ? 'A deviated station needs an azimuth.'
       : az < 0 || az > 360 ? 'Azimuth must be between 0° and 360°.'
       : Number(row.dls_deg_per_30m) < 0 ? 'Dogleg severity cannot be negative.'
-      : seen.has(md) ? 'Duplicate MD: reconcile or remove one of the stations.' : ''
+      : seen.has(key) ? 'Duplicate MD in the same path (or unassigned run). Reconcile or remove one station.' : ''
     if (message) messages.set(index, message)
-    else seen.add(md)
+    else seen.add(key)
   })
   return messages
 }
 
 export function PlannedSurveyPanel({ plan }: { plan: OpsPlan }) {
+  return <PlannedSurveyVersion key={plan.id} plan={plan} />
+}
+
+function PlannedSurveyVersion({ plan }: { plan: OpsPlan }) {
   const { can } = useAuth()
   const [survey, setSurvey] = useState<OpsPlanSurvey | null>(null)
   const [comparison, setComparison] = useState<OpsTrajectoryComparison | null>(null)
@@ -63,6 +72,8 @@ export function PlannedSurveyPanel({ plan }: { plan: OpsPlan }) {
   const [appliedAzimuth, setAppliedAzimuth] = useState('')
   const azimuthInvalid = azimuth.trim() !== '' && (!Number.isFinite(Number(azimuth)) || Number(azimuth) < 0 || Number(azimuth) > 360)
   const canEdit = !plan.is_deleted && plan.status === 'draft' && can('ops-plan:update')
+  const lookup = useOperationsPathTree(plan.well_id, plan.scope === 'drilling' && (edit || Boolean(survey?.stations.some(row => row.path_id || row.section_instance_id))))
+  const split = comparison && hasSeparatedSurveyRuns(comparison)
   useEffect(() => {
     let current = true
     setSurveyError('')
@@ -91,13 +102,16 @@ export function PlannedSurveyPanel({ plan }: { plan: OpsPlan }) {
       </Typography>
     </SectionCard>
     {comparison && <>
-      <TrajectoryComparisonPanel path={comparison} selectedMd={selected} onSelectMd={setSelected} action={<>
+      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
         <TextField size="small" label="Section azimuth (°)" type="number" value={azimuth} error={azimuthInvalid}
           slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: 0, max: 360, step: 'any' } }}
           placeholder="Auto" sx={{ width: 150 }} onChange={event => setAzimuth(event.target.value)} />
         <Button size="small" disabled={azimuthInvalid || azimuth === appliedAzimuth} onClick={() => setAppliedAzimuth(azimuth)}>Apply bearing</Button>
-      </>} />
-      {Boolean(comparison.curve.length || planned?.curve.length) && <TrajectoryComparisonPanel path={comparison} part="steering" selectedMd={selected} onSelectMd={setSelected} />}
+      </Stack>
+      {split ? <SeparatedSurveyPanel key={plan.id} path={comparison} tree={lookup.tree} preferPlanned /> : <>
+        <TrajectoryComparisonPanel path={comparison} selectedMd={selected} onSelectMd={setSelected} />
+        {Boolean(comparison.curve.length || planned?.curve.length) && <TrajectoryComparisonPanel path={comparison} part="steering" selectedMd={selected} onSelectMd={setSelected} />}
+      </>}
     </>}
     {comparisonLoading && <Typography role="status" color="text.secondary">Loading trajectory comparison…</Typography>}
     {comparisonError && <Alert severity="error">{comparisonError}</Alert>}
@@ -105,28 +119,35 @@ export function PlannedSurveyPanel({ plan }: { plan: OpsPlan }) {
       {surveyError ? <Alert severity="error" action={<Button onClick={() => setReload(n => n + 1)}>Retry</Button>}>{surveyError}</Alert>
         : !survey ? <Typography role="status">Loading planned stations…</Typography>
         : !survey.stations.length ? <Typography color="text.secondary">No planned stations saved for this version.</Typography>
-        : <DataTable rows={survey.stations} rowKey="md_m" exportName={`${plan.well_code}-${plan.scope}-planned-survey-v${plan.version_no}`}
+        : <DataTable rows={survey.stations.map(station => ({ ...station,
+          path_label: pathName(lookup.tree, station.path_id), occurrence_label: occurrenceName(lookup.tree, station.section_instance_id),
+        }))} rowKey={row => surveyStationKey(row, lookup.tree)} exportName={`${plan.well_code}-${plan.scope}-planned-survey-v${plan.version_no}`}
           canExport={can('ops-plan:export')} onExport={auditExport('plans')} searchPlaceholder="Search planned stations…"
           columns={[
+            { field: 'path_label', headerName: 'Drilling path' }, { field: 'occurrence_label', headerName: 'WB occurrence' },
+            { field: 'path_id', headerName: 'Path ID', minWidth: 160 },
+            { field: 'section_instance_id', headerName: 'Permanent occurrence ID', minWidth: 160 },
             ...NUMERIC.map(([field, headerName]) => ({ field, headerName, minWidth: 115 })),
             { field: 'source', headerName: 'Source' }, { field: 'source_file', headerName: 'File', minWidth: 160 },
             { field: 'source_sheet', headerName: 'Sheet' }, { field: 'tool', headerName: 'Tool' },
             { field: 'survey_at', headerName: 'Survey timestamp', minWidth: 165 },
           ]} />}
     </SectionCard>
-    {edit && survey && <PlannedSurveyEditor plan={plan} survey={survey} canImport={can('ops-plan:import')}
+    {edit && survey && <PlannedSurveyEditor plan={plan} survey={survey} lookup={lookup} canImport={can('ops-plan:import')}
       onClose={() => setEdit(false)} onSaved={saved => {
         setSurvey(saved); setComparison(null); setSelected(null); setReload(n => n + 1); setEdit(false)
       }} />}
   </Stack>
 }
 
-function PlannedSurveyEditor({ plan, survey, canImport, onClose, onSaved }: {
-  plan: OpsPlan; survey: OpsPlanSurvey; canImport: boolean; onClose: () => void; onSaved: (saved: OpsPlanSurvey) => void
+function PlannedSurveyEditor({ plan, survey, lookup, canImport, onClose, onSaved }: {
+  plan: OpsPlan; survey: OpsPlanSurvey; lookup: ReturnType<typeof useOperationsPathTree>; canImport: boolean
+  onClose: () => void; onSaved: (saved: OpsPlanSurvey) => void
 }) {
   const [rows, setRows] = useState(() => survey.stations.map(draftRow))
   const [sharedReference, setSharedReference] = useState(survey.shared_reference)
   const [dirty, setDirty] = useState(false)
+  const [placementKey, setPlacementKey] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [upload, setUpload] = useState(false)
   const [clear, setClear] = useState(false)
@@ -135,7 +156,9 @@ function PlannedSurveyEditor({ plan, survey, canImport, onClose, onSaved }: {
   const [page, setPage] = useState(0)
   const [size, setSize] = useState(20)
   const stations = rows.map(row => row.station)
-  const errors = validate(stations)
+  const errors = validate(stations, lookup.tree)
+  const hasPlacement = surveyChoices(lookup.tree, plan.well_id).paths.length > 0
+    || stations.some(row => row.path_id || row.section_instance_id)
   const firstError = errors.keys().next().value
   const blocked = rows.length > MAX_STATIONS || errors.size > 0
   const save = async () => {
@@ -164,6 +187,8 @@ function PlannedSurveyEditor({ plan, survey, canImport, onClose, onSaved }: {
           }}>Add station</Button>
           {rows.length > 0 && <Button color="error" disabled={busy} onClick={() => setClear(true)}>Remove all stations</Button>}
         </Stack>
+        {plan.scope === 'drilling' && <PathLookupStatus lookup={lookup} />}
+        {hasPlacement && <Typography variant="body2" color="text.secondary">Unassigned stations keep the legacy run. Choose an eligible path, or select its permanent WB occurrence to set both fields.</Typography>}
         <FormControlLabel control={<Checkbox checked={sharedReference} disabled={busy} onChange={event => { setSharedReference(event.target.checked); setDirty(true) }} />}
           label="I confirm the planned and actual surveys use the same bore, MD/TVD datum, north reference and N/E origin." />
         <Typography variant="caption" color="text.secondary">A survey starting below surface also needs recorded TVD, N/S and E/W at its first station before position differences can be shown.</Typography>
@@ -175,7 +200,7 @@ function PlannedSurveyEditor({ plan, survey, canImport, onClose, onSaved }: {
         </Alert>}
         <TableContainer component={Paper} variant="outlined" sx={{ maxHeight: '50vh' }}>
           <Table size="small" stickyHeader aria-label="Planned survey stations">
-            <TableHead><TableRow><TableCell>#</TableCell>{NUMERIC.map(([key, label]) => <TableCell key={key}>{label}</TableCell>)}<TableCell>Source</TableCell><TableCell>Actions</TableCell></TableRow></TableHead>
+            <TableHead><TableRow><TableCell>#</TableCell>{NUMERIC.map(([key, label]) => <TableCell key={key}>{label}</TableCell>)}{hasPlacement && <TableCell>Path / occurrence</TableCell>}<TableCell>Source</TableCell><TableCell>Actions</TableCell></TableRow></TableHead>
             <TableBody>
               {rows.slice(page * size, (page + 1) * size).map(({ key, station }, offset) => {
                 const index = offset + page * size
@@ -191,13 +216,26 @@ function PlannedSurveyEditor({ plan, survey, canImport, onClose, onSaved }: {
                         setRows(previous => previous.map(row => row.key === key ? { ...row, station: { ...row.station, [field]: value || null } } : row))
                       }} />
                   </TableCell>)}
-                  <TableCell><Typography variant="caption">{[station.source_file || station.source, station.source_sheet].filter(Boolean).join(' · ')}</Typography></TableCell>
+                   {hasPlacement && <TableCell sx={{ minWidth: 184 }}>
+                     {placementKey === key ? <SurveyPlacementFields tree={lookup.tree} wellId={plan.well_id} value={station} prefix={`Station ${index + 1}`}
+                       disabled={busy || plan.scope !== 'drilling'} onChange={patch => {
+                         setRows(previous => previous.map(row => row.key === key ? { ...row, station: { ...row.station, ...patch } } : row))
+                         setDirty(true); setSharedReference(false)
+                       }} /> : <Typography variant="body2" sx={{ overflowWrap: 'anywhere', maxWidth: 180 }}>
+                       {pathName(lookup.tree, station.path_id)} · {occurrenceName(lookup.tree, station.section_instance_id)}
+                     </Typography>}
+                     {plan.scope === 'drilling' && lookup.tree && <Button size="small" disabled={busy} aria-expanded={placementKey === key}
+                       aria-label={`Edit path and occurrence for station ${index + 1}`} onClick={() => setPlacementKey(placementKey === key ? null : key)}>
+                       {placementKey === key ? 'Done' : 'Change assignment'}
+                     </Button>}
+                   </TableCell>}
+                   <TableCell><Typography variant="caption">{[station.source_file || station.source, station.source_sheet].filter(Boolean).join(' · ')}</Typography></TableCell>
                   <TableCell><IconButton disabled={busy} aria-label={`Remove station ${index + 1}`} onClick={() => {
                     setRows(rows.filter(row => row.key !== key)); setDirty(true); setSharedReference(false); setPage(Math.min(page, Math.max(0, Math.ceil((rows.length - 1) / size) - 1)))
                   }}><DeleteOutlineRounded /></IconButton></TableCell>
                 </TableRow>
               })}
-              {!rows.length && <TableRow><TableCell colSpan={NUMERIC.length + 3}>No stations. Import a reviewed survey or add a row.</TableCell></TableRow>}
+              {!rows.length && <TableRow><TableCell colSpan={NUMERIC.length + (hasPlacement ? 4 : 3)}>No stations. Import a reviewed survey or add a row.</TableCell></TableRow>}
             </TableBody>
           </Table>
         </TableContainer>
@@ -210,6 +248,7 @@ function PlannedSurveyEditor({ plan, survey, canImport, onClose, onSaved }: {
       <Typography>The saved survey is not cleared until you save this draft.</Typography>
     </FormDialog>}
     {upload && <SurveyImportDialog open planId={plan.id} existingCount={rows.length} busy={busy} onClose={() => setUpload(false)}
+      placement={plan.scope === 'drilling' ? { tree: lookup.tree, wellId: plan.well_id } : undefined}
       onApply={(imported, mode, preview) => {
         const staged = imported.map(station => draftRow({ ...station, source_file: preview.file_name.slice(0, 255), source_sheet: (preview.detected_sheet ?? '').slice(0, 100) }))
         setRows(mode === 'replace' ? staged : [...rows, ...staged]); setDirty(true); setSharedReference(false)

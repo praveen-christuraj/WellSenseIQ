@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
-  Alert, Box, Button, Card, CardContent, Dialog, DialogActions, DialogContent,
-  DialogTitle, FormControl, FormControlLabel, Radio, RadioGroup, Typography,
+  Alert, Box, Button, Card, CardContent, FormControl, FormControlLabel, Radio, RadioGroup, Typography,
 } from '@mui/material'
 import { ArrowBackRounded, SaveRounded } from '@mui/icons-material'
-import { ErrorMessage, PageHeading, Tag, useUnsavedChangesGuard } from '../components/Common'
+import { ErrorMessage, FormDialog, PageHeading, Tag, useUnsavedChangesGuard } from '../components/Common'
 import { useAuth } from '../context/AuthContext'
-import { getRollout, setRollout, wellboreMode, type RolloutSetting, type WellboreMode } from '../lib/drillingPaths'
+import { reportApiError } from '../lib/api'
+import { getRollout, rolloutSessionKey, setRollout, wellboreMode, type RolloutSetting, type WellboreMode } from '../lib/drillingPaths'
 
 type Choice = Exclude<WellboreMode, 'review-settings'>
-type ReturnState = { returnTo?: string; wellId?: string; scope?: string; tab?: number; blockFilter?: string }
+type ReturnState = { returnTo?: string; wellId?: string; scope?: string; tab?: number; blockFilter?: string; policyFilter?: string; sessionKey?: string }
 const choices: { value: Choice; label: string; explanation: string; reporting: boolean; writes: boolean }[] = [
   { value: 'disabled', label: 'Disabled', explanation: 'No enhanced wellbore paths or histories are requested. Conventional well workflows continue unchanged.', reporting: false, writes: false },
   { value: 'read-only', label: 'Read-only', explanation: 'Authorized users may view the register and histories. Wellbore management actions remain unavailable.', reporting: true, writes: false },
@@ -30,6 +30,12 @@ function modeChoice(setting: RolloutSetting): Choice | '' {
 
 export default function WellboreSettings() {
   const { user } = useAuth()
+  const sessionKey = rolloutSessionKey(user)
+  return sessionKey ? <WellboreSettingsEditor key={sessionKey} sessionKey={sessionKey}/> : null
+}
+
+function WellboreSettingsEditor({ sessionKey }: { sessionKey: string }) {
+  const { user } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const returnState = (location.state ?? {}) as ReturnState
@@ -42,6 +48,7 @@ export default function WellboreSettings() {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [staleReview, setStaleReview] = useState(false)
   const loadGeneration = useRef(0)
+  const writing = useRef(false)
 
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current
@@ -50,17 +57,21 @@ export default function WellboreSettings() {
     setSetting(null)
     setSelected('')
     try {
-      const latest = await getRollout(user?.organization_slug ?? 'current')
+      const latest = await getRollout(sessionKey)
       if (loadGeneration.current !== generation) return
       setSetting(latest)
       setSelected(modeChoice(latest))
       setStaleReview(false)
     } catch (caught) {
-      if (loadGeneration.current === generation) setError(caught instanceof Error ? caught.message : 'Wellbore settings could not be loaded. Try again.')
+      if (loadGeneration.current === generation) {
+        const message = caught instanceof Error ? caught.message : 'Wellbore settings could not be loaded. Try again.'
+        setError(message)
+        reportApiError(message, (caught as { status?: number })?.status)
+      }
     } finally {
       if (loadGeneration.current === generation) setLoading(false)
     }
-  }, [user?.organization_slug])
+  }, [sessionKey])
 
   useEffect(() => {
     void load()
@@ -79,7 +90,9 @@ export default function WellboreSettings() {
   })
 
   async function saveChanges(): Promise<boolean> {
-    if (!setting || !choice || !canManage || saving || staleReview) return false
+    if (!setting || !choice || !dirty || !canManage || writing.current || staleReview) return false
+    const generation = loadGeneration.current
+    writing.current = true
     setSaving(true)
     setError('')
     setNotice('')
@@ -88,43 +101,37 @@ export default function WellboreSettings() {
         enhanced_reporting: choice.reporting,
         enhanced_writes: choice.writes,
         expected_updated_at: setting.updated_at,
-      }, user?.organization_slug ?? 'current')
+      }, sessionKey)
+      if (generation !== loadGeneration.current) return false
       setSetting(saved)
       setSelected(modeChoice(saved))
       setStaleReview(false)
       setNotice(`${modeLabel(wellboreMode(saved))} saved for ${user?.organization_name ?? 'this workspace'}.`)
       return true
     } catch (caught) {
-      const apiError = caught as Error & { code?: string }
-      setError(apiError.message || 'Wellbore settings could not be saved.')
-      if (apiError.code === 'ROLLOUT_STALE') {
+      if (generation !== loadGeneration.current) return false
+      const apiError = caught as Error & { code?: string; status?: number }
+      const message = apiError.message || 'Wellbore settings could not be saved.'
+      setError(message)
+      reportApiError(message, apiError.status)
+      if (apiError.code === 'ROLLOUT_STALE' || apiError.code === 'write-outcome-unknown') {
+        const latest = await getRollout(sessionKey, true).catch(() => null)
+        if (generation !== loadGeneration.current) return false
+        setSetting(latest)
+        if (apiError.code === 'write-outcome-unknown' && latest && wellboreMode(latest) === choice.value) {
+          setSelected(modeChoice(latest))
+          setError('')
+          setNotice('A fresh settings read confirms the requested mode is saved. No second save was sent.')
+          return true
+        }
         setSelected('')
         setStaleReview(true)
-        const latest = await getRollout(user?.organization_slug ?? 'current').catch(() => null)
-        if (latest) setSetting(latest)
-        setNotice('Another owner changed these settings. Review the latest saved mode and explicitly choose a mode before saving again.')
-      } else if (apiError.code === 'write-outcome-unknown') {
-        const latest = await getRollout(user?.organization_slug ?? 'current').catch(() => null)
-        if (latest) {
-          const requestedMode: Choice = choice.value
-          setSetting(latest)
-          if (wellboreMode(latest) === requestedMode) {
-            setSelected(modeChoice(latest))
-            setNotice('A fresh settings read confirms the requested mode is saved. No second save was sent.')
-          } else {
-            setSelected('')
-            setStaleReview(true)
-            setNotice('The save response was uncertain and the latest mode differs. Review the saved state and explicitly choose a mode before another save.')
-          }
-        } else {
-          setSelected('')
-          setStaleReview(true)
-          setNotice('The save outcome is unknown and settings could not be reconciled. Retry the settings read before making another change.')
-        }
+        if (!latest) setError(`${message} The latest workspace mode could not be confirmed. Retry settings before making another change.`)
       }
       return false
     } finally {
-      setSaving(false)
+      writing.current = false
+      if (generation === loadGeneration.current) setSaving(false)
     }
   }
 
@@ -134,14 +141,16 @@ export default function WellboreSettings() {
   }
 
   const goBack = () => {
-    if (returnState.returnTo) {
-      navigate(returnState.returnTo, {
+    if (returnState.sessionKey === sessionKey && /^\/rig-well\/wells(?:\?|$)/.test(returnState.returnTo ?? '')) {
+      navigate(returnState.returnTo!, {
         replace: true,
         state: returnState.wellId ? {
           reopenWellId: returnState.wellId,
           reopenScope: returnState.scope,
           reopenPathsTab: returnState.tab ?? 0,
           blockFilter: returnState.blockFilter ?? '',
+          policyFilter: returnState.policyFilter ?? '',
+          sessionKey,
         } : null,
       })
     } else {
@@ -213,19 +222,13 @@ export default function WellboreSettings() {
       </Typography>
     </Box>
 
-    <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)} maxWidth="sm" fullWidth>
-      <DialogTitle>Confirm Wellbore Settings change</DialogTitle>
-      <DialogContent>
-        <Typography fontSize={14} mb={1}>Save <strong>{beforeAfter}</strong> for all wells in {user?.organization_name ?? 'this workspace'}?</Typography>
-        <Typography color="text.secondary" fontSize={12.5}>
-          This changes access to the wellbore reporting and management surfaces only. Existing permissions remain in force; paths, approvals, well identities, Operations history and Cost history are not rewritten.
-        </Typography>
-      </DialogContent>
-      <DialogActions>
-        <Button color="inherit" onClick={() => setConfirmOpen(false)} disabled={saving}>Keep editing</Button>
-        <Button variant="contained" onClick={() => void confirmSave()} disabled={saving}>Confirm and save</Button>
-      </DialogActions>
-    </Dialog>
+    <FormDialog open={confirmOpen} title="Confirm Wellbore Settings change" maxWidth="sm"
+      onClose={() => setConfirmOpen(false)} onSubmit={() => void confirmSave()} busy={saving} submitLabel="Confirm and save">
+      <Typography mb={1}>Save <strong>{beforeAfter}</strong> for all wells in {user?.organization_name ?? 'this workspace'}?</Typography>
+      <Typography color="text.secondary">
+        This changes access to the wellbore reporting and management surfaces only. Existing permissions remain in force; paths, approvals, well identities, Operations history and Cost history are not rewritten.
+      </Typography>
+    </FormDialog>
     {guard}
   </>
 }

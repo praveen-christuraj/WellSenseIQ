@@ -4,7 +4,8 @@ import { Alert, Box, Button, Chip, MenuItem, Stack, TextField, Typography } from
 import { WellConstructionDiagram, WellTrajectoryDiagram } from '../../components/operations/WellDiagram'
 import { DoglegIntervals } from '../../components/operations/DoglegIntervals'
 import { WellPlanSectionViews, WellSteeringTracks } from '../../components/operations/WellTrajectory'
-import { TrajectoryComparisonPanel, TrajectoryExpand } from '../../components/operations/TrajectoryComparison'
+import { SeparatedSurveyPanel, TrajectoryComparisonPanel, TrajectoryExpand } from '../../components/operations/TrajectoryComparison'
+import { useOperationsPathTree } from '../../components/operations/ActivityAttribution'
 import { DoglegExpand, WellConstructionExpand, WellTrajectoryExpand } from '../../components/operations/WellVisualInspectors'
 import { validRange } from '../../components/operations/VisualDepthControls'
 import { WellSourceDialog, type WellMark } from '../../components/operations/WellSourceDialog'
@@ -17,12 +18,13 @@ import { ErrorMessage } from '../../components/Common'
 import { OpsShellV2 } from '../../components/operations/v2'
 import { useAuth } from '../../context/AuthContext'
 import {
+  auditExport,
   opsScopeReference,
   opsWellPath,
   type OpsScopeReference,
   type OpsWellPath,
 } from '../../lib/operations'
-import { fmtAngle, fmtDepth, fmtDls, interpolateAt, stationAt } from '../../lib/wellPath'
+import { fmtAngle, fmtDepth, fmtDls, hasSeparatedSurveyRuns, interpolateAt, stationAt, surveyTracks } from '../../lib/wellPath'
 
 /** Local-storage namespace for the dismissible cautions shown on this page. */
 const CAUTION_PAGE = 'operations-well-path'
@@ -153,6 +155,11 @@ export default function OperationsWellPath() {
   const curve = path?.curve ?? []
   const plannedCurve = path?.planned_trajectory?.curve ?? []
   const hasPlanCurve = plannedCurve.length > 0
+  const separated = Boolean(path && hasSeparatedSurveyRuns(path))
+  const lookup = useOperationsPathTree(well, scope === 'drilling' && Boolean(path?.survey_branches?.some(run => run.path_id)
+    || path?.planned_trajectory?.branches?.some(run => run.path_id)))
+  const tracks = useMemo(() => path ? surveyTracks(path, lookup.tree) : [], [path, lookup.tree])
+  const hasPlannedSurvey = hasPlanCurve || tracks.some(run => run.kind === 'planned')
   const trajectory = path ? { ...path, planned_trajectory: path.planned_trajectory ?? null } : null
   const summary = path?.summary
   const surveyEnd = path?.position.survey_end_md_m ?? null
@@ -160,7 +167,7 @@ export default function OperationsWellPath() {
   const requestedWindow = { from: toNumber(windowState.from), to: toNumber(windowState.to) }
   const windowInvalid = !validRange(requestedWindow)
   const depthWindow = windowInvalid ? { from: null, to: null } : requestedWindow
-  const selectedStation = stationAt(curve, selectedMd)
+  const selectedStation = separated ? null : stationAt(curve, selectedMd)
   const selectedInterval = selectedMd === null
     ? null
     : path?.intervals.find((row) => Math.abs(row.to_md_m - selectedMd) <= 0.05) ?? null
@@ -185,7 +192,7 @@ export default function OperationsWellPath() {
         mark: { kind: 'seat', depth: seat.depth_m },
       })
     }
-    for (const station of path.curve) {
+    for (const station of separated ? [] : path.curve) {
       options.push({
         value: `station-${station.md_m}`,
         label: `Station · ${fmtDepth(station.md_m, 2)} m MD`,
@@ -193,9 +200,9 @@ export default function OperationsWellPath() {
       })
     }
     return options
-  }, [path, holeDepth])
+  }, [path, holeDepth, separated])
 
-  const availableCurves = [curve, plannedCurve].filter(row => row.length)
+  const availableCurves = (separated ? tracks.map(run => run.curve) : [curve, plannedCurve]).filter(row => row.length)
   const curveSpan = availableCurves.length ? {
     from: Math.min(...availableCurves.map(row => row[0].md_m)),
     to: Math.max(...availableCurves.map(row => row[row.length - 1].md_m)),
@@ -265,7 +272,7 @@ export default function OperationsWellPath() {
           <TextField
             select
             label="Well"
-            value={well}
+            value={ref?.wells.some(row => row.id === well) ? well : ''}
             onChange={(e) => setParam('well', e.target.value)}
             helperText={ref ? `${ref.wells.length} configured well${ref.wells.length === 1 ? '' : 's'}` : ' '}
           >
@@ -309,7 +316,8 @@ export default function OperationsWellPath() {
               }
               setExplain(option.mark)
             }}
-            helperText={`${curve.length} station${curve.length === 1 ? '' : 's'} · ${path?.casing_seats.length ?? 0} shoe${path?.casing_seats.length === 1 ? '' : 's'} to jump to`}
+            helperText={separated ? 'Well/report marks only. Select survey stations within a run below.'
+              : `${curve.length} station${curve.length === 1 ? '' : 's'} · ${path?.casing_seats.length ?? 0} shoe${path?.casing_seats.length === 1 ? '' : 's'} to jump to`}
           >
             {jumpOptions.map((option) => (
               <MenuItem key={option.value} value={option.value}>
@@ -348,8 +356,7 @@ export default function OperationsWellPath() {
           </Button>
           {windowInvalid && <Typography role="alert" variant="caption" color="error.main">Enter a non-negative, ordered MD range.</Typography>}
           <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>
-            The window clips the plots, not the record. Export always carries the whole well unless the window is
-            stated in the caption. Zoom in by narrowing it; nothing is resampled or decimated.
+            The window clips the plots, not the records. Station exports ignore the plot window{separated ? ' and use the selected run' : ''}.
           </Typography>
         </Stack>
       </SectionCard>
@@ -390,7 +397,7 @@ export default function OperationsWellPath() {
                   : path.snapshot.off_bottom_note || 'Not recorded'
               }
             />
-            <StatCard
+            {!separated && <><StatCard
               label="Survey endpoint"
               value={`${fmtDepth(surveyEnd, 2)} m`}
               hint={
@@ -417,15 +424,17 @@ export default function OperationsWellPath() {
               hint={summary?.max_dls_to_md_m
                 ? `Interval ending at ${fmtDepth(summary.max_dls_to_md_m, 2)} m · no tool limit is assumed`
                 : 'Two stations are needed for an interval'}
-            />
+            /></>}
           </Box>
 
           <Stack spacing={2}>
-            {!hasPlanCurve && can('ops-plan:read') && <Caution page={CAUTION_PAGE} cautionKey="planned-survey-missing"
+            {!hasPlannedSurvey && can('ops-plan:read') && <Caution page={CAUTION_PAGE} cautionKey="planned-survey-missing"
               signature={[path.well_id, path.scope, path.planned_trajectory?.plan_version_id ?? 'none']} severity="info">
               {path.planned_trajectory ? `Active plan v${path.planned_trajectory.version_no} has no planned directional survey.` : 'No active plan for this well and scope.'}{' '}
               <Link to="/operations/plans">Open Plans &amp; timeline</Link> to review the plan survey.
             </Caution>}
+            {separated && trajectory ? <SeparatedSurveyPanel key={`${well}:${scope}`} path={trajectory} tree={lookup.tree} window={depthWindow}
+              canExport={can('ops-analytics:export')} onExport={auditExport('analytics')} exportName={`${path.well_code}-${scope}-survey`} /> : <>
             {hasPlanCurve && trajectory ? <TrajectoryComparisonPanel path={trajectory} figureKey="well-plan-section" selectedMd={selectedMd}
               onSelectMd={setSelectedMd} window={depthWindow} /> : <ChartPanel
               title="Trajectory — plan view and vertical section"
@@ -504,12 +513,14 @@ export default function OperationsWellPath() {
             >
               <WellSteeringTracks path={path} selectedMd={selectedMd} onSelectMd={setSelectedMd} window={depthWindow} height={230} />
             </ChartPanel>}
+            </>}
 
             <ChartPanel
               title="Well diagram · casing and hole (MD)"
               figureKey="well-construction"
               action={<WellConstructionExpand path={path} selectedMd={selectedMd} window={depthWindow} />}
-              subtitle="Casing seats, shoes, open hole, hole depth, bit and survey marks on measured depth. Every label sits in its own lane beside the drawing, joined to its mark by a leader, so no two can overlap; the legend under the drawing repeats each value in full."
+              subtitle={separated ? 'Casing and operating depths are shown at well/report level. The API does not associate these marks with a selected survey run.'
+                : 'Casing seats, shoes, open hole, hole depth, bit and survey marks on measured depth. Every label sits in its own lane beside the drawing, joined to its mark by a leader, so no two can overlap; the legend under the drawing repeats each value in full.'}
               toolbar={
                 <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
                   <Button size="small" variant="outlined" onClick={() => setExplain({ kind: 'hole' })} disabled={holeDepth === null}>Explain hole depth</Button>
@@ -518,7 +529,7 @@ export default function OperationsWellPath() {
                   {path.casing_seats.length > 0 && <Button size="small" variant="text" onClick={() => setExplain({ kind: 'seat', depth: path.casing_seats[path.casing_seats.length - 1].depth_m })}>Explain last shoe</Button>}
                 </Stack>
               }
-              caption={`Construction from ${summary?.sections_drawn ?? 0} casing seat(s). Cased hole and open hole differ by colour and by shape; width follows pipe size and is not a clearance drawing. ${path.assumption || 'No fallback was applied.'}`}
+               caption={`Construction from ${summary?.sections_drawn ?? 0} casing seat(s). Cased hole and open hole differ by colour and by shape; width follows pipe size and is not a clearance drawing.${!separated && path.assumption ? ` ${path.assumption}` : ''}`}
               empty={!path.sections.length && holeDepth === null && path.snapshot.bit_depth_m === null}
               emptyMessage="No casing, hole-depth or bit-depth construction data is recorded."
               height="auto"
@@ -528,19 +539,20 @@ export default function OperationsWellPath() {
             <ChartPanel
               title="Trajectory · vertical section (TVD)"
               figureKey="well-trajectory-vertical-section"
-              action={<WellTrajectoryExpand path={path} selectedMd={selectedMd} window={depthWindow} />}
+              action={<WellTrajectoryExpand path={path} selectedMd={selectedMd} window={depthWindow} tree={lookup.tree} />}
               subtitle={`Surveyed and planned trajectories use true vertical depth and projected distance along the ${path.vertical_section_azimuth_deg.toFixed(1)}° vertical-section plane. This is separate from the MD construction drawing.`}
-              caption="Select a survey station in the table or another linked view to highlight it here. Individual station tooltips retain MD and TVD values. The depth window above applies to this drawing as well."
-              empty={!curve.length && !plannedCurve.length}
+              caption={separated ? 'The diagram uses the selected run only. It does not extend the line to a parent or to a report marker.'
+                : 'Select a survey station in the table or another linked view to highlight it here. Individual station tooltips retain MD and TVD values. The depth window above applies to this drawing as well.'}
+              empty={separated ? !tracks.length : !curve.length && !plannedCurve.length}
               emptyMessage="No actual or planned trajectory stations are available."
               height="auto"
             >
-              <WellTrajectoryDiagram path={path} height={560} selectedMd={selectedMd} mdWindow={depthWindow} />
+              <WellTrajectoryDiagram path={path} height={560} selectedMd={selectedMd} mdWindow={depthWindow} tree={lookup.tree} />
             </ChartPanel>
           </Stack>
 
-          <Box display="grid" gap={2} mt={2} gridTemplateColumns={{ xs: 'minmax(0,1fr)', lg: 'minmax(0,3fr) minmax(0,2fr)' }}>
-            <SectionCard
+          <Box display="grid" gap={2} mt={2} gridTemplateColumns={{ xs: 'minmax(0,1fr)', lg: separated ? 'minmax(0,1fr)' : 'minmax(0,3fr) minmax(0,2fr)' }}>
+            {!separated && <SectionCard
               title="Survey stations"
               subtitle="The integration, station by station, so every figure on the drawings can be checked. A station with no interval above it shows “— no interval”, never zero."
               action={
@@ -565,6 +577,7 @@ export default function OperationsWellPath() {
                 rowKey={(row) => String(row.md_m)}
                 exportName="well-path-stations"
                 canExport={can('ops-analytics:export')}
+                onExport={auditExport('analytics')}
                 columns={[
                   { field: 'md_m', headerName: 'MD (m)', type: 'numericColumn' },
                   { field: 'inc_deg', headerName: 'Inc (°)', type: 'numericColumn' },
@@ -616,7 +629,7 @@ export default function OperationsWellPath() {
                   </Typography>
                 </Box>
               )}
-            </SectionCard>
+            </SectionCard>}
 
             <Stack spacing={2}>
               <SectionCard
@@ -685,9 +698,8 @@ export default function OperationsWellPath() {
                       : ''}
                   </Typography>
                   <Typography variant="body2">
-                    <strong>Survey:</strong> {path.survey.stations} station
-                    {path.survey.stations === 1 ? '' : 's'} · {path.survey.sources.join(', ') || 'source not stated'}
-                    {path.survey.tools.length ? ` · ${path.survey.tools.join(', ')}` : ''} · anchor {path.survey.anchor_basis}
+                    <strong>Survey:</strong> {separated ? `${tracks.length} separate run(s). See the survey run selector for evidence and anchor basis.` :
+                      `${path.survey.stations} station(s) · ${path.survey.sources.join(', ') || 'source not stated'}${path.survey.tools.length ? ` · ${path.survey.tools.join(', ')}` : ''} · anchor ${path.survey.anchor_basis}`}
                   </Typography>
                   <Typography variant="body2">
                     <strong>Casing seats:</strong>{' '}
@@ -706,7 +718,7 @@ export default function OperationsWellPath() {
                       {path.planned.planned_days !== null ? ` · ${path.planned.planned_days} planned days` : ''}
                     </Typography>
                   )}
-                  {path.assumption && (
+                  {path.assumption && !separated && (
                     <Caution
                       cautionKey="path-assumption"
                       page={CAUTION_PAGE}
@@ -728,7 +740,7 @@ export default function OperationsWellPath() {
                       …and {path.notes.length - 8} more note{path.notes.length - 8 === 1 ? '' : 's'}.
                     </Typography>
                   )}
-                  {!path.is_surveyed && (
+                  {!path.is_surveyed && !separated && (
                     <Caution
                       cautionKey="no-survey"
                       page={CAUTION_PAGE}
@@ -773,10 +785,10 @@ export default function OperationsWellPath() {
             </Stack>
           </Box>
 
-          <Typography variant="caption" color="text.secondary" display="block" mt={1}>
+          {!separated && <Typography variant="caption" color="text.secondary" display="block" mt={1}>
             The selected mark opens a source drawer from the table, the dogleg chart, the jump list and the keyboard:
             the facts are the same because the drawer receives the station or interval identity, never a chart pixel.
-          </Typography>
+          </Typography>}
         </>
       )}
 

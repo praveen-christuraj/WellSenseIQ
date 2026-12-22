@@ -93,32 +93,43 @@ def _bare_key(value) -> str:
     return " ".join(k.split())
 
 
-def survey_columns(row) -> dict[str, Any] | None:
+def survey_columns(row, *, validate=False) -> dict[str, int] | None:
     """Map a header row to survey columns, or None when not a survey table."""
     cols: dict[str, int] = {}
+    ambiguous = set()
     for i, val in enumerate(row):
         k = _bare_key(val)
         if not k:
             continue
         for target, aliases in _COLUMNS.items():
             if k in aliases:
+                if target in cols:
+                    ambiguous.add(target.upper())
                 cols.setdefault(target, i)
-    # A survey station is meaningless without a measured depth and an
-    # inclination; everything else is genuinely optional.
-    if "md" in cols and "inc" in cols:
-        return cols
-    return None
+    # Only reject ambiguous columns once the row actually looks like a survey header.
+    if "md" not in cols or "inc" not in cols:
+        return None
+    if validate and ambiguous:
+        raise ValueError(f"Ambiguous survey columns: {', '.join(sorted(ambiguous))}. Keep one column per measurement or reference.")
+    return cols
 
 
 def _header_unit(rows, header_at: int, cols: dict[str, int]) -> str:
     header = rows[header_at]
+    survey_columns(header, validate=True)
+    declared = {}
     for target in ("md", "tvd", "vsec", "ns", "ew"):
-        pos = cols.get(target)
-        if pos is None:
+        if target not in cols:
             continue
-        unit = _unit_for(key(header[pos]), "") if pos < len(header) else ""
-        if unit:
-            return unit
+        label = key(header[cols[target]])
+        if _FT.search(label) and _M.search(label):
+            raise ValueError(f"Ambiguous unit on {target.upper()}. Specify feet or metres, not both.")
+        declared[target] = _unit_for(label, "")
+    units = set(declared.values())
+    if {"ft", "m", ""} <= units:
+        raise ValueError("Mixed units require an explicit unit on every depth and coordinate column.")
+    if units - {""}:
+        return declared.get("md") or next(unit for unit in declared.values() if unit)
     # A lone "unit" / "units" cell near the table declaring ft or m.
     for row in rows[max(0, header_at - 5): header_at + 2]:
         for i, cell in enumerate(row):

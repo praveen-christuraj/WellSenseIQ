@@ -93,6 +93,7 @@ class IntervalCreateIn(BaseModel):
     datum: str = Field(default="DR", max_length=50)
     work_kind: Literal["new_hole", "reaming", "enlargement", "trip", "repeat_pass", "other"] = "new_hole"
     effective_from: datetime | None = None
+    effective_to: datetime | None = None
     wat_report_date: date | None = None
     evidence: str = Field(default="", max_length=1000)
     source: str = Field(default="manual", max_length=50)

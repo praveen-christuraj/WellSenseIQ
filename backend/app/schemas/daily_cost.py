@@ -111,8 +111,8 @@ class DailyCostLineInput(_Strict):
     # Permanent occurrence when the master size occurs on more than one path
     # (F04): names the exact frozen scope row this line prices.
     section_instance_id: str | None = Field(default=None, max_length=36)
-    # Path worksheet this line is filed under (Revision 2 §5.2). Null keeps
-    # legacy attribution — Unassigned, never silently common.
+    # Omitted/null values never clear a saved worksheet. Only an explicit
+    # worksheet ID can move a saved line; Common is never inferred.
     worksheet_id: str | None = Field(default=None, max_length=36)
     phase_id: str | None = Field(default=None, max_length=36)
     sub_activity_id: str | None = Field(default=None, max_length=36)
@@ -290,7 +290,15 @@ class DailyCostOtherExpenseLineIn(DailyCostLineInput):
         return self
 
 
+class DailyCostCommonAllocationIn(_Strict):
+    worksheet_id: str = Field(min_length=1, max_length=36)
+    percent: Decimal3 = Field(gt=0, le=100)
+
+
 class DailyCostSaveIn(_Strict):
+    # Omit to preserve the saved allocation; [] deliberately clears it.
+    common_allocations: list[DailyCostCommonAllocationIn] | None = Field(default=None, max_length=100)
+    expected_updated_at: datetime | None = None
     remarks: str = Field(default="", max_length=1000)
     usd_exchange_rate: Decimal3 | None = Field(default=None, gt=0, le=Decimal("999999"))
     # Lead / lag for this day's printed cost report. Entered and saved with the
@@ -869,13 +877,14 @@ class DailyCostComparison(BaseModel):
     reconciled_items_count: int = 0
 
 
-class DailyCostWorksheetOut(BaseModel):
-    """One path worksheet (or the explicit Common bucket) under a header.
+class DailyCostAttributionAmount(BaseModel):
+    native_by_currency: dict[str, Decimal] = Field(default_factory=dict)
+    standard_amount: Decimal = Decimal("0")
+    amount_usd: Decimal = Decimal("0")
 
-    Amounts are the summed native and standard/USD values of the lines filed
-    under this worksheet; ``is_common`` marks the explicitly chosen shared
-    bucket, which is never inferred from an unattributed line.
-    """
+
+class DailyCostWorksheetOut(BaseModel):
+    """Recorded amounts and a separate distribution of Common, never extra charges."""
 
     id: str
     path_id: str | None = None
@@ -886,8 +895,16 @@ class DailyCostWorksheetOut(BaseModel):
     status: str = "draft"
     revision: int = 1
     line_count: int = 0
+    # Native amount for a single currency, otherwise the reporting amount.
     amount: Decimal = Decimal("0")
+    amount_currency: str = ""
     amount_usd: Decimal = Decimal("0")
+    standard_amount: Decimal = Decimal("0")
+    native_by_currency: dict[str, Decimal] = Field(default_factory=dict)
+    allocation_percent: Decimal = Decimal("0")
+    # For a path: share received from Common. For Common: undistributed balance.
+    distributed_amount: DailyCostAttributionAmount = Field(default_factory=DailyCostAttributionAmount)
+    attributed_amount: DailyCostAttributionAmount = Field(default_factory=DailyCostAttributionAmount)
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -1077,6 +1094,10 @@ class DailyCostDayOut(BaseModel):
     # One row per path worksheet (plus an explicit Common bucket when used):
     # the per-path cost columns the printed sheet shows beside the day total.
     worksheets: list[DailyCostWorksheetOut] = Field(default_factory=list)
+    worksheet_paths: list[DailyCostPathOption] = Field(default_factory=list)
+    can_open_common_worksheet: bool = False
+    unassigned_amount: DailyCostAttributionAmount = Field(default_factory=DailyCostAttributionAmount)
+    unassigned_line_count: int = 0
     # Milestones of the sheet's AFE scope, counted to the sheet's cost date.
     progress: DailyCostWellProgress | None = None
 
@@ -1101,6 +1122,9 @@ class DailyCostPreviewOut(BaseModel):
     # Advice on the unsaved lines: values that look mistyped next to the other
     # sheets of this AFE. Never blocks a save; empty when nothing stands out.
     entry_checks: list[DailyCostEntryCheck] = Field(default_factory=list)
+    worksheets: list[DailyCostWorksheetOut] = Field(default_factory=list)
+    unassigned_amount: DailyCostAttributionAmount = Field(default_factory=DailyCostAttributionAmount)
+    unassigned_line_count: int = 0
 
 
 class DailyCostGroupSummary(BaseModel):

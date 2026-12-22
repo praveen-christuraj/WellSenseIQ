@@ -4,7 +4,9 @@ Every test runs against a real SQLite schema and a temporary archive root, so a
 round trip is proven end to end instead of mocked.
 """
 
+import gzip
 import hashlib
+import json
 import os
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -36,10 +38,14 @@ from app.models import (
     Rig,
     Role,
     User,
+    UserNotification,
     Vendor,
     Well,
+    WorkflowTask,
+    WorkflowTaskEvent,
 )
 from app.services import backup as service
+from app.services.database_browser import browsable_tables
 
 PASSWORD = "correct-password-123"
 FULL_PERMISSIONS = [
@@ -375,6 +381,153 @@ def test_restore_round_trip_brings_back_deleted_rows_and_removes_later_ones():
         assert again.status_code == 409
 
 
+def _workflow_task(db, org_id, title, *event_types):
+    task = WorkflowTask(organization_id=org_id, task_number=title, title=title)
+    task.events = [WorkflowTaskEvent(organization_id=org_id, event_type=kind, notes=f"{title}: {kind}")
+                   for kind in event_types]
+    db.add(task)
+    db.flush()
+    return task
+
+
+def _workflow_rows(db):
+    tasks = db.execute(select(WorkflowTask.id, WorkflowTask.organization_id, WorkflowTask.title)).all()
+    events = db.execute(select(WorkflowTaskEvent.id, WorkflowTaskEvent.organization_id,
+                               WorkflowTaskEvent.task_id, WorkflowTaskEvent.notes)).all()
+    return set(tasks), set(events)
+
+
+def test_workspace_workflow_archive_round_trip():
+    with TestClient(app) as client:
+        requester = login(client)
+        reviewer = login(client, "reviewer@example.com")
+        with SessionLocal() as db:
+            north, south = db.scalars(select(Organization.id).order_by(Organization.slug)).all()
+            task = _workflow_task(db, north, "North review", "created", "completed")
+            standalone = _workflow_task(db, north, "North task without history")
+            _workflow_task(db, south, "South task", "created")
+            recipient = db.scalar(select(User.id).where(User.organization_id == north, User.email == "reviewer@example.com"))
+            notice = UserNotification(organization_id=north, recipient_user_id=recipient,
+                                      title="Personal notice", message="Not part of workspace workflow coverage")
+            db.add(notice)
+            db.flush()
+            task_ids = {task.id, standalone.id}
+            event_ids = {event.id for event in task.events}
+            saved_rows = _workflow_rows(db)
+            db.commit()
+
+        job = take_backup(client, requester)
+        assert job["status"] == "completed", job
+        registered = {item["table_name"]: item["row_count"] for item in client.get(
+            f"/api/v1/backup/jobs/{job['id']}/tables", headers=requester).json()}
+        assert (registered["workflow_tasks"], registered["workflow_task_events"]) == (2, 2)
+        assert registered["user_notifications"] == 0
+        assert sum(registered.values()) == job["row_count"]
+        archive = client.get(f"/api/v1/backup/jobs/{job['id']}/download", headers=requester)
+        assert archive.is_success, archive.text
+        records = [json.loads(line) for line in gzip.decompress(archive.content).splitlines()]
+        assert records[-1]["tables"] == registered
+        workflow = [record for record in records if record.get("table") in {"workflow_tasks", "workflow_task_events"}]
+        assert [record["table"] for record in workflow] == ["workflow_tasks", "workflow_task_events"]
+        tasks, events = [record["rows"] for record in workflow]
+        assert {row["id"] for row in tasks} == task_ids
+        assert {(row["id"], row["task_id"]) for row in events} == {(key, task.id) for key in event_ids}
+        assert {row["organization_id"] for row in tasks + events} == {north}
+        assert not service.CREDENTIAL_TABLES.intersection(registered)
+
+        with SessionLocal() as db:
+            db.delete(db.get(WorkflowTask, task.id))
+            _workflow_task(db, north, "Added after the backup", "created", "commented", "completed")
+            db.commit()
+            before = _workflow_rows(db)
+
+        request = _approved_request(client, requester, reviewer, job["id"])
+        path = f"/api/v1/backup/restore-requests/{request['id']}"
+        validation = client.post(path + "/validate", headers=reviewer)
+        assert validation.is_success, validation.text
+        result = validation.json()
+        assert result["validation"]["dry_run_performed"] is True
+        assert result["validation"]["row_count"] == job["row_count"]
+        counts = {row["table_name"]: (row["archive_rows"], row["database_rows"]) for row in result["tables"]}
+        assert counts["workflow_tasks"] == (2, 2)
+        assert counts["workflow_task_events"] == (2, 3)
+        with SessionLocal() as db:
+            assert _workflow_rows(db) == before
+
+        restored = client.post(path + "/execute", headers=reviewer, json={
+            "confirmation_text": request["confirmation_phrase"], "remarks": "Recover workflow and its history",
+        })
+        assert restored.is_success, restored.text
+        assert restored.json()["status"] == "restored", restored.text
+        assert restored.json()["rows_restored"] == sum(
+            count for name, count in registered.items() if name not in {"workspace_storage_usage", "export_events"})
+        with SessionLocal() as db:
+            assert _workflow_rows(db) == saved_rows  # includes South's unchanged task and event
+            assert db.get(UserNotification, notice.id).title == "Personal notice"
+            assert db.connection().exec_driver_sql("PRAGMA foreign_key_check").all() == []
+
+
+@pytest.mark.parametrize("archive_kind", ["legacy_empty", "legacy_orphan_events", "current_empty"])
+def test_workspace_restore_handles_empty_task_sections(archive_kind):
+    # Recreate the old writer's exact scopes, without changing the production
+    # Database Browser policy or hand-editing an already published archive.
+    with SessionLocal() as db:
+        org = db.scalar(select(Organization.id).where(Organization.slug == "north"))
+        if archive_kind == "legacy_orphan_events":
+            _workflow_task(db, org, "Not covered by the old archive", "created")
+            db.commit()
+        plan = service.backup_plan(db, "workspace", org)
+        if archive_kind.startswith("legacy_"):
+            browser_plan = browsable_tables(db.get_bind(), internal=True)
+            for name in ("workflow_tasks", "workflow_task_events"):
+                item = browser_plan[name]
+                plan[name] = service.PlanTable(name, item.table, item.scope, item.group, item.scope_label)
+        job = BackupJob(scope="workspace", compression="gzip", file_path=str(service.backup_root() / "empty.jsonl.gz"))
+        stats = service.write_archive(db, job, plan, org)
+        assert stats["counts"]["workflow_tasks"] == 0
+        assert stats["counts"]["workflow_task_events"] == (1 if archive_kind == "legacy_orphan_events" else 0)
+        _workflow_task(db, org, "Live task", "created")
+        db.commit()
+        before = _workflow_rows(db)
+        if archive_kind == "legacy_orphan_events":
+            with pytest.raises(service.BackupError, match="workspace-scoped parent rows") as error:
+                service.restore_archive(db, job, org, dry_run=True)
+            assert error.value.status_code == 422
+            assert _workflow_rows(db) == before
+            return
+
+        dry = service.restore_archive(db, job, org, dry_run=True)
+        assert dry["dry_run"] and _workflow_rows(db) == before
+        applied = service.restore_archive(db, job, org, dry_run=False)["applied"]
+        db.commit()
+        assert applied == dry["applied"]
+        assert applied["rows"] == stats["total_rows"]
+        assert _workflow_rows(db) == (before if archive_kind == "legacy_empty" else (set(), set()))
+
+
+def test_workspace_workflow_scope_checks_both_event_and_parent_tenant():
+    with SessionLocal() as db:
+        north, south = db.scalars(select(Organization.id).order_by(Organization.slug)).all()
+        own = _workflow_task(db, north, "North task", "created")
+        other = _workflow_task(db, south, "South task", "created")
+        # Simulate inconsistent legacy data: the separate FKs don't encode that
+        # a task and its event must share an organization.
+        db.add_all([
+            WorkflowTaskEvent(organization_id=north, task_id=other.id, event_type="created"),
+            WorkflowTaskEvent(organization_id=south, task_id=own.id, event_type="created"),
+        ])
+        db.commit()
+        before = _workflow_rows(db)
+        job = BackupJob(scope="workspace", compression="gzip", file_path=str(service.backup_root() / "scope.jsonl.gz"))
+        stats = service.write_archive(db, job, service.backup_plan(db, "workspace", north), north)
+        assert (stats["counts"]["workflow_tasks"], stats["counts"]["workflow_task_events"]) == (1, 1)
+        # Refuse to cascade-delete the South event when replacing the North task.
+        with pytest.raises(service.BackupError, match="outside this workspace restore") as error:
+            service.restore_archive(db, job, north, dry_run=True)
+        assert error.value.status_code == 422
+        assert _workflow_rows(db) == before
+
+
 def test_restore_requires_two_people_and_one_open_request():
     with TestClient(app) as client:
         requester = login(client)
@@ -535,7 +688,9 @@ def test_readiness_reports_an_unwritable_directory(tmp_path):
         assert body["directory_writable"] is True  # created on demand
         assert not any("not writable" in warning for warning in body["warnings"])
 
-        get_settings().backup_directory = "/proc/definitely-not-writable"
+        blocker = tmp_path / "not-a-directory"
+        blocker.touch()
+        get_settings().backup_directory = str(blocker / "archives")
         body = client.get("/api/v1/backup/readiness", headers=headers).json()
         assert body["directory_writable"] is False
         assert any("writable" in warning for warning in body["warnings"])

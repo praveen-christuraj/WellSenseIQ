@@ -436,7 +436,7 @@ def refresh_service_rates(entry_id: str, request: Request, db: Db, user: Current
     dependencies=[Depends(require("daily-cost:read"))],
 )
 def entry_worksheets(entry_id: str, db: Db, user: Current) -> list[DailyCostWorksheetOut]:
-    """Path worksheets under this header (Draft sheets materialise the tabs)."""
+    """List saved worksheets under this header without creating rows."""
     return service.list_entry_worksheets(db, user.organization_id, entry_id)
 
 

@@ -841,6 +841,8 @@ export default function AfeEstimate() {
       subtitle={`${afe.rig_code} · ${afe.well_code} ${afe.well_name} · ${afe.afe_type} AFE · ${afe.configuration_scope} configuration. Sections and phases come from the scoped well plan.`}
       action={<Box display="flex" gap={1} flexWrap="wrap" justifyContent="flex-end">
         <Button variant="outlined" startIcon={<ArrowBackRounded/>} onClick={goBack}>AFE cost estimation</Button>
+        {can('afe:read') && !afe.is_deleted && <Button component={RouterLink} variant="outlined" disabled={saving}
+          to={`/afe/register?tab=estimation&funding=${encodeURIComponent(afe.id)}`}>Funding</Button>}
         {editable && canReadTemplates && <Tooltip title="Start from a saved template: the standard lines are added, and you change only the values that differ."><span>
           <Button variant="outlined" startIcon={<PostAddOutlined/>} onClick={() => setTemplatePickerOpen(true)} disabled={saving}>Use a template</Button>
         </span></Tooltip>}
