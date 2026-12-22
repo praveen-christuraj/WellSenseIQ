@@ -1,0 +1,10 @@
+Scenario,Target,Previous PR 253,Fresh scratch result
+E1 annual,No later work without evidence,"2025 advance, no PH or occurrence start. Worked well counted in both 2026 and 2027.",2025 recorded one worked well and one section start. No work in 2026 or 2027.
+E2 ST,"Reject 100 m on section 1,000–3,000 m",201 ST-02. Separate 500 m rejected beyond 304.8 m verified depth.,100 m in correct parent returned 201. Wrong section at 100 m and uncovered 500 m both returned 422.
+E3 period,304.8 m across periods,304.8 m each in 2024 and 2025. Lifetime 304.8 m. Boundary warning in 2025.,"First year 304.8 m, next year zero. Repeated 1,000 ft retained 304.8 m lifetime."
+E4 baseline,900 m at configuration,"Original 1,000 m and revised 900 m","Draft corrected from 1,000 to 900 m before authorization. Both original and revised are 900 m."
+E5 late MH,"3,600 m target and approved sections","One MH, zero sections, null target, zero revised MH metres. Retry returns same identity.","Approved explicit new_hole rows. One MH with two sections and 3,600 m. Original PH 3,000 m, total revised 6,600 m. Retry returned same ID. Old incomplete payload gave 422."
+Operations links,4 pairs after draft resave,0 pairs after omitted identifiers,All four retained the expected path and a section ID after resaving without attribution fields.
+Summary,"MH 10 h, ST 14 h",24 h for both queries,10 h MH and 14 h ST. Combined 24 h.
+Survey,Independent branches at 400 m,422 no interval,Planned stations on separate paths at 400 m returned 200. Cross-report parent geometry remains unverified.
+Whole day,8 Planned + 10 UPA + 6 NPT,24 h / 1 day. Overlapping 25 h rejected.,"8 Planned, 10 UPA and 6 NPT. 24 h total. Overlapping 25 h returned 409."
