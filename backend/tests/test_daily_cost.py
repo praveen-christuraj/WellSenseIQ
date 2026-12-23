@@ -2882,6 +2882,26 @@ def test_managed_worksheets_a12_dated_successor_and_equal_actuals(monkeypatch, k
         assert original_next.status_code == (409 if kind == "replacement" else 201), original_next.text
         next_day = _post(client, "/api/v1/daily-cost/entries", headers, {**make, "cost_date": "2026-10-11", "afe_id": successor["id"]})
         assert {choice["id"] for choice in next_day["worksheet_paths"]} == set(paths.values())
+        if kind == "supplementary":
+            # Adding shared funding must retain the original award exactly once,
+            # even when both awards cover PH, MH and ST.
+            assert [award["afe_id"] for award in before["awards"]] == [make["afe_id"]]
+            assert after["unresolved_afe_ids"] == []
+            assert len(after["awards"]) == 2
+            awards = {
+                award["afe_id"]: (award["funding_kind"], Decimal(award["amount"]))
+                for award in after["awards"]
+            }
+            assert awards == {
+                make["afe_id"]: ("original", Decimal(8_000_000)),
+                successor["id"]: ("supplementary", Decimal(1_500_000)),
+            }
+            original_day = original_next.json()
+            assert original_day["entry"]["afe_id"] == make["afe_id"]
+            assert next_day["entry"]["afe_id"] == successor["id"]
+            assert {choice["id"] for choice in original_day["worksheet_paths"]} == set(paths.values())
+            assert [line["worksheet_id"] for line in signed["other_expenses"]] == [tabs["PH"], tabs["MH"]]
+            assert client.get(f"{url}/worksheets", headers=headers).json() == signed["worksheets"]
         reloaded = client.get(url, headers=headers).json()
         assert reloaded["worksheets"] == signed["worksheets"]
         assert reloaded["other_expenses"] == signed["other_expenses"]
