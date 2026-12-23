@@ -2746,7 +2746,15 @@ def test_managed_worksheets_preserve_occurrence_on_save_import_and_late_amendmen
             "remarks": "Imported incident cost", "worksheet_id": tabs["Common"],
         }]}, status=200)
         assert imported["success"] and imported["imported_count"] == 1, imported
+
+        def assert_worksheet_reload(response):
+            for _ in range(2):
+                fresh = client.get(url, headers=headers)
+                assert fresh.status_code == 200, fresh.text
+                assert fresh.json()["worksheets"] == response["worksheets"]
+
         submitted = _post(client, f"{url}/submit", headers, {"remarks": "Signed"}, status=200)
+        assert_worksheet_reload(submitted)
         assert all(row["status"] == "submitted" for row in submitted["worksheets"])
         assert client.put(url, headers=headers, json={"other_expenses": []}).status_code == 409
         assert [row["id"] for row in submitted["other_expenses"][:3]] == old_ids
@@ -2759,7 +2767,9 @@ def test_managed_worksheets_preserve_occurrence_on_save_import_and_late_amendmen
             db.commit()
         signed = client.get(url, headers=headers).json()
         assert signed["worksheets"] == submitted["worksheets"]
-        _post(client, f"{url}/reopen", headers, {"remarks": "Amend remarks only"}, status=200)
+        reopened = _post(client, f"{url}/reopen", headers, {"remarks": "Amend remarks only"}, status=200)
+        assert_worksheet_reload(reopened)
+        assert all(row["status"] == "draft" for row in reopened["worksheets"])
         lines = [{**line, "id": line_id} for line, line_id in zip((ph, mh, st), old_ids, strict=True)]
         import_line = {**ph, "id": submitted["other_expenses"][3]["id"], "unit_rate": "1", "remarks": "Imported incident cost"}
         lines.append(import_line)
@@ -2771,6 +2781,7 @@ def test_managed_worksheets_preserve_occurrence_on_save_import_and_late_amendmen
         unchanged = client.put(url, headers=headers, json={"other_expenses": lines})
         assert unchanged.status_code == 200, unchanged.text
         resubmitted = _post(client, f"{url}/submit", headers, {"remarks": "Verified amendment"}, status=200)
+        assert_worksheet_reload(resubmitted)
         assert [line["worksheet_id"] for line in resubmitted["other_expenses"]] == [tabs[k] for k in ("PH", "MH", "ST", "Common")]
         assert resubmitted["other_expenses"][1]["section_instance_id"] == occurrence
         assert Decimal(resubmitted["entry"]["total_cost"]) == Decimal("8050001")

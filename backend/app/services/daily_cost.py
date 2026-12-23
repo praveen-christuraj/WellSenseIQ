@@ -5391,14 +5391,18 @@ def submit_entry(
         worksheets = _Worksheets(db, entry)
         if entry.submitted_at is None:
             _validate_dated_posting(worksheets)
+        # One transition timestamp keeps the response and persisted rows identical
+        # even when the ORM batches worksheet updates with per-row onupdate defaults.
+        submitted_at = _now()
         for worksheet in worksheets.rows.values():
             worksheet.status = "submitted"
+            worksheet.updated_at = submitted_at
         entry.status = "submitted"
-        entry.submitted_at = _now()
+        entry.submitted_at = submitted_at
         entry.submitted_by = _actor_name(user)
         entry.status_remarks = data.remarks
         entry.updated_by = _actor_name(user)
-        entry.updated_at = _now()
+        entry.updated_at = submitted_at
         _audit(
             db, user=user, action="submit", entity_type="daily_cost", entity_id=entry.id,
             label=entry.daily_cost_code,
@@ -5442,12 +5446,14 @@ def reopen_entry(
                     f"{amendment_threshold} days needs the daily-cost amendment right."
                 ),
             )
+        reopened_at = _now()
         entry.status = "draft"
         for worksheet in _Worksheets(db, entry).rows.values():
             worksheet.status = "draft"
+            worksheet.updated_at = reopened_at
         entry.status_remarks = data.remarks
         entry.updated_by = _actor_name(user)
-        entry.updated_at = _now()
+        entry.updated_at = reopened_at
         _audit(
             db, user=user, action="reopen", entity_type="daily_cost", entity_id=entry.id,
             label=entry.daily_cost_code,
