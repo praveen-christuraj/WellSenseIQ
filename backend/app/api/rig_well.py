@@ -54,10 +54,6 @@ from app.models import (
 from app.models.rig_well import WELL_CLOSED_STATUSES, rolled_up_plan, rolled_up_status
 from app.services import casing_policies, drilling_paths as paths, well_lifecycle
 from app.services.retention import (
-    AFE_LABEL,
-    DAILY_SHEET_LABEL,
-    MUD_COST_LABEL,
-    SUB_ACTIVITY_LABEL,
     WELL_LABEL,
     assert_purgeable,
     purge_owned_snapshots,
@@ -2519,6 +2515,24 @@ def restore_well(
     return _well_out_for(db, user, well)
 
 
+def _prepare_whole_well_purge(db: Db, organization_id: str, wells: list[Well]) -> str:
+    """Call after validating the selection and removing selected sub-activities."""
+    # Owned path rows would otherwise look like external references. Keep cleanup
+    # and all remaining checks in the caller's transaction so a 409 restores the batch.
+    removed = purge_owned_snapshots(db, organization_id, well_ids=[well.id for well in wells])
+    db.flush()
+    for well in wells:
+        assert_purgeable(
+            db, organization_id, well,
+            entity_label=f"well {well.well_code}",
+            next_step=(
+                "Permanently delete the dependent LIH cost entries and SOW/well-plan revisions from their own "
+                "module first."
+            ),
+        )
+    return snapshot_summary(removed)
+
+
 @router.delete(
     "/wells/{well_id}/permanent",
     status_code=204,
@@ -2587,26 +2601,7 @@ def permanently_delete_well(
                 "removed with the well once those records are gone."
             ),
         )
-    # The well's locked rate book, AFE baselines, plan adjustments and the
-    # whole path register (paths, instances, events, intervals) are audit
-    # snapshots owned by this well. They are purged with it, now that every
-    # sheet that priced from them is gone, so the well itself can be
-    # permanently removed. Everything runs in this transaction: if the
-    # retained-reference assert below still finds an external holder (LIH
-    # entries, SOW revisions), the 409 rolls the purge back untouched.
-    removed = purge_owned_snapshots(db, user.organization_id, well_ids=[well.id])
-    snapshot_note = snapshot_summary(removed)
-    # LIH entries, SOW/plan revisions and any other RESTRICT reference are named
-    # explicitly; only an actionable 409 leaves this endpoint. Owned rows are
-    # already gone at this point, so anything counted here is genuinely external.
-    assert_purgeable(
-        db, user.organization_id, well,
-        entity_label=f"well {well.well_code}",
-        next_step=(
-            "Permanently delete the dependent LIH cost entries and SOW/well-plan revisions from their own "
-            "module first."
-        ),
-    )
+    snapshot_note = _prepare_whole_well_purge(db, user.organization_id, [well])
     _record_audit(
         db, user=user, action="permanent_delete", entity_type="well", record_id=well.id,
         entity_label=well.well_code,
@@ -4370,15 +4365,6 @@ def bulk_permanently_delete(
         )
         if any(item_id not in selected_sub_activities for item_id in remaining_sub_activities):
             raise HTTPException(status_code=409, detail=f"Permanently delete every sub activity under well {well.well_code} first")
-        assert_purgeable(
-            db, user.organization_id, well,
-            entity_label=f"well {well.well_code}",
-            ignore=(SUB_ACTIVITY_LABEL, AFE_LABEL, DAILY_SHEET_LABEL, MUD_COST_LABEL),
-            next_step=(
-                "Permanently delete the dependent LIH cost entries and SOW/well-plan revisions from their own "
-                "module first."
-            ),
-        )
 
     purged_count = 0
     # Child rows are flushed before their parents to respect RESTRICT constraints.
@@ -4398,8 +4384,8 @@ def bulk_permanently_delete(
 
     snapshot_notes: list[str] = []
     if whole_well_ids:
-        removed_snapshots = purge_owned_snapshots(db, user.organization_id, well_ids=whole_well_ids)
-        whole_note = snapshot_summary(removed_snapshots)
+        whole_wells = [wells_seen[well_id] for well_id in whole_well_ids]
+        whole_note = _prepare_whole_well_purge(db, user.organization_id, whole_wells)
         if whole_note:
             snapshot_notes.append(whole_note)
 

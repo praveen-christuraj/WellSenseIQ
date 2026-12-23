@@ -1719,8 +1719,8 @@ def test_purge_owns_afe_revisions_and_names_other_modules_instead_of_failing_wit
 
 def test_bulk_deleted_entries_purge_clears_owned_baselines_too():
     """The bulk Deleted Entries purge follows the same ownership rule."""
-    from sqlalchemy import func, select
-    from app.models import DailyCostBaseline, DailyCostWellRateBaseline
+    from app.models import LihCostEntry, Well, WellSubActivity
+    from app.models.drilling_path import WellDrillingPath, WellOccurrenceEvent, WellSectionInstance
 
     def records(*pairs):
         return [{"entity_type": entity_type, "id": record_id} for entity_type, record_id in pairs]
@@ -1748,6 +1748,50 @@ def test_bulk_deleted_entries_purge_clears_owned_baselines_too():
             ).status_code == 200
             sub_pairs.append(("well_sub_activity", sub["id"]))
         assert client.delete(f"/api/v1/rig-well/wells/{well['id']}", headers=headers).status_code == 200
+        # A financial reference must roll back the entire batch, including
+        # the other eligible well, its audit and all staged child cleanup.
+        other = _post(client, "/api/v1/rig-well/wells", headers, {
+            "rig_id": rig["id"], "block_id": well["block_id"], "well_code": "WELL-02",
+            "well_name": "Well Two", "well_location": "North field", "objective": "Development", "remarks": "",
+        })
+        assert client.delete(f"/api/v1/rig-well/wells/{other['id']}", headers=headers).status_code == 200
+        with SessionLocal.begin() as db:
+            blocker = LihCostEntry(
+                organization_id=db.scalar(select(Organization.id).where(Organization.slug == "north")),
+                rig_id=rig["id"], rig_code_snapshot=rig["rig_code"], rig_name_snapshot=rig["rig_name"],
+                well_id=well["id"], well_code_snapshot=well["well_code"], well_name_snapshot=well["well_name"],
+                cost_date=date(2026, 10, 11), currency="USD",
+            )
+            db.add(blocker)
+            db.flush()
+            blocker_id = blocker.id
+
+        def retained_ids():
+            with SessionLocal() as db:
+                return {model: set(db.scalars(select(model.id))) for model in (
+                    Well, WellSubActivity, WellDrillingPath, WellSectionInstance, WellOccurrenceEvent,
+                    DailyCostWellRateBaseline, LihCostEntry, AuditLog,
+                )}
+
+        endpoint = "/api/v1/rig-well/deleted/bulk-permanent-delete"
+        mixed = records(*sub_pairs, ("well", other["id"]), ("well", well["id"]))
+        south = login(client, "south")
+        before = retained_ids()
+        assert before[WellDrillingPath] and before[WellSectionInstance] and before[WellOccurrenceEvent]
+        assert client.post(endpoint, headers=south, json={"records": mixed}).status_code == 404
+        duplicate = [*mixed, mixed[-1]]
+        assert client.post(endpoint, headers=headers, json={"records": duplicate}).status_code == 422
+        unknown = records(("well", "00000000-0000-0000-0000-000000000000"))
+        assert client.post(endpoint, headers=headers, json={"records": unknown}).status_code == 404
+        blocked = client.post(endpoint, headers=headers, json={"records": mixed})
+        assert blocked.status_code == 409 and "LIH cost entry/entries" in blocked.text, blocked.text
+        assert retained_ids() == before
+
+        with SessionLocal.begin() as db:
+            db.delete(db.get(LihCostEntry, blocker_id))
+        eligible = records(("well", other["id"]))
+        assert client.post(endpoint, headers=headers, json={"records": eligible}).status_code == 200
+        assert retained_ids()[Well] == before[Well] - {other["id"]}
         assert client.delete(f"/api/v1/rig-well/rigs/{rig['id']}", headers=headers).status_code == 200
 
         # Purge every child in one request, exactly as the Deleted Entries page does.
@@ -1756,6 +1800,8 @@ def test_bulk_deleted_entries_purge_clears_owned_baselines_too():
         })
         assert purge.status_code == 200, purge.text
         assert purge.json()["affected_count"] == 7
+        after = retained_ids()
+        assert not any(after[model] for model in (WellDrillingPath, WellSectionInstance, WellOccurrenceEvent))
         with SessionLocal() as db:
             assert db.scalar(select(func.count()).select_from(DailyCostWellRateBaseline)) == 0
             assert db.scalar(select(func.count()).select_from(DailyCostBaseline)) == 0
