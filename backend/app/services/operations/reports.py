@@ -1473,6 +1473,7 @@ def get_report(
     split_notes: list[str] | None = None,
     block_limit: int | None = None,
     survey_limit: int | None = None,
+    refresh_blocks: bool = False,
     include_auxiliary: bool = True,
 ):
     """One report with its blocks, surveys and source evidence attached.
@@ -1510,6 +1511,10 @@ def get_report(
     ).order_by(OpsActivityBlock.sequence_no)
     if block_limit is not None:
         block_query = block_query.limit(block_limit)
+    if refresh_blocks:
+        # The save session retains ORM objects after commit. Reload the actual
+        # per-row update timestamps in this same query after a batched write.
+        block_query = block_query.execution_options(populate_existing=True)
     blocks = db.scalars(block_query).all()
     report._blocks = blocks
     report._block_count = int(block_stats[0] or 0)
@@ -2422,7 +2427,9 @@ def save_report(
     db.refresh(report)
     # The save response says which clocks it read as the day boundary, so the
     # engineer sees the correction on the report they just saved.
-    return get_report(db, organization_id, report.id, clock_notes=clock_notes, split_notes=split_notes)
+    return get_report(
+        db, organization_id, report.id, clock_notes=clock_notes, split_notes=split_notes, refresh_blocks=True
+    )
 
 
 def review_timeline(db: Session, organization_id: str, report_id: str, data, user: User, request=None):

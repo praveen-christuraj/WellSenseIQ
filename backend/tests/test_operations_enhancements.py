@@ -959,6 +959,18 @@ def test_f20_draft_attribution_merge_and_late_validation_are_atomic(multipath_dd
     assert _ddr_attribution(saved["blocks"]) == attribution
     assert all(b["hole_section_id"] == report["blocks"][0]["hole_section_id"] for b in saved["blocks"])
 
+    # Compare before the rejected edits too, so stale save responses cannot
+    # be mistaken for a later failed edit mutating the draft.
+    immediate = good(client.get(url, headers=headers))
+    assert _ddr_utc_blocks(immediate["blocks"]) == _ddr_utc_blocks(saved["blocks"])
+    with SessionLocal() as db:
+        persisted = db.execute(
+            select(OpsActivityBlock.id, OpsActivityBlock.updated_at).where(OpsActivityBlock.report_id == report["id"])
+        )
+        assert {key: as_utc(stamp) for key, stamp in persisted} == {
+            row["id"]: row["updated_at"] for row in _ddr_utc_blocks(saved["blocks"])
+        }
+
     for change, detail in (
         ({"path_id": None}, "Clearing path_id"),
         ({"section_instance_id": None}, "Clearing section_instance_id"),
