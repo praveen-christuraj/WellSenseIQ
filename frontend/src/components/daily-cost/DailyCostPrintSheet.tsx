@@ -31,6 +31,7 @@ export type CostPrintReport = {
   services?: DailyCostServiceOption[]
   /** Saved objective from the well register, printed above section depths. */
   wellObjective?: string
+  afeScope?: 'drilling' | 'completion'
   reportKind?: 'daily' | 'well'
   /**
    * Report wording overrides. Nothing is typed at print time any more: the
@@ -642,6 +643,9 @@ function ReportCover({ report }: { report: CostPrintReport }) {
   // Cover-level density only reacts to an unusually long NDT register in the
   // bottom-right stack, so Services + Consumables row count never alters the
   // heights or font sizes of AFE vs actual, NDT, UPA, NPT, mud or losses.
+  const savedScope = detailDays[0]?.progress?.scope
+  const completion = report.reportKind === 'daily' && (report.afeScope ?? savedScope) === 'completion'
+    && (!savedScope || savedScope === 'completion')
   const densityStep = ndtInspections.length > 8 ? 4 : ndtInspections.length > 6 ? 3 : ndtInspections.length > 4 ? 2 : 1
   const actualIncludingLih = totalActual + lihTotal
   const balance = summary?.totals.comparison_balance_including_lih != null
@@ -844,7 +848,7 @@ function ReportCover({ report }: { report: CostPrintReport }) {
     </table>
   </section>
 
-  return <section className={`daily-report-cover ps-page dcr-density-${densityStep}${ndtInspections.length ? ' dcr-has-ndt' : ''}`}>
+  return <section className={`daily-report-cover ps-page${completion ? ' dcr-completion' : ''} dcr-density-${densityStep}${ndtInspections.length ? ' dcr-has-ndt' : ''}`}>
     <header className="dcr-titlebar">
       <div><div className="dcr-eyebrow">{report.reportKind === 'daily' ? 'Daily cost report' : 'Well cost report'}</div><h1>{reportTitle(report)}</h1></div>
       <div className="dcr-report-meta"><strong>{latest.entry.well_name}</strong><span>{latest.entry.rig_name}</span><span>{report.period}</span></div>
@@ -867,7 +871,7 @@ function ReportCover({ report }: { report: CostPrintReport }) {
           totalLabel="Services + consumables total" costDensity={costDensityStep}
           unplanned={unplannedCoverRows(coverDays, String(reportDate))}/>
       </div>
-      <div className="dcr-mud-stack">
+      {!completion && <><div className="dcr-mud-stack">
         <section className="dcr-panel dcr-mud-analysis"><h2>Mud cost analysis · section / mud type</h2><table><thead><tr><th>Measure</th>{mudSections.map(row => <th key={row.section_id}>{sectionNameOnly(row.section_label)}<span>{row.mud_type ?? 'Not configured'}</span></th>)}</tr></thead><tbody>
           {mudMatrixRows.map(metric => <tr key={metric.label}><th>{metric.label}</th>{mudSections.map(row => <td key={row.section_id} className="num">{metric.value(row)}</td>)}</tr>)}
           {!mudSections.length && <tr><td colSpan={2} className="dcr-none">No mud material-balance data for this reporting period.</td></tr>}
@@ -886,6 +890,7 @@ function ReportCover({ report }: { report: CostPrintReport }) {
         {lossMetricRows.filter(metric => metric.group === 'grand-total').map(metric => <tr className="dcr-matrix-grand" key={metric.key}><th>{metric.label}</th>{mudSections.map(row => <td key={row.section_id} className="num">{metric.value(row)}</td>)}</tr>)}
         {!mudSections.length && <tr><td colSpan={2} className="dcr-none">No consumption or loss data.</td></tr>}
       </tbody></table></section>
+      </>}
       <div className="dcr-bottomline">
         <IncidentTable title="UPA summary" rows={upa} total={asNumber(summary?.totals.upa ?? latestComparison.upa_to_date)}/>
         <IncidentTable title="NPT summary" rows={npt} total={asNumber(summary?.totals.npt ?? latestComparison.npt_to_date)}/>
@@ -1016,7 +1021,7 @@ function CumulativeReportDetails({ report }: { report: CostPrintReport }) {
       <section className="dcr-cumulative-section">
         <h2>Services &amp; consumables cost reconciliation overlay</h2>
         <p style={{ fontSize: '10.5px', marginBottom: '4px' }}>
-          Non-destructive invoice/commercial adjustments applied over immutable submitted daily sheets (all Mud Chemicals remain in Mud Cost Analysis).
+          Non-destructive invoice/commercial adjustments applied over immutable submitted daily sheets (mud settlements adjust the technical section cost).
           {' '}Services Δ {printMoney(report.summary.cost_reconciliation.services_adjustment, report.summary.cost_reconciliation.currency)}
           {' · '}Consumables Δ {printMoney(report.summary.cost_reconciliation.consumables_adjustment, report.summary.cost_reconciliation.currency)}
           {' · '}Net Δ {printMoney(report.summary.cost_reconciliation.total_adjustment, report.summary.cost_reconciliation.currency)}.
@@ -1064,7 +1069,7 @@ export function useCostPrint() {
     flushSync(() => setQueue({ reports: [next], coversOnly: false }))
     // The viewer (when open) closes itself before calling print, so the report
     // mounted here is the only one in the document and prints on its own page.
-    window.print()
+    void printFittedReports(() => setQueue({ reports: [], coversOnly: false }))
     // afterprint clears the portal, including in browsers with an asynchronous dialog.
   }
   /**
@@ -1073,7 +1078,63 @@ export function useCostPrint() {
    */
   const printMany = (next: CostPrintReport[]) => {
     flushSync(() => setQueue({ reports: next, coversOnly: true }))
-    window.print()
+    void printFittedReports(() => setQueue({ reports: [], coversOnly: false }))
   }
   return { print, printMany, printSheet: <DailyCostPrintSheet reports={queue.reports} coversOnly={queue.coversOnly}/> }
+}
+
+// Measure the actual print rules off-screen. Preview pixels are not A4 dimensions.
+async function printFittedReports(clear: () => void) {
+  const covers = document.querySelectorAll<HTMLElement>('body > .daily-cost-print-sheet .dcr-completion')
+  if (!covers.length) return window.print()
+  await document.fonts.ready
+  const host = document.createElement('div')
+  host.style.cssText = 'position:fixed;left:-400mm;width:289mm;visibility:hidden'
+  const shadow = host.attachShadow({ mode: 'closed' })
+  const style = document.createElement('style')
+  style.textContent = '* { box-sizing: border-box }'
+  for (const sheet of Array.from(document.styleSheets)) {
+    if (sheet.href && new URL(sheet.href).origin !== location.origin) continue
+    for (const rule of Array.from(sheet.cssRules)) {
+      if (rule instanceof CSSMediaRule && rule.conditionText === 'print') {
+        style.textContent += Array.from(rule.cssRules).map(r => r.cssText).join('\n')
+      } else if (rule instanceof CSSStyleRule && rule.selectorText.includes('dcr-completion')) {
+        style.textContent += rule.cssText
+      }
+    }
+  }
+  shadow.append(style)
+  document.body.append(host)
+  try {
+    for (const cover of Array.from(covers)) {
+      const article = document.createElement('article')
+      article.className = 'afe-print-sheet daily-cost-print-sheet'
+      article.append(cover.cloneNode(true))
+      shadow.append(article)
+      const panel = article.querySelector<HTMLElement>('.dcr-cost-panel')!
+      const table = panel.querySelector('table')!
+      let fits = false
+      for (let density = 1; density <= 5; density++) {
+        panel.className = panel.className.replace(/dcr-cost-density-\d/, 'dcr-cost-density-' + density)
+        const bounds = panel.getBoundingClientRect()
+        if (bounds.height > 0 && table.getBoundingClientRect().bottom <= bounds.bottom + 0.5
+          && table.scrollWidth <= panel.clientWidth + 1
+          && Array.from(table.querySelectorAll<HTMLElement>('td, th')).every(cell => cell.scrollWidth <= cell.clientWidth + 1)) {
+          cover.querySelector('.dcr-cost-panel')!.className = panel.className
+          fits = true
+          break
+        }
+      }
+      article.remove()
+      if (!fits) {
+        clear()
+        window.alert('Completion cost table exceeds one A4 cover. Review the preview before printing. ' +
+          cover.querySelector('.dcr-titlebar')?.textContent)
+        return
+      }
+    }
+  } finally {
+    host.remove()
+  }
+  window.print()
 }

@@ -235,6 +235,7 @@ class DailyCostServiceLineIn(DailyCostLineInput):
 
 
 class DailyCostConsumableLineIn(DailyCostLineInput):
+    expected_mud_revision: int | None = None
     category: ConsumableCategory
     item_kind: ConsumableKind
     item_id: str = Field(min_length=1, max_length=36)

@@ -1188,3 +1188,19 @@ thead .sticky-action-cell { z-index: 2; }
 @media print {
   .ops-console .ops-no-print { display: none !important; }
 }
+
+/* Only the cost schedule grows. Preserve the upper strip's original width. */
+.wcp-report-preview .daily-cost-print-sheet .dcr-completion .dcr-layout,
+.daily-cost-print-sheet .daily-report-cover.dcr-completion .dcr-layout {
+  grid-template-areas: "left left" "lower lower";
+  grid-template-rows: minmax(0, 1fr) max-content;
+}
+.daily-cost-print-sheet .dcr-completion .dcr-left {
+  grid-template-columns: minmax(0, 2.58fr) minmax(0, 1fr);
+  column-gap: 1.2mm;
+}
+.daily-cost-print-sheet .dcr-completion .dcr-cost-panel { grid-column: 1 / -1; }
+.daily-cost-print-sheet .dcr-completion .dcr-cost-panel table { table-layout: auto; }
+.daily-cost-print-sheet .dcr-completion .dcr-cost-panel table col:nth-child(n) { width: auto; }
+.daily-cost-print-sheet .dcr-completion .dcr-cost-panel .num { white-space: nowrap; }
+.daily-cost-print-sheet .dcr-completion .dcr-cost-item-row td:first-child { width: 32%; overflow-wrap: anywhere; }

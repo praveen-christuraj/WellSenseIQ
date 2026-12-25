@@ -3084,3 +3084,34 @@ def test_common_split_uses_largest_remainder_with_deterministic_signed_thousandt
     values = daily_cost_service._split_common_units(Decimal(amount), [Decimal(p) for p in shares])
     assert values == [Decimal(v) for v in expected]
     assert sum(values) == Decimal(amount)
+
+
+def test_mud_revision_after_afe_prices_new_consumption_and_rejects_stale_preview():
+    with TestClient(app) as client:
+        headers = login(client)
+        setup = _setup_daily_sheet(client, headers)
+        entry_id = setup["entry"]["id"]
+        line = {
+            "activity_id": setup["activity"]["id"], "hole_section_id": setup["hole"]["id"],
+            "phase_id": setup["phase"]["id"], "sub_activity_id": setup["sub1"]["id"],
+            "quantity": "2", "currency": "USD", "remarks": "Barite usage", "category": "Mud Chemicals",
+            "item_kind": "mud_chemical", "item_id": setup["chemical"]["id"],
+        }
+        url = f"/api/v1/daily-cost/entries/{entry_id}"
+        data = {"services": [], "tangibles": [], "consumables": [line], "remarks": "Consumption"}
+        initial = client.put(url, headers=headers, json=data)
+        assert initial.status_code == 200, initial.text
+        saved = initial.json()["consumables"][0]
+        assert Decimal(saved["amount"]) == 20
+        revised = client.post(
+            f"/api/v1/master-data/mud-chemicals/{line['item_id']}/revise", headers=headers,
+            json={"unit_rate": "12", "currency": "USD", "effective_date": "2026-10-01", "reason": "New price"},
+        )
+        assert revised.status_code == 200
+        data["consumables"] = [{**line, "id": saved["id"]}, {**line, "expected_mud_revision": 1}]
+        assert client.put(url, headers=headers, json=data).status_code == 409
+        data["consumables"][1]["expected_mud_revision"] = 2
+        for dest in (url + "/preview", url):
+            response = client.put(dest, headers=headers, json=data)
+            assert response.status_code == 200, response.text
+            assert [Decimal(r["amount"]) for r in response.json()["consumables"]] == [20, 24]

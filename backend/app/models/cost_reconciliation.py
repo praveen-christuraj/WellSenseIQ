@@ -4,13 +4,7 @@ Cost reconciliation is a non-destructive overlay on top of immutable submitted
 daily cost sheets (``daily_cost_entries`` and line tables). Daily reports are
 never rewritten or reopened when commercial invoices arrive.
 
-Boundary with Mud Cost Analysis:
-* **All** ``Mud Chemicals`` — both planned-section and unplanned-section — are
-  reconciled exclusively in Mud Cost Analysis (``mud_cost_*``) and rejected at
-  both the schema and database constraint levels here.
-* This module covers **Services** (AFE-planned, unbudgeted on planned sections,
-  and unplanned sections) and **non-mud Consumables** (``Cement Additives``,
-  ``Fuel``, and ``Drill Bits`` — planned and unplanned sections).
+Mud settlements cover submitted lines grouped by section, path and fluid.
 
 All business attributes are ordinary typed columns; no JSON payloads are stored.
 Every monetary and FX rate column uses ``Numeric(28, DECIMAL_PLACES)``.
@@ -88,18 +82,22 @@ class CostReconciliation(Base):
             name="ck_cost_recon_target_kind",
         ),
         CheckConstraint(
-            "consumable_category IN ('', 'Cement Additives', 'Fuel', 'Drill Bits')",
+            "consumable_category IN ('', 'Cement Additives', 'Fuel', 'Drill Bits', 'Mud Chemicals')",
             name="ck_cost_recon_consumable_category",
         ),
         CheckConstraint(
-            "item_kind IN ('', 'cement_additive', 'fuel', 'drill_bit')",
+            "item_kind IN ('', 'cement_additive', 'fuel', 'drill_bit', 'mud_section')",
             name="ck_cost_recon_item_kind",
         ),
         CheckConstraint(
-            "(cost_group = 'Services' AND target_kind = 'service' AND service_id IS NOT NULL "
+            "((cost_group = 'Services' AND target_kind = 'service' AND service_id IS NOT NULL "
             "AND consumable_category = '' AND item_kind = '') OR "
             "(cost_group = 'Consumables' AND target_kind IN ('consumable_item', 'consumable_category') "
-            "AND service_id IS NULL AND consumable_category IN ('Cement Additives', 'Fuel', 'Drill Bits'))",
+            "AND service_id IS NULL AND consumable_category IN ('Cement Additives', 'Fuel', 'Drill Bits', 'Mud Chemicals')))"
+            " AND (item_kind <> 'mud_section' OR consumable_category = 'Mud Chemicals')"
+            " AND (consumable_category <> 'Mud Chemicals' OR (item_kind = 'mud_section' "
+            "AND target_kind = 'consumable_item' AND item_id IS NOT NULL "
+            "AND ((hole_section_id IS NULL) <> (unplanned_section_id IS NULL))))",
             name="ck_cost_recon_target_shape",
         ),
         CheckConstraint(
@@ -393,3 +391,15 @@ class CostReconciliationEvent(Base):
     acted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
 
     reconciliation: Mapped[CostReconciliation] = relationship(back_populates="events")
+
+
+class MudSettlementSource(Base):
+    """Immutable membership. A later consumption line starts another settlement."""
+    __tablename__ = "mud_settlement_sources"
+
+    reconciliation_id: Mapped[str] = mapped_column(
+        ForeignKey("cost_reconciliations.id", ondelete="CASCADE"), primary_key=True
+    )
+    line_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    mud_type: Mapped[str] = mapped_column(String(10), nullable=False)
+    path_id: Mapped[str | None] = mapped_column(String(36))

@@ -763,7 +763,7 @@ export default function MudCostAnalysis() {
             <Box>
               <Typography fontWeight={800} fontSize={14}>Section mud type &amp; Cost/BBL</Typography>
               <Typography color="text.secondary" fontSize={11.5} maxWidth={760}>
-                Configured once per section. WBM derives Cost/BBL as actual mud chemicals cost ÷ additions and keeps actual cost as reconciled cost. OBM, SOBM and OTHERS
+                Configured once per section. WBM and Brine derive Cost/BBL as actual mud chemicals cost ÷ additions and keep actual cost as reconciled cost. OBM, SOBM and OTHERS
                 apply the reconciliation formula; OTHERS additionally requires remarks. Changes recalculate every day of that section.
               </Typography>
             </Box>
@@ -788,7 +788,7 @@ export default function MudCostAnalysis() {
                   <tbody>{currentSettings.map(row => <tr key={row.section_id}>
                     <td><Typography fontSize={12} fontWeight={700}>{row.section_code} · {row.section_name}</Typography><Typography fontSize={10.5} color="text.secondary">{row.section_scope === 'completion' ? 'Completion' : 'Drilling'}</Typography></td>
                     <td><Tag tone={row.is_configured ? 'info' : 'warning'}>{row.mud_type ?? 'Not configured'}</Tag>{row.mud_type && <Typography fontSize={10.5} color="text.secondary" mt={0.4}>{row.mud_type_label}</Typography>}</td>
-                    <td>{row.is_configured && row.mud_type && row.mud_type !== 'WBM' ? dailyMoney(row.base_rate, row.currency) : <Typography fontSize={12} color="text.secondary">—</Typography>}</td>
+                    <td>{row.is_configured && row.mud_type && !['WBM', 'BRINE'].includes(row.mud_type) ? dailyMoney(row.base_rate, row.currency) : <Typography fontSize={12} color="text.secondary">—</Typography>}</td>
                     <td>{row.remarks ? <Typography fontSize={11.5} title={row.remarks} sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 280 }}>{row.remarks}</Typography> : <Typography fontSize={12} color="text.secondary">—</Typography>}</td>
                     <td><Tag tone={row.is_configured ? 'success' : 'neutral'}>{row.is_configured ? 'Configured' : 'Pending'}</Tag></td>
                     <td>{can('daily-cost:update') && <Button size="small" onClick={() => setConfigRow(row)} disabled={!selectedRig || selectedRig.is_deleted || !selectedWell || selectedWell.is_deleted}>{row.is_configured ? 'Edit' : 'Configure'}</Button>}</td>
@@ -952,7 +952,7 @@ export default function MudCostAnalysis() {
           </Box>
           {reconDateFrom && reconDateTo && reconDateFrom > reconDateTo && <Alert severity="error" sx={{ mb: 1.4 }}>The start date must not be after the end date.</Alert>}
           <Typography color="text.secondary" fontSize={11.5} mb={1.4}>
-            WBM Cost/BBL = actual mud chemicals cost ÷ Additions, and its reconciled cost remains the actual cost. For OBM, SOBM and OTHERS: Total Mud we have = Opening Stock + Extra OBM received + Additions;
+            WBM and Brine Cost/BBL = actual mud chemicals cost ÷ Additions, and its reconciled cost remains the actual cost. For OBM, SOBM and OTHERS: Total Mud we have = Opening Stock + Extra OBM received + Additions;
             ALPHA = (Opening Stock + Extra OBM received) × Cost/BBL base rate; BETA = ALPHA + actual mud chemicals cost (section & mud type scoped); Cost/BBL = BETA ÷ Total Mud we have; Reconciled Cost = (Consumption/Losses) × Cost/BBL. Every section is calculated and shown separately;
             cumulative figures run from that section&apos;s first entry. Section summary totals cover the selected period while
             Cost/BBL stays the latest cumulative rate to the To date.
@@ -965,9 +965,13 @@ export default function MudCostAnalysis() {
                   <Box className="stat-grid" sx={{ gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' }, mb: 1.6 }}>
                     <MudCostReconciliationRateKpi reconciliation={reconciliation}/>
                     <Stat label="Actual mud chemicals" value={<KpiMoney value={reconciliation.total_actual_cost} currency={reconciliation.currency}/>} hint="Daily Cost register, section-scoped, in the AFE standard currency"/>
-                    <Stat label="Reconciled mud cost" value={<KpiMoney value={reconciliation.total_reconciled_cost} currency={reconciliation.currency}/>} hint="WBM uses actual cost; other mud types value Consumption/Losses at Cost/BBL"/>
+                    <Stat label="Reconciled mud cost" value={<KpiMoney value={reconciliation.total_reconciled_cost} currency={reconciliation.currency}/>} hint="WBM and Brine use actual cost; other mud types value Consumption/Losses at Cost/BBL"/>
                     <Stat label="Reconciliation difference" value={<KpiMoney value={reconciliation.total_adjustment} currency={reconciliation.currency}/>} hint={`${reconciliation.configured_section_count} configured · ${reconciliation.unconfigured_section_count} unconfigured section(s)`}/>
                   </Box>
+                  {reconciliation.commercial_total != null && <Typography variant="body2">
+                    After commercial reconciliation {dailyMoney(reconciliation.commercial_total, reconciliation.currency)}
+                    {' · '}Finalized adjustment {dailyMoney(reconciliation.commercial_adjustment ?? '0', reconciliation.currency)}
+                  </Typography>}
                   {reconciliation.unconfigured_section_count > 0 && <Caution
                     cautionKey="mud-reconciliation-unconfigured"
                     page={CAUTION_PAGE}

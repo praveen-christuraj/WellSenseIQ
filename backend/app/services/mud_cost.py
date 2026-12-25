@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core.precision import DECIMAL_QUANT
 from app.core.units import depth_to_meters
 from app.domain.mud_cost import (
+    ACTUAL_COST_MUD_TYPES,
     MUD_COST_LINE_SPECS,
     MUD_LOSS_REPORT_LINES,
     MUD_COST_MUD_TYPE_LABELS,
@@ -1453,7 +1454,22 @@ def upsert_section_setting(
         MudCostSectionSetting.section_scope == section.scope,
         MudCostSectionSetting.hole_section_id == section.hole_section_id,
     ))
-    base_rate = data.base_rate if data.mud_type != "WBM" and data.base_rate is not None else Decimal("0")
+    if data.mud_type == "BRINE" and section.scope != "completion":
+        raise HTTPException(status_code=422, detail="Brine requires a Completion section.")
+    # A section has one technical fluid. Never reinterpret submitted costs when
+    # editing the section setting. A new physical system requires a new section.
+    if existing and existing.mud_type != data.mud_type and db.scalar(
+        select(DailyCostConsumableLine.id)
+        .join(DailyCostEntry, DailyCostEntry.id == DailyCostConsumableLine.entry_id)
+        .join(Afe, Afe.id == DailyCostEntry.afe_id)
+        .where(DailyCostEntry.organization_id == organization_id, DailyCostEntry.well_id == well.id,
+               DailyCostEntry.is_deleted.is_(False), DailyCostEntry.status == "submitted",
+               Afe.configuration_scope == section.scope,
+               DailyCostConsumableLine.hole_section_id == section.hole_section_id,
+               DailyCostConsumableLine.item_kind == "mud_chemical").limit(1)
+    ):
+        raise HTTPException(status_code=409, detail="Submitted mud consumption already uses this section's fluid.")
+    base_rate = data.base_rate if data.mud_type not in ACTUAL_COST_MUD_TYPES and data.base_rate is not None else Decimal("0")
     if existing is None:
         existing = MudCostSectionSetting(
             organization_id=organization_id,
@@ -1759,7 +1775,7 @@ def reconcile_well(
         setting = settings.get(key)
         mud_type = setting.mud_type if setting else None
         base_rate = _recon_amount(setting.base_rate if setting else 0)
-        is_wbm = mud_type == "WBM"
+        uses_actual = mud_type in ACTUAL_COST_MUD_TYPES
         is_configured = setting is not None and mud_type is not None
         current_section = current_by_key.get(key)
         output_section_id = (
@@ -1808,7 +1824,7 @@ def reconcile_well(
             if not is_configured:
                 day_reconciled = None
                 cumulative_reconciled = None
-            elif is_wbm:
+            elif uses_actual:
                 day_reconciled = _recon_amount(actual)
                 cumulative_reconciled = _recon_amount(cumulative_actual)
             elif latest_rate is not None:
@@ -1831,7 +1847,7 @@ def reconcile_well(
                 mud_type=mud_type,
                 mud_type_label=MUD_COST_MUD_TYPE_LABELS.get(mud_type or "", "Not configured"),
                 is_configured=is_configured,
-                is_wbm=is_wbm,
+                is_wbm=mud_type == "WBM",
                 cost_date=cost_date,
                 currency=currency,
                 base_rate=base_rate,
@@ -1864,18 +1880,18 @@ def reconcile_well(
         actual = sum((row.actual_cost for row in window), ZERO)
         consumption = sum((row.consumption_losses for row in window), ZERO)
         total_mud = _recon_amount(opening_stock + extra_obm + additions)
-        alpha = _recon_amount((opening_stock + extra_obm) * base_rate) if is_configured and not is_wbm else None
+        alpha = _recon_amount((opening_stock + extra_obm) * base_rate) if is_configured and not uses_actual else None
         beta = _recon_amount(alpha + actual) if alpha is not None else None
         if not is_configured:
             reconciled = None
-        elif is_wbm:
+        elif uses_actual:
             reconciled = _recon_amount(actual)
         elif latest_rate is not None:
             reconciled = _recon_amount(consumption * latest_rate)
         else:
             reconciled = None
         if reconciled is not None and window:
-            if is_wbm:
+            if uses_actual:
                 for row in window:
                     row.window_reconciled_cost = _recon_amount(row.actual_cost)
             elif latest_rate is not None:
@@ -1912,7 +1928,7 @@ def reconcile_well(
             remarks=setting.remarks if setting else "",
             is_configured=is_configured,
             is_current=current_section is not None,
-            is_wbm=is_wbm,
+            is_wbm=mud_type == "WBM",
             currency=currency,
             base_rate=base_rate,
             opening_stock=_recon_amount(opening_stock),
@@ -2015,7 +2031,24 @@ def mud_cost_reconciliation(
         ).limit(1))
         if not current_section and not historical_section and not configured_section:
             raise HTTPException(status_code=404, detail="Section not found for this well")
-    return reconcile_well(
+    result = reconcile_well(
         db, organization_id, well,
         date_from=date_from, date_to=date_to, include_draft=include_draft, section_id=section_id, scope=scope,
     )
+
+    from app.services.cost_reconciliation import resolve_well_cost_reconciliation
+
+    commercial = resolve_well_cost_reconciliation(
+        db, organization_id, well.id, scope=scope, date_from=date_from, date_to=result.to_date,
+        currency=result.currency, include_draft=False,
+    )
+    holes = {sec.hole_section_id for sec in result.sections}
+    result.commercial_adjustment = _recon_amount(sum((
+        fact.delta_standard for fact in commercial.facts if fact.item_kind == "mud_section"
+        and (not section_id or (not fact.unplanned_section_id and fact.hole_section_id in holes))
+    ), ZERO))
+    result.commercial_total = _recon_amount(
+        result.total_actual_cost + result.total_adjustment + result.commercial_adjustment
+        + (ZERO if section_id else result.unplanned_actual_cost)
+    )
+    return result

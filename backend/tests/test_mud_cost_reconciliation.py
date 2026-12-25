@@ -605,11 +605,12 @@ def test_opening_stock_is_valued_once_and_zero_total_mud_has_no_rate(mud_type):
     assert empty.reconciled_cost == Decimal("510")
 
 
-def test_wbm_cost_per_bbl_is_actual_mud_cost_divided_by_additions():
+@pytest.mark.parametrize("fluid", ["WBM", "BRINE"])
+def test_actual_mud_cost_divided_by_additions(fluid):
     from app.domain.mud_cost import reconcile_mud
 
     values = dict(
-        mud_type="WBM", base_rate=None, opening_stock=Decimal("100"),
+        mud_type=fluid, base_rate=None, opening_stock=Decimal("100"),
         extra_obm_received=Decimal("0"), additions=Decimal("12.5"),
         actual_cost=Decimal("250"), consumption_losses=Decimal("7"),
     )
@@ -783,3 +784,87 @@ def test_well_wide_kpi_sources_use_inception_balances_and_latest_saved_rates():
         assert restored.status_code == 200, restored.text
         after_restore = _json(client, "get", f"/api/v1/mud-cost/material-balance?{query}&view=inception", headers)
         assert Decimal(next(row for row in after_restore["rows"] if row["section_id"] == scope["sections"][0]["id"])["closing_stock"]) == 127
+
+
+def test_mud_section_commercial_settlement_replaces_technical_once():
+    from app.models import Well
+
+    with TestClient(app) as client:
+        headers = login(client)
+        scope = setup_well(client, headers)
+        well_id = scope["well"]["id"]
+        configure_section(client, headers, scope, 0, "BRINE", None, status=422)
+        configure_section(client, headers, scope, 0, "OBM", "2")
+        create_mud_entry(client, headers, scope, "2026-10-11", 0, [
+            line("drill_water", "100"), line("shakers", "10"),
+        ])
+        seed_daily_cost(scope, section_costs=[("2026-10-11", 0, Decimal("1000"))])
+        with SessionLocal() as db:
+            db.get(Well, well_id).status = "active"
+            db.commit()
+
+        api = "/api/v1/cost-reconciliation"
+        workspace = _json(client, "get", f"{api}/workspace?well_id={well_id}", headers)
+        item, = [r for r in workspace["items"] if r["item_kind"] == "mud_section"]
+        assert item["item_code"] == "OBM"
+        assert Decimal(item["raw_mud_amount"]) == 1000
+        assert Decimal(item["recorded_amount"]) == 100
+        payload = {key: item[key] for key in ("afe_id", "cost_group", "target_kind", "consumable_category",
+                                               "item_kind", "item_id", "hole_section_id")}
+        payload.update(well_id=well_id, reconciliation_mode="lump_sum", input_currency="USD",
+                       lump_sum_native_amount="80", remarks="Final mud invoice", finalize=True)
+        _json(client, "post", f"{api}/entries", headers, payload, 201)
+        _json(client, "post", f"{api}/entries", headers, payload, 409)
+        summary = _json(client, "get", f"/api/v1/daily-cost/wells/{well_id}/cost-summary", headers)
+        assert Decimal(summary["totals"]["comparison_consumables"]) == 80
+        assert Decimal(summary["totals"]["raw_consumables"]) == 1000
+
+
+def test_split_mud_invoice_is_atomic_and_reopen_restores_one_section():
+    from app.models import Well
+
+    with TestClient(app) as client:
+        headers = login(client)
+        scope = setup_well(client, headers)
+        well_id = scope["well"]["id"]
+        for i in range(2):
+            configure_section(client, headers, scope, i, "WBM", None)
+        seed_daily_cost(scope, section_costs=[
+            ("2026-10-11", 0, Decimal("100")), ("2026-10-12", 1, Decimal("200")),
+        ])
+        with SessionLocal() as db:
+            db.get(Well, well_id).status = "active"
+            db.commit()
+        api = "/api/v1/cost-reconciliation"
+        ws = _json(client, "get", f"{api}/workspace?well_id={well_id}", headers)
+        first, second = [i for i in ws["items"] if i["item_kind"] == "mud_section"]
+        payload = {key: first[key] for key in ("afe_id", "cost_group", "target_kind", "consumable_category",
+                                                "item_kind", "item_id", "hole_section_id")}
+        payload.update(well_id=well_id, reconciliation_mode="lump_sum", input_currency="USD",
+                       lump_sum_native_amount="0", remarks="Split invoice", finalize=True,
+                       invoice_number="X-12", mud_invoice_total="150", additional_mud_sections=[
+                           {"item_id": second["item_id"], "amount": "150", "expected_technical": "999"}])
+        _json(client, "post", f"{api}/entries", headers, payload, 409)
+        payload["additional_mud_sections"][0]["expected_technical"] = second["recorded_amount"]
+        first_saved = _json(client, "post", f"{api}/entries", headers, payload, 201)
+        url = f"/api/v1/daily-cost/wells/{well_id}/cost-summary"
+        assert Decimal(_json(client, "get", url, headers)["totals"]["comparison_consumables"]) == 150
+        _json(client, "post", f"{api}/entries/{first_saved['id']}/reopen", headers, {"remarks": "Correction"})
+        assert Decimal(_json(client, "get", url, headers)["totals"]["comparison_consumables"]) == 150 + Decimal(first["recorded_amount"])
+
+
+def test_completion_brine_setting_round_trips_without_a_base_rate():
+    from app.models import Well, WellSection
+
+    with TestClient(app) as client:
+        headers = login(client)
+        scope = setup_well(client, headers)
+        with SessionLocal() as db:
+            db.get(Well, scope["well"]["id"]).completion_status = "active"
+            db.get(WellSection, scope["sections"][0]["id"]).scope = "completion"
+            db.commit()
+        saved = configure_section(client, headers, scope, 0, "BRINE", "99")
+        assert saved["mud_type"] == "BRINE" and Decimal(saved["base_rate"]) == 0
+        path = f"/api/v1/mud-cost/section-settings?rig_id={scope['rig']['id']}&well_id={scope['well']['id']}"
+        settings = _json(client, "get", path, headers)
+        assert any(r["section_scope"] == "completion" and r["mud_type"] == "BRINE" for r in settings)

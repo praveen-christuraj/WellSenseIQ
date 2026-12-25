@@ -4,9 +4,7 @@ Zero SQLAlchemy, zero FastAPI, zero clock reads, standard-library only (plus
 shared ``app.core.precision`` constants). Every monetary value and rate uses
 ``Decimal`` quantized with ``ROUND_HALF_UP`` to ``DECIMAL_PLACES`` (3).
 
-Boundary with Mud Cost Analysis:
-* **All** ``Mud Chemicals`` (both planned-section and unplanned-section) are
-  strictly excluded from this module and belong solely to Mud Cost Analysis.
+Mud settlement deltas use the technical section amount as their base.
 """
 
 from __future__ import annotations
@@ -57,7 +55,7 @@ def convert_amount(native_amount: Decimal, rate: Decimal) -> Decimal:
 
 
 def is_mud_chemical_target(consumable_category: str | None, item_kind: str | None = None) -> bool:
-    """True when the target refers to Mud Chemicals (always forbidden here)."""
+    """True when the target refers to Mud Chemicals."""
     cat = (consumable_category or "").strip().lower()
     kind = (item_kind or "").strip().lower()
     return cat in {"mud chemicals", "mud chemical", "mud"} or kind in {"mud_chemical", "mud_chemicals"}
@@ -290,6 +288,10 @@ class RecordedLineFact:
     standard_currency: str
     cost_group: str  # 'Services' | 'Consumables'
     line_id: str
+    raw_mud_amount: Decimal | None = None
+    section_instance_id: str = ""
+    path_id: str = ""
+    usd_fx: Decimal = Decimal("1")
     rate_item_id: str = ""
     service_id: str = ""
     consumable_category: str = ""
@@ -505,8 +507,10 @@ def line_matches_target(line: RecordedLineFact, target: TargetSpec) -> bool:
         if target.charge_category and (line.charge_category or "").strip().lower() != target.charge_category.strip().lower():
             return False
         return True
-    # Consumables — strictly exclude all Mud Chemicals (planned AND unplanned)
-    if is_mud_chemical_target(line.consumable_category, line.item_kind):
+    if is_mud_chemical_target(line.consumable_category, line.item_kind) and not (
+        target.target_kind == "consumable_item" and line.item_kind == target.item_kind == "mud_section"
+        and target.item_id and (target.hole_section_id or target.unplanned_section_id)
+    ):
         return False
     if (line.consumable_category or "") != (target.consumable_category or ""):
         return False
@@ -783,10 +787,11 @@ def resolve_reconciliation_deltas(
         lines_by_afe[ln.afe_id].append(ln)
 
     for rec in record_list:
-        # Strict Mud Chemicals boundary even if called directly in domain layer.
+        # Only section-level mud settlements may enter the commercial overlay.
         if rec.target.cost_group == "Consumables" and is_mud_chemical_target(
             rec.target.consumable_category, rec.target.item_kind
-        ):
+        ) and not (rec.target.item_kind == "mud_section" and rec.target.target_kind == "consumable_item"
+                   and rec.target.item_id and (rec.target.hole_section_id or rec.target.unplanned_section_id)):
             continue
 
         matched = [ln for ln in lines_by_afe.get(rec.afe_id, ()) if line_matches_target(ln, rec.target)]

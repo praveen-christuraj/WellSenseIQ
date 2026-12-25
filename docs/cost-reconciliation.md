@@ -1,7 +1,7 @@
 # Services & Consumables Cost Reconciliation
 
-- **API version:** `0.36.0`
-- **Alembic revision:** `a3b7d9e1f402` (down revision `f8a1c6d2e940`)
+- **Original API version:** `0.36.0`
+- **Mud settlement migration** `e7b290ca583d` (previous revision `d91c6e3b104a`)
 - **UI route:** `/daily-cost/reconciliation` (`CAUTION_PAGE = 'cost-reconciliation'`)
 - **REST prefix:** `/api/v1/cost-reconciliation`
 - **Implementation plan:** `docs/reviews/cost-reconciliation-implementation-plan.md`
@@ -12,7 +12,7 @@ Field daily cost sheets capture operational rates and quantities during drilling
 
 Downstream dashboards, daily cost summaries, comparison reports, usage matrices, print sheets, and PDF bundles report **Actual cost** (pure recorded daily sheets) and **Reconciled cost** (recorded + applicable reconciliations) side by side.
 
-## Scope & Domain Boundary (D3 Mud Exclusion)
+## Scope and section-level mud settlement
 
 Supported cost targets (scoped per organization, well, and AFE):
 
@@ -23,7 +23,17 @@ Supported cost targets (scoped per organization, well, and AFE):
 | `Consumables` | `consumable_item` | `cement_additive`, `fuel`, `drill_bit` |
 | `Consumables` | `consumable_category` | `Cement Additives`, `Fuel`, `Drill Bits` |
 
-**Mud Chemicals exclusion:** All `Mud Chemicals` (planned and unplanned) remain exclusively managed in **Mud Cost Analysis** (`/daily-cost/mud-cost-analysis`). Attempting to create or import a mud reconciliation is rejected with HTTP `422` at the database CHECK constraint, pure domain engine, Pydantic schema, and service layers. The workspace grid displays Mud Chemicals as a read-only `mud_managed` reference row linking back to Mud Cost Analysis.
+### Mud Chemicals
+
+1. Configure the section fluid in Mud Cost Analysis. Completion sections can use Brine. Like WBM it retains actual expenditure, with cost per barrel calculated only for positive additions. The current setting is shared by hole section within the well scope. Once submitted costs exist, changing that fluid is blocked to prevent reclassifying history.
+2. Enter consumption in the daily register. New lines use the latest eligible master revision on the cost date and retain that revision when saved. This includes items already on the AFE. Reopening an editable sheet does not reprice existing lines. A replacement chemical is priced as a new item. The existing catalogue rule still prevents entering a revision earlier than the previous revision.
+3. In Cost Reconciliation select Mud Chemicals. Only submitted lines qualify. Select the AFE, section and fluid row. The workspace shows recorded, technical and agreed amounts. Assign a missing unplanned fluid in the settlement dialog. The server identifies the item as `mud_section` and records each source line in `mud_settlement_sources`. Generic chemical item or category settlements and spreadsheet mud imports remain unavailable.
+4. Enter an agreed total or date-specific amounts. To split a lump-sum invoice within an AFE, enter this section’s share and expand the split option. Enter the other shares, invoice number and exact invoice total. Every share saves in the same transaction. Further edits and reopening are per agreement. A later submitted line starts a separate group.
+5. Finalization applies the difference between agreed and technical amounts once. For example, recorded 1,000, technical 100 and invoiced 80 generate a commercial difference of −20. Reopening the agreement restores the technical amount. Remove the agreement before reopening its submitted source sheet.
+
+The technical model values one system per hole section and scope. Across paths sharing that system, technical cost is allocated by submitted expenditure at three-decimal precision. The commercial groups retain the AFE, path, occurrence and unplanned section separately. Verify allocations before finalizing when several paths use the same fluid.
+
+Completion daily reports retain the monetary schedule and omit the three mud panels on page one. The print command measures each cover at A4 landscape width and warns when the table would overflow. Well reports and drilling covers keep their original layout.
 
 ## Reconciliation Modes & Allocation
 
@@ -76,6 +86,6 @@ All routes require authentication (`public_allowlisted: false`).
 ## Deployment & Rollback
 
 1. Back up the database before applying the migration.
-2. Run `alembic upgrade head` (applies additive revision `a3b7d9e1f402`).
+2. Run `alembic upgrade head` before using the new API or web client.
 3. Assign `daily-cost:reconcile` and `daily-cost:reconcile-finalize` to non-owner roles as needed in Security / Role configuration.
-4. Rollback (only before relying on stored reconciliations): `alembic downgrade f8a1c6d2e940` drops the three additive tables cleanly without touching daily cost tables.
+4. A downgrade through the mud migration is blocked when Brine or mud settlement history exists. Preserve those records and use a compatible application version.

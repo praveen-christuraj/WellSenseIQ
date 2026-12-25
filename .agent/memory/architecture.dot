@@ -1135,8 +1135,12 @@ digraph WellSenseIQ {
   "backend/app/services/cost_intelligence_ai.py" -> "backend/app/services/__init__.py";
   "backend/app/services/cost_reconciliation.py" -> "backend/app/domain/cost_reconciliation.py";
   "backend/app/services/cost_reconciliation.py" -> "backend/app/models/__init__.py";
+  "backend/app/services/cost_reconciliation.py" -> "backend/app/models/cost_reconciliation.py";
+  "backend/app/services/cost_reconciliation.py" -> "backend/app/models/drilling_path.py";
+  "backend/app/services/cost_reconciliation.py" -> "backend/app/models/mud_cost.py";
   "backend/app/services/cost_reconciliation.py" -> "backend/app/schemas/cost_reconciliation.py";
   "backend/app/services/cost_reconciliation.py" -> "backend/app/services/__init__.py";
+  "backend/app/services/cost_reconciliation.py" -> "backend/app/services/mud_cost.py";
   "backend/app/services/custom_data.py" -> "backend/app/models/__init__.py";
   "backend/app/services/custom_data.py" -> "backend/app/models/custom_data.py";
   "backend/app/services/custom_data.py" -> "backend/app/services/__init__.py";
@@ -1151,6 +1155,7 @@ digraph WellSenseIQ {
   "backend/app/services/daily_cost.py" -> "backend/app/domain/service_groups.py";
   "backend/app/services/daily_cost.py" -> "backend/app/models/__init__.py";
   "backend/app/services/daily_cost.py" -> "backend/app/models/catalogue.py";
+  "backend/app/services/daily_cost.py" -> "backend/app/models/cost_reconciliation.py";
   "backend/app/services/daily_cost.py" -> "backend/app/models/daily_cost.py";
   "backend/app/services/daily_cost.py" -> "backend/app/models/drilling_path.py";
   "backend/app/services/daily_cost.py" -> "backend/app/models/entities.py";
@@ -1282,6 +1287,7 @@ digraph WellSenseIQ {
   "backend/app/services/mud_cost.py" -> "backend/app/models/rig_well.py";
   "backend/app/services/mud_cost.py" -> "backend/app/schemas/mud_cost.py";
   "backend/app/services/mud_cost.py" -> "backend/app/services/__init__.py";
+  "backend/app/services/mud_cost.py" -> "backend/app/services/cost_reconciliation.py";
   "backend/app/services/ndt_inspection.py" -> "backend/app/models/__init__.py";
   "backend/app/services/ndt_inspection.py" -> "backend/app/models/entities.py";
   "backend/app/services/ndt_inspection.py" -> "backend/app/schemas/ndt_inspection.py";

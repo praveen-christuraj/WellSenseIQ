@@ -642,7 +642,12 @@ export default function DailyCostSheet() {
     setNotice('')
     try {
       const updated = await api<DailyCostDay>(`/daily-cost/entries/${entryId}`, {
-        method: 'PUT', body: writeBody(payload, day.entry.updated_at),
+        method: 'PUT', body: writeBody(previewedPayload === payload && preview ? {
+          ...payload,
+          consumables: payload.consumables.map((line, index) => line.item_kind === 'mud_chemical'
+            ? { ...line, expected_mud_revision: preview.consumables[index]?.rate_revision_number }
+            : line),
+        } : payload, day.entry.updated_at),
       })
       // The preview priced exactly what was saved, so its findings stand until
       // the saved sheet's own checks arrive a moment later.
@@ -1410,7 +1415,7 @@ export default function DailyCostSheet() {
         subActivity: sub,
         vendor, quantity: line.quantity, quantityUnit: 'quantity_unit' in line ? line.quantity_unit : '',
          rate: priced
-           ? `${dailyMoney(priced.effective_rate, priced.currency)} · ${priced.rate_source.replaceAll('_', ' ')}`
+           ? `${dailyMoney(priced.effective_rate, priced.currency)} · ${priced.rate_source.replaceAll('_', ' ')}${'item_kind' in line && line.item_kind === 'mud_chemical' && priced.rate_revision_number != null ? ` · Rev ${priced.rate_revision_number} · ${priced.rate_effective_date ?? 'undated'}` : ''}`
            : sourceRate ? `${dailyMoney(sourceRate, sourceCurrency)} · ${sourceLabel}` : sourceLabel,
         currency: priced?.currency ?? sourceCurrency,
         amount: dailyMoney(localAmount, priced?.currency ?? sourceCurrency),
@@ -1654,6 +1659,7 @@ export default function DailyCostSheet() {
         sections: baseline?.sections?.length ? baseline.sections : reportSections(well, [reportScope]),
         wellObjective: well?.objective,
         services: reference?.services,
+        afeScope: reference?.afes.find(a => a.id === entry.afe_id)?.configuration_scope ?? reportScope,
         reportKind: 'daily',
       } as CostPrintReport
     } finally { setPrintBusy(false) }

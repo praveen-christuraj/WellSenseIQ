@@ -129,9 +129,9 @@ class MudCostEntryLine(Base):
 class MudCostSectionSetting(Base):
     """One mud system configuration per well section.
 
-    Configuration is section-scoped: it stores the mud type (WBM / OBM / SOBM /
+    Configuration is section-scoped: it stores the mud type (WBM / BRINE / OBM / SOBM /
     OTHERS), the optional remark, and the section's Cost/BBL base rate. Only
-    OTHERS requires a remark; WBM needs no base rate because its Cost/BBL is
+    OTHERS requires a remark; WBM and Brine need no base rate because its Cost/BBL is
     actual mud-chemical cost divided by additions and it is reconciled at the
     actual Daily Cost figure. The row is keyed by the stable hole-section
     identity so a later well-plan edit (which replaces ``well_sections`` rows)

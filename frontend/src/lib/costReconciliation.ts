@@ -2,8 +2,7 @@
  * Services & Consumables Cost Reconciliation API client, DTOs and helpers.
  *
  * Non-destructive overlay over immutable submitted daily cost sheets.
- * Strictly excludes ALL Mud Chemicals (both planned and unplanned sections),
- * which remain exclusively in Mud Cost Analysis (`/daily-cost/mud-cost-analysis`).
+ * Mud settlements use section-level technical costs.
  */
 
 import { api } from './api'
@@ -335,6 +334,7 @@ export type WorkspaceItemOut = {
   target_budget_key: string
   is_afe_planned: boolean
   is_invoice_only: boolean
+  raw_mud_amount?: string | null
   mud_managed: boolean
   item_code: string
   item_name: string
@@ -513,6 +513,10 @@ export type CostReconciliationDateLineIn = {
 }
 
 export type CostReconciliationCreatePayload = {
+  unplanned_mud_type?: string
+  expected_technical?: string
+  mud_invoice_total?: string
+  additional_mud_sections?: Array<{ item_id: string; amount: string; expected_technical: string }>
   well_id: string
   afe_id: string
   cost_group: CostGroup

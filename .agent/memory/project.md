@@ -1,5 +1,11 @@
 # Durable project memory
 
+## Mud consumption and Completion daily reports (schema e7b290ca583d)
+
+- Supersedes the D3 exclusion below. Use submitted section and fluid groups in Cost Reconciliation. Technical mud valuation stays independent. Commercial effects equal the finalized agreement less the technical amount for the covered lines. Retain source membership across reopen and restore.
+- Price new mud consumption by cost date. Preserve saved line prices and AFE baselines. Completion Brine follows WBM. Only daily Completion covers omit the three mud panels and expand the cost table.
+- See docs/cost-reconciliation.md for upgrade and reconciliation guidance.
+
 ## Security follow-up (API 0.43.0)
 
 - Keep published Report Builder edits and audience live. Include Drafts filters status. Source rights belong to the caller. Sharing never delegates creator permissions.

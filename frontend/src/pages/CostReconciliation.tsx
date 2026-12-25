@@ -76,6 +76,7 @@ type QuickFilter =
   | 'services'
   | 'cement'
   | 'fuel'
+  | 'mud'
   | 'bits'
   | 'unplanned'
   | 'unbudgeted'
@@ -87,6 +88,7 @@ const QUICK_FILTERS: { key: QuickFilter; label: string }[] = [
   { key: 'services', label: 'Services' },
   { key: 'cement', label: 'Cement Additives' },
   { key: 'fuel', label: 'Fuel' },
+  { key: 'mud', label: 'Mud Chemicals' },
   { key: 'bits', label: 'Drill Bits' },
   { key: 'unplanned', label: 'Unplanned sections' },
   { key: 'unbudgeted', label: 'Unbudgeted' },
@@ -445,6 +447,8 @@ export default function CostReconciliation() {
         return items.filter(i => i.consumable_category === 'Cement Additives')
       case 'fuel':
         return items.filter(i => i.consumable_category === 'Fuel')
+      case 'mud':
+        return items.filter(i => i.item_kind === 'mud_section')
       case 'bits':
         return items.filter(i => i.consumable_category === 'Drill Bits')
       case 'unplanned':
@@ -459,6 +463,22 @@ export default function CostReconciliation() {
         return items
     }
   }, [workspace?.items, quickFilter])
+
+  const mudTotals = useMemo(() => {
+    const totals = new Map<string, { currency: string; raw: number; technical: number; final: number }>()
+    for (const row of workspace?.items ?? []) {
+      if (row.item_kind !== 'mud_section') continue
+      for (const label of [row.section_label, row.item_code, 'All mud']) {
+        const key = `${row.standard_currency} · ${label}`
+        const group = totals.get(key) ?? { currency: row.standard_currency, raw: 0, technical: 0, final: 0 }
+        group.raw += num(row.raw_mud_amount ?? '0')
+        group.technical += num(row.recorded_amount)
+        group.final += num(row.reconciliation?.status === 'finalized' ? row.effective_amount : row.recorded_amount)
+        totals.set(key, group)
+      }
+    }
+    return [...totals]
+  }, [workspace?.items])
 
   const stdCur = workspace?.kpis.standard_currency || reference?.default_currency || 'USD'
   const canEditWell = canReconcile && Boolean(workspace && !workspace.is_frozen && !workspace.blocker_message)
@@ -556,6 +576,7 @@ export default function CostReconciliation() {
     },
     {
       headerName: `Actual (${stdCur})`,
+      headerTooltip: 'For mud, the technical section cost appears above the raw expenditure.',
       field: 'recorded_amount',
       width: 140,
       type: 'rightAligned',
@@ -569,7 +590,7 @@ export default function CostReconciliation() {
               {fmtMoney(row.recorded_amount)}
             </Typography>
             <Typography fontSize={10.5} color="text.secondary">
-              {row.recorded_days_count} day{row.recorded_days_count === 1 ? '' : 's'}
+              {row.raw_mud_amount != null ? `Raw ${fmtMoney(row.raw_mud_amount)}` : `${row.recorded_days_count} day(s)`}
             </Typography>
           </Box>
         )
@@ -618,7 +639,7 @@ export default function CostReconciliation() {
         const row = p.data
         if (!row) return null
         if (row.mud_managed) {
-          return <Typography fontSize={11.5} color="text.secondary">Managed in Mud Analysis</Typography>
+          return <Typography fontSize={11.5} color="text.secondary">Assign mud type</Typography>
         }
         const r = row.reconciliation
         if (!r) return <Typography fontSize={11.5} color="text.disabled">No override</Typography>
@@ -909,7 +930,7 @@ export default function CostReconciliation() {
       <PageHeading
         eyebrow="Daily Cost Management"
         title="Cost Reconciliation"
-        subtitle="Reconcile Services and non-mud Consumables (Cement Additives, Fuel, Drill Bits) with lump-sum or date-wise invoice overlays without altering submitted daily cost sheets."
+        subtitle="Reconcile services and consumables by AFE with lump-sum or date-wise invoice overlays without altering submitted daily cost sheets."
         action={
           <>
             <RestoreCautions page={CAUTION_PAGE} />
@@ -985,7 +1006,7 @@ export default function CostReconciliation() {
         </Alert>
       )}
 
-      {/* Standing D3 Mud Chemicals boundary caution */}
+      {/* Mud settlement guidance */}
       <Box display="flex" flexDirection="column" gap={1.25} sx={{ mb: 2.25 }}>
         <Caution
           cautionKey="mud-chemicals-boundary"
@@ -1002,7 +1023,7 @@ export default function CostReconciliation() {
             </Button>
           }
         >
-          All <strong>Mud Chemicals</strong> (both planned-section and unplanned-section) are reconciled exclusively in <strong>Mud Cost Analysis</strong>. Submitted daily cost sheets remain immutable — reconciliations saved here layer on top across dashboards, reports, and printed statements.
+          For <strong>Mud Chemicals</strong>, select a submitted section and fluid below. The adjustment is measured against the technical amount from Mud Cost Analysis. Only finalized agreements change reports.
         </Caution>
 
         {workspace?.blocker_message && (
@@ -1283,10 +1304,18 @@ export default function CostReconciliation() {
               <Typography color="text.secondary" fontSize={13.5}>Loading cost reconciliation...</Typography>
             </Box>
           ) : !wellId ? (
-            <Alert severity="info">Select a well above to review and reconcile Services &amp; non-mud Consumables.</Alert>
+            <Alert severity="info">Select a well above to review and reconcile Services &amp; Consumables.</Alert>
           ) : tab === 'workspace' ? (
             <>
               <Box display="flex" gap={0.75} flexWrap="wrap" sx={{ mb: 1.5 }}>
+                {quickFilter === 'mud' && mudTotals.length > 0 && (
+                  <Box width="100%" sx={{ mb: 1 }}>
+                    {mudTotals.map(([label, group]) => <Typography key={label} variant="body2">
+                      <strong>{label}</strong> · Recorded {fmtMoney(group.raw)} · Technical {fmtMoney(group.technical)}
+                      {' · '}Final {fmtMoney(group.final)} · Adjustment {fmtSignedMoney(group.final - group.technical, group.currency)}
+                    </Typography>)}
+                  </Box>
+                )}
                 {QUICK_FILTERS.map(f => (
                   <Chip
                     key={f.key}
@@ -1475,7 +1504,7 @@ export default function CostReconciliation() {
         open={importOpen}
         onClose={() => setImportOpen(false)}
         title="Import Cost Reconciliations"
-        subtitle="Upload an .xlsx or .csv file containing lump-sum or date-wise Services & non-mud Consumables reconciliations. Mud Chemicals rows are rejected (reconcile Mud Chemicals in Mud Cost Analysis)."
+        subtitle="Upload an .xlsx or .csv file containing lump-sum or date-wise Services & non-mud Consumables reconciliations. Use the workspace for section-level mud agreements."
         headers={COST_RECON_IMPORT_HEADERS}
         optionalHeaders={COST_RECON_IMPORT_OPTIONAL_HEADERS}
         sample={COST_RECON_IMPORT_SAMPLE}

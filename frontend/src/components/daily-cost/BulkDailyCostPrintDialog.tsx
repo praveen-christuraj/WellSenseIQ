@@ -125,6 +125,7 @@ export function BulkDailyCostPrintDialog({ open, onClose, entries, wells }: {
           sections: reportSections(well, [saved.progress?.scope]),
           wellObjective: well?.objective,
           services: reference?.services,
+          afeScope: reference?.afes.find(a => a.id === entry.afe_id)?.configuration_scope,
           reportKind: 'daily',
         })
       }

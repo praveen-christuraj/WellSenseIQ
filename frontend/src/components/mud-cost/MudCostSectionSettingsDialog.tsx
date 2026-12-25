@@ -29,7 +29,7 @@ export function MudCostSectionSettingsDialog({ row, onClose, onSave }: Props) {
   useEffect(() => {
     setMudType(row?.mud_type ?? 'WBM')
     setRemarks(row?.remarks ?? '')
-    setBaseRate(row?.mud_type && row.mud_type !== 'WBM' ? row.base_rate : '')
+    setBaseRate(row?.mud_type && !['WBM', 'BRINE'].includes(row.mud_type) ? row.base_rate : '')
     setError('')
     setSaving(false)
   }, [row])
@@ -41,7 +41,7 @@ export function MudCostSectionSettingsDialog({ row, onClose, onSave }: Props) {
       return
     }
     const rate = Number(baseRate)
-    if (mudType !== 'WBM' && (!baseRate.trim() || !Number.isFinite(rate) || rate <= 0)) {
+    if (!['WBM', 'BRINE'].includes(mudType) && (!baseRate.trim() || !Number.isFinite(rate) || rate <= 0)) {
       setError('Enter a positive Cost/BBL base rate for this mud type.')
       return
     }
@@ -54,7 +54,7 @@ export function MudCostSectionSettingsDialog({ row, onClose, onSave }: Props) {
         section_id: row.section_id,
         mud_type: mudType,
         remarks: remarks.trim(),
-        base_rate: mudType === 'WBM' ? null : baseRate.trim(),
+        base_rate: ['WBM', 'BRINE'].includes(mudType) ? null : baseRate.trim(),
       })
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The mud type configuration could not be saved')
@@ -80,18 +80,18 @@ export function MudCostSectionSettingsDialog({ row, onClose, onSave }: Props) {
         const next = event.target.value as MudCostMudType
         setMudType(next)
         setError('')
-        if (next === 'WBM') setBaseRate('')
+        if (['WBM', 'BRINE'].includes(next)) setBaseRate('')
       }} helperText={MUD_COST_MUD_TYPES.find(item => item.value === mudType)?.help}>
-        {MUD_COST_MUD_TYPES.map(item => <MenuItem key={item.value} value={item.value}>{item.label}</MenuItem>)}
+        {MUD_COST_MUD_TYPES.filter(item => item.value !== 'BRINE' || row?.section_scope === 'completion').map(item => <MenuItem key={item.value} value={item.value}>{item.label}</MenuItem>)}
       </TextField>
       <TextField
         size="small"
-        label={`Cost/BBL base rate${mudType === 'WBM' ? ' (not required for WBM)' : ''}`}
+        label={`Cost/BBL base rate${['WBM', 'BRINE'].includes(mudType) ? ' (not required)' : ''}`}
         value={baseRate}
         onChange={event => setBaseRate(event.target.value)}
-        disabled={mudType === 'WBM'}
+        disabled={['WBM', 'BRINE'].includes(mudType)}
         type="number"
-        required={mudType !== 'WBM'}
+        required={!['WBM', 'BRINE'].includes(mudType)}
         inputProps={{ step: '0.001', min: 0 }}
         helperText={row ? `Saved in ${row.currency || 'the workspace currency'} — the AFE standard currency of this well's daily cost sheets.` : ''}
       />

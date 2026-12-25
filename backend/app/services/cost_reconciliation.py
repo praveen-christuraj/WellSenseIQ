@@ -6,9 +6,7 @@ reads reconciliation deltas through :func:`resolve_well_cost_reconciliation` or
 :func:`resolve_portfolio_cost_reconciliation` so reconciliation math exists in
 one place only and submitted daily cost sheets are never modified.
 
-Boundary rule (D3): **ALL** ``Mud Chemicals`` — both planned-section and
-unplanned-section — belong exclusively to **Mud Cost Analysis**
-(``/daily-cost/mud-cost-analysis``) and are rejected with HTTP 422 here.
+Mud settlement deltas are measured against the technical section cost.
 """
 
 from __future__ import annotations
@@ -110,12 +108,11 @@ from app.schemas.cost_reconciliation import (
     WorkspaceKpisOut,
     WorkspaceSectionOption,
 )
+from app.models.cost_reconciliation import MudSettlementSource
+from app.models.drilling_path import DailyCostPathWorksheet
 from app.services import audit, well_lifecycle
 
-MUD_EXCLUSION_MESSAGE = (
-    "All Mud Chemicals (both planned-section and unplanned-section) must be reconciled "
-    "in Mud Cost Analysis (/daily-cost/mud-cost-analysis), not in Services & Consumables Reconciliation."
-)
+MUD_EXCLUSION_MESSAGE = "Select a submitted mud section and fluid in the reconciliation workspace."
 
 INVOICE_STAGE_OPTIONS: tuple[tuple[str, str, str], ...] = (
     ("actual_invoice", "Actual invoice", "Final vendor invoice replacing daily estimate or proforma."),
@@ -308,19 +305,95 @@ def _resolve_input_fx(
     )
 
 
+def _mud_groups(db: Session, org: str, rows: list[RecordedLineFact]) -> list[RecordedLineFact]:
+    """Turn submitted purchases into technical section totals with traceable sources."""
+    from dataclasses import replace
+    from uuid import NAMESPACE_URL, uuid5
+
+    from app.domain.cost_reconciliation import allocate_largest_remainder
+    from app.models.mud_cost import MudCostSectionSetting
+    from app.services.mud_cost import reconcile_well
+
+    if not rows:
+        return []
+    wells = {ln.well_id for ln in rows}
+    settings = {
+        (s.well_id, s.section_scope, s.hole_section_id): s.mud_type
+        for s in db.scalars(select(MudCostSectionSetting).where(
+            MudCostSectionSetting.organization_id == org, MudCostSectionSetting.well_id.in_(wells)
+        ))
+    }
+    memberships = {
+        source.line_id: (group_id, source.mud_type)
+        for source, group_id in db.execute(
+            select(MudSettlementSource, CostReconciliation.item_id)
+            .join(CostReconciliation, CostReconciliation.id == MudSettlementSource.reconciliation_id)
+            .where(CostReconciliation.organization_id == org, CostReconciliation.well_id.in_(wells),
+                   CostReconciliation.is_deleted.is_(False))
+        )
+    }
+    # Allocate once across every submitted line, even in a single-AFE view.
+    weights = defaultdict(list)
+    for wid, scope, hole, lid, amount in db.execute(
+        select(DailyCostEntry.well_id, Afe.configuration_scope, DailyCostConsumableLine.hole_section_id,
+               DailyCostConsumableLine.id, DailyCostConsumableLine.standard_amount)
+        .select_from(DailyCostConsumableLine)
+        .join(DailyCostEntry, DailyCostEntry.id == DailyCostConsumableLine.entry_id)
+        .join(Afe, Afe.id == DailyCostEntry.afe_id)
+        .where(DailyCostEntry.organization_id == org, DailyCostConsumableLine.organization_id == org,
+               Afe.organization_id == org, DailyCostEntry.well_id.in_(wells), DailyCostEntry.status == "submitted",
+               DailyCostEntry.is_deleted.is_(False), DailyCostConsumableLine.category == "Mud Chemicals",
+               DailyCostConsumableLine.unplanned_section_id.is_(None))
+        .order_by(DailyCostEntry.cost_date, DailyCostConsumableLine.id)
+    ):
+        weights[wid, scope, hole].append((lid, money(amount)))
+    technical = {}
+    for well in db.scalars(select(Well).where(Well.organization_id == org, Well.id.in_(wells))):
+        for section in reconcile_well(db, org, well, include_draft=False).sections:
+            if section.reconciled_cost is not None:
+                entries = weights[well.id, section.section_scope, section.hole_section_id]
+                if entries:
+                    shares = allocate_largest_remainder(money(section.reconciled_cost), [v for _, v in entries])
+                    technical.update({lid: share for (lid, _), share in zip(entries, shares)})
+
+    groups = defaultdict(list)
+    for ln in rows:
+        key = ln.well_id, ln.scope, ln.hole_section_id
+        group_id, fluid = memberships.get(ln.line_id, ("", settings.get(key, "")))
+        groups[ln.afe_id, key, ln.unplanned_section_id, ln.path_id, ln.section_instance_id, fluid, group_id].append(ln)
+    result = []
+    for (afe, key, us, path, occurrence, fluid, group_id), lines in groups.items():
+        lines.sort(key=lambda ln: (ln.cost_date, ln.line_id))
+        # Membership changes invalidate an open editor. Saved batches keep their ID.
+        if not group_id:
+            identity = "|".join([org, afe, *key, us, path, occurrence, fluid, *(ln.line_id for ln in lines)])
+            group_id = str(uuid5(NAMESPACE_URL, identity))
+        for ln in lines:
+            share = technical.get(ln.line_id, ln.standard_amount)
+            usd = ln.usd_amount if share == ln.standard_amount else money(share * ln.usd_fx)
+            result.append(replace(
+                ln, item_kind="mud_section", item_id=group_id, item_code=fluid or "Unassigned",
+                item_name=f"Mud Chemicals · {ln.section_code or ln.section_name} · {fluid or 'Unassigned'}"
+                          + (f" · path {path[:8]}" if path else "")
+                          + (f" · section {occurrence[:8]}" if occurrence else ""),
+                raw_mud_amount=ln.standard_amount, standard_amount=share, usd_amount=usd, uom="",
+            ))
+    return result
+
+
 def _load_recorded_lines(
     db: Session,
     organization_id: str,
     *,
     afe_ids: Iterable[str],
     include_draft: bool = True,
+    include_mud: bool = True,
 ) -> list[RecordedLineFact]:
-    """Load full-history Services & non-mud Consumables lines for the specified AFEs.
+    """Load full-history Services & Consumables lines for the specified AFEs.
 
     Splits ``DailyCostServiceLine`` rows that hold ``DailyCostServiceRateItem``
     children identically to ``daily_cost._line_union`` so budget keys and
-    charge categories never double-count. All ``Mud Chemicals`` lines (planned
-    and unplanned section) are explicitly excluded (D3).
+    charge categories never double-count. Only submitted mud purchases qualify for settlement.
     """
     afe_id_list = sorted({aid for aid in afe_ids if aid})
     if not afe_id_list:
@@ -527,7 +600,7 @@ def _load_recorded_lines(
             )
         )
 
-    # 2. Non-mud Consumables lines (ALL Mud Chemicals excluded per D3)
+    mud_lines: list[RecordedLineFact] = []
     cons_stmt = (
         select(
             DailyCostEntry.id,
@@ -565,8 +638,13 @@ def _load_recorded_lines(
             DailyCostConsumableLine.party_name,
             DailyCostConsumableLine.standard_amount,
             DailyCostConsumableLine.usd_amount,
+            func.coalesce(DailyCostPathWorksheet.path_id, DailyCostEntry.path_id),
+            DailyCostEntry.usd_exchange_rate, DailyCostConsumableLine.section_instance_id,
         )
         .select_from(DailyCostConsumableLine)
+        .outerjoin(DailyCostPathWorksheet, (DailyCostPathWorksheet.id == DailyCostConsumableLine.worksheet_id)
+                   & (DailyCostPathWorksheet.organization_id == organization_id)
+                   & (DailyCostPathWorksheet.entry_id == DailyCostConsumableLine.entry_id))
         .join(DailyCostEntry, DailyCostConsumableLine.entry_id == DailyCostEntry.id)
         .join(Afe, DailyCostEntry.afe_id == Afe.id)
         .where(
@@ -574,12 +652,15 @@ def _load_recorded_lines(
             DailyCostEntry.organization_id == organization_id,
             DailyCostEntry.is_deleted.is_(False),
             DailyCostEntry.afe_id.in_(afe_id_list),
-            DailyCostConsumableLine.category.in_(sorted(ALLOWED_CONSUMABLE_CATEGORIES)),
+            DailyCostConsumableLine.category.in_([*ALLOWED_CONSUMABLE_CATEGORIES, "Mud Chemicals"] if include_mud else ALLOWED_CONSUMABLE_CATEGORIES),
             *status_filter,
         )
     )
     for row in db.execute(cons_stmt).all():
-        facts.append(
+        mud = row[8] == "Mud Chemicals"
+        if mud and row[5] != "submitted":
+            continue
+        (mud_lines if mud else facts).append(
             RecordedLineFact(
                 entry_id=row[0],
                 well_id=row[1],
@@ -617,10 +698,11 @@ def _load_recorded_lines(
                 party_name=row[32] or "",
                 standard_amount=money(row[33]),
                 usd_amount=money(row[34]),
+                path_id=row[35] or "", usd_fx=money(row[36] or 1), section_instance_id=row[37] or "",
             )
         )
 
-    return facts
+    return facts + _mud_groups(db, organization_id, mud_lines)
 
 
 def _model_to_target(row: CostReconciliation) -> TargetSpec:
@@ -739,12 +821,16 @@ def resolve_portfolio_cost_reconciliation(
     if not include_draft:
         stmt = stmt.where(CostReconciliation.status == "finalized")
 
+    stmt = stmt.where((CostReconciliation.item_kind != "mud_section") | (CostReconciliation.status == "finalized"))
     rows = list(db.scalars(stmt.order_by(CostReconciliation.reconciliation_code.asc())).all())
     if not rows:
         return ResolutionOutput()
 
     afe_ids = {r.afe_id for r in rows}
-    recorded_lines = _load_recorded_lines(db, organization_id, afe_ids=afe_ids, include_draft=include_draft)
+    recorded_lines = _load_recorded_lines(
+        db, organization_id, afe_ids=afe_ids, include_draft=include_draft,
+        include_mud=any(r.item_kind == "mud_section" for r in rows),
+    )
     specs = [_model_to_spec(r) for r in rows]
     return resolve_reconciliation_deltas(specs, recorded_lines, date_from=date_from, date_to=date_to)
 
@@ -1196,8 +1282,9 @@ def _resolve_target_metadata(
     target_budget_key: str,
     vendor_id: str | None,
     baseline: DailyCostBaseline | None,
+    unplanned_mud_type: str | None = None,
 ) -> dict[str, Any]:
-    if is_mud_chemical_target(consumable_category, item_kind):
+    if is_mud_chemical_target(consumable_category, item_kind) and item_kind != "mud_section":
         raise HTTPException(status_code=422, detail=MUD_EXCLUSION_MESSAGE)
 
     sec_code = ""
@@ -1286,6 +1373,21 @@ def _resolve_target_metadata(
                     is_afe_planned = True
                     if not resolved_bkey:
                         resolved_bkey = f"service:{afe_line_id}"
+    elif item_kind == "mud_section":
+        source = next((ln for ln in _load_recorded_lines(db, organization_id, afe_ids=[afe.id], include_draft=False)
+                       if ln.item_kind == item_kind and ln.item_id == item_id
+                       and ln.unplanned_section_id == (unplanned_section_id or "")
+                       and (unplanned_section_id or ln.hole_section_id == hole_section_id)), None)
+        if unplanned_mud_type == "BRINE" and scope != "completion":
+            raise HTTPException(status_code=422, detail="Brine requires Completion scope.")
+        if not source or (source.item_code == "Unassigned" and not (unplanned_section_id and unplanned_mud_type)):
+            raise HTTPException(status_code=422, detail="Configure the section mud type and refresh submitted lines.")
+        resolved_kind, item_code, item_name = item_kind, source.item_code, source.item_name
+        if source.item_code == "Unassigned" and unplanned_mud_type:
+            item_code = unplanned_mud_type
+            item_name = item_name.replace("Unassigned", item_code)
+        resolved_bkey = source.budget_key
+        is_afe_planned = not resolved_bkey.startswith("unplanned:")
     else:
         if consumable_category not in ALLOWED_CONSUMABLE_CATEGORIES:
             raise HTTPException(status_code=422, detail=MUD_EXCLUSION_MESSAGE)
@@ -1483,6 +1585,8 @@ def _build_date_line_models(
         usd_amt = std_amt if standard_currency == "USD" else convert_amount(std_amt, usd_fx)
 
         day_lines = by_date.get(dl.cost_date, [])
+        if not day_lines and matched_lines and matched_lines[0].item_kind == "mud_section":
+            raise HTTPException(status_code=422, detail="Select a submitted consumption date for this mud section.")
         if dl.source_line_id:
             t_lines = [
                 ln for ln in day_lines
@@ -2069,30 +2173,11 @@ def workspace(
     recorded_consumables_non_mud = money(max(ZERO, recorded_consumables_all - recorded_mud_total))
     recorded_total = money(recorded_services + recorded_consumables_all + recorded_tangibles + recorded_other)
 
-    # Mud Cost reconciliation delta (lazy import avoids circular import)
-    mud_adj = ZERO
-    has_mud_recon = False
-    try:
-        from app.services import daily_cost as daily_cost_service
-
-        mud_ov = daily_cost_service.mud_reconciliation_overview(
-            db, org_id, include_draft=include_draft
-        )
-        for m in mud_ov:
-            if m.well_id == well.id:
-                m_cur = (m.currency or "").upper()
-                if not mixed_currencies and m_cur and m_cur != std_cur:
-                    continue
-                if active_scope == "completion" and len(selected_afes) == 1:
-                    continue
-                mud_adj = money(mud_adj + money(m.mud_cost_adjustment))
-                has_mud_recon = True
-    except Exception:
-        mud_adj = ZERO
-        has_mud_recon = False
-
-    # Load full-history non-mud recorded lines & active reconciliations for selected AFEs
+    # Technical adjustments follow the selected AFEs, never the whole well twice.
     recorded_lines = _load_recorded_lines(db, org_id, afe_ids=selected_ids, include_draft=include_draft)
+    mud_lines = [ln for ln in recorded_lines if ln.raw_mud_amount is not None]
+    mud_adj = money(sum((ln.standard_amount - ln.raw_mud_amount for ln in mud_lines), ZERO))
+    has_mud_recon = any(ln.item_code != "Unassigned" for ln in mud_lines)
     recon_rows = (
         list(
             db.scalars(
@@ -2366,6 +2451,7 @@ def workspace(
                 consumable_category=ln.consumable_category,
                 item_kind=ln.item_kind,
                 item_id=ln.item_id,
+                hole_section_id=ln.hole_section_id if ln.item_kind == "mud_section" and not is_us else None,
                 unplanned_section_id=ln.unplanned_section_id or None,
             )
             _ensure_item(
@@ -2383,15 +2469,15 @@ def workspace(
                     "item_id": ln.item_id,
                     "is_unplanned_section": is_us,
                     "unplanned_section_id": ln.unplanned_section_id or None,
-                    "hole_section_id": None,
+                    "hole_section_id": ln.hole_section_id if ln.item_kind == "mud_section" and not is_us else None,
                     "charge_category": "",
                     "target_budget_key": ln.budget_key,
                     "is_afe_planned": (not is_us) and (not ln.budget_key.startswith("unplanned:")),
                     "item_code": ln.item_code,
                     "item_name": ln.item_name,
                     "service_group": "",
-                    "section_code": us_code,
-                    "section_name": us_name,
+                    "section_code": ln.section_code if ln.item_kind == "mud_section" else us_code,
+                    "section_name": ln.section_name if ln.item_kind == "mud_section" else us_name,
                     "uom": ln.uom,
                     "vendor_id": ln.vendor_id or None,
                     "vendor_code": ln.vendor_code,
@@ -2535,7 +2621,8 @@ def workspace(
                 target_budget_key=info["target_budget_key"],
                 is_afe_planned=info["is_afe_planned"],
                 is_invoice_only=len(matched) == 0,
-                mud_managed=False,
+                mud_managed=spec.item_kind == "mud_section" and info["item_code"] == "Unassigned" and not spec.unplanned_section_id,
+                raw_mud_amount=money(sum(ln.raw_mud_amount or ZERO for ln in matched)) if spec.item_kind == "mud_section" else None,
                 item_code=info["item_code"],
                 item_name=info["item_name"],
                 service_group=info["service_group"],
@@ -2576,77 +2663,6 @@ def workspace(
     )
 
     eligible_count = len(items_out)
-
-    # Optional read-only Mud Chemicals info row(s) so users see why Mud isn't editable here (D3)
-    if include_mud_notice and mud_rows:
-        mud_by_bucket: dict[tuple[str, str], dict[str, Any]] = {}
-        for m_afe_id, m_us_id, m_sc, m_sn, m_std, m_usd, m_days, m_min, m_max in mud_rows:
-            a = afe_by_id.get(m_afe_id)
-            if not a:
-                continue
-            bkey = (m_afe_id, m_us_id or "")
-            entry = mud_by_bucket.setdefault(
-                bkey,
-                {
-                    "afe": a,
-                    "us_id": m_us_id,
-                    "sec_code": m_sc or "",
-                    "sec_name": m_sn or "",
-                    "std": ZERO,
-                    "usd": ZERO,
-                    "days": 0,
-                    "min_dt": m_min,
-                    "max_dt": m_max,
-                },
-            )
-            entry["std"] = money(entry["std"] + money(m_std))
-            entry["usd"] = money(entry["usd"] + money(m_usd))
-            entry["days"] = max(entry["days"], int(m_days or 0))
-            if m_min and (entry["min_dt"] is None or m_min < entry["min_dt"]):
-                entry["min_dt"] = m_min
-            if m_max and (entry["max_dt"] is None or m_max > entry["max_dt"]):
-                entry["max_dt"] = m_max
-
-        for (m_afe_id, m_us_id), mb in sorted(mud_by_bucket.items()):
-            a = mb["afe"]
-            is_us = bool(m_us_id)
-            sec_lbl = _label_pair(mb["sec_code"], mb["sec_name"])
-            if is_us:
-                sec_lbl = f"{sec_lbl} (Unplanned)" if sec_lbl else "Unplanned section"
-            else:
-                sec_lbl = "Managed in Mud Cost Analysis"
-            row_mud_adj = mud_adj if not is_us else ZERO
-            items_out.append(
-                WorkspaceItemOut(
-                    target_signature=f"mud-managed:{m_afe_id}:{m_us_id}",
-                    afe_id=m_afe_id,
-                    afe_code=a.afe_code,
-                    scope=a.configuration_scope or "drilling",
-                    cost_group="Consumables",
-                    target_kind="consumable_category",
-                    consumable_category="Mud Chemicals",
-                    is_unplanned_section=is_us,
-                    unplanned_section_id=m_us_id or None,
-                    is_afe_planned=not is_us,
-                    is_invoice_only=False,
-                    mud_managed=True,
-                    item_code="MUD_CHEMICALS",
-                    item_name="Mud Chemicals (Unplanned Section)" if is_us else "Mud Chemicals",
-                    section_code=mb["sec_code"],
-                    section_name=mb["sec_name"],
-                    section_label=sec_lbl,
-                    standard_currency=afe_currency_map[m_afe_id][0],
-                    recorded_amount=mb["std"],
-                    recorded_usd=mb["usd"],
-                    recorded_days_count=mb["days"],
-                    first_cost_date=mb["min_dt"],
-                    last_cost_date=mb["max_dt"],
-                    effective_amount=money(mb["std"] + row_mud_adj),
-                    adjustment_amount=row_mud_adj,
-                    variance_vs_afe=ZERO,
-                    blocked_by_reason="Reconciled exclusively in Mud Cost Analysis.",
-                )
-            )
 
     cost_adj_total = money(svc_adj_total + cons_adj_total)
     total_adj = money(mud_adj + cost_adj_total)
@@ -2738,7 +2754,7 @@ def item_dates(
 ) -> CostReconciliationItemDatesOut:
     """Chronological daily breakdown (+ individual lines) for date-wise reconciliation."""
     org_id = user.organization_id
-    if is_mud_chemical_target(consumable_category, item_kind):
+    if is_mud_chemical_target(consumable_category, item_kind) and item_kind != "mud_section":
         raise HTTPException(status_code=422, detail=MUD_EXCLUSION_MESSAGE)
     well, _rig, afe, _scope = _resolve_afe_and_well(db, org_id, well_id, afe_id)
     std_cur, usd_fx, _fx_map, _latest_dt = _afe_currency_and_usd_fx(db, org_id, afe)
@@ -3149,6 +3165,7 @@ def preview_entry(db: Session, user: User, payload: CostReconciliationPreviewIn)
         service_id=payload.service_id,
         consumable_category=payload.consumable_category,
         item_kind=payload.item_kind,
+        unplanned_mud_type=payload.unplanned_mud_type,
         item_id=payload.item_id,
         unplanned_section_id=payload.unplanned_section_id,
         hole_section_id=payload.hole_section_id,
@@ -3287,6 +3304,31 @@ def create_entry(
         )
 
     well, rig, afe, scope = _resolve_afe_and_well(db, org_id, payload.well_id, payload.afe_id)
+    if payload.item_kind == "mud_section":
+        db.execute(select(Afe.id).where(Afe.organization_id == org_id, Afe.id == afe.id).with_for_update())
+    if payload.additional_mud_sections:
+        # Validate every share under the AFE lock. One transaction and one audited
+        # settlement per section, without an extra adjustment for the invoice.
+        available = {ln.item_id: ln for ln in _load_recorded_lines(
+            db, org_id, afe_ids=[afe.id], include_draft=False
+        ) if ln.item_kind == "mud_section"}
+        base = payload.model_copy(update={"additional_mud_sections": [], "mud_invoice_total": None})
+        parts = [base]
+        for share in payload.additional_mud_sections:
+            line = available.get(share.item_id)
+            if not line:
+                raise HTTPException(status_code=409, detail="Mud invoice scope changed. Reload the submitted sections.")
+            parts.append(base.model_copy(update={
+                "item_id": line.item_id, "lump_sum_native_amount": share.amount,
+                "unplanned_section_id": line.unplanned_section_id or None,
+                "hole_section_id": None if line.unplanned_section_id else line.hole_section_id,
+                "expected_technical": share.expected_technical, "unplanned_mud_type": None,
+            }))
+        saved = [create_entry(db, user, part, can_finalize=can_finalize, can_read_invoices=can_read_invoices,
+                              request=request, action_label=action_label, auto_commit=False) for part in parts]
+        if auto_commit:
+            db.commit()
+        return saved[0]
     blocker = well_lifecycle.reconciliation_blocker(well, scope, "creating a cost reconciliation")
     if blocker:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=blocker)
@@ -3304,6 +3346,7 @@ def create_entry(
         service_id=payload.service_id,
         consumable_category=payload.consumable_category,
         item_kind=payload.item_kind,
+        unplanned_mud_type=payload.unplanned_mud_type,
         item_id=payload.item_id,
         unplanned_section_id=payload.unplanned_section_id,
         hole_section_id=payload.hole_section_id,
@@ -3405,6 +3448,13 @@ def create_entry(
     )
     db.add(row)
     _flush(db, operation="creating cost reconciliation")
+    if row.item_kind == "mud_section":
+        if payload.expected_technical is not None and payload.expected_technical != rec_std:
+            raise HTTPException(status_code=409, detail="Technical cost changed. Refresh and review the new amount.")
+        if not matched:
+            raise HTTPException(status_code=409, detail="Mud consumption changed. Refresh the workspace.")
+        db.add_all(MudSettlementSource(reconciliation_id=row.id, line_id=ln.line_id,
+                                       mud_type=row.item_code_snapshot, path_id=ln.path_id or None) for ln in matched)
 
     if payload.reconciliation_mode == "lump_sum":
         ls_native = money(payload.lump_sum_native_amount)
@@ -3714,6 +3764,8 @@ def finalize_entry(
     matched = [ln for ln in recorded_lines if line_matches_target(ln, target)]
     rec_std = money(sum((ln.standard_amount for ln in matched), ZERO))
     rec_usd = money(sum((ln.usd_amount for ln in matched), ZERO))
+    if row.item_kind == "mud_section" and (not matched or rec_std != row.recorded_standard_snapshot):
+        raise HTTPException(status_code=409, detail="Technical mud cost changed. Review and save the agreement again.")
     row.recorded_standard_snapshot = rec_std
     if row.reconciliation_mode == "lump_sum":
         ls_std = money(row.lump_sum_standard_amount)
@@ -3954,6 +4006,14 @@ def restore_entry(
     if conflict:
         raise HTTPException(status_code=409, detail=f"Cannot restore {row.reconciliation_code}: {conflict}")
 
+    if row.item_kind == "mud_section":
+        db.execute(select(Afe.id).where(Afe.organization_id == org_id, Afe.id == row.afe_id).with_for_update())
+        sources = select(MudSettlementSource.line_id).where(MudSettlementSource.reconciliation_id == row.id)
+        if db.scalar(select(MudSettlementSource.line_id)
+                     .join(CostReconciliation, CostReconciliation.id == MudSettlementSource.reconciliation_id)
+                     .where(CostReconciliation.organization_id == org_id, CostReconciliation.is_deleted.is_(False),
+                            MudSettlementSource.line_id.in_(sources)).limit(1)):
+            raise HTTPException(status_code=409, detail="Another mud agreement already covers these lines.")
     row.is_deleted = False
     row.deleted_at = None
     row.status = "draft"
@@ -4194,7 +4254,7 @@ def import_rows(
             cat_map = {c.lower(): c for c in ALLOWED_CONSUMABLE_CATEGORIES}
             cat = cat_map.get(r.consumable_category.strip().lower(), "")
             if not cat:
-                errors.append(CostReconciliationImportError(row=idx, field="consumable_category", message="consumable_category must be 'Cement Additives', 'Fuel', or 'Drill Bits'. Mud Chemicals belong in Mud Cost Analysis."))
+                errors.append(CostReconciliationImportError(row=idx, field="consumable_category", message="consumable_category must be 'Cement Additives', 'Fuel', or 'Drill Bits'. For mud, select a submitted section in Cost Reconciliation."))
                 continue
             tk = r.target_kind.strip().lower()
             if tk == "consumable_category" or (not tk and not r.item_code):

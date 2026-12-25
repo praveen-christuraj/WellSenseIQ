@@ -357,6 +357,8 @@ def test_a36_a41_new_master_item_prices_from_its_history_and_is_never_restated()
         assert Decimal(reread_line["amount"]) == Decimal("100.00")
         assert reread_line["rate_source"] == "supplemental_rate_snapshot"
         assert Decimal(reread.json()["entry"]["total_cost"]) == Decimal("100.00")
+        revised_day = _save(client, headers, entry["id"], {**payload, "consumables": [line_with_id, {**line, "quantity": "2"}]})
+        assert [Decimal(r["amount"]) for r in revised_day["consumables"]] == [Decimal("100"), Decimal("30")]
 
 
 # --------------------------------------------------------------------------- #

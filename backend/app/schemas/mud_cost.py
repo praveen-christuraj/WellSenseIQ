@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.core.precision import Decimal3
 from app.domain.mud_cost import (
+    ACTUAL_COST_MUD_TYPES,
     MUD_COST_LINE_BY_CODE,
     MUD_COST_LINE_CODES,
     MUD_COST_REMARK_REQUIRED_TYPE,
@@ -17,7 +18,7 @@ MudCostCategory = Literal[
 ]
 MudCostBalanceView = Literal["daily", "monthly", "section", "inception"]
 MudCostLossView = Literal["daily", "monthly", "section", "inception"]
-MudCostMudType = Literal["WBM", "OBM", "SOBM", "OTHERS"]
+MudCostMudType = Literal["BRINE", "WBM", "OBM", "SOBM", "OTHERS"]
 MAX_QUANTITY = Decimal("999999999999999.999")
 
 
@@ -293,7 +294,7 @@ class MudCostSectionSettingIn(_Strict):
 
     The server resolves the section snapshots and the currency; the browser only
     sends the scope, the selected mud type, the remark and the rate. OTHERS is
-    the only type whose remark is mandatory, and every non-WBM type must carry a
+    the only type whose remark is mandatory, and each oil-based or Other type must carry a
     positive base rate because it drives the reconciliation arithmetic.
     """
 
@@ -313,7 +314,7 @@ class MudCostSectionSettingIn(_Strict):
     def required_fields_for_type(self):
         if self.mud_type == MUD_COST_REMARK_REQUIRED_TYPE and not self.remarks.strip():
             raise ValueError("Remarks are mandatory when the mud type is OTHERS.")
-        if self.mud_type != "WBM" and (self.base_rate is None or self.base_rate <= 0):
+        if self.mud_type not in ACTUAL_COST_MUD_TYPES and (self.base_rate is None or self.base_rate <= 0):
             raise ValueError("Enter a positive Cost/BBL base rate for this mud type.")
         return self
 
@@ -437,6 +438,8 @@ class MudCostReconciliationSectionOut(BaseModel):
 
 
 class MudCostReconciliationOut(BaseModel):
+    commercial_adjustment: Decimal = Decimal("0")
+    commercial_total: Decimal | None = None
     from_date: date | None
     to_date: date | None
     currency: str

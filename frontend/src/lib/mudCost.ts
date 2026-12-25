@@ -3,9 +3,10 @@ import { watTodayIso } from './time'
 export type MudCostCategory = 'opening_stock' | 'receipt' | 'additions' | 'consumption_losses' | 'others' | 'closing_stock'
 export type MudCostBalanceView = 'daily' | 'monthly' | 'section' | 'inception'
 export type MudCostLossView = 'daily' | 'monthly' | 'section' | 'inception'
-export type MudCostMudType = 'WBM' | 'OBM' | 'SOBM' | 'OTHERS'
+export type MudCostMudType = 'BRINE' | 'WBM' | 'OBM' | 'SOBM' | 'OTHERS'
 
 export const MUD_COST_MUD_TYPES: { value: MudCostMudType; label: string; help: string }[] = [
+  { value: 'BRINE', label: 'Brine', help: 'Completion fluid. Cost/BBL uses additions and the recorded chemical cost is retained.' },
   { value: 'WBM', label: 'WBM — Water Based Mud', help: 'Cost/BBL is actual mud chemicals cost divided by additions. The actual cost remains the reconciled cost.' },
   { value: 'OBM', label: 'OBM — Oil Based Mud', help: 'Opening Stock + Extra OBM + Additions form total mud; ALPHA, BETA and Cost/BBL drive the reconciled cost.' },
   { value: 'SOBM', label: 'SOBM — Synthetic Oil Based Mud', help: 'Same reconciliation formula as OBM, using this section’s Cost/BBL base rate. Total mud includes Opening Stock.' },
@@ -13,6 +14,7 @@ export const MUD_COST_MUD_TYPES: { value: MudCostMudType; label: string; help: s
 ]
 
 export const MUD_COST_MUD_TYPE_LABELS: Record<MudCostMudType, string> = {
+  BRINE: 'Brine',
   WBM: 'Water Based Mud',
   OBM: 'Oil Based Mud',
   SOBM: 'Synthetic Oil Based Mud',
@@ -264,6 +266,7 @@ export type MudCostReconciliation = {
   unconfigured_section_count: number; entry_count: number
   latest_cost_per_bbl: string | null; latest_cost_per_bbl_section: string
   latest_cost_per_bbl_date: string | null
+  commercial_total?: string | null; commercial_adjustment?: string
   total_actual_cost: string; total_reconciled_cost: string
   // Mud Chemicals on unplanned sections: outside every planned section, inside the well's mud chemicals total.
   unplanned_actual_cost?: string

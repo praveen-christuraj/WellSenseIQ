@@ -386,6 +386,19 @@ assert.ok(printCalled)
 await act(async () => window.dispatchEvent(new Event('afterprint')))
 assert.equal(document.querySelector('.afe-print-sheet'), null, 'afterprint removes stale output')
 
+// Completion changes only its own daily cover, including in a mixed batch.
+const completionDay = { ...day, progress: { ...day.progress, scope: 'completion' } }
+await act(async () => root.render(<DailyCostPrintSheet coversOnly reports={[
+  { title: 'D', period: 'A', days: [day], reportKind: 'daily' },
+  { title: 'C', period: 'B', days: [completionDay], reportKind: 'daily' },
+  { title: 'W', period: 'C', days: [completionDay], reportKind: 'well' },
+]}/>))
+const covers = [...document.querySelectorAll('.daily-report-cover')]
+assert.deepEqual(covers.map(c => c.querySelectorAll('.dcr-mud-analysis,.dcr-mud-cost,.dcr-loss-matrix').length), [3, 0, 3])
+assert.ok(covers[1].classList.contains('dcr-completion'))
+assert.ok(covers[1].querySelector('.dcr-cost-panel').textContent.includes('Mud Chemicals'))
+assert.ok(covers[1].querySelector('.dcr-bottomline'))
+
 // Bulk printing keeps the first page of each selected report and drops the
 // cumulative schedules, so the pages form one printable file.
 await act(async () => root.render(<DailyCostPrintSheet coversOnly reports={[
@@ -634,14 +647,14 @@ const register = readFileSync('../frontend/src/pages/DailyCostManagement.tsx', '
 for (const forbidden of ['daily-cost/overview', 'StatCard', 'ReactECharts', 'cumulativeById', 'ACTUAL TO DATE']) {
   assert.ok(!register.includes(forbidden), `register does not contain ${forbidden}`)
 }
-for (const retained of ['New daily sheet', 'Well cost analysis', 'label="Well"', 'label="AFE"', '<DataTable', 'Print well costing sheet', 'exportAudit', 'Deleted entries', "headerName: 'CUMULATIVE TO DATE'", "field: 'cumulative_cost'"]) {
+for (const retained of ['New daily sheet', 'Well cost analysis', 'label="Well"', 'label="AFE"', '<DataTable', 'Print well costing sheet', 'exportAudit', 'Deleted entries', "headerName: 'CUMULATIVE ACTUAL'", "headerName: 'CUMULATIVE RECONCILED'", "field: 'cumulative_cost'"]) {
   assert.ok(register.includes(retained), `register retains ${retained}`)
 }
 assert.ok(register.includes("id={deletedView ? 'daily-cost-deleted-panel'"), 'deleted entries have their own rendered grid panel')
 assert.ok(!register.includes('{!deletedView && <Box role="tabpanel"'), 'deleted view is not excluded from the shared table render boundary')
 assert.ok(register.includes('{!deletedView && <Paper variant="outlined"'), 'only active-register filters stay hidden in deleted view')
 const sheetPage = readFileSync('../frontend/src/pages/DailyCostSheet.tsx', 'utf8')
-for (const retained of ["'other_expenses'", 'Less other expenses', 'Other Expenses', 'Assign scope / depth / quantity', 'Cost report lead / lag', 'Lead / lag days', 'validLeadLagDays', 'MudCostMaterialBalance', 'label="Cost on this date"', 'Cumulative cost to date', 'quantityEntryOnly', 'Table total']) {
+for (const retained of ["'other_expenses'", 'Other expenses deducted', 'Other Expenses', 'Assign scope / depth / quantity', 'Cost report lead / lag', 'Lead / lag days', 'validLeadLagDays', 'MudCostMaterialBalance', 'label="Cost on this date"', 'Cumulative cost to date', 'quantityEntryOnly', 'Table total']) {
   assert.ok(sheetPage.includes(retained), `day sheet retains ${retained}`)
 }
 const costingSetsPage = readFileSync('../frontend/src/pages/CostingSets.tsx', 'utf8')

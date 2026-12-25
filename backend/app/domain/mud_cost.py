@@ -17,10 +17,13 @@ class MudCostLineSpec:
     label: str
 
 
-# Every well section is configured once with one mud system. WBM needs no
+ACTUAL_COST_MUD_TYPES = frozenset({"WBM", "BRINE"})
+
+# Every well section is configured once with one mud system. WBM and Brine need no
 # reconciliation arithmetic; the other three follow the same formula and only
 # OTHERS additionally requires a remark explaining the mud system.
 MUD_COST_MUD_TYPES: tuple[tuple[str, str], ...] = (
+    ("BRINE", "Brine"),
     ("WBM", "Water Based Mud"),
     ("OBM", "Oil Based Mud"),
     ("SOBM", "Synthetic Oil Based Mud"),
@@ -160,7 +163,7 @@ class MudCostReconciliation:
     Cost/BBL base rate; ``beta`` adds the actual mud-chemical spend from the
     Daily Cost register, and ``cost_per_bbl`` is beta divided by the total mud.
     ``reconciled_cost`` values the mud that was consumed or lost at that cost
-    per barrel for non-WBM systems. WBM derives Cost/BBL directly from its
+    per barrel for oil-based and Other systems. WBM and Brine derive Cost/BBL directly from its
     actual mud-chemical cost divided by additions and keeps actual cost as its
     reconciled amount. ``None`` means a required denominator is zero or the
     section has no configuration yet.
@@ -189,7 +192,7 @@ def reconcile_mud(
 ) -> MudCostReconciliation:
     """Apply the section-scoped reconciliation formula.
 
-    WBM Cost/BBL is actual mud-chemical cost divided by additions; its actual
+    WBM and Brine Cost/BBL is actual mud-chemical cost divided by additions; its actual
     cost remains the reconciled cost. A section without a mud type returns no
     reconciled figure so the caller can surface the configuration gap instead
     of silently treating it as WBM.
@@ -206,7 +209,7 @@ def reconcile_mud(
         return MudCostReconciliation(
             total_mud=total_mud, alpha=None, beta=None, cost_per_bbl=None, reconciled_cost=None,
         )
-    if mud_type == "WBM":
+    if mud_type in ACTUAL_COST_MUD_TYPES:
         return MudCostReconciliation(
             total_mud=total_mud,
             alpha=None,

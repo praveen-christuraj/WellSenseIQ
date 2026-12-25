@@ -126,7 +126,17 @@ class CostReconciliationBaseIn(_Strict):
         return self
 
 
+class MudInvoiceShare(_Strict):
+    item_id: str = Field(min_length=1, max_length=36)
+    amount: Decimal3 = Field(ge=0, le=MAX_AMOUNT)
+    expected_technical: Decimal3
+
+
 class CostReconciliationCreate(CostReconciliationBaseIn):
+    unplanned_mud_type: Literal["WBM", "OBM", "SOBM", "OTHERS", "BRINE"] | None = None
+    additional_mud_sections: list[MudInvoiceShare] = Field(default_factory=list, max_length=100)
+    mud_invoice_total: Decimal3 | None = Field(default=None, ge=0, le=MAX_AMOUNT)
+    expected_technical: Decimal3 | None = None
     well_id: str = Field(min_length=1, max_length=36)
     afe_id: str = Field(min_length=1, max_length=36)
     cost_group: CostGroupLit
@@ -151,11 +161,22 @@ class CostReconciliationCreate(CostReconciliationBaseIn):
 
     @model_validator(mode="after")
     def _validate_target(self) -> "CostReconciliationCreate":
-        if is_mud_chemical_target(self.consumable_category, self.item_kind):
-            raise ValueError(
-                "Mud Chemicals (both planned and unplanned sections) must be reconciled in "
-                "Mud Cost Analysis (/daily-cost/mud-cost-analysis), not here."
-            )
+        if self.unplanned_mud_type and (self.item_kind != "mud_section" or not self.unplanned_section_id):
+            raise ValueError("Choose a fluid only for an unplanned mud section.")
+        if self.additional_mud_sections or self.mud_invoice_total is not None:
+            shares = self.additional_mud_sections
+            if (self.item_kind != "mud_section" or self.reconciliation_mode != "lump_sum"
+                    or not shares or not self.invoice_number or self.lump_sum_native_amount is None
+                    or len({self.item_id, *(part.item_id for part in shares)}) != len(shares) + 1
+                    or self.mud_invoice_total != self.lump_sum_native_amount + sum(part.amount for part in shares)):
+                raise ValueError("Provide one invoice number and unique mud section amounts totaling the invoice.")
+        if is_mud_chemical_target(self.consumable_category, self.item_kind) or self.item_kind == "mud_section":
+            if not (self.cost_group == "Consumables" and self.consumable_category == "Mud Chemicals"
+                    and self.target_kind == "consumable_item" and self.item_kind == "mud_section"
+                    and self.item_id and bool(self.hole_section_id) != bool(self.unplanned_section_id)
+                    and not self.charge_category and not self.service_id):
+                raise ValueError("Select one submitted mud section and fluid from Cost Reconciliation.")
+            return self
         if self.cost_group == "Services":
             if self.target_kind != "service" or not self.service_id:
                 raise ValueError("Services reconciliation requires target_kind='service' and a valid service_id.")
@@ -169,7 +190,7 @@ class CostReconciliationCreate(CostReconciliationBaseIn):
             if self.consumable_category not in ("Cement Additives", "Fuel", "Drill Bits"):
                 raise ValueError(
                     "Only 'Cement Additives', 'Fuel', and 'Drill Bits' may be reconciled here. "
-                    "Mud Chemicals belong strictly to Mud Cost Analysis."
+                    "For mud use a submitted section target."
                 )
             if self.target_kind == "consumable_item" and not self.item_id:
                 raise ValueError("item_id is required when target_kind='consumable_item'.")
@@ -545,6 +566,7 @@ class WorkspaceSectionOption(BaseModel):
 
 
 class WorkspaceItemOut(BaseModel):
+    raw_mud_amount: Decimal3 | None = None
     target_signature: str
     afe_id: str
     afe_code: str

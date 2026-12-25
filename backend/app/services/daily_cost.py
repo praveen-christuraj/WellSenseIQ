@@ -629,7 +629,7 @@ def _catalogue_rate_as_of(
             if revision.effective_date <= cost_date
         ]
         if qualifying:
-            revision = max(qualifying, key=lambda row: row.revision_number)
+            revision = max(qualifying, key=lambda row: (row.effective_date, row.revision_number)) if kind == "mud_chemical" else max(qualifying, key=lambda row: row.revision_number)
             return (
                 Decimal(revision.unit_rate),
                 (revision.currency or "").upper(),
@@ -664,7 +664,7 @@ def resolve_catalogue_rate(
 ) -> dict[str, Any]:
     """Section 5.5 resolution for one catalogue item on one sheet.
 
-    Order (exact, never "current price wins"):
+    Mud chemicals use the dated price for each new line. For other items:
 
     1. The first original supplemental snapshot whose effective-from instant has
        passed — the exact locked rate. Later master revisions never restate it.
@@ -694,7 +694,19 @@ def resolve_catalogue_rate(
         or "",
     )
     snapshots: list[DailyCostSupplementalRateSnapshot] = []
-    if baseline is not None:
+    # Mud prices are locked per consumption line, never for the life of the well.
+    if kind == "mud_chemical" and baseline is not None and capture_snapshot:
+        db.execute(select(DailyCostWellRateBaseline.id).where(
+            DailyCostWellRateBaseline.id == baseline.id,
+            DailyCostWellRateBaseline.organization_id == organization_id,
+        ).with_for_update())
+    # Legacy undated masters without revision history have no newer authoritative
+    # version. Preserve the exact retained price, including its source precision.
+    legacy_undated = kind == "mud_chemical" and not (
+        getattr(item, "revisions", None) or getattr(item, "effective_date", None)
+        or getattr(item, "current_revision_number", None)
+    )
+    if baseline is not None and (kind != "mud_chemical" or legacy_undated):
         snapshots = list(
             db.scalars(
                 select(DailyCostSupplementalRateSnapshot)
@@ -2425,7 +2437,31 @@ def _normalise_catalogue_line(
     else:
         item_key = f"consumable_category:{line.category}"
         matching_budget = budgets.get(item_key, [])
-    if kind in ("mud_chemical", "cement_additive", "fuel"):
+    if kind == "mud_chemical":
+        budget = matching_budget[0] if matching_budget else None
+        saved = old is not None and old.item_kind == kind and old.item_id == item_id
+        if saved:
+            if old.rate_effective_date and old.rate_effective_date > entry.cost_date:
+                raise HTTPException(status_code=422, detail="The saved mud price starts after this cost date. Review the sheet date.")
+            base_rate, base_currency = Decimal(old.captured_rate), old.currency
+            supplemental_id = old.supplemental_rate_snapshot_id
+            supplemental_revision = old.rate_revision_number
+            supplemental_effective = old.rate_effective_date
+            source = old.rate_source
+            if not old.catalogue_rate_snapshot_id:
+                snapshot = None
+        elif item.is_deleted:
+            raise HTTPException(status_code=422, detail="Choose an active mud chemical.")
+        elif line.override_rate is not None:
+            base_rate, base_currency = (Decimal(snapshot.unit_rate), snapshot.currency) if snapshot else (Decimal("0"), "")
+            source = "daily_override"
+        else:
+            base_rate, base_currency = _lock_supplemental()
+            if line.expected_mud_revision is not None and line.expected_mud_revision != supplemental_revision:
+                raise HTTPException(status_code=409, detail="Mud price changed. Refresh the pricing preview and review the new rate.")
+            source = "supplemental_rate_snapshot"
+            snapshot = None
+    elif kind in ("cement_additive", "fuel"):
         # Bulk AFE allowances are budget envelopes, not unit prices. Price each
         # daily chemical/item from the frozen well catalogue, while mapping the
         # actual to its category allowance so the AFE balance still reconciles.
@@ -2473,6 +2509,8 @@ def _normalise_catalogue_line(
         base_rate, base_currency = _lock_supplemental()
         source = "supplemental_rate_snapshot"
     currency = (line.currency or base_currency).upper()
+    if kind == "mud_chemical" and line.override_rate is None:
+        currency = base_currency.upper()
     if not currency:
         raise HTTPException(status_code=422, detail=f"{label_group} {item_code}: enter a currency")
     if line.override_rate is None and base_currency and currency != base_currency:
@@ -4300,7 +4338,7 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
         actual_by_class[(mud_reconciled_key[0], mud_reconciled_key[1], "Planned")] += reconciled_mud_for_afe
         actual_by_key_today[mud_reconciled_key] += reconciled_mud_today_for_afe
 
-    # ---- Services & non-mud Consumables Cost Reconciliation (overlay) --------
+    # ---- Services & Consumables Cost Reconciliation (overlay) --------
     cost_recon = cost_reconciliation_service.resolve_well_cost_reconciliation(
         db,
         entry.organization_id,
@@ -4317,6 +4355,9 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
     cost_recon_npt_delta = Decimal("0")
     for fact in cost_recon.facts:
         pair = (fact.cost_group, fact.budget_key)
+        if (fact.item_kind == "mud_section" and mud_reconciled_key and not fact.unplanned_section_id
+                and (fact.scope, fact.hole_section_id) in mud_resolved.reconciled_section_keys):
+            pair = mud_reconciled_key
         if pair not in cost_recon_raw_by_key:
             cost_recon_raw_by_key[pair] = _money(actual_by_key[pair])
             cost_recon_raw_today_by_key[pair] = _money(actual_by_key_today[pair])
@@ -4325,7 +4366,7 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
         cls_name = fact.classification or "Planned"
         actual_by_group_class[(fact.cost_group, cls_name)] += d_std
         actual_by_key[pair] += d_std
-        actual_by_class[(fact.cost_group, fact.budget_key, cls_name)] += d_std
+        actual_by_class[(pair[0], pair[1], cls_name)] += d_std
         if fact.cost_date == as_of:
             actual_by_group_today[fact.cost_group] += d_std
             actual_by_key_today[pair] += d_std
@@ -4430,11 +4471,7 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
     raw_actual_to_date = _money(
         actual_to_date - reconciled_mud_for_afe + covered_raw_mud_for_afe - cost_recon_total_delta
     )
-    comparison_mud_for_afe = (
-        _money(actual_by_key[mud_reconciled_key])
-        if mud_reconciled_key is not None
-        else _money(raw_mud_for_afe)
-    )
+    comparison_mud_for_afe = _money(raw_mud_for_afe - covered_raw_mud_for_afe + reconciled_mud_for_afe)
     # ---- LIH Cost Register ---------------------------------------------------
     # The register is manual and lives outside the daily cost groups. Its cost is
     # added to the actual cost and deducted from the AFE amount explicitly, so
@@ -4681,6 +4718,9 @@ def update_entry_date(
                 )
                 previous_date = entry.cost_date
                 previous_code = entry.daily_cost_code
+                if any(ln.item_kind == "mud_chemical" and ln.rate_effective_date
+                       and ln.rate_effective_date > data.cost_date for ln in entry.consumable_lines):
+                    raise HTTPException(status_code=422, detail="Review mud prices before moving the sheet before their effective date.")
                 entry.cost_date = data.cost_date
                 context = _Worksheets(db, entry)
                 _validate_dated_posting(context)
@@ -5447,6 +5487,15 @@ def reopen_entry(
                 ),
             )
         reopened_at = _now()
+        if any(line.item_kind == "mud_chemical" for line in entry.consumable_lines):
+            from app.models.cost_reconciliation import CostReconciliation, MudSettlementSource
+            db.execute(select(Afe.id).where(Afe.id == entry.afe_id, Afe.organization_id == entry.organization_id).with_for_update())
+            if db.scalar(select(MudSettlementSource.line_id)
+                         .join(CostReconciliation, CostReconciliation.id == MudSettlementSource.reconciliation_id)
+                         .where(CostReconciliation.organization_id == entry.organization_id,
+                                CostReconciliation.is_deleted.is_(False),
+                                MudSettlementSource.line_id.in_([ln.id for ln in entry.consumable_lines])).limit(1)):
+                raise HTTPException(status_code=409, detail="Remove the mud agreement before reopening its source sheet.")
         entry.status = "draft"
         for worksheet in _Worksheets(db, entry).rows.values():
             worksheet.status = "draft"
@@ -5708,7 +5757,7 @@ def overview(db: Session, organization_id: str, user: User) -> DailyCostOverview
                 if d >= start and d_adj != 0:
                     trend_mud_deltas[(d, w_cur)] += d_adj
 
-    # Services & non-mud Consumables cost reconciliation portfolio overlay
+    # Services & Consumables cost reconciliation portfolio overlay
     ov_recon = cost_reconciliation_service.resolve_portfolio_cost_reconciliation(
         db, organization_id, include_draft=True,
     )
@@ -7199,7 +7248,7 @@ def well_cost_summary(
                 ))
 
     has_mud_reconciliation = bool(mud_resolved is not None and mud_resolved.available)
-    # ---- Services & non-mud Consumables cost reconciliation (overlay) -------
+    # ---- Services & Consumables cost reconciliation (overlay) -------
     cost_recon = cost_reconciliation_service.resolve_well_cost_reconciliation(
         db,
         organization_id,
@@ -7675,6 +7724,9 @@ def well_cost_summary(
     summary_cr_raw_today: dict[str, Decimal] = {}
     for fact in cost_recon.facts:
         f_key = fact.budget_key
+        if (fact.item_kind == "mud_section" and summary_mud_key and not fact.unplanned_section_id
+                and (fact.scope, fact.hole_section_id) in mud_resolved.reconciled_section_keys):
+            f_key = summary_mud_key
         if f_key not in summary_cr_raw:
             summary_cr_raw[f_key] = _money(actual_by_key.get(f_key, Decimal("0")))
             summary_cr_raw_today[f_key] = _money(actual_today_by_key.get(f_key, Decimal("0")))

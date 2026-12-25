@@ -626,7 +626,7 @@ class AfePathAssignment(Base):
 
 
 class DailyCostSupplementalRateSnapshot(Base):
-    """Immutable supplemental price for an item absent from the original lock.
+    """Immutable price for a post-lock item or a dated mud consumption revision.
 
     Created at the first committed use of a catalogue item that was added after
     the well's rate-baseline lock (section 5.5).  The original lock rows are

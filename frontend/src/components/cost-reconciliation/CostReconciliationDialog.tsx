@@ -109,6 +109,10 @@ export function CostReconciliationDialog({
   const [inputCurrency, setInputCurrency] = useState('USD')
   const [exchangeRate, setExchangeRate] = useState('1.000')
   const [usdExchangeRate, setUsdExchangeRate] = useState('1.000')
+  const [unplannedFluid, setUnplannedFluid] = useState('')
+  const needsFluid = !existing && item?.item_kind === 'mud_section' && item.is_unplanned_section && item.item_code === 'Unassigned'
+  const [mudShares, setMudShares] = useState<Record<string, string>>({})
+  const [invoiceTotal, setInvoiceTotal] = useState('')
   const [lumpSumAmount, setLumpSumAmount] = useState('')
   const [dateDrafts, setDateDrafts] = useState<Record<string, DateDraftEntry>>({})
 
@@ -179,6 +183,9 @@ export function CostReconciliationDialog({
     setChargeCategory(existing?.charge_category || item?.charge_category || '')
 
     const initMode: ReconciliationMode = existing?.reconciliation_mode || 'lump_sum'
+    setUnplannedFluid('')
+    setMudShares({})
+    setInvoiceTotal('')
     setMode(initMode)
     setAllocationMethod(existing?.allocation_method || 'proportional')
     setEffectiveDate(
@@ -402,6 +409,7 @@ export function CostReconciliationDialog({
       linked_invoice_id: linkedInvoiceId,
       vendor_id: vendorId,
       remarks: remarks.trim(),
+      unplanned_mud_type: needsFluid ? unplannedFluid : undefined,
       finalize: forFinalize,
     }
   }
@@ -444,7 +452,7 @@ export function CostReconciliationDialog({
       inputCurrency,
       exchangeRate,
       usdExchangeRate,
-      lumpSumAmount,
+      lumpSumAmount, unplannedFluid, mudShares, invoiceTotal,
       dateDrafts,
       invoiceStage,
       proformaRef,
@@ -459,7 +467,7 @@ export function CostReconciliationDialog({
     [
       afeId, costGroup, targetKind, serviceId, consumableCategory, consumableId, sectionKey,
       mode, allocationMethod, effectiveDate, inputCurrency, exchangeRate, usdExchangeRate,
-      lumpSumAmount, dateDrafts, invoiceStage, proformaRef, proformaAmount, invoiceNumber,
+      lumpSumAmount, unplannedFluid, mudShares, invoiceTotal, dateDrafts, invoiceStage, proformaRef, proformaAmount, invoiceNumber,
       invoiceDate, linkedInvoiceId, vendorId, remarks, saveAndFinalize,
     ],
   )
@@ -477,6 +485,15 @@ export function CostReconciliationDialog({
       setLumpSumAmount(String(suggested))
     }
   }
+
+  const otherSections = !existing && item?.item_kind === 'mud_section' && mode === 'lump_sum'
+    ? workspace.items.filter(row => row.item_kind === 'mud_section' && row.afe_id === afeId &&
+        row.item_code !== 'Unassigned' && row.item_id && row.item_id !== item.item_id && !row.reconciliation && !row.mud_managed)
+    : []
+  const shares = otherSections.filter(row => mudShares[row.item_id!]?.trim()).map(row => ({
+    item_id: row.item_id!, amount: mudShares[row.item_id!], expected_technical: row.recorded_amount,
+  }))
+  const allocated = shares.reduce((sum, share) => sum + num(share.amount), num(lumpSumAmount))
 
   const handleSubmit = async () => {
     setError('')
@@ -528,7 +545,17 @@ export function CostReconciliationDialog({
           finalize: doFinalize,
         })
       } else {
-        saved = await costReconciliationApi.create(buildCreatePayload(doFinalize))
+        const payload = buildCreatePayload(doFinalize)
+        if (item?.item_kind === 'mud_section') payload.expected_technical = item.recorded_amount
+        if (shares.length) {
+          if (!invoiceNumber.trim() || !invoiceTotal.trim() || Math.abs(allocated - num(invoiceTotal)) >= 0.0005) {
+            setError('Enter the invoice number and allocate its exact total across sections.')
+            return
+          }
+          payload.additional_mud_sections = shares
+          payload.mud_invoice_total = invoiceTotal
+        }
+        saved = await costReconciliationApi.create(payload)
       }
       onSaved(saved)
     } catch (err) {
@@ -641,7 +668,7 @@ export function CostReconciliationDialog({
             </Box>
             <Box display="flex" gap={3} flexWrap="wrap">
               <Box>
-                <Typography fontSize={10.5} fontWeight={700} color="text.secondary">RECORDED DAILY</Typography>
+                <Typography fontSize={10.5} fontWeight={700} color="text.secondary">{(existing?.item_kind ?? item?.item_kind) === 'mud_section' ? 'TECHNICAL MUD COST' : 'RECORDED DAILY'}</Typography>
                 <Typography fontSize={14} fontWeight={700} sx={{ fontFamily: 'var(--wcp-font-mono)' }}>
                   {fmtMoney(liveRecorded, standardCurrency)}
                 </Typography>
@@ -784,7 +811,7 @@ export function CostReconciliationDialog({
             </Grid>
             {costGroup === 'Consumables' && (
               <Typography fontSize={11.5} color="text.secondary" sx={{ mt: 1 }}>
-                All <strong>Mud Chemicals</strong> (planned and unplanned sections) are reconciled exclusively in{' '}
+                For mud, select a submitted section in the workspace. Technical calculations are available in{' '}
                 <RouterLink to="/daily-cost/mud-cost-analysis">Mud Cost Analysis</RouterLink>.
               </Typography>
             )}
@@ -870,6 +897,28 @@ export function CostReconciliationDialog({
           </Alert>
         )}
 
+        {needsFluid && <TextField select required label="Unplanned section mud type" value={unplannedFluid}
+          onChange={e => setUnplannedFluid(e.target.value)}>
+          {['WBM', 'OBM', 'SOBM', 'OTHERS', ...(item.scope === 'completion' ? ['BRINE'] : [])].map(fluid =>
+            <MenuItem key={fluid} value={fluid}>{fluid === 'BRINE' ? 'Brine' : fluid}</MenuItem>)}
+        </TextField>}
+        {otherSections.length > 0 && <details>
+          <summary>Split one invoice across mud sections on this AFE</summary>
+          <Typography variant="body2" sx={{ my: 1 }}>
+            Enter this section’s share below as the final reconciled total. Leave unused sections blank.
+            Each included section is saved separately under the same invoice number.
+          </Typography>
+          <Box display="flex" flexWrap="wrap" gap={2}>
+            <TextField label={`Invoice total (${inputCurrency})`} type="number" size="small"
+              value={invoiceTotal} onChange={e => setInvoiceTotal(e.target.value)}
+              helperText={`Allocated ${fmtMoney(allocated, inputCurrency)}`}/>
+            {otherSections.map(row => <TextField key={row.item_id} label={row.item_name} type="number"
+              size="small" value={mudShares[row.item_id!] ?? ''}
+              inputProps={{ min: 0, step: '0.001' }}
+              helperText={`Technical ${fmtMoney(row.recorded_amount, standardCurrency)}`}
+              onChange={e => setMudShares({ ...mudShares, [row.item_id!]: e.target.value })}/>)}
+          </Box>
+        </details>}
         {/* Mode-specific editor */}
         {mode === 'lump_sum' ? (
           <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
@@ -1071,7 +1120,7 @@ export function CostReconciliationDialog({
               variant="outlined"
               startIcon={previewLoading ? <CircularProgress size={14} /> : <CalculateOutlined />}
               onClick={runPreview}
-              disabled={!targetReady || previewLoading}
+              disabled={!targetReady || previewLoading || shares.length > 0}
             >
               Preview allocation
             </Button>
