@@ -145,7 +145,7 @@ class CookieJar {
         httpOnly: cookie.httpOnly,
         hostOnly: hostOnly,
         expiresAt: expiresAt,
-        sameSite: _describeSameSite(cookie.sameSite),
+        sameSite: _describeSameSite(cookie.sameSite?.name),
       );
     }
   }

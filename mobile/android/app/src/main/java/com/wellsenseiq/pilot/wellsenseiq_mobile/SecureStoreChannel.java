@@ -101,7 +101,7 @@ final class SecureStoreChannel implements MethodChannel.MethodCallHandler {
         }
     }
 
-    private String read() {
+    private String read() throws IOException {
         SharedPreferences preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String stored = preferences.getString(PREF_KEY, null);
         if (stored == null || stored.isEmpty()) {

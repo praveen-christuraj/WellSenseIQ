@@ -6,7 +6,6 @@ import 'package:wellsenseiq_mobile/core/config/app_config.dart';
 import 'package:wellsenseiq_mobile/core/errors/app_failure.dart';
 import 'package:wellsenseiq_mobile/core/filters/filter_context.dart';
 import 'package:wellsenseiq_mobile/core/http/api_client.dart';
-import 'package:wellsenseiq_mobile/features/dashboard/data/dashboard_models.dart';
 import 'package:wellsenseiq_mobile/core/http/api_request.dart';
 import 'package:wellsenseiq_mobile/core/http/credential_store.dart';
 import 'package:wellsenseiq_mobile/core/http/http_api_client.dart';
@@ -162,6 +161,9 @@ void main() {
     int refreshCount = 0;
     int dashboardCount = 0;
     final ClientFixture fixture = buildClient((FakeCall call) {
+      if (call.path == '/api/v1/auth/login') {
+        return jsonOk(loginPayload('token-1'), cookies: <Cookie>[authCookie('refresh-1')]);
+      }
       if (call.path == '/api/v1/auth/refresh') {
         refreshCount += 1;
         return jsonOk(loginPayload('token-2'), cookies: <Cookie>[authCookie('refresh-2')]);
@@ -187,6 +189,9 @@ void main() {
   test('parallel 401s produce a single refresh (one renewal in flight)', () async {
     int refreshCount = 0;
     final ClientFixture fixture = buildClient((FakeCall call) {
+      if (call.path == '/api/v1/auth/login') {
+        return jsonOk(loginPayload('token-1'), cookies: <Cookie>[authCookie('refresh-1')]);
+      }
       if (call.path == '/api/v1/auth/refresh') {
         refreshCount += 1;
         return jsonOk(loginPayload('token-2'), cookies: <Cookie>[authCookie('refresh-3')]);

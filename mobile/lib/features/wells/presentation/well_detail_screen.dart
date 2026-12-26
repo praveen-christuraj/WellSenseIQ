@@ -11,7 +11,6 @@ import '../../../app/theme/design_tokens.dart';
 import '../../../core/format/money_format.dart';
 import '../../../core/time/timestamps.dart';
 import '../../../shared/charts/chart_data_table.dart';
-import '../../../shared/charts/chart_models.dart';
 import '../../../shared/layout/responsive.dart';
 import '../../../shared/state/pilot_loader.dart';
 import '../../../shared/widgets/chart_panel.dart';

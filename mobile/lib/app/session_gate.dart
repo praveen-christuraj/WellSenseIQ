@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 
 import '../core/auth/session_manager.dart';
 import '../core/filters/filter_scope.dart';
-import '../core/auth/session_user.dart';
 import '../features/auth/presentation/access_explanation_screen.dart';
 import '../features/auth/presentation/password_blocked_screen.dart';
 import '../features/auth/presentation/sign_in_screen.dart';

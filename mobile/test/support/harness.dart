@@ -25,7 +25,7 @@ const String expiredEmail = 'expired@wellsenseiq.example';
 
 /// Reads a fixture from the repository instead of the asset bundle, so the test
 /// does not depend on how `flutter test` resolves assets.
-Future<String> readFixtureFile(String path) => File(path).readAsString();
+Future<String> readFixtureFile(String path) async => File(path).readAsStringSync();
 
 FixtureApi fixtureApi({Duration latency = Duration.zero}) => FixtureApi(
       assetReader: readFixtureFile,

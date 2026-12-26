@@ -15,7 +15,7 @@ void main() {
     api = fixtureApi();
   });
 
-  Future<void> signIn(String email) => api.logIn(
+  Future<ApiSession> signIn(String email) => api.logIn(
         organization: 'pilot-demo',
         email: email,
         password: fixturePassword,

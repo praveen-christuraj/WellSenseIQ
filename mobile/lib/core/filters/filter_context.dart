@@ -130,7 +130,7 @@ class FilterContext {
       preset: preset,
       from: from,
       to: to,
-      rigId: keepRig ? rigId : wellRigId!,
+      rigId: keepRig ? rigId : wellRigId,
       wellId: value,
       currency: currency,
       includeDrafts: includeDrafts,

@@ -9,7 +9,6 @@ import 'package:flutter/material.dart';
 
 import '../core/auth/session_user.dart';
 import '../core/time/timestamps.dart';
-import '../core/http/api_client.dart';
 import '../features/dashboard/presentation/dashboard_screen.dart';
 import '../features/home/presentation/home_screen.dart';
 import '../features/wells/presentation/well_list_screen.dart';

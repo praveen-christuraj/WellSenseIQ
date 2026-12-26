@@ -176,7 +176,7 @@ class Decimal implements Comparable<Decimal> {
   Decimal _normalised() {
     var value = unscaled;
     var digits = scale;
-    const ten = BigInt.from(10);
+    final ten = BigInt.from(10);
     while (digits > 0 && value % ten == BigInt.zero) {
       value = value ~/ ten;
       digits -= 1;

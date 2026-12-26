@@ -69,7 +69,7 @@ class SectionCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (actions != null) ...<Widget>[const PilotGaps.inlineSm, actions!],
+                if (actions != null) ...<Widget>[PilotGaps.inlineSm, actions!],
               ],
             ),
           ),
