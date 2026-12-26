@@ -25,7 +25,7 @@ Reports (stages E/F) are deliberately not offered rather than shown as dead ends
 |---|---|
 | Branch | `arena/c7e3e6f9-wellsenseiq` (never merged, never force-pushed) |
 | Base | `main` @ `157f9ea` |
-| Commits | see `git log --oneline main..arena/c7e3e6f9-wellsenseiq` |
+| Commits | `5e02c3c` implementation (app, tests, runner, docs) + a docs follow-up recording it |
 | Files touched outside `mobile/` and `docs/mobile/` | **none** |
 | Backend, database, Docker, ports, workflows | **untouched** |
 
