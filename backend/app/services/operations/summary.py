@@ -381,6 +381,8 @@ def well_operation_summary(
 
         day_position = lag_by_report.get(r.id)
         day_lag = day_position["lag_days"] if day_position else None
+        if r.scope == "completion" and r.status in analytics.VERIFIED and day_position is None:
+            latest_position = None
         if day_position is not None:
             latest_position = {**day_position, "scope": r.scope}
 

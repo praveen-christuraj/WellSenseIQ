@@ -1136,8 +1136,35 @@ def close_item(
         raise HTTPException(
             409, "A skipped activity cannot be closed: it will never be done. Un-skip it first."
         )
-    if getattr(item, "closed_at", None) is not None:
+    linked = None
+    if data.link_only and (not data.completion_report_date or not item.closed_at
+                           or item.close_source != "confirmed" or item.closed_by_report_id
+                           or data.actual_hours is not None):
+        raise HTTPException(409, "Only an unlinked manual close can be associated with a report.")
+    if item.closed_at and not data.link_only:
         raise HTTPException(409, "This activity is already closed.")
+    if data.completion_report_date:
+        if baseline.scope != "completion":
+            raise HTTPException(422, "Completion report dates apply only to completions.")
+        candidates = db.scalars(select(OpsDailyReport).where(
+            OpsDailyReport.organization_id == organization_id,
+            OpsDailyReport.well_id == baseline.well_id,
+            OpsDailyReport.scope == "completion",
+            OpsDailyReport.report_date == data.completion_report_date,
+            OpsDailyReport.is_current.is_(True),
+            OpsDailyReport.is_deleted.is_(False),
+            OpsDailyReport.status.in_(reports_svc.CONFIRMED_STATUSES),
+        )).all()
+        eligible = []
+        for candidate in candidates:
+            if not candidate.period_end_at or getattr(reports_svc._baseline_for(db, candidate), "id", None) != baseline.id:
+                continue
+            evidence = _ledger(db, baseline, on_report_id=candidate.id)
+            if any(c.item_id == item.id and (c.held_hours or 0) > 0 for c in evidence.codes):
+                eligible.append(candidate)
+        if len(eligible) != 1:
+            raise HTTPException(422, "Select a date with exactly one verified report logging this activity on this programme.")
+        linked = eligible[0]
 
     # The evidence an engineer closes on is every hour recorded against the
     # activity, drafts included — they are closing what is on the screen. The close
@@ -1172,23 +1199,25 @@ def close_item(
         )
 
     now = datetime.now(UTC)
-    item.closed_at = now
-    item.auto_close_suppressed = False
-    item.closed_by = _actor(user)[:255]
-    item.close_source = "confirmed"
-    item.close_note = note[:500]
-    item.closed_by_report_id = None
-    # Hours typed at the close are kept only for an activity with no daily-report
-    # line of its own. Where lines exist they are the record, so a correction or a
-    # late submission keeps moving the verdict instead of being frozen here — which
-    # is also why typing hours that disagree with the log asks for a note.
-    item.closed_actual_hours = (
-        rounded(actual) if state_before.line_count == 0 else None
-    )
+    item.closed_by_report_id = linked.id if linked else None
+    if not data.link_only:
+        item.closed_at = now
+        item.auto_close_suppressed = False
+        item.closed_by = _actor(user)[:255]
+        item.close_source = "confirmed"
+        item.close_note = note[:500]
+        # Hours typed at the close are kept only for an activity with no daily-report
+        # line of its own. Where lines exist they are the record, so a correction or a
+        # late submission keeps moving the verdict instead of being frozen here — which
+        # is also why typing hours that disagree with the log asks for a note.
+        item.closed_actual_hours = (
+            rounded(actual) if state_before.line_count == 0 else None
+        )
     item.updated_at = now
-    reports_svc._recompute_baseline(
-        db, baseline, f"programme {baseline.label or f'v{baseline.version_no}'}"
-    )
+    if not data.link_only:
+        reports_svc._recompute_baseline(
+            db, baseline, f"programme {baseline.label or f'v{baseline.version_no}'}"
+        )
     # Answer on the same evidence the close was made on: for an activity whose
     # hours sit on drafts, the confirmed-only ledger would show no actual at all and
     # report the whole plan as a lead.
@@ -1203,8 +1232,10 @@ def close_item(
         entity_id=baseline.id,
         entity_label=baseline.label,
         summary=(
-            f"Closed sequence {item.sequence_no} ({item.description[:80]}) at {actual} h: "
-            f"variance {state.variance_hours if state else '—'} h"
+            ("Linked existing closure " if data.link_only else "Closed ")
+            + f"sequence {item.sequence_no} ({item.description[:80]}) at {actual} h: "
+            + (f"report {linked.id} ({linked.report_date}) · " if linked else "")
+            + f"variance {state.variance_hours if state else '—'} h"
             + (f" — {note[:200]}" if note else "")
         ),
         request=request,
@@ -1227,6 +1258,7 @@ def close_item(
         "slow_progress_hours": state.slow_progress_hours if state else None,
         "provenance": _provenance(state),
         "summary": (
+            f"Sequence {item.sequence_no} linked to {linked.report_date}" if data.link_only else
             f"Sequence {item.sequence_no} closed · {state.comparison if state else 'on'} "
             f"{abs(state.variance_hours) if state and state.variance_hours is not None else 0} h "
             f"({state.variance_days if state else 0} d)"
@@ -1458,6 +1490,7 @@ def timeline_rollup(db: Session, organization_id: str, plan_id: str, user: User)
                 "remaining_hours": row.remaining_hours,
                 "close_suggested": row.close_suggested,
                 "closed_at": row.closed_at,
+                "has_closure_report": bool(row.closed_by_report_id),
                 "close_source": row.close_source,
                 "close_note": row.close_note,
                 "saved_planned_hours": row.saved_planned_hours,
@@ -1605,9 +1638,24 @@ def _schedule_position(
         return None, "only relative elapsed days from the first submitted period; enter a milestone origin or programme start"
     if ledger is None:
         ledger = reports_svc._ledger(db, baseline)
+    checkpoint = report.completed_plan_item_id
+    source = ""
+    if baseline.scope == "completion":
+        history = db.scalars(select(OpsDailyReport).where(
+            OpsDailyReport.organization_id == baseline.organization_id,
+            OpsDailyReport.well_id == baseline.well_id,
+            OpsDailyReport.scope == baseline.scope,
+            OpsDailyReport.is_deleted.is_(False),
+            OpsDailyReport.is_current.is_(True),
+            OpsDailyReport.status.in_(analytics.VERIFIED),
+        )).all()
+        progress = analytics.completion_checkpoints(history, baseline, ledger)
+        checkpoint, source = progress.get(report.id, (None, ""))
+        ledger = None
     reading = schedule.position(
         rows,
-        checkpoint_item_id=report.completed_plan_item_id,
+        checkpoint_item_id=checkpoint,
+        checkpoint_basis=source,
         elapsed_days=elapsed,
         elapsed_basis=basis,
         ledger=ledger,

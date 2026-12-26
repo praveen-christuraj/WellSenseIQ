@@ -184,6 +184,8 @@ export function RowInspector({
       )}
       {mode === 'close' && (
         <ClosePanel
+          key={code?.item_id}
+          completion={scope === 'completion'}
           planId={codes?.plan_version_id ?? ''}
           code={code}
           editable={editable}
@@ -1002,12 +1004,14 @@ function SkipPanel({
  * will use, including where a lag came from.
  */
 function ClosePanel({
+  completion,
   planId,
   code,
   editable,
   onClosePanel,
   onAction,
 }: {
+  completion: boolean
   /** The plan version every close is recorded against. */
   planId: string
   code:
@@ -1026,6 +1030,7 @@ function ClosePanel({
   onAction: (message: string) => void
 }) {
   const [note, setNote] = useState('')
+  const [reportDate, setReportDate] = useState('')
   const [hoursInput, setHoursInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -1057,6 +1062,9 @@ function ClosePanel({
               ? `${hours(planned)} h planned − ${hours(logged)} h logged = lag of ${Math.abs(variance).toFixed(3)} h (${(variance / 24).toFixed(3)} d), planned overrun${code.slow_progress_hours && Number(code.slow_progress_hours) > 0 ? ' — flagged slow progress' : ' — no NPT or UPA required'}.`
               : `${hours(planned)} h planned, ${hours(logged)} h logged — exactly on plan.`}
       </Alert>
+      {completion && <TextField type="date" size="small" label="Completion report date" InputLabelProps={{ shrink: true }}
+          value={reportDate} onChange={(e) => setReportDate(e.target.value)}
+          helperText="Confirm the verified report where this activity finished. Leave blank for a closure without historical attribution." />}
       <TextField
         size="small"
         label="Actual hours to close on"
@@ -1093,6 +1101,7 @@ function ClosePanel({
             setError('')
             try {
               const result = await closeSequence(planId, code.item_id, {
+                completion_report_date: reportDate || undefined,
                 actual_hours: hoursInput.trim() || null,
                 note: note.trim(),
               })

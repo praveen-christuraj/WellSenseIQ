@@ -94,7 +94,9 @@ export function buildTimeDepthOption(
     activity ? point.activity_no ?? null : point.depth_m
   return {
     animation: false,
-    tooltip: { trigger: 'axis', confine: true },
+    tooltip: activity
+      ? { trigger: 'item', renderMode: 'richText', confine: true, formatter: '{a}\n{b}' }
+      : { trigger: 'axis', confine: true },
     textStyle: { color: colors.axis },
     grid: { left: 24, right: 28, top: 48, bottom: 54, containLabel: true },
     legend: { top: 2, type: 'scroll', textStyle: { color: colors.axis } },
@@ -111,10 +113,12 @@ export function buildTimeDepthOption(
         : v.toLocaleString('en-US', { maximumFractionDigits: 1 }) },
     },
     series: [
-      { name: 'Active plan', type: 'line', connectNulls: false, color: colors.planned,
-        data: data.plan.map(p => [p.cum_days, y(p)]) },
-      { name: 'Actual', type: 'line', color: colors.actual,
-        data: data.actual.map(p => ({ value: [p.cum_days, y(p)], chartRowId: p.report_id })) },
+      { name: 'Active plan', type: 'line', step: activity ? 'end' : false, connectNulls: false, color: colors.planned,
+        data: data.plan.map(p => activity
+          ? { name: `Day ${p.cum_days} · Activity ${p.activity_no} · ${p.label}`, value: [p.cum_days, y(p)] }
+          : [p.cum_days, y(p)]) },
+      { name: 'Actual', type: 'line', step: activity ? 'end' : false, color: colors.actual,
+        data: data.actual.map(p => ({ name: activity ? `${p.report_date ?? ''} · Day ${p.cum_days} · Activity ${p.activity_no} · ${p.label}` : undefined, value: [p.cum_days, y(p)], chartRowId: p.report_id })) },
       ...(!activity ? [{ name: 'ROP projection', type: 'line' as const, color: colors.adjusted,
         lineStyle: { type: 'dashed' as const }, data: data.projection.map(p => [p.cum_days, p.depth_m]) }] : []),
     ],

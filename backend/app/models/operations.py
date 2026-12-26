@@ -923,7 +923,7 @@ class OpsPlanItem(Base):
     closed_by: Mapped[str] = mapped_column(String(255), default="", server_default="", nullable=False)
     close_source: Mapped[str] = mapped_column(String(24), default="", server_default="", nullable=False)
     close_note: Mapped[str] = mapped_column(String(500), default="", server_default="", nullable=False)
-    #: Report whose submission auto-closed this item (``system-overrun``), if any.
+    #: Auto-close origin or verified completion report explicitly linked by the reviewer.
     closed_by_report_id: Mapped[str | None] = mapped_column(
         ForeignKey(
             "ops_daily_reports.id",

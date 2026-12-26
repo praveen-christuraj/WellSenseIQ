@@ -194,6 +194,25 @@ def dashboard(db, organization_id, well_id=None, rig_id=None, date_from=None, da
         lag = ordered[0]["lag_days"] if ordered else None
         lag_basis = ordered[0].get("elapsed_basis", "") if ordered else ""
         lag_source = ordered[0].get("source", "") if ordered else ""
+        if scope == "completion":
+            latest = next((r for r in reports if r.status in VERIFIED), None)
+            row = recorded.get(latest.id) if latest else None
+            point = next((a for a in td["actual"] if latest and a["report_id"] == latest.id), None)
+            lag = row["lag_days"] if row else None
+            lag_source = ""
+            if not latest:
+                lag_basis = "No submitted or approved completion report in selected dates"
+            elif row:
+                lag_basis = f"{latest.report_date} · {row['baseline']} · activity {point['activity_no']}"
+                lag_source = f"{row['source']} · {row['elapsed_basis']}"
+            elif not td["plan"] and not latest.baseline_plan_id:
+                lag_basis = "Activate a completion programme"
+            elif not point:
+                lag_basis = "Check completion start against report cut-off"
+            elif point["basis"] == schedule.BASIS_FIRST_REPORT:
+                lag_basis = "Set completion start or programme start"
+            else:
+                lag_basis = "Confirm the completed activity or link its closure to a report"
         from app.services.operations import reports as reports_svc
 
         active_baseline = active_plan(db, organization_id, well_id, scope)
@@ -388,6 +407,48 @@ def _recorded_lead_lag_from_time_depth(db, organization_id, well_id, scope, repo
     return {row["report_id"]: row for row in series if row["report_id"] in included}
 
 
+def completion_checkpoints(reports, baseline, ledger):
+    """Resolve one programme at verified report cut-offs, without editing signed reports.
+
+    A reviewer can attribute a late close to a particular report. Never apply a
+    linked close to an earlier report or to a withdrawn/superseded revision.
+    """
+    history = sorted(
+        (r for r in reports if r.period_end_at and (
+            r.baseline_plan_id == baseline.id or (not r.baseline_plan_id and baseline.status == "active")
+        )),
+        key=lambda r: (utc(r.period_end_at), r.report_date, r.id),
+    )
+    codes = {c.item_id: c for c in ledger.codes if c.state != sequence.SKIPPED}
+    seen = set()
+    result = {}
+    last = None
+    for report in history:
+        seen.add(report.id)
+        explicit = codes.get(report.completed_plan_item_id)
+        if explicit is not None:
+            last = explicit
+        chosen = last
+        source = schedule.CHECKPOINT_CONFIRMED if explicit else "previous confirmed completion activity"
+        for code in codes.values():
+            if code.closed_at is None or (chosen and code.sequence_no <= chosen.sequence_no):
+                continue
+            if code.closed_by_report_id:
+                eligible = code.closed_by_report_id in seen
+            else:
+                eligible = utc(code.closed_at) <= utc(report.period_end_at) or (
+                    code.close_source == sequence.CLOSE_SYSTEM_OVERRUN
+                    and f"(report {report.id})" in (code.close_note or "")
+                )
+            if eligible:
+                chosen = code
+                source = "confirmed completion sequence"
+        if chosen:
+            result[report.id] = (chosen.item_id, source)
+            last = chosen
+    return result
+
+
 def time_depth(db, organization_id, well_id, scope="drilling", *, _return_contexts: bool = False):
     reports = db.scalars(
         select(OpsDailyReport)
@@ -479,6 +540,13 @@ def time_depth(db, organization_id, well_id, scope="drilling", *, _return_contex
     contexts = {key: reports_svc.preload_ledger_context(db, v) for key, v in versions.items()}
     ledgers = {key: reports_svc._ledger(db, v, **contexts[key]) for key, v in versions.items()}
     well = db.scalar(select(Well).where(Well.organization_id == organization_id, Well.id == well_id))
+    completion = scope == "completion"
+    progress = {}
+    if completion:
+        for key, baseline in versions.items():
+            progress.update(completion_checkpoints(reports, baseline, ledgers[key]))
+        # Keep the original activity numbers across skipped rows.
+        plan = [dict(point, cum_days=effective[point["activity_id"]]) for point in plan]
     origin_at = getattr(well, f"{scope}_spud_at", None) if well is not None else None
     lead_lag_series = []
     for r in reports:
@@ -547,33 +615,28 @@ def time_depth(db, organization_id, well_id, scope="drilling", *, _return_contex
                 "basis": basis,
             }
         )
-        planned = effective.get(r.completed_plan_item_id)
-        shifted = (
-            planned is not None
-            and checkpoints.get(r.completed_plan_item_id) is not None
-            and round(checkpoints[r.completed_plan_item_id], 3) != planned
-        )
-        activity_no = activity_numbers.get(r.completed_plan_item_id) if r.completed_plan_item_id else None
-        actual[-1]["activity_no"] = activity_no
-        comparison = (
-            "confirmed programme activity (skipped activities removed)"
-            if shifted
-            else "confirmed programme activity"
-            if planned is not None
-            else "at measured depth"
-        )
+        checkpoint, source = progress.get(r.id, (None, "")) if completion else (r.completed_plan_item_id, "")
+        planned = effective.get(checkpoint)
+        shifted = planned is not None and round(checkpoints[checkpoint], 3) != planned
+        actual[-1]["activity_no"] = activity_numbers.get(checkpoint)
+        if completion and checkpoint:
+            actual[-1]["activity_id"] = checkpoint
+            point = timelines[baseline.id][activity_numbers[checkpoint] - 1]
+            actual[-1]["label"] = point["label"]
         reading = None
         if baseline and basis != schedule.BASIS_FIRST_REPORT:
-            depth_points = [
-                {**p, "cum_days": effective.get(p["activity_id"], p["cum_days"])}
-                for p in timelines[baseline.id]
-            ]
-            depth_plan = planned_at_depth(depth_points, depth) if depth is not None else None
+            depth_plan = None
+            if not completion and depth is not None:
+                depth_points = [
+                    {**p, "cum_days": effective.get(p["activity_id"], p["cum_days"])}
+                    for p in timelines[baseline.id]
+                ]
+                depth_plan = planned_at_depth(depth_points, depth)
             reading = schedule.position(
                 rows_by_version[baseline.id],
-                checkpoint_item_id=None,
-                confirmed_item_id=r.completed_plan_item_id,
-                ledger=ledgers.get(baseline.id),
+                checkpoint_item_id=checkpoint,
+                checkpoint_basis=source,
+                ledger=None if completion else ledgers.get(baseline.id),
                 as_of=r.period_end_at,
                 confirmed_report_id=r.id,
                 elapsed_days=elapsed_days,

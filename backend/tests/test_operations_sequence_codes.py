@@ -670,3 +670,51 @@ def test_the_export_carries_the_buckets_and_the_arithmetic_note():
         assert export["rows"][-1]["actual_hours"] == "6.000"
         assert any("planned minus confirmed hours" in note for note in export["notes"])
         assert export["policy"]["skipped_credit"] in ("separate", "net")
+
+
+def test_completion_reviewer_can_attribute_a_late_close_without_rewriting_the_report():
+    with TestClient(app) as client:
+        headers = login(client)
+        _, well = _well(client, headers)
+        with SessionLocal() as db:
+            record = db.get(Well, well["id"])
+            record.completion_config_status = "configured"
+            record.completion_is_deleted = False
+            db.commit()
+        folder = dict(well_id=well["id"], scope="completion")
+        plan = good(client.post(
+            OPS + "/plans", headers=headers,
+            json=dict(**folder, label="Completion baseline", planned_start_at="2020-01-01T00:00:00+01:00"),
+        ))
+        base = OPS + "/plans/" + plan["id"]
+        good(client.put(base + "/items", headers=headers, json=[
+            dict(sequence_no=1, description="Run completion", planned_hours=25.128),
+            dict(sequence_no=2, description="Test completion", planned_hours=10),
+        ]))
+        item = good(client.post(base + "/activate", headers=headers))["items"][0]["id"]
+        day = "2020-01-01"
+        report = good(client.post(OPS + "/reports", headers=headers, json=dict(**folder, report_date=day)))
+        url = OPS + "/reports/" + report["id"]
+        block = dict(
+            sequence_no=1, started_at=report["period_start_at"], ended_at=report["period_end_at"],
+            duration_minutes=1440, narrative="Run completion", allocation="PT", review_state="accepted",
+            timeline_code="1", **_criteria(client, headers),
+        )
+        good(client.put(url, headers=headers, json={"report": {}, "blocks": [block]}))
+        good(client.post(url + "/submit", headers=headers))
+        close = base + "/items/" + item + "/close"
+        good(client.post(close, headers=headers, json={}))
+        before = _codes(_rollup(client, headers, plan))[1]
+        assert not before["has_closure_report"]
+        link = {"link_only": True, "completion_report_date": day}
+        good(client.post(close, headers=headers, json=link))
+        assert client.post(close, headers=headers, json=link).status_code == 409
+        after = _codes(_rollup(client, headers, plan))[1]
+        assert after["has_closure_report"]
+        assert after["closed_at"] == before["closed_at"]
+        curve = good(client.get(OPS + "/analytics/time-depth", headers=headers, params=folder))
+        assert curve["actual"][0]["activity_no"] == 1
+        assert curve["actual"][0]["activity_id"] == item
+        assert curve["actual"][0]["rop"] is None
+        kpis = good(client.get(OPS + "/dashboard", headers=headers, params=folder))["kpis"]
+        assert kpis["lag_days"] == kpis["sequence_variance_days"] == 0.047

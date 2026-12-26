@@ -299,6 +299,7 @@ export type OpsTimelineRollupCode = {
   close_suggested: boolean
   closed_at: string | null
   close_source: string
+  has_closure_report?: boolean
   close_note: string
   saved_planned_hours: string | null
   skip_reason: string
@@ -2353,7 +2354,7 @@ export type OpsSequenceCloseOut = {
 export const closeSequence = (
   planId: string,
   itemId: string,
-  data: { actual_hours?: string | null; note?: string; expected_updated_at?: string | null },
+  data: { completion_report_date?: string; link_only?: boolean; actual_hours?: string | null; note?: string; expected_updated_at?: string | null },
 ) =>
   api<OpsSequenceCloseOut>(`/operations/plans/${planId}/items/${itemId}/close`, {
     method: 'POST',

@@ -183,7 +183,7 @@ export default function OperationsAnalytics() {
   const yUnit = ordinal ? 'act.' : 'm'
 
   const progressEmpty = ordinal
-    ? !actual.length && !plan.length
+    ? !actual.some(p => p.activity_no != null) && !plan.some(p => p.activity_no != null)
     : !actual.some((p) => p.depth_m !== null) && !plan.some((p) => p.depth_m !== null)
 
   return (
@@ -416,14 +416,16 @@ export default function OperationsAnalytics() {
           }
           caption={
             ordinal
-              ? `Completion operations plot elapsed days against whole-number programme activities (currently ${axes.yMin}–${axes.yMax} in steps of ${axes.yStep}; use Axis scale to customise X and Y bounds or intervals). Rate of penetration (ROP) is N/A for completion operations.`
+              ? !actual.some(p => p.activity_no != null)
+                ? 'No verified progress points. Check report dates and link the last completed activity to its submitted or approved report.'
+                : `Completion operations plot elapsed days against whole-number programme activities (currently ${axes.yMin}–${axes.yMax} in steps of ${axes.yStep}; use Axis scale to customise X and Y bounds or intervals). Rate of penetration (ROP) is N/A for completion operations.`
               : `Elapsed days from the scope milestone; if absent, programme start or first submitted period is used only for this secondary schedule chart. Printed DFS is validation-only. Depth runs in ${axes.yStep} m steps (${axes.yMin.toLocaleString('en-US')}–${axes.yMax.toLocaleString('en-US')} m; default 300 m, adjustable via Axis scale); the dashed projection assumes continuous rotation at the latest measured ROP.`
           }
           height={560}
           empty={progressEmpty}
           emptyMessage={
             ordinal
-              ? 'Activate a completion timeline or submit a report.'
+              ? 'Activate a programme and confirm a completed activity on a verified report.'
               : 'Activate a timeline or submit a report with measured depth.'
           }
         >

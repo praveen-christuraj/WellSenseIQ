@@ -1123,9 +1123,9 @@ export default function OperationsReportDetail({
                       value={h('completed_plan_item_id') ?? ''}
                       disabled={!editable}
                       onChange={(e) => updateHeader({ completed_plan_item_id: e.target.value || null })}
-                      helperText="Confirm a checkpoint for lead/lag when depth stays constant (e.g. casing, testing or completion work)."
+                      helperText={report.scope === 'completion' ? 'Select only a finished activity. Otherwise the schedule uses confirmed sequence closures and previous checkpoints.' : 'Confirm a checkpoint when depth stays constant.'}
                     >
-                      <MenuItem value="">Compare at measured depth</MenuItem>
+                      <MenuItem value="">{report.scope === 'completion' ? 'Use confirmed completion progress' : 'Compare at measured depth'}</MenuItem>
                       {report.plan_checkpoints.map((c) => (
                         <MenuItem key={c.id} value={c.id}>
                           {c.description}

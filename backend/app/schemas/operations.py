@@ -1236,6 +1236,8 @@ class OpsSequenceStateIn(_Strict):
 class OpsSequenceCloseIn(_Strict):
     """State that a planned activity is finished, and record on what evidence."""
 
+    link_only: bool = False
+    completion_report_date: date | None = None
     #: The actual hours to close on, when they differ from the summed logs.
     actual_hours: Decimal3 | None = Field(default=None, ge=0)
     note: str = Field(default="", max_length=500)
@@ -1286,6 +1288,7 @@ class OpsTimelineRollupCodeOut(_Strict):
     #: True when the hours look finished but no engineer has closed the activity.
     close_suggested: bool = False
     closed_at: datetime | None = None
+    has_closure_report: bool = False
     close_source: str = ""
     close_note: str = ""
     saved_planned_hours: Decimal | None = None

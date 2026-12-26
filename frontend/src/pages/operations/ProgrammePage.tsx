@@ -449,7 +449,12 @@ export default function ProgrammePage() {
                   <ReasonBoard planId={plan.id} code={selectedCode} kind="unskip" onDone={boardDone} onBack={() => setSelectedId('')} />
                 )}
                 {selectedCode.state === 'complete' && (
-                  <ReasonBoard planId={plan.id} code={selectedCode} kind="reopen" onDone={boardDone} onBack={() => setSelectedId('')} />
+                  <Stack spacing={2}>
+                    {plan.scope === 'completion' && selectedCode.close_source === 'confirmed' && !selectedCode.has_closure_report && (
+                      <CloseBoard key={selectedCode.item_id} completion linkOnly planId={plan.id} code={selectedCode} onDone={boardDone} onBack={() => setSelectedId('')} />
+                    )}
+                    <ReasonBoard planId={plan.id} code={selectedCode} kind="reopen" onDone={boardDone} onBack={() => setSelectedId('')} />
+                  </Stack>
                 )}
                 {selectedCode.state !== 'skipped' && selectedCode.state !== 'complete' && (
                   boardTab === 'skip' ? (
@@ -462,7 +467,7 @@ export default function ProgrammePage() {
                       onBack={() => setSelectedId('')}
                     />
                   ) : (
-                    <CloseBoard planId={plan.id} code={selectedCode} onDone={boardDone} onBack={() => setSelectedId('')} />
+                    <CloseBoard key={selectedCode.item_id} completion={plan.scope === 'completion'} planId={plan.id} code={selectedCode} onDone={boardDone} onBack={() => setSelectedId('')} />
                   )
                 )}
               </Box>

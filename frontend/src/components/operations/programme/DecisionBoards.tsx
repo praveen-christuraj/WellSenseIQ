@@ -300,7 +300,8 @@ export function SkipBoard({ planId, code, codes, creditDefault = 'separate', onD
   )
 }
 
-export function CloseBoard({ planId, code, onDone, onBack }: Pick<BoardProps, 'planId' | 'code' | 'onDone' | 'onBack'>) {
+export function CloseBoard({ planId, code, onDone, onBack, completion, linkOnly }: Pick<BoardProps, 'planId' | 'code' | 'onDone' | 'onBack'> & { completion?: boolean; linkOnly?: boolean }) {
+  const [reportDate, setReportDate] = useState('')
   const [actual, setActual] = useState(code.actual_hours ?? '')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -315,7 +316,9 @@ export function CloseBoard({ planId, code, onDone, onBack }: Pick<BoardProps, 'p
     setError('')
     try {
       const result = await closeSequence(planId, code.item_id, {
-        actual_hours: actual.trim() || null,
+        completion_report_date: reportDate || undefined,
+        link_only: linkOnly,
+        actual_hours: linkOnly ? null : actual.trim() || null,
         note: note.trim(),
       })
       onDone(result.summary)
@@ -328,13 +331,13 @@ export function CloseBoard({ planId, code, onDone, onBack }: Pick<BoardProps, 'p
 
   return (
     <DecisionBoard
-      eyebrow={`FINISH SEQUENCE ${code.sequence_no}`}
+      eyebrow={linkOnly ? "CONFIRM HISTORICAL CHECKPOINT" : `FINISH SEQUENCE ${code.sequence_no}`}
       title={code.description}
       onBack={onBack}
       backLabel="Back to the register"
       footer={
-        <Button variant="contained" disabled={busy} onClick={() => void submit()}>
-          {busy
+        <Button variant="contained" disabled={busy || (linkOnly && !reportDate)} onClick={() => void submit()}>
+          {linkOnly ? 'Link verified report' : busy
             ? 'Finishing…'
             : outcome === null
               ? `Finish sequence ${code.sequence_no}`
@@ -344,6 +347,9 @@ export function CloseBoard({ planId, code, onDone, onBack }: Pick<BoardProps, 'p
     >
       <Stack spacing={1.25}>
         {error && <Alert severity="error">{error}</Alert>}
+        {completion && <TextField type="date" size="small" label="Completion report date" InputLabelProps={{ shrink: true }}
+          value={reportDate} onChange={(e) => setReportDate(e.target.value)}
+          helperText={linkOnly ? "Link this closure without changing hours or the original confirmation timestamp." : "Confirm the verified report where this activity finished. Leave blank for a closure without historical attribution."} />}
         {outcome === null ? (
           <Alert severity="warning">
             A finished activity with no comparable hours is a claim, not a record: set the actual hours first.
@@ -368,6 +374,7 @@ export function CloseBoard({ planId, code, onDone, onBack }: Pick<BoardProps, 'p
           </Alert>
         )}
         <TextField
+          disabled={linkOnly}
           label="Actual hours to close on"
           value={actual}
           onChange={(event) => {

@@ -329,11 +329,11 @@ export default function CommandCentre() {
             value={k.lag_days === null ? '—' : `${k.lag_days >= 0 ? '+' : ''}${k.lag_days}`}
             unit={k.lag_days === null ? '' : 'd'}
             accent={k.lag_days === null ? 'neutral' : k.lag_days < 0 ? 'crimson' : 'emerald'}
-            badge={k.lag_days === null ? 'No checkpoint' : k.lag_days < 0 ? 'Behind curve' : k.lag_days > 0 ? 'Ahead' : 'On baseline'}
+            badge={k.lag_days === null ? (scope === 'completion' ? 'Position unavailable' : 'No checkpoint') : k.lag_days < 0 ? 'Behind curve' : k.lag_days > 0 ? 'Ahead' : 'On baseline'}
             detail={[
               k.schedule_position_basis,
               k.schedule_position_source,
-              k.sequence_variance_days != null ? `Seq outcome: ${k.sequence_variance_days >= 0 ? '+' : ''}${k.sequence_variance_days} d` : '',
+              k.sequence_variance_days != null ? `Seq outcome: ${k.sequence_variance_days >= 0 ? '+' : ''}${k.sequence_variance_days} d${scope === 'completion' ? ' · full active programme' : ''}` : '',
             ].filter(Boolean).join(' · ') || 'No comparable programme checkpoint'}
           />
           <OpsKpiTile
