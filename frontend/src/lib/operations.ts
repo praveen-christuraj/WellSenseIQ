@@ -59,6 +59,8 @@ export type OpsSequenceState = 'not_started' | 'in_progress' | 'overrun_open' | 
 export type OpsPlanItemState = Exclude<OpsSequenceState, 'not_started' | 'in_progress' | 'overrun_open'> | 'planned'
 
 export type OpsTimelineCode = {
+  progress_target?: string | null
+  progress_unit?: string | null
   sequence_no: number
   description: string
   planned_hours: string | null
@@ -654,6 +656,7 @@ export type OpsActivityType = 'Planned' | 'UPA' | 'NPT'
  * The Activity carries its own type, which is what ``classification`` stores.
  */
 export type OpsBlock = {
+  progress_reading?: string | null
   id: string
   organization_id: string
   report_id: string
@@ -766,6 +769,7 @@ export type OpsBlock = {
 }
 
 export type OpsKpi = {
+  completion_progress?: CompletionSnapshot | null
   productive_hours: number
   nonproductive_hours: number
   allocation_hours: Record<string, number>
@@ -1117,7 +1121,20 @@ export type OpsWellVisual = {
   }
 }
 
+export type CompletionSnapshot = {
+  report: string; date: string; day: number; total: number; planned: number
+  actual: number | null; earned: number | null; gap: number | null
+  finished: number; count: number; latest: string | null; basis: string
+}
+export type CompletionProgramme = {
+  id: string; version: number; label: string; active: boolean; hours: number; basis: string
+  tasks: { id: string; seq: number; label: string; start: number; end: number; weight: number; cumulative: number; target: number | null; unit: string | null }[]
+  intervals: { start: number; end: number; kind: 'Work' | 'NPT' | 'UPA'; item: string | null; split: boolean; report: string }[]
+  points: { day: number; pct: number; label: string; report: string }[]
+  snapshots: CompletionSnapshot[]
+}
 export type OpsTimeDepth = {
+  completion_programmes?: CompletionProgramme[]
   /** Completed timelines have no depth axis: progress is measured by activity number. */
   mode: 'depth' | 'activity'
   plan: {
@@ -1513,6 +1530,8 @@ export type OpsPlan = {
  * sliding every code one row sideways.
  */
 export type OpsPlanItem = {
+  progress_target?: string | null
+  progress_unit?: string | null
   id: string
   sequence_no: number
   description: string
@@ -2159,6 +2178,8 @@ export function auditExport(register: 'reports' | 'documents' | 'plans' | 'libra
 }
 
 export type TimelineRow = {
+  progress_target?: string | null
+  progress_unit?: string | null
   description: string
   target_depth_m: string | null
   planned_hours: string | null
@@ -2184,7 +2205,8 @@ function timelinePayload(rows: TimelineRow[]) {
       cum_planned_days?: string
     }
     return {
-      ...item,
+      ...Object.fromEntries(Object.entries(item).filter(([key]) =>
+        !['state','closed_at','closed_by','close_source','close_note','closed_actual_hours','skip_reason','skipped_at','skipped_by'].includes(key))),
       item_id: id ?? null,
       sequence_no: i + 1,
       description: row.description.trim(),

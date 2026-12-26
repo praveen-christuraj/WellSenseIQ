@@ -361,6 +361,7 @@ class OpsActivityBlockIn(_Strict):
     timeline_review_state: Literal["suggested", "accepted", "edited", "rejected"] = "suggested"
     timeline_note: str = Field(default="", max_length=500)
     #: Sequence code of the programme activity this line logs ("" clears the link).
+    progress_reading: Decimal3 | None = Field(default=None, ge=0, lt=10**20)
     timeline_code: str | None = Field(default=None, max_length=20)
     #: The identity of that programme row. Sequence numbers are positional, so the id
     #: is what the link is stored against: a later programme edit cannot slide the
@@ -819,6 +820,7 @@ class OpsReportRevisionBlockOut(_Strict):
     cause_code: str = ""
     operation_snapshot: str = ""
     responsible_party: str = ""
+    progress_reading: Decimal | None = None
     timeline_code: str | None = None
     timeline_actual_hours: Decimal | None = None
     depth_from_m: Decimal | None = None
@@ -945,6 +947,8 @@ class OpsTimelineCodeOut(_Strict):
     sequence_no: int
     description: str
     planned_hours: Decimal | None = None
+    progress_target: Decimal | None = None
+    progress_unit: str | None = None
     target_depth_m: Decimal | None = None
     cum_planned_days: Decimal | None = None
     #: The identity of the code. Sequence numbers are positional, so a link made
@@ -1635,6 +1639,7 @@ class OpsBriefOut(_Strict):
 # Dashboard / analytics
 # ---------------------------------------------------------------------------
 class OpsKpiOut(_Strict):
+    completion_progress: dict[str, Any] | None = None
     total_reports: int
     draft_reports: int
     in_review_reports: int = 0
@@ -1732,6 +1737,7 @@ class OpsTimeDepthPoint(_Strict):
 
 
 class OpsTimeDepthOut(_Strict):
+    completion_programmes: list[dict[str, Any]] = Field(default_factory=list)
     mode: Literal["depth", "activity"] = "depth"
     plan: list[OpsTimeDepthPoint]
     actual: list[OpsTimeDepthPoint]
@@ -2095,6 +2101,8 @@ class OpsPlanItemIn(_Strict):
     phase_id: str | None = None
     operation_id: str | None = None
     description: str = Field(min_length=1, max_length=500)
+    progress_target: Decimal3 | None = Field(default=None, gt=0, lt=10**20)
+    progress_unit: str | None = Field(default=None, max_length=32)
     target_depth_m: Decimal3 | None = Field(default=None, ge=0)
     delta_depth_m: Decimal3 | None = None
     planned_hours: Decimal3 = Field(ge=0)

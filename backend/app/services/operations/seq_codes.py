@@ -251,9 +251,16 @@ def report_codes(db: Session, organization_id: str, report_id: str, block_ids: l
     inclusive_states = {row.item_id: row.state for row in reports_svc._ledger(db, baseline, confirmed_only=False).codes}
     policy = ledger.policy
     selection = _selection_hours(db, organization_id, report.id, block_ids or [])
+    targets = {item.id: item for item in db.scalars(select(OpsPlanItem).where(
+        OpsPlanItem.organization_id == organization_id, OpsPlanItem.plan_version_id == baseline.id,
+        OpsPlanItem.progress_target.is_not(None),
+    ))} if baseline.scope == "completion" else {}
     codes = []
     for row in ledger.codes:
         out = _code_out(row)
+        if row.item_id in targets:
+            target = targets[row.item_id]
+            out.update(progress_unit=target.progress_unit, progress_target=target.progress_target)
         out["inclusive_state"] = inclusive_states.get(row.item_id, row.state)
         if selection is not None:
             out["selection_hours"] = selection
@@ -601,6 +608,8 @@ def apply(db: Session, organization_id: str, data, user: User, request=None) -> 
         target_sequence = item.sequence_no
         target_item_id = item.id
         for block in rows:
+            if block.progress_reading is not None and block.timeline_plan_item_id != item.id:
+                raise HTTPException(422, "Clear the progress reading before changing sequence.")
             if block.slow_progress_hours and block.timeline_plan_item_id != item.id:
                 raise HTTPException(422, "Clear slow progress before changing this line’s sequence.")
             block.timeline_code = str(item.sequence_no)
@@ -731,6 +740,8 @@ def apply_split(db: Session, organization_id: str, data, user: User, request=Non
             )
         )
     remainder = rounded(line_hours - total)
+    if block.progress_reading is not None:
+        raise HTTPException(422, "Clear the progress reading before splitting hours.")
     block.timeline_split_state = "split"
     block.review_state = "edited"
     block.reviewer_user_id = user.id
@@ -793,6 +804,8 @@ def clear_codes(db: Session, organization_id: str, data, user: User, request=Non
     for block in blocks:
         if block.slow_progress_hours:
             raise HTTPException(422, "Clear slow progress before clearing this line’s sequence.")
+        if block.progress_reading is not None:
+            raise HTTPException(422, "Clear the progress reading before removing its sequence.")
         block.timeline_code = None
         block.timeline_plan_item_id = None
         block.timeline_plan_step_no = None
@@ -966,6 +979,8 @@ def set_item_state(
                     )
             else:
                 chosen = coded
+            if any(block.progress_reading is not None for block in chosen):
+                raise HTTPException(422, "Measured work cannot be reassigned by skipping its sequence.")
             if any(block.slow_progress_hours for block in chosen):
                 raise HTTPException(422, "Clear slow progress before moving or unassigning these lines.")
             if disposition == sequence.SKIP_COMPLETED_ELSEWHERE:

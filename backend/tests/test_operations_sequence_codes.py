@@ -718,3 +718,53 @@ def test_completion_reviewer_can_attribute_a_late_close_without_rewriting_the_re
         assert curve["actual"][0]["rop"] is None
         kpis = good(client.get(OPS + "/dashboard", headers=headers, params=folder))["kpis"]
         assert kpis["lag_days"] == kpis["sequence_variance_days"] == 0.047
+
+
+def test_completion_quantity_weighting_and_verified_cutoff():
+    with TestClient(app) as client:
+        headers = login(client)
+        _, well = _well(client, headers)
+        with SessionLocal() as db:
+            record = db.get(Well, well["id"])
+            record.completion_config_status = "configured"
+            record.completion_is_deleted = False
+            db.commit()
+        folder = dict(well_id=well["id"], scope="completion")
+        plan = good(client.post(
+            OPS + "/plans", headers=headers,
+            json=dict(**folder, label="Completion", planned_start_at="2020-01-01T00:00:00+01:00"),
+        ))
+        base = OPS + "/plans/" + plan["id"]
+        good(client.put(base + "/items", headers=headers, json=[
+            dict(sequence_no=1, description="Run tubing", planned_hours=36, progress_target=200, progress_unit="joints"),
+            dict(sequence_no=2, description="Test", planned_hours=12, progress_target=100, progress_unit="milestone %"),
+        ]))
+        good(client.post(base + "/activate", headers=headers))
+        day = "2020-01-01"
+        report = good(client.post(OPS + "/reports", headers=headers, json=dict(**folder, report_date=day)))
+        url = OPS + "/reports/" + report["id"]
+        codes = good(client.get(url + "/timeline-codes", headers=headers))["codes"]
+        assert codes[0]["progress_unit"] == "joints"
+        block = dict(
+            sequence_no=1, started_at=report["period_start_at"], ended_at=report["period_end_at"],
+            duration_minutes=1440, narrative="Tubing run", allocation="PT", review_state="accepted",
+            timeline_code="1", progress_reading=201, **_criteria(client, headers),
+        )
+        payload = dict(report={}, blocks=[block])
+        assert client.put(url, headers=headers, json=payload).status_code == 422
+        block["progress_reading"] = 100
+        saved = good(client.put(url, headers=headers, json=payload))
+        assert float(saved["blocks"][0]["progress_reading"]) == 100
+        curve = OPS + "/analytics/time-depth"
+        before = good(client.get(curve, headers=headers, params=folder))
+        assert before["completion_programmes"][0]["points"] == []
+        good(client.post(url + "/submit", headers=headers))
+        after = good(client.get(curve, headers=headers, params=folder))
+        programme = after["completion_programmes"][0]
+        assert programme["tasks"][0]["weight"] == 75
+        assert programme["points"][0]["pct"] == 37.5
+        assert after["actual"][0]["activity_no"] is None
+        assert after["lag_series"] == []
+        card = good(client.get(OPS + "/dashboard", headers=headers, params=folder))["kpis"]["completion_progress"]
+        assert card == programme["snapshots"][0]
+        assert (card["planned"], card["earned"], card["gap"]) == (50, 18, -12.5)

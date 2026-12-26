@@ -3,7 +3,7 @@ import type { EChartsReactProps } from 'echarts-for-react'
 import ReactEChartsCore from 'echarts-for-react/esm/core'
 import * as echarts from 'echarts/core'
 import { BarChart, LineChart, PieChart, ScatterChart } from 'echarts/charts'
-import { AxisPointerComponent, DataZoomComponent, GraphicComponent, GridComponent, LegendComponent, MarkLineComponent, TooltipComponent } from 'echarts/components'
+import { AxisPointerComponent, DataZoomComponent, GraphicComponent, GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent } from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
 import { registerChartOption } from '../../lib/chartExport'
 import { ChartInspector } from './ChartInspector'
@@ -11,7 +11,7 @@ import { ExpandedVisualContext, VisualExpand, VisualMetaContext } from './Visual
 
 echarts.use([
   BarChart, LineChart, PieChart, ScatterChart,
-  AxisPointerComponent, DataZoomComponent, GraphicComponent, GridComponent, LegendComponent, MarkLineComponent, TooltipComponent,
+  AxisPointerComponent, DataZoomComponent, GraphicComponent, GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent,
   SVGRenderer,
 ])
 

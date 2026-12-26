@@ -1,5 +1,11 @@
 # Durable project memory
 
+## Completion earned progress (schema f8c31b6a029e)
+
+- Completion only. Each programme version uses effective, non-skipped planned hours as weights. Keep earned work separate from the sequence verdict and schedule position.
+- A cumulative quantity or agreed milestone percentage belongs to one activity at a block end. Only current verified reports contribute. Missing readings and unknown split timings stay unknown. Closure evidence earns the activity once.
+- Existing records default to closure only. Do not backfill quantities from elapsed hours. See docs/completion-progress.md.
+
 ## Mud consumption and Completion daily reports (schema e7b290ca583d)
 
 - Supersedes the D3 exclusion below. Use submitted section and fluid groups in Cost Reconciliation. Technical mud valuation stays independent. Commercial effects equal the finalized agreement less the technical amount for the covered lines. Retain source membership across reopen and restore.

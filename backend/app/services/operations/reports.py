@@ -1703,6 +1703,8 @@ def _merge_activity_attribution(db: Session, report: OpsDailyReport, blocks) -> 
             if previous is None or ident in seen:
                 raise HTTPException(422, f"{label}The selected activity block is not in this draft or is duplicated.")
             seen.add(ident)
+        if previous and "progress_reading" not in provided:
+            values["progress_reading"] = previous.progress_reading
         previous_pair = (previous.path_id, previous.section_instance_id) if previous else (None, None)
         for field, old in zip(("path_id", "section_instance_id"), previous_pair):
             if field not in provided:
@@ -1893,6 +1895,8 @@ def save_report(
                         )
                 slices = split_interval_across_boundaries(a_u, z_u, boundary_hour, tz_name)
                 gid = str(uuid4())
+                if bd.get("progress_reading") is not None:
+                    raise HTTPException(422, "Split the interval first, then enter the reading on its final segment.")
                 scount = len(slices)
                 split_notes.append(
                     f"Block {orig_idx + 1} ({format_wat(a_u, '%H:%M')}–{format_wat(z_u, '%H:%M')} WAT) crossed the "
@@ -1981,6 +1985,13 @@ def save_report(
                 bd["timeline_plan_item_id"] = bd.get("timeline_plan_item_id") or None
                 if bd["timeline_plan_item_id"] is None and bd.get("timeline_code"):
                     raise HTTPException(422, f"Block {i}: sequence code {bd['timeline_code']} is not in the baseline programme.")
+            if bd.get("progress_reading") is not None:
+                if report.scope != "completion" or not item or not item.progress_target or item.state == "skipped":
+                    raise HTTPException(422, f"Block {i}: select a completion sequence with a measurement target.")
+                if bd["progress_reading"] > item.progress_target:
+                    raise HTTPException(422, f"Block {i}: cumulative reading exceeds the activity target.")
+                if previous and previous.progress_reading is not None and previous.timeline_plan_item_id != item.id:
+                    raise HTTPException(422, "Clear the reading before changing sequence.")
             bd["started_at"], bd["ended_at"] = utc(bd["started_at"]), utc(bd["ended_at"])
             computed_duration = calc_duration(bd["started_at"], bd["ended_at"])
             if computed_duration <= 0:
@@ -2016,6 +2027,10 @@ def save_report(
                 bd["classification"] = activity.activity_type
                 if activity.activity_type == "NPT":
                     bd["is_productive"] = False
+            if bd.get("progress_reading") is not None and (
+                bd["allocation"] in ("NPT", "UPA") or bd["classification"] in ("NPT", "UPA")
+            ):
+                raise HTTPException(422, f"Block {i}: record progress on the planned work interval.")
             # The responsible agency label keeps its own text beside the link, and
             # an agency / service vendor keeps its name. A typed label survives.
             typed_party = str(bd.get("responsible_party") or "").strip()[:200]
@@ -2174,6 +2189,7 @@ def save_report(
                 "reason",
                 "narrative",
                 "review_state",
+                "progress_reading",
                 "timeline_code",
                 "timeline_plan_item_id",
                 "split_group_id",
@@ -2734,6 +2750,27 @@ def submit_refusals(db: Session, report: OpsDailyReport, blocks: list[OpsActivit
         )
     except HTTPException as exc:
         refusals.append(SubmitRefusal(str(exc.detail), exc.status_code))
+    measured = [b for b in blocks if b.progress_reading is not None]
+    if measured:
+        ids = {b.timeline_plan_item_id for b in measured}
+        prior = db.scalars(select(OpsActivityBlock).join(
+            OpsDailyReport, OpsDailyReport.id == OpsActivityBlock.report_id
+        ).where(
+            OpsDailyReport.organization_id == report.organization_id,
+            OpsDailyReport.well_id == report.well_id,
+            OpsDailyReport.scope == "completion",
+            OpsDailyReport.is_deleted.is_(False), OpsDailyReport.is_current.is_(True),
+            OpsDailyReport.status.in_(CONFIRMED_STATUSES), OpsDailyReport.id != report.id,
+            OpsActivityBlock.timeline_plan_item_id.in_(ids), OpsActivityBlock.is_deleted.is_(False),
+            OpsActivityBlock.progress_reading.is_not(None),
+        )).all()
+        previous = {}
+        for block in sorted([*prior, *measured], key=lambda b: utc(b.ended_at)):
+            key = block.timeline_plan_item_id
+            if block.progress_reading < previous.get(key, 0):
+                refusals.append(SubmitRefusal("Cumulative completion readings must not decrease across reports.", 422))
+                break
+            previous[key] = block.progress_reading
     measurement_only = _is_measurement_only(report, blocks)
     if not blocks and not measurement_only:
         refusals.append(
@@ -3177,6 +3214,7 @@ def _snapshot_report_revision(
                 vendor_id=b.vendor_id,
                 responsible_party=b.responsible_party or "",
                 timeline_plan_item_id=b.timeline_plan_item_id,
+                progress_reading=b.progress_reading,
                 timeline_code=b.timeline_code,
                 timeline_actual_hours=b.timeline_actual_hours,
                 depth_from_m=b.depth_from_m,

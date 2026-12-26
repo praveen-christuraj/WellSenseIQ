@@ -257,6 +257,14 @@ export function RowInspector({
             </Pair>
           </Box>
 
+          {scope === 'completion' && code?.progress_target && (
+            <TextField fullWidth size="small" type="number" disabled={!editable}
+              label={code.progress_unit === 'milestone %' ? 'Verified milestone (%)' : `Cumulative ${code.progress_unit}`}
+              value={block.progress_reading ?? ''}
+              slotProps={{ htmlInput: { min: 0, max: Number(code.progress_target), step: 0.001 } }}
+              helperText={`Total achieved by line end for sequence ${code.sequence_no} across all reports. Target ${Number(code.progress_target)} ${code.progress_unit}. Leave blank if unmeasured.`}
+              onChange={e => onPatch({ progress_reading: e.target.value || null })} />
+          )}
           {/* ------------------------------------------ 2. placement */}
           <Box>
             <Typography sx={label}>PLACEMENT</Typography>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom'
-import { Box, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import { Box, Button, Checkbox, FormControlLabel, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material'
 import { RestartAlt, Tune } from '@mui/icons-material'
 import { ErrorMessage } from '../../components/Common'
 import { OpsAiReviewPanel } from '../../components/operations/OpsAiReviewPanel'
@@ -9,6 +9,8 @@ import { OpsShellV2 } from '../../components/operations/v2'
 import { ChartPanel } from '../../components/ui/ChartPanel'
 import { buildTimeAllocationOption, buildTimeDepthOption } from '../../lib/operationsCharts'
 import { InteractiveChart, type ChartClickEvent } from '../../components/ui/InteractiveChart'
+import { completionChart, completionTimeline } from '../../lib/completionCharts'
+import { CompletionProgress } from '../../components/operations/CompletionProgress'
 import { DataTable } from '../../components/DataTable'
 import { WAT_LABEL } from '../../lib/time'
 import { useAuth } from '../../context/AuthContext'
@@ -50,6 +52,9 @@ export default function OperationsAnalytics() {
   const [scope, setScope] = useState('drilling')
   const [data, setData] = useState<OpsTimeDepth | null>(null)
   const [error, setError] = useState('')
+  const [view, setView] = useState('curve')
+  const [programmeId, setProgrammeId] = useState('')
+  const [smooth, setSmooth] = useState(true)
   const [axisOpen, setAxisOpen] = useState(false)
   const [bundleOpen, setBundleOpen] = useState(false)
   const [axisOverrides, setAxisOverrides] = useState<TimeDepthAxisOverrides>(EMPTY_AXES)
@@ -112,6 +117,10 @@ export default function OperationsAnalytics() {
     : undefined
 
   const isCompletion = scope === 'completion'
+  const programmes = data?.completion_programmes ?? []
+  const programme = programmes.find(p => p.id === programmeId) ?? programmes[0]
+  const snapshot = programme?.snapshots.at(-1)
+  const byReport = new Map(programmes.flatMap(p => p.snapshots.map(row => [row.report, row] as const)))
   const actual = data?.actual ?? []
   const plan = data?.plan ?? []
   const projection = isCompletion ? [] : (data?.projection ?? [])
@@ -259,8 +268,33 @@ export default function OperationsAnalytics() {
         </TextField>
       </Box>
       <Box display="grid" gap={2} gridTemplateColumns="minmax(0,1fr)">
-        <ChartPanel
-          title={ordinal ? 'Time vs completion progress' : 'Time vs measured depth'}
+        {isCompletion && <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
+          {[['curve', 'Progress curve'], ['timeline', 'Activity timeline'], ['checkpoints', 'Daily checkpoints']].map(([id, label]) =>
+            <Button key={id} aria-pressed={id === view} variant={id === view ? 'contained' : 'outlined'} size="small" onClick={() => setView(id)}>{label}</Button>)}
+          {view !== 'checkpoints' && programmes.length > 1 && <TextField select size="small" label="Programme"
+            value={programme.id} onChange={e => setProgrammeId(e.target.value)}>
+            {programmes.map(p => <MenuItem key={p.id} value={p.id}>{p.label} v{p.version}{p.active ? ' · active' : ' · historical'}</MenuItem>)}
+          </TextField>}
+          {view === 'curve' && <FormControlLabel control={<Checkbox checked={smooth} onChange={e => setSmooth(e.target.checked)} />} label="Smooth guide" />}
+        </Stack>}
+        {isCompletion && view !== 'checkpoints' ? <>
+          {snapshot && <CompletionProgress snapshot={snapshot}/>}
+          <ChartPanel
+            title={view === 'curve' ? 'Time vs completion progress (%)' : 'Planned and actual activity intervals'}
+            figureKey={view === 'curve' ? 'completion-progress' : 'completion-timeline'}
+            meta={programme ? `${programme.label} v${programme.version} · ${programme.basis}` : ''}
+            height={view === 'curve' ? 470 : 580}
+            empty={!programme}
+            emptyMessage="Activate a completion programme with positive planned hours."
+            caption={view === 'curve'
+              ? 'Weight follows effective planned hours. Markers show cumulative measurements or confirmed work. The line is a guide between observations. Red bands show NPT and amber bands show UPA. Select a marker to open the report.'
+              : 'Each upper bar is planned work. Lower bars show verified log intervals. Split or uncoded lines have their own row because individual times are unknown. Select an endpoint to open the report.'}>
+            {programme && <InteractiveChart notMerge option={view === 'curve' ? completionChart(programme, smooth, mode) : completionTimeline(programme, mode)}
+              onEvents={events} style={{ height: '100%' }} />}
+          </ChartPanel>
+          {programme && !snapshot && <Typography variant="body2">No eligible verified reports for this programme. Check the report cut-off, completion start and baseline version.</Typography>}
+        </> : <ChartPanel
+          title={ordinal ? 'Last confirmed activity by report' : 'Time vs measured depth'}
           figureKey="time-depth"
           meta={
             !progressEmpty ? (
@@ -430,7 +464,7 @@ export default function OperationsAnalytics() {
           }
         >
           <InteractiveChart option={depthOption ?? {}} onEvents={events} style={{ height: '100%' }} />
-        </ChartPanel>
+        </ChartPanel>}
         <Box display="grid" gap={2} gridTemplateColumns={{ xs: 'minmax(0,1fr)', lg: 'repeat(2,minmax(0,1fr))' }}>
           <ChartPanel
             title="Time allocation by report · PT / NPT / UPA / SP"
@@ -481,6 +515,11 @@ export default function OperationsAnalytics() {
         <DataTable
           rows={actual.map((a) => ({
             ...a,
+            planned_pct: byReport.get(a.report_id)?.planned,
+            actual_pct: byReport.get(a.report_id)?.actual,
+            gap_pp: byReport.get(a.report_id)?.gap,
+            earned: byReport.get(a.report_id)?.earned,
+            evidence: byReport.get(a.report_id)?.latest,
             rop_display: formatOpsRop(a.rop, isCompletion, '', '—'),
             lead_lag_days: leadLag.find((row) => row.report_id === a.report_id)?.lead_days ?? null,
             lead_lag_comparison: leadLag.find((row) => row.report_id === a.report_id)?.comparison ?? null,
@@ -499,7 +538,13 @@ export default function OperationsAnalytics() {
             ...(ordinal
               ? [{ field: 'activity_no' as const, headerName: 'Activity no.' }]
               : [{ field: 'depth_m' as const, headerName: 'MD (m)' }]),
-            { field: 'rop_display', headerName: 'ROP (m/h)' },
+            ...(isCompletion ? [
+              { field: 'planned_pct' as const, headerName: 'Planned %' },
+              { field: 'actual_pct' as const, headerName: 'Verified %' },
+              { field: 'gap_pp' as const, headerName: 'Gap (pp)' },
+              { field: 'earned' as const, headerName: 'Earned (h)' },
+              { field: 'evidence' as const, headerName: 'Last evidence' },
+            ] : [{ field: 'rop_display' as const, headerName: 'ROP (m/h)' }]),
             { field: 'lead_lag_days', headerName: 'Lead / lag (days)' },
             { field: 'lead_lag_comparison', headerName: 'Position' },
             { field: 'baseline', headerName: 'Baseline version' },

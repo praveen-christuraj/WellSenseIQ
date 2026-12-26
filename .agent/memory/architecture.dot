@@ -216,6 +216,7 @@ digraph WellSenseIQ {
   "backend/app/services/operations/__init__.py";
   "backend/app/services/operations/analytics.py";
   "backend/app/services/operations/bulk_assign.py";
+  "backend/app/services/operations/completion.py";
   "backend/app/services/operations/correlations.py";
   "backend/app/services/operations/documents.py";
   "backend/app/services/operations/elapsed.py";
@@ -348,6 +349,7 @@ digraph WellSenseIQ {
   "frontend/src/components/NotificationBell.tsx";
   "frontend/src/components/operations/ActivityAttribution.tsx";
   "frontend/src/components/operations/BulkAssignDialog.tsx";
+  "frontend/src/components/operations/CompletionProgress.tsx";
   "frontend/src/components/operations/codeCriteria.ts";
   "frontend/src/components/operations/console/BudgetBar.tsx";
   "frontend/src/components/operations/console/DecisionBoard.tsx";
@@ -454,6 +456,7 @@ digraph WellSenseIQ {
   "frontend/src/lib/cautions.ts";
   "frontend/src/lib/chartExport.ts";
   "frontend/src/lib/chartInteraction.ts";
+  "frontend/src/lib/completionCharts.ts";
   "frontend/src/lib/costingSets.ts";
   "frontend/src/lib/costIntelligence.ts";
   "frontend/src/lib/costReconciliation.ts";
@@ -1304,6 +1307,7 @@ digraph WellSenseIQ {
   "backend/app/services/operations/analytics.py" -> "backend/app/models/operations.py";
   "backend/app/services/operations/analytics.py" -> "backend/app/models/rig_well.py";
   "backend/app/services/operations/analytics.py" -> "backend/app/services/operations/__init__.py";
+  "backend/app/services/operations/analytics.py" -> "backend/app/services/operations/completion.py";
   "backend/app/services/operations/analytics.py" -> "backend/app/services/operations/plans.py";
   "backend/app/services/operations/analytics.py" -> "backend/app/services/operations/scope.py";
   "backend/app/services/operations/bulk_assign.py" -> "backend/app/domain/operations/accounting.py";
@@ -1316,6 +1320,10 @@ digraph WellSenseIQ {
   "backend/app/services/operations/bulk_assign.py" -> "backend/app/services/audit.py";
   "backend/app/services/operations/bulk_assign.py" -> "backend/app/services/operations/__init__.py";
   "backend/app/services/operations/bulk_assign.py" -> "backend/app/services/operations/scope.py";
+  "backend/app/services/operations/completion.py" -> "backend/app/core/precision.py";
+  "backend/app/services/operations/completion.py" -> "backend/app/domain/operations/durations.py";
+  "backend/app/services/operations/completion.py" -> "backend/app/domain/operations/milestone.py";
+  "backend/app/services/operations/completion.py" -> "backend/app/domain/operations/sequence.py";
   "backend/app/services/operations/correlations.py" -> "backend/app/domain/operations/default_codes.py";
   "backend/app/services/operations/correlations.py" -> "backend/app/models/__init__.py";
   "backend/app/services/operations/correlations.py" -> "backend/app/models/master_data.py";
@@ -2040,6 +2048,7 @@ digraph WellSenseIQ {
   "frontend/src/components/operations/ActivityAttribution.tsx" -> "frontend/src/lib/operationsAttribution.ts";
   "frontend/src/components/operations/BulkAssignDialog.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/components/operations/BulkAssignDialog.tsx" -> "frontend/src/lib/operations.ts";
+  "frontend/src/components/operations/CompletionProgress.tsx" -> "frontend/src/lib/operations.ts";
   "frontend/src/components/operations/CorrelationTree.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/components/operations/CorrelationTree.tsx" -> "frontend/src/designSystem.ts";
   "frontend/src/components/operations/CorrelationsPanel.tsx" -> "frontend/src/components/Common.tsx";
@@ -2268,6 +2277,8 @@ digraph WellSenseIQ {
   "frontend/src/lib/backup.ts" -> "frontend/src/lib/time.ts";
   "frontend/src/lib/businessDashboard.ts" -> "frontend/src/lib/currency.ts";
   "frontend/src/lib/casingPolicyReport.ts" -> "frontend/src/lib/api.ts";
+  "frontend/src/lib/completionCharts.ts" -> "frontend/src/designSystem.ts";
+  "frontend/src/lib/completionCharts.ts" -> "frontend/src/lib/operations.ts";
   "frontend/src/lib/costIntelligence.ts" -> "frontend/src/lib/ai.ts";
   "frontend/src/lib/costIntelligence.ts" -> "frontend/src/lib/api.ts";
   "frontend/src/lib/costIntelligence.ts" -> "frontend/src/lib/currency.ts";
@@ -2333,6 +2344,7 @@ digraph WellSenseIQ {
   "frontend/src/lib/wellBundlePdf.ts" -> "frontend/src/lib/api.ts";
   "frontend/src/lib/wellBundlePdf.ts" -> "frontend/src/lib/businessDashboard.ts";
   "frontend/src/lib/wellBundlePdf.ts" -> "frontend/src/lib/chartExport.ts";
+  "frontend/src/lib/wellBundlePdf.ts" -> "frontend/src/lib/completionCharts.ts";
   "frontend/src/lib/wellBundlePdf.ts" -> "frontend/src/lib/dailyCost.ts";
   "frontend/src/lib/wellBundlePdf.ts" -> "frontend/src/lib/lihCost.ts";
   "frontend/src/lib/wellBundlePdf.ts" -> "frontend/src/lib/moduleAccess.ts";
@@ -3098,6 +3110,7 @@ digraph WellSenseIQ {
   "frontend/src/pages/Wells.tsx" -> "frontend/src/lib/time.ts";
   "frontend/src/pages/operations/Analytics.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/pages/operations/Analytics.tsx" -> "frontend/src/components/DataTable.tsx";
+  "frontend/src/pages/operations/Analytics.tsx" -> "frontend/src/components/operations/CompletionProgress.tsx";
   "frontend/src/pages/operations/Analytics.tsx" -> "frontend/src/components/operations/OpsAiReviewPanel.tsx";
   "frontend/src/pages/operations/Analytics.tsx" -> "frontend/src/components/operations/v2/index.ts";
   "frontend/src/pages/operations/Analytics.tsx" -> "frontend/src/components/reports/WellBundlePdfDialog.tsx";
@@ -3106,6 +3119,7 @@ digraph WellSenseIQ {
   "frontend/src/pages/operations/Analytics.tsx" -> "frontend/src/context/AuthContext.tsx";
   "frontend/src/pages/operations/Analytics.tsx" -> "frontend/src/context/ThemeContext.tsx";
   "frontend/src/pages/operations/Analytics.tsx" -> "frontend/src/designSystem.ts";
+  "frontend/src/pages/operations/Analytics.tsx" -> "frontend/src/lib/completionCharts.ts";
   "frontend/src/pages/operations/Analytics.tsx" -> "frontend/src/lib/operations.ts";
   "frontend/src/pages/operations/Analytics.tsx" -> "frontend/src/lib/operationsCharts.ts";
   "frontend/src/pages/operations/Analytics.tsx" -> "frontend/src/lib/time.ts";
@@ -3119,6 +3133,7 @@ digraph WellSenseIQ {
   "frontend/src/pages/operations/CalculatorPage.tsx" -> "frontend/src/lib/operations.ts";
   "frontend/src/pages/operations/CalculatorPage.tsx" -> "frontend/src/lib/time.ts";
   "frontend/src/pages/operations/CommandCentre.tsx" -> "frontend/src/components/Common.tsx";
+  "frontend/src/pages/operations/CommandCentre.tsx" -> "frontend/src/components/operations/CompletionProgress.tsx";
   "frontend/src/pages/operations/CommandCentre.tsx" -> "frontend/src/components/operations/report/sequenceBudget.ts";
   "frontend/src/pages/operations/CommandCentre.tsx" -> "frontend/src/components/operations/v2/index.ts";
   "frontend/src/pages/operations/CommandCentre.tsx" -> "frontend/src/components/ui/Caution.tsx";

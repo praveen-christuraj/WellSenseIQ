@@ -11,6 +11,7 @@
  * `buildReportPdf` engine so text, KPI cards, charts and tables never collide.
  */
 
+import { completionChart } from './completionCharts'
 import type { EChartsOption } from 'echarts'
 import { api, body } from './api'
 import type { Afe, AfeEstimate } from './afe'
@@ -741,6 +742,10 @@ export async function buildWellBundleDocument(
       runs: hasSeparatedSurveyRuns(path) ? surveyTracks(path) : null,
     }))
     const plots = [
+      ...data.opsTimeDepth.flatMap(({ data: time }) => (time.completion_programmes ?? []).map(p => ({
+        option: completionChart(p), title: `Completion progress · ${p.label} v${p.version}`,
+        caption: `${p.basis}. Verified markers show earned progress weighted by planned hours. Lines are visual guides.`,
+      }))),
       ...data.opsTimeDepth.map(({ scope: unit, data: time }) => ({ option: buildTimeDepthOption(time),
         title: `${unit} · Time–depth / programme curve`,
         caption: 'Planned and actual cumulative days against measured depth (or activity no. for completion).',

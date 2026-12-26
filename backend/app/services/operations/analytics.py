@@ -178,6 +178,7 @@ def dashboard(db, organization_id, well_id=None, rig_id=None, date_from=None, da
                 by_agency[b.responsible_party or "Not assigned"] += b.duration_minutes
     total = total_tb.logged_minutes
     counts = Counter(r.status for r in reports)
+    completion_progress = None
     lag = None
     lag_basis = ""
     lag_source = ""
@@ -196,6 +197,11 @@ def dashboard(db, organization_id, well_id=None, rig_id=None, date_from=None, da
         lag_source = ordered[0].get("source", "") if ordered else ""
         if scope == "completion":
             latest = next((r for r in reports if r.status in VERIFIED), None)
+            if latest:
+                completion_progress = next((
+                    snap for programme in td["completion_programmes"]
+                    for snap in programme["snapshots"] if snap["report"] == latest.id
+                ), None)
             row = recorded.get(latest.id) if latest else None
             point = next((a for a in td["actual"] if latest and a["report_id"] == latest.id), None)
             lag = row["lag_days"] if row else None
@@ -274,6 +280,7 @@ def dashboard(db, organization_id, well_id=None, rig_id=None, date_from=None, da
     unit_scope_count = 1 if scope else max(len(verified_scopes), 1)
     return {
         "kpis": {
+            "completion_progress": completion_progress,
             "total_reports": len(reports),
             "draft_reports": counts["draft"],
             "in_review_reports": counts["in_review"],
@@ -484,12 +491,14 @@ def time_depth(db, organization_id, well_id, scope="drilling", *, _return_contex
     # baseline a submitted month was signed against.
     effective = {}
     rows_by_version = defaultdict(list)
+    items_by_version = defaultdict(list)
     activity_numbers: dict[str, int] = {}
     for item in db.scalars(
         select(OpsPlanItem)
         .where(OpsPlanItem.organization_id == organization_id, OpsPlanItem.plan_version_id.in_(versions))
         .order_by(OpsPlanItem.sequence_no)
     ):
+        items_by_version[item.plan_version_id].append(item)
         days = float(item.cum_planned_days or 0)
         rows_by_version[item.plan_version_id].append(sequence.PlanRow(
             item_id=item.id, sequence_no=item.sequence_no,
@@ -696,4 +705,8 @@ def time_depth(db, organization_id, well_id, scope="drilling", *, _return_contex
         "time_allocation_series": time_allocation_series,
         "projection": projection,
     }
+    if completion:
+        from app.services.operations.completion import programmes
+
+        result["completion_programmes"] = programmes(versions, items_by_version, reports, blocks, origin_at, version)
     return (result, contexts) if _return_contexts else result

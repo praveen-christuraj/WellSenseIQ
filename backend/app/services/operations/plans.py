@@ -154,6 +154,17 @@ def add_plan_item(db: Session, organization_id: str, plan_id: str, data, user: U
     return get_plan(db, organization_id, plan_id)
 
 
+def _validate_target(plan, row):
+    unit = (row.progress_unit or "").strip()
+    if bool(unit) != (row.progress_target is not None):
+        raise HTTPException(422, "Supply a positive target and its unit together.")
+    if unit and plan.scope != "completion":
+        raise HTTPException(422, "Activity targets apply to completion programmes only.")
+    if unit == "milestone %" and row.progress_target != 100:
+        raise HTTPException(422, "Milestone targets must be 100 percent.")
+    row.progress_unit = unit or None
+
+
 def replace_items(db, org, plan_id, items, user, request):
     """Save the reviewed programme without re-pointing every historical link.
 
@@ -251,6 +262,14 @@ def replace_items(db, org, plan_id, items, user, request):
     rows: list[OpsPlanItem] = []
     for position, data in enumerate(items, 1):
         ident = getattr(data, "item_id", None)
+        if ident in existing and not {"progress_target", "progress_unit"} & data.model_fields_set:
+            data.progress_target = existing[ident].progress_target
+            data.progress_unit = existing[ident].progress_unit
+        _validate_target(plan, data)
+        if ident in referenced and existing[ident].progress_target is not None and (
+            existing[ident].progress_target != data.progress_target or existing[ident].progress_unit != data.progress_unit
+        ):
+            raise HTTPException(409, "Use a new programme version to change a target already in use.")
         if ident and ident in existing:
             item = existing[ident]
             for field, value in data.model_dump(exclude={"item_id"}).items():
@@ -296,6 +315,7 @@ def _write_items(db, org, plan, items, existing, user, request):
 
     resolve(db, org, plan.well_id, plan.scope)
     for data in items:
+        _validate_target(plan, data)
         for model, ident in [
             (HoleSection, data.hole_section_id),
             (Phase, data.phase_id),
@@ -305,7 +325,7 @@ def _write_items(db, org, plan, items, existing, user, request):
                 select(model.id).where(model.id == ident, model.organization_id == org, model.is_deleted.is_(False))
             ):
                 raise HTTPException(422, "Plan item reference not found in this workspace.")
-        item = OpsPlanItem(organization_id=org, plan_version_id=plan.id, **data.model_dump())
+        item = OpsPlanItem(organization_id=org, plan_version_id=plan.id, **data.model_dump(exclude={"item_id"}))
         db.add(item)
         existing.append(item)
     hours = Decimal(0)

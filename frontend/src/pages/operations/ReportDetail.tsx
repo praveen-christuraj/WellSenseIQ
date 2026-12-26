@@ -124,6 +124,7 @@ const editFields = [
   // The sequence code travels with the block so saving a draft never drops the
   // link between a line and the programme activity it logs. The item id travels
   // beside it: sequence numbers are positional, ids are not (G15).
+  'progress_reading',
   'timeline_code',
   'timeline_plan_item_id',
   'slow_progress_hours',

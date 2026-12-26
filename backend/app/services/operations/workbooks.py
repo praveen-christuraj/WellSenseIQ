@@ -81,6 +81,8 @@ def timeline_columns(row):
             "input lookahead",
         ):
             cols.setdefault("description", i)
+        if k in ("progress target", "progress unit"):
+            cols[k.replace(" ", "_")] = i
         if k.startswith(("target depth", "depth m", "depth md", "depth ft", "target md")) or k == "depth":
             cols.setdefault("depth", i)
         if k in (
@@ -141,8 +143,16 @@ def timeline_preview(filename, content, sheet=""):
                 warnings.append(f'Row {idx}: target measured depth cannot be negative.')
             if len(desc) > 500:
                 warnings.append(f"Row {idx}: shorten the activity description to 500 characters before saving.")
+            measurement = {}
+            unit = str(cell("progress_unit") or "").strip()
+            if unit or cell("progress_target") not in (None, ""):
+                target = number(cell("progress_target"))
+                if not unit or not target or target < 0 or (unit == "milestone %" and target != 100):
+                    raise ValueError(f"Row {idx}: supply a positive progress target and unit, or 100 and milestone %.")
+                measurement = {"progress_target": str(target), "progress_unit": unit}
             items.append(
                 {
+                    **measurement,
                     "sequence_no": len(items) + 1,
                     "description": desc,
                     "planned_hours": hrs,

@@ -42,6 +42,8 @@ import {
 import { STATE_LABELS } from '../../components/operations/report/sequenceBudget'
 import { formatTourWindow, formatWatAudit, formatWatDisplayDate, WAT_SHORT, watTodayIso } from '../../lib/time'
 
+import { CompletionProgress } from '../../components/operations/CompletionProgress'
+
 const CAUTION_PAGE = 'operations-command-centre'
 
 const num = (value: string | number | null | undefined): number | null =>
@@ -301,6 +303,8 @@ export default function CommandCentre() {
           )}
         </Stack>
       </Box>
+
+      {scope === 'completion' && k?.completion_progress && <CompletionProgress snapshot={k.completion_progress} />}
 
       {/* Top 5 Telemetry KPIs */}
       {k && (

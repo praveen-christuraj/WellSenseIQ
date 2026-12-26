@@ -542,6 +542,7 @@ def _block_out(b, db=None, organization_id: str | None = None) -> dict:
         "split_count": getattr(b, "split_count", None),
         "origin_started_at": getattr(b, "origin_started_at", None),
         "origin_ended_at": getattr(b, "origin_ended_at", None),
+        "progress_reading": b.progress_reading,
         "timeline_code": getattr(b, "timeline_code", None),
         "timeline_plan_item_id": getattr(b, "timeline_plan_item_id", None),
         "timeline_plan_step_no": getattr(b, "timeline_plan_step_no", None),

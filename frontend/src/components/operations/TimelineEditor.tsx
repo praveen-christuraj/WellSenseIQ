@@ -38,6 +38,7 @@ export function TimelineEditor({
   onSaved: () => Promise<void>
 }) {
   const { can } = useAuth()
+  const completion = plan.scope === 'completion'
   const [rows, setRows] = useState<TimelineRow[]>(plan.items),
     [file, setFile] = useState<File | null>(null),
     [preview, setPreview] = useState<TimelinePreview | null>(null)
@@ -52,6 +53,9 @@ export function TimelineEditor({
     setError('')
     try {
       const p = await previewTimeline(plan.id, f, sheet)
+      if (!completion && p.items.some(row => row.progress_target != null)) {
+        throw new Error('Quantity and milestone targets require completion scope.')
+      }
       setFile(f)
       setPreview(p)
       setRows(p.items)
@@ -81,6 +85,7 @@ export function TimelineEditor({
     `${value / DECIMAL_SCALE}.${(value % DECIMAL_SCALE).toString().padStart(DECIMAL_PLACES, '0')}`
   const invalid = rows.findIndex(
     (r) =>
+      (completion && r.progress_unit != null && (!r.progress_unit.trim() || !validNumber(r.progress_target ?? '') || Number(r.progress_target) <= 0)) ||
       !r.description.trim() ||
       r.description.length > 500 ||
       !validNumber(r.planned_hours) ||
@@ -143,7 +148,9 @@ export function TimelineEditor({
                 <Button
                   startIcon={<DownloadRounded />}
                   onClick={() =>
-                    downloadTemplate('operations-timeline.csv', ['description', 'target_depth_m', 'planned_hours'])
+                    downloadTemplate('operations-timeline.csv', completion
+                      ? ['description', 'planned_hours', 'progress_target', 'progress_unit']
+                      : ['description', 'target_depth_m', 'planned_hours'])
                   }
                 >
                   Download template
@@ -186,10 +193,10 @@ export function TimelineEditor({
           <Typography fontWeight={700}>
             {rows.length} activities · {fixed(hours)} hours · {fixed((hours + 12n) / 24n)} operations planned days
           </Typography>
+          {completion && <Alert severity="info">Planned hours determine each activity’s weight. Use cumulative quantities or agreed milestone percentages for partial progress. Closure alone credits the full weight when confirmed.</Alert>}
           {invalid >= 0 && (
             <Alert severity="warning">
-              Check activity {invalid + 1}: enter a description (up to 500 characters) and nonnegative hours / optional
-              depth, with up to three decimal places.
+              Check activity {invalid + 1}. Enter a description, nonnegative hours and {completion ? 'a positive target and unit for quantities' : 'optional depth'}, with up to three decimal places.
             </Alert>
           )}
           {error && <Alert severity="error">{error}</Alert>}
@@ -201,7 +208,7 @@ export function TimelineEditor({
             <Table size="small" stickyHeader>
               <TableHead>
                 <TableRow>
-                  {['Sequence', 'Activity', 'Target MD (m)', 'Planned hours', 'Actions'].map((k) => (
+                  {['Sequence', 'Activity', completion ? 'Progress measurement' : 'Target MD (m)', 'Planned hours', 'Actions'].map((k) => (
                     <TableCell key={k}>{k}</TableCell>
                   ))}
                 </TableRow>
@@ -231,7 +238,26 @@ export function TimelineEditor({
                         />
                       </TableCell>
                       <TableCell>
-                        <TextField
+                        {completion ? <Box display="grid" gap={1} minWidth={180}>
+                          <TextField select size="small" disabled={busy} label="Method"
+                            value={r.progress_unit == null ? 'close' : r.progress_unit === 'milestone %' ? 'milestone' : 'quantity'}
+                            onChange={e => change(i, e.target.value === 'close'
+                              ? { progress_target: null, progress_unit: null }
+                              : e.target.value === 'milestone'
+                                ? { progress_target: '100', progress_unit: 'milestone %' }
+                                : { progress_target: '', progress_unit: 'joints' })}>
+                            <MenuItem value="close">Closure only</MenuItem>
+                            <MenuItem value="quantity">Quantity</MenuItem>
+                            <MenuItem value="milestone">Milestone %</MenuItem>
+                          </TextField>
+                          {r.progress_unit != null && r.progress_unit !== 'milestone %' && <>
+                            <TextField size="small" label="Target" type="number" disabled={busy}
+                              slotProps={{ htmlInput: { min: 0, step: DECIMAL_STEP } }}
+                              value={r.progress_target ?? ''} onChange={e => change(i, { progress_target: e.target.value })}/>
+                            <TextField size="small" label="Unit" disabled={busy} slotProps={{ htmlInput: { maxLength: 32 } }}
+                              value={r.progress_unit} onChange={e => change(i, { progress_unit: e.target.value })}/>
+                          </>}
+                        </Box> : <TextField
                           size="small"
                           type="number"
                           disabled={busy}
@@ -239,7 +265,7 @@ export function TimelineEditor({
                           label="Depth (m)"
                           value={r.target_depth_m ?? ''}
                           onChange={(e) => change(i, { target_depth_m: e.target.value || null })}
-                        />
+                        />}
                       </TableCell>
                       <TableCell>
                         <TextField

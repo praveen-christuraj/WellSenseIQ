@@ -672,6 +672,7 @@ class OpsActivityBlock(Base):
     #: The programme activity this line logs, by sequence code. Assigned by the
     #: engineer (or the bulk action), never by description matching; it is the
     #: key the per-code hour sums use.
+    progress_reading: Mapped[Decimal | None] = mapped_column(Numeric(28, 3), nullable=True)
     timeline_code: Mapped[str | None] = mapped_column(String(20), nullable=True, default=None)
     timeline_plan_step_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
     timeline_plan_label: Mapped[str] = mapped_column(String(500), default="", server_default="", nullable=False)
@@ -883,6 +884,8 @@ class OpsPlanItem(Base):
     phase_id: Mapped[str | None] = mapped_column(ForeignKey("phases.id", ondelete="SET NULL"), nullable=True)
     operation_id: Mapped[str | None] = mapped_column(ForeignKey("ops_operations.id", ondelete="SET NULL"), nullable=True)
     description: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    progress_unit: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    progress_target: Mapped[Decimal | None] = mapped_column(Numeric(28, 3), nullable=True)
     target_depth_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
     delta_depth_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
     planned_hours: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES), default=Decimal(0), nullable=False)
@@ -1197,6 +1200,7 @@ class OpsDailyReportRevisionBlock(Base):
     vendor_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     responsible_party: Mapped[str] = mapped_column(String(200), default="", server_default="", nullable=False)
     timeline_plan_item_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    progress_reading: Mapped[Decimal | None] = mapped_column(Numeric(28, 3), nullable=True)
     timeline_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
     timeline_actual_hours: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
     depth_from_m: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
