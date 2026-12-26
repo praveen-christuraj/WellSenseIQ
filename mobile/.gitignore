@@ -1,0 +1,31 @@
+# Dart and Flutter build output
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+*.dill
+*.snapshot
+
+# Android runner build and machine-local files
+android/local.properties
+android/.gradle/
+android/app/debug/
+android/app/profile/
+android/app/release/
+android/key.properties
+*.jks
+*.keystore
+*.jks.enc
+
+# IDE and OS noise
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Never commit captured API payloads, cookies, credentials or pilot evidence
+# that contains real workspace data.
+captures/
+*.har
+*.log
+*.cookie

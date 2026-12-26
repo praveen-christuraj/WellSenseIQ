@@ -1,0 +1,29 @@
+name: wellsenseiq_mobile
+description: >-
+  Read-only WellSenseIQ pilot for Android. Stages A-C of docs/mobile/README.md.
+  Business figures and financial calculations stay on the server; the app parses,
+  formats and displays the authorised response contract.
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+  flutter: '>=3.22.0'
+
+# Deliberately dependency-free: only the Flutter SDK is required, so
+# `flutter pub get` needs no package downloads and every line of transport,
+# storage, charting and formatting code is reviewable in this folder.
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/fixtures/

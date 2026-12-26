@@ -1,0 +1,69 @@
+{
+ "fixture_id": "PILOT-FIXTURE-001",
+ "synthetic": true,
+ "password": "Pilot-readonly-2026",
+ "profiles": [
+  {
+   "organization": "pilot-demo",
+   "email": "manager@wellsenseiq.example",
+   "full_name": "Pilot Finance Manager",
+   "role_names": [
+    "Finance Manager"
+   ],
+   "is_owner": false,
+   "capabilities": {
+    "plan": true,
+    "budget": true,
+    "actuals": true
+   },
+   "permission_keys": [
+    "rig-well:read",
+    "afe:read",
+    "daily-cost:read",
+    "custom-reports:read"
+   ],
+   "must_change_password": false,
+   "password_expired": false
+  },
+  {
+   "organization": "pilot-demo",
+   "email": "rigreader@wellsenseiq.example",
+   "full_name": "Pilot Rig Reader",
+   "role_names": [
+    "Rig Reader"
+   ],
+   "is_owner": false,
+   "capabilities": {
+    "plan": true,
+    "budget": false,
+    "actuals": false
+   },
+   "permission_keys": [
+    "rig-well:read"
+   ],
+   "must_change_password": false,
+   "password_expired": false
+  },
+  {
+   "organization": "pilot-demo",
+   "email": "expired@wellsenseiq.example",
+   "full_name": "Pilot Expired Account",
+   "role_names": [
+    "Finance Manager"
+   ],
+   "is_owner": false,
+   "capabilities": {
+    "plan": true,
+    "budget": true,
+    "actuals": true
+   },
+   "permission_keys": [
+    "rig-well:read",
+    "afe:read",
+    "daily-cost:read"
+   ],
+   "must_change_password": true,
+   "password_expired": true
+  }
+ ]
+}

@@ -1,0 +1,33 @@
+# Analyzer policy for the pilot app. flutter_lints is not used because the pilot
+# intentionally has no pub.dev dependencies (see pubspec.yaml).
+analyzer:
+  language:
+    strict-casts: true
+  exclude:
+    - build/**
+  errors:
+    todo: ignore
+
+linter:
+  rules:
+    - always_declare_return_types
+    - annotate_overrides
+    - avoid_empty_else
+    - avoid_print
+    - avoid_relative_lib_imports
+    - avoid_returning_null_for_void
+    - await_only_futures
+    - cancel_subscriptions
+    - close_sinks
+    - directives_ordering
+    - empty_statements
+    - prefer_const_constructors
+    - prefer_const_declarations
+    - prefer_final_locals
+    - prefer_single_quotes
+    - require_trailing_commas
+    - sized_box_for_whitespace
+    - unawaited_futures
+    - unnecessary_await_in_return
+    - unnecessary_lambdas
+    - use_super_parameters
