@@ -1,9 +1,10 @@
 """Document vault service."""
 
 import hashlib
-import tempfile
+from collections import OrderedDict
 from datetime import UTC, date, datetime
-from pathlib import Path
+from threading import Lock
+from time import monotonic
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -189,6 +190,7 @@ def delete_documents(db: Session, organization_id: str, ids: list[str], user: Us
         request=request,
     )
     db.commit()
+    _discard_pages(organization_id, set(ids))
     return {"affected_count": affected}
 
 
@@ -261,6 +263,7 @@ def purge_documents(db: Session, organization_id: str, ids: list[str], user: Use
         request=request,
     )
     db.commit()
+    _discard_pages(organization_id, set(ids))
     return {"affected_count": affected}
 
 
@@ -275,14 +278,52 @@ def download_document(db: Session, organization_id: str, doc_id: str):
 PAGE_IMAGE_LIMIT_BYTES = 25 * 1024 * 1024
 
 
+# No shared temporary files. Cache only small previews in this worker.
+# Every lookup still requires a live document in the caller's workspace.
+_PAGE_CACHE_BYTES = 16 * 1024 * 1024
+_PAGE_CACHE_ENTRIES = 64
+_PAGE_TTL = 300
+_PageKey = tuple[str, str, bytes, int]
+_pages: OrderedDict[_PageKey, tuple[float, bytes]] = OrderedDict()
+_page_lock = Lock()
+
+
+def _discard_pages(org: str, ids: set[str]) -> None:
+    with _page_lock:
+        for key in list(_pages):
+            if key[0] == org and key[1] in ids:
+                del _pages[key]
+
+
+def _cached_page(key: _PageKey) -> bytes | None:
+    with _page_lock:
+        now = monotonic()
+        while _pages and next(iter(_pages.values()))[0] <= now:
+            _pages.popitem(last=False)
+        entry = _pages.get(key)
+        return entry[1] if entry else None
+
+
+def _remember_page(key: _PageKey, png: bytes) -> None:
+    if len(png) > _PAGE_CACHE_BYTES:
+        return
+    with _page_lock:
+        _pages.pop(key, None)
+        used = sum(len(data) for _, data in _pages.values())
+        while len(_pages) >= _PAGE_CACHE_ENTRIES or used + len(png) > _PAGE_CACHE_BYTES:
+            _, (_, oldest) = _pages.popitem(last=False)
+            used -= len(oldest)
+        _pages[key] = (monotonic() + _PAGE_TTL, png)
+
+
 def page_image(
     db: Session, organization_id: str, doc_id: str, page_no: int
 ) -> tuple[bytes, str, int | None]:
     """Render one page of a filed document to a PNG (B4, figure 16).
 
     The source pane of the extraction review shows the page the lines were read
-    from, with the flagged region shaded on the client. Rendering happens once per
-    content-addressed cache key and is reused after that. If this server cannot
+    from, with the flagged region shaded on the client. Small rendered pages can
+    be reused for five minutes within this worker. If this server cannot
     rasterize (no imaging library, or the format is not renderable), it answers
     501 and the pane falls back to the stored text evidence — it never invents a
     picture and never blocks the review.
@@ -336,21 +377,10 @@ def page_image(
         raise HTTPException(501, "Page images are not available on this server.",
                             headers={"X-Document-Page-Count": str(page_count)})
 
-    # Content-addressed file cache: the complete document bytes and page number
-    # determine the cache key; prefix-only hashing can alias different PDFs.
-    try:
-        cache_dir = Path(tempfile.gettempdir()) / "wcp-page-cache"
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        content_hash = doc.checksum_sha256 or hashlib.sha256(content).hexdigest()
-        key = hashlib.sha256(f"{content_hash}:{page_no}".encode()).hexdigest()
-        cached = cache_dir / f"{key}.png"
-        if cached.exists() and cached.stat().st_size <= PAGE_IMAGE_LIMIT_BYTES:
-            with cached.open("rb") as image:
-                png = image.read(PAGE_IMAGE_LIMIT_BYTES + 1)
-            if len(png) <= PAGE_IMAGE_LIMIT_BYTES:
-                return png, "image/png", page_count
-    except OSError:
-        cached = None
+    key = (organization_id, doc_id, hashlib.sha256(content).digest(), page_no)
+    cached = _cached_page(key)
+    if cached is not None:
+        return cached, "image/png", page_count
 
     from app.core.pdf_safety import render_pdf_page
     try:
@@ -363,9 +393,5 @@ def page_image(
     if len(png) > PAGE_IMAGE_LIMIT_BYTES:
         raise HTTPException(413, "The rendered page exceeds the 25 MB limit for page images.")
 
-    try:
-        if cached is not None:
-            cached.write_bytes(png)
-    except OSError:
-        pass
+    _remember_page(key, png)
     return png, "image/png", page_count

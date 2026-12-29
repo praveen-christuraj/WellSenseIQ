@@ -13,13 +13,11 @@ person who may approve and run a restore:
 ``backup:restore-execute``    apply a validated restore
 """
 
-import tempfile
 from datetime import datetime, timezone
 from math import ceil
-import logging
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from starlette.types import Receive, Scope, Send
@@ -51,7 +49,6 @@ from app.services import audit
 from app.services import backup as service
 
 router = APIRouter(prefix="/backup", tags=["Backup & Recovery"])
-log = logging.getLogger("app.api.backup")
 
 
 # ---------------------------------------------------------------------------
@@ -270,9 +267,7 @@ def update_settings(payload: BackupSettingsIn, request: Request, db: Db, user: C
     try:
         settings.backup_directory = payload.backup_directory
         directory = service.archive_directory(settings, service.workspace_slug(db, user.organization_id), user.organization_id)
-        probe = Path(directory) / ".write-probe"
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink()
+        service.probe_directory(directory)
     except service.BackupError as error:
         db.rollback()
         raise _fail(error) from error
@@ -440,34 +435,25 @@ def import_archive(
     description: str = Form(default="", max_length=500),
 ) -> BackupJobOut:
     limits = get_settings().backup_max_upload_mb * 1024 * 1024
-    root = service.backup_root()
-    uploads = root / ".uploads"
-    uploads.mkdir(parents=True, exist_ok=True)
-    handle = tempfile.NamedTemporaryFile(delete=False, dir=uploads, suffix=".upload")
     size = 0
     try:
-        while True:
-            block = file.file.read(1024 * 1024)
-            if not block:
-                break
-            size += len(block)
-            if size > limits:
-                raise HTTPException(413, f"That archive is larger than the {get_settings().backup_max_upload_mb} MB upload limit.")
-            handle.write(block)
-        handle.close()
-        job = service.import_archive(
-            db, organization_id=user.organization_id, source=Path(handle.name),
-            file_name=file.filename or "imported-archive", user=user, description=description,
-        )
+        with service.private_temp_file(service.backup_root() / ".uploads") as handle:
+            while block := file.file.read(1024 * 1024):
+                size += len(block)
+                if size > limits:
+                    raise HTTPException(413, f"That archive is larger than the {get_settings().backup_max_upload_mb} MB upload limit.")
+                handle.write(block)
+            handle.flush()
+            job = service.import_archive(
+                db, organization_id=user.organization_id, source=service._Snapshot(handle),
+                file_name=file.filename or "imported-archive", user=user, description=description,
+            )
     except service.BackupError as error:
         db.rollback()
         raise _fail(error) from error
-    finally:
-        handle.close()
-        try:
-            service.unlink_archive(Path(handle.name), missing_ok=True)
-        except (service.BackupError, OSError):
-            log.warning("Could not safely remove temporary backup upload %s", handle.name)
+    except OSError as error:
+        db.rollback()
+        raise HTTPException(409, "The backup upload could not be safely stored.") from error
     return _job_out(db, user, job)
 
 
@@ -483,8 +469,14 @@ def delete_job(job_id: str, request: Request, db: Db, user: Current) -> None:
 
 
 @router.post("/cleanup", response_model=BackupCleanupOut, dependencies=[Depends(require("backup:delete"))])
-def cleanup(db: Db, user: Current, dry_run: bool = Query(default=False)) -> BackupCleanupOut:
-    result = service.cleanup(db, user.organization_id, user, dry_run=dry_run)
+def cleanup(
+    db: Db, user: Current, dry_run: bool = Query(default=False),
+    expected_jobs: list[str] | None = Body(default=None, embed=True),
+) -> BackupCleanupOut:
+    try:
+        result = service.cleanup(db, user.organization_id, user, dry_run=dry_run, expected_jobs=expected_jobs)
+    except service.BackupError as error:
+        raise _fail(error) from error
     return BackupCleanupOut(**result)
 
 

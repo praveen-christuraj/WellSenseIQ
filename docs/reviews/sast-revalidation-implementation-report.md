@@ -38,3 +38,30 @@ GROUP BY organization_id;
 ### Local verification
 
 Seven new targeted regression cases passed on disposable SQLite databases. Five cover recovery and lock transitions, one covers withdrawn notifications and one covers archive identity and inventory. A separate migration fixture ran the upgrade twice and verified the audit count, hold classification, approval expiry and preserved read timestamps. Alembic reported one head. No production data, full test suite or GitHub checks were used.
+
+## Stage 2 — Restore safety, retention and file handling
+
+This stage covers eight notes. It adds no database migration and leaves PostgreSQL, Compose, ports and scheduled backup creation unchanged.
+
+| Note | Source change | Release verification |
+|---|---|---|
+| 09.1 | Before deletion, inspect foreign keys from surviving records, including other workspaces and excluded tables. Block replacement if a protected record references an affected parent. | Use a clone with newer mud settlement sources referencing archived reconciliations. Dry run and execution must both refuse and retain those sources. |
+| 09.2 | Recompute the tables absent from the archive and compare with the stored validation details. Both validation and execution read private, checksum-verified snapshots. The UI requires acknowledgement for omitted tables. | Add a table or protected dependent after validation. The restore must stop. Revalidate before retrying. |
+| 09.3 | Compare column names in both directions for each archived table. Reject incompatible schemas before replacement, even if a new column is nullable. | Exercise old archives against completion targets, units and readings. Keep the original archive and use a compatible isolated database for historical recovery. |
+| 10.1 | The retention minimum uses creation time with a deterministic backup number tie-breaker. Prior manual verification gives no ranking advantage. Holds, outstanding requests and shared legacy locations remain protected. | Compare an older manually verified backup with newer usable jobs. Confirm protection against a live restore request. |
+| 10.2 | Preview and apply share the same selection. The UI sends the previewed removal list. A changed list triggers a conflict before deletion. Audit entries record protected jobs. | Compare preview, result and audit job numbers. The scheduler creates backups only. No scheduled deletion was added. |
+| 27.1 | Use private exclusive creation, pinned directory handles and no-overwrite publication. Failed jobs cannot claim a conflicting destination. | Verify normal and interrupted publication on the deployment volume. Existing files must survive a naming conflict. |
+| 27.2 | Operations page previews now use worker memory with workspace, document, content and page keys. No shared page cache files are read or created. | Allow at most 16 MiB of cached PNG payloads and 64 entries per worker. Entries expire after five minutes on lookup. Larger valid pages render without caching. |
+| 27.3 | Settings and readiness probes, upload, download and restore staging use exclusive temporary handles unlinked before writing. | Check that temporary folders are empty after success, cancellation and errors. Verify both plain and compressed downloads and restores. |
+
+### Deployment considerations
+
+- Check the configured backup mount before deploying. Use a POSIX filesystem with real directories, owned by the API service account or root, with no group or public write access. The service needs write access for staging. Review mount permissions first. Avoid recursive permission changes on shared volumes.
+- Allow staging space for each concurrent archive operation and for the automatic pre-restore backup. Preserve any historical archives that cannot be verified. Keep legacy path cleanup under operator review.
+- Test PostgreSQL 18.6 on a disposable copy during a quiet window. Restore uses nonwaiting write locks on covered tables and their direct dependents. Busy tables can cause a safe refusal. Confirm runtime role privileges, heartbeat behavior and successful rollback before authorizing a live restore.
+- Document deletion and purge invalidate local page entries. Each worker independently checks the active document before cache access. Restarted workers start empty. Existing temporary files from older releases are left in place for operator review.
+- No production archive has been altered by this implementation. The PostgreSQL staging and deployment checks above remain pending.
+
+### Local verification
+
+Eleven selected backup integration cases passed using temporary SQLite databases and archives. These covered creation and import, restore round trips, workflow task scope and legacy empty sections, compressed and plain files, readiness, legacy downloads, and retention including stale preview rejection. Three isolated restore tests, three filesystem checks and one local preview cache check also passed. The frontend TypeScript and Vite production build succeeded with warnings about large chunks and the existing browser externalization of node:fs/promises in matrixWorkbook.ts. No full suite or GitHub checks were run.

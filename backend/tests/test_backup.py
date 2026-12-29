@@ -626,6 +626,15 @@ def test_cleanup_honours_the_minimum_keep_and_never_touches_a_live_request():
             for number in (first["backup_number"], second["backup_number"]):
                 row = db.scalar(select(BackupJob).where(BackupJob.backup_number == number))
                 row.created_at = old
+                if number == first["backup_number"]:
+                    row.created_at -= timedelta(days=1)
+                    row.checksum_verified_at = datetime.now(timezone.utc)
+                else:
+                    row.checksum_verified_at = None
+            legacy = service.backup_root() / "old-shared.gz"
+            legacy.write_bytes(b"retained until ownership is reconciled")
+            db.add(BackupJob(organization_id=row.organization_id, backup_number="LEGACY-SHARED",
+                             file_path=str(legacy), status="failed", created_at=old))
             db.commit()
             paths = {number: Path(db.scalar(select(BackupJob).where(BackupJob.backup_number == number)).file_path)
                      for number in (first["backup_number"], second["backup_number"], third["backup_number"])}
@@ -634,8 +643,19 @@ def test_cleanup_honours_the_minimum_keep_and_never_touches_a_live_request():
         assert dry["deleted_count"] == 1 and dry["dry_run"] is True
         assert paths[first["backup_number"]].exists()
 
-        applied = client.post("/api/v1/backup/cleanup", headers=headers).json()
-        assert applied["kept_count"] == 2
+        stale = client.post("/api/v1/backup/cleanup", headers=headers, json={"expected_jobs": []})
+        assert stale.status_code == 409
+        assert paths[first["backup_number"]].exists()
+        applied = client.post("/api/v1/backup/cleanup", headers=headers,
+                              json={"expected_jobs": dry["deleted_jobs"]}).json()
+        assert dry["floor_jobs"] == [third["backup_number"], second["backup_number"]]
+        assert dry["protected_jobs"] == applied["protected_jobs"]
+        assert dry["deleted_jobs"] == applied["deleted_jobs"] == [first["backup_number"]]
+        assert applied["kept_count"] == 3
+        assert legacy.exists() and "LEGACY-SHARED" in dry["protected_jobs"]
+        with SessionLocal() as db:
+            receipt = db.scalar(select(AuditLog).where(AuditLog.action == "backup_retention"))
+            assert all(number in receipt.summary for number in dry["protected_jobs"])
         assert not paths[first["backup_number"]].exists()
         assert paths[second["backup_number"]].exists()
 
@@ -647,6 +667,7 @@ def test_cleanup_honours_the_minimum_keep_and_never_touches_a_live_request():
         assert open_request.status_code == 201
         with SessionLocal() as db:
             db.scalar(select(BackupJob).where(BackupJob.backup_number == second["backup_number"])).created_at = old
+            db.scalar(select(BackupSettings)).keep_minimum = 1
             db.commit()
         client.post("/api/v1/backup/cleanup", headers=headers)
         assert paths[second["backup_number"]].exists()

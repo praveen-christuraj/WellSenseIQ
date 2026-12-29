@@ -233,15 +233,18 @@ export default function BackupRecovery() {
   }
 
   const applyCleanup = async () => {
+    if (!cleanupPreview) return
     setCleanupBusy(true)
     try {
-      const result = await api<BackupCleanup>('/backup/cleanup', { method: 'POST' })
+      const result = await api<BackupCleanup>('/backup/cleanup', { method: 'POST', body: body({ expected_jobs: cleanupPreview.deleted_jobs }) })
       setCleanupPreview(null)
       setNotice(result.deleted_count
         ? `Retention removed ${result.deleted_count} archive(s) and freed ${fileSize(result.freed_bytes)}.`
-        : 'Retention found nothing to remove: every archive is inside the policy.')
+        : 'No archives were removed.')
       await load()
+      if (result.failed_deletion_count) setError(`Could not remove ${result.failed_deletion_count} archive(s). Their records were retained.`)
     } catch (caught) {
+      setCleanupPreview(null)
       setError(caught instanceof Error ? caught.message : 'Retention could not be applied')
     } finally {
       setCleanupBusy(false)
@@ -506,7 +509,7 @@ export default function BackupRecovery() {
         <Box display="flex" alignItems="center" gap={.8}>
           <Typography fontSize={12.5}><b>Schedule:</b> {scheduleLabel(overview)}</Typography>
         </Box>
-        <Typography fontSize={12.5}><b>Retention:</b> {overview?.readiness.retention_days ?? 30} days, keeping at least {overview?.readiness.keep_minimum ?? 5}</Typography>
+        <Typography fontSize={12.5}><b>Retention:</b> {overview?.readiness.retention_days ?? 30} days, protecting the newest {overview?.readiness.keep_minimum ?? 5} usable workspace archives</Typography>
         <Typography fontSize={12.5}><b>Scope:</b> {scopeLabel(overview?.readiness.scope || 'workspace')}</Typography>
         {overview?.latest_completed_at && <Typography fontSize={12.5} color="text.secondary">Last good backup {relative(overview.latest_completed_at)}</Typography>}
       </Paper>
@@ -608,7 +611,7 @@ export default function BackupRecovery() {
             onChange={event => setSettingsForm(form => ({ ...form, retention_days: Number(event.target.value) }))}/>
           <TextField label="Always keep at least" type="number" value={settingsForm.keep_minimum} fullWidth inputProps={{ min: 1, max: 100 }}
             onChange={event => setSettingsForm(form => ({ ...form, keep_minimum: Number(event.target.value) }))}
-            helperText="The newest archives are never removed by retention"/>
+            helperText="Protect the newest usable workspace archives by creation time, regardless of when they were last verified."/>
         </Stack>
         <TextField label="Folder name" value={settingsForm.backup_directory} fullWidth inputProps={{ maxLength: 120 }}
           onChange={event => setSettingsForm(form => ({ ...form, backup_directory: event.target.value }))}
@@ -679,13 +682,19 @@ export default function BackupRecovery() {
       {cleanupPreview && <Stack spacing={1.5}>
         <Typography fontSize={13}>
           {cleanupPreview.deleted_count
-            ? `${cleanupPreview.deleted_count} archive(s) are older than ${cleanupPreview.retention_days} days and beyond the ${cleanupPreview.keep_minimum} newest, freeing ${fileSize(cleanupPreview.freed_bytes)}.`
-            : `Nothing to remove: every archive is inside the ${cleanupPreview.retention_days}-day policy or among the ${cleanupPreview.keep_minimum} newest.`}
+            ? `${cleanupPreview.deleted_count} archive(s) are older than ${cleanupPreview.retention_days} days and eligible for removal, freeing ${fileSize(cleanupPreview.freed_bytes)}.`
+            : `No archives qualify for removal under the current ${cleanupPreview.retention_days}-day policy.`}
         </Typography>
         {cleanupPreview.deleted_jobs.length > 0 && <Box>
           {cleanupPreview.deleted_jobs.map(number => <Typography key={number} fontFamily="monospace" fontSize={12.5}>{number}</Typography>)}
         </Box>}
-        <Typography color="text.secondary" fontSize={12}>Archives referenced by an open restore request, or marked as a hold, are always kept.</Typography>
+        <Typography fontSize={13}>
+          Newest usable workspace archives protected ({cleanupPreview.floor_jobs?.length ?? 0} of {cleanupPreview.keep_minimum}):
+          {' '}{cleanupPreview.floor_jobs?.join(', ') || 'None available'}
+        </Typography>
+        <Typography color="text.secondary" fontSize={12}>
+          {cleanupPreview.protected_jobs?.length ?? 0} protected in total. Holds, open or retryable restore requests and shared legacy paths also prevent removal.
+        </Typography>
       </Stack>}
     </PanelDialog>
 
@@ -743,7 +752,7 @@ export default function BackupRecovery() {
           {validation.detail.validation.status === 'passed'
             ? 'The archive applies cleanly. The restore can be run.'
             : validation.detail.validation.status === 'passed_with_warnings'
-              ? `The archive applies with differences. ${validation.detail.validation.live_only_tables ? `Newer live tables will be preserved untouched: ${validation.detail.validation.live_only_tables}. ` : ''}Review the list before running it.`
+              ? `The archive applies with differences. ${validation.detail.validation.live_only_tables ? `The archive excludes these tables — ${validation.detail.validation.live_only_tables}. Restore stops if replacing archived data would affect their records. ` : ''}Review the list before running it.`
               : 'The archive cannot be applied as it stands. Do not run this restore; take a fresh backup instead.'}
         </Alert>
         <Stack direction="row" gap={3} flexWrap="wrap">
@@ -774,18 +783,18 @@ export default function BackupRecovery() {
     <FormDialog open={Boolean(executeDialog)} title="Run this restore" maxWidth="md" danger
       subtitle={executeDialog ? `${executeDialog.request_number} · ${executeDialog.backup_number}. This replaces live workspace data.` : ''}
       onClose={() => setExecuteDialog(null)} onSubmit={() => void execute()} busy={executing} busyLabel="Restoring..."
-      submitLabel="Restore now" submitDisabled={executeText.trim() !== (executeDialog?.confirmation_phrase ?? '')}>
+      submitLabel="Restore now" submitDisabled={Boolean(executeDialog?.live_only_tables && !preserveLiveOnlyTables) || executeText.trim() !== (executeDialog?.confirmation_phrase ?? '')}>
       <Stack spacing={2.2} sx={{ pt: .5 }}>
         <Alert severity="warning" icon={<WarningAmberRounded/>}>
           Matching tables currently in this workspace are replaced by the archive. A safety backup is taken automatically first, so this step can be undone by restoring that copy.
         </Alert>
         {executeDialog?.live_only_tables && <>
           <Alert severity="info">
-            This older archive does not contain these newer tables; they will be preserved untouched: {executeDialog.live_only_tables}.
+            The archive excludes these tables — {executeDialog.live_only_tables}. Restore stops if replacing archived data would affect their records.
           </Alert>
           <FormControlLabel
             control={<Checkbox checked={preserveLiveOnlyTables} onChange={event => setPreserveLiveOnlyTables(event.target.checked)} />}
-            label="I reviewed the newer tables and want to preserve them during this restore."
+            label="I reviewed the excluded tables and understand the restore will check them again."
           />
         </>}
         <Box>

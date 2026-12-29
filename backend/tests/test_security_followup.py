@@ -30,7 +30,7 @@ def test_self_issue_refused_before_code_or_task_changes():
 
 def test_archive_reader_rejects_non_regular_entries(tmp_path, monkeypatch):
     from app.services import backup
-    monkeypatch.setattr(backup, "backup_root", lambda: tmp_path)
+    monkeypatch.setattr(backup, "_configured_root", lambda: tmp_path)
     regular = tmp_path / "record"
     regular.write_bytes(b"fixture")
     with backup.open_archive_read(regular) as archive:

@@ -108,6 +108,8 @@ class BackupCreateIn(_Strict):
 
 
 class BackupCleanupOut(BaseModel):
+    protected_jobs: list[str]
+    floor_jobs: list[str]
     deleted_jobs: list[str]
     deleted_count: int
     freed_bytes: int

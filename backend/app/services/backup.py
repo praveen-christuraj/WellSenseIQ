@@ -40,10 +40,10 @@ import json
 import logging
 import math
 import binascii
+import errno
 import os
 import shutil
 import stat
-import tempfile
 import threading
 import time
 from datetime import date, datetime, time as datetime_time, timedelta, timezone
@@ -127,13 +127,13 @@ def _configured_root() -> Path:
     """The configured archive root. Only folders beneath it are ever writable."""
     configured = (get_settings().backup_directory or os.getenv("BACKUP_DIRECTORY", "")).strip()
     root = Path(configured).expanduser() if configured else Path.cwd() / "backups"
-    return root.resolve()
+    return Path(os.path.abspath(root))
 
 
 def backup_root() -> Path:
     root = _configured_root()
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    with _directory_fd(root, create=True):
+        return root
 
 
 def folder_name(settings: BackupSettings | None, slug: str) -> str:
@@ -143,65 +143,168 @@ def folder_name(settings: BackupSettings | None, slug: str) -> str:
     return candidate.replace(" ", "-")[:80] or "workspace"
 
 
-def archive_directory(settings: BackupSettings | None, slug: str, organization_id: str) -> Path:
-    root = backup_root()
-    # New archives are rooted under immutable tenant identity. Existing file_path
-    # values remain readable and are never relocated by this code.
-    workspace_root = root / "workspaces" / str(UUID(organization_id))
-    label = folder_name(settings, slug)
-    directory = (workspace_root / label).resolve()
-    if root != directory and root not in directory.parents:
-        raise BackupError(422, "The backup folder must stay inside the configured backup root.")
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+@contextlib.contextmanager
+def _directory_fd(directory: Path, *, create: bool = False):
+    """Pin the directory from / down, refusing links and untrusted writers."""
+    root = _configured_root()
+    if not directory.is_relative_to(root) or ".." in directory.parts or root == Path("/"):
+        raise BackupError(422, "The backup directory is outside the configured location.")
+    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
+        raise BackupError(503, "Secure backup writes need POSIX directory handles.")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    current = os.open("/", flags)
     try:
-        directory.chmod(0o700)
-    except OSError:  # a mounted volume may not support chmod; the platform ACL governs then
-        pass
-    return directory
+        for index, part in enumerate(directory.parts[1:], 1):
+            try:
+                child = os.open(part, flags, dir_fd=current)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(part, mode=0o700, dir_fd=current)
+                child = os.open(part, flags, dir_fd=current)
+            os.close(current)
+            current = child
+            if index >= len(root.parts) - 1:
+                info = os.fstat(current)
+                if info.st_uid not in (os.geteuid(), 0) or info.st_mode & 0o022:
+                    raise BackupError(422, "The backup folder must be owned by the service or root and restrict writes.")
+                if create and index == len(directory.parts) - 1 and directory != root:
+                    if info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) != 0o700:
+                        os.fchmod(current, 0o700)
+        yield current
+    finally:
+        os.close(current)
+
+
+def _exclusive_file(parent: int, name: str):
+    if name in {"", ".", ".."} or "/" in name:
+        raise BackupError(422, "Invalid archive filename.")
+    fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+    return os.fdopen(fd, "w+b")
+
+
+def private_temp_file(directory: Path):
+    """Unlink before any data is written. Closing the descriptor releases storage."""
+    with _directory_fd(directory, create=True) as parent:
+        name = ".tmp-" + os.urandom(16).hex()
+        handle = _exclusive_file(parent, name)
+        try:
+            os.unlink(name, dir_fd=parent)
+            if os.fstat(handle.fileno()).st_nlink:
+                raise BackupError(409, "Backup temporary file could not be isolated.")
+        except BaseException:
+            handle.close()
+            raise
+        return handle
+
+
+def probe_directory(directory: Path) -> None:
+    with private_temp_file(directory) as probe:
+        probe.write(b"ok")
+        probe.flush()
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    """Anonymous file reused in sequential, bounded passes."""
+    handle: io.BufferedRandom
+
+
+def archive_directory(settings: BackupSettings | None, slug: str, organization_id: str) -> Path:
+    directory = _configured_root() / "workspaces" / str(UUID(organization_id)) / folder_name(settings, slug)
+    with _directory_fd(directory, create=True):
+        return directory
+
+
+def _matches(parent, name, identity):
+    try:
+        current = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    return os.path.samestat(current, identity)
+
+
+def _discard_created(path: Path, identity: os.stat_result) -> None:
+    """Do not delete an earlier job's file when exclusive creation failed."""
+    try:
+        with _directory_fd(path.parent) as parent:
+            if _matches(parent, path.name, identity):
+                os.unlink(path.name, dir_fd=parent)
+    except (BackupError, OSError):
+        log.warning("Failed to clean up an incomplete archive")
+
+
+@dataclass
+class _Publication:
+    handle: io.BufferedRandom
+    identity: os.stat_result | None = None
+    checksum: str = ""
+
+
+@contextlib.contextmanager
+def _publish_archive(path: Path):
+    """Exclusive staging and no-clobber publish through the same pinned folder."""
+    partial = path.name + ".partial"
+    with _directory_fd(path.parent, create=True) as parent:
+        with _exclusive_file(parent, partial) as raw:
+            initial = os.fstat(raw.fileno())
+            artifact = _Publication(raw)
+            try:
+                yield artifact
+                raw.flush()
+                os.fsync(raw.fileno())
+                raw.seek(0)
+                artifact.checksum = hashlib.file_digest(raw, "sha256").hexdigest()
+                if not _matches(parent, partial, initial) or os.fstat(raw.fileno()).st_nlink != 1:
+                    raise BackupError(409, "Archive staging identity changed.")
+                try:
+                    os.link(partial, path.name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+                    artifact.identity = os.fstat(raw.fileno())
+                except FileExistsError as error:
+                    raise BackupError(409, "An archive already exists at this unique destination.") from error
+                except OSError as error:
+                    if error.errno not in {errno.EPERM, errno.EOPNOTSUPP, errno.ENOTSUP}:
+                        raise
+                    # Some mounted volumes do not support hard links.
+                    with _exclusive_file(parent, path.name) as target:
+                        artifact.identity = os.fstat(target.fileno())
+                        raw.seek(0)
+                        shutil.copyfileobj(raw, target)
+                        target.flush()
+                        os.fsync(target.fileno())
+                        artifact.identity = os.fstat(target.fileno())
+                if not _matches(parent, path.name, artifact.identity):
+                    raise BackupError(409, "Published archive identity changed.")
+            except BaseException:
+                if artifact.identity is not None and _matches(parent, path.name, artifact.identity):
+                    os.unlink(path.name, dir_fd=parent)
+                raise
+            finally:
+                if _matches(parent, partial, initial):
+                    os.unlink(partial, dir_fd=parent)
 
 
 def ensure_within_root(path: Path) -> Path:
-    """Resolve an archive path and prove it is a regular file inside the root.
-
-    ``resolve`` follows symlinks, so a link planted inside the backup folder
-    cannot be used to read (or overwrite) ``/etc/passwd``: after resolution the
-    target must still be under the root, and the final component must not itself
-    be a link.
-    """
-    root = backup_root()
-    if path.is_symlink():
-        raise BackupError(422, "The backup file must be a regular file, not a symbolic link.")
-    resolved = path.resolve()
-    if resolved != root and root not in resolved.parents:
-        raise BackupError(422, "The backup file is outside the configured backup root.")
-    if resolved.exists() and not resolved.is_file():
-        raise BackupError(422, "The backup file is not a regular file.")
-    return resolved
+    """Reject traversal and aliases. Each I/O operation walks the directories again."""
+    root = _configured_root()
+    if not path.is_relative_to(root) or path == root or ".." in path.parts or path.is_symlink():
+        raise BackupError(422, "Invalid backup file location.")
+    if path.exists() and not path.is_file():
+        raise BackupError(422, "The backup file must be a regular file.")
+    return path
 
 
-def open_archive_read(path: Path):
-    """Open a regular archive through no-follow directory descriptors (TOCTOU-safe)."""
+def open_archive_read(path: Path | _Snapshot):
+    """Read an anonymous snapshot or a regular file beneath the backup root."""
+    if isinstance(path, _Snapshot):
+        path.handle.flush()
+        duplicate = os.fdopen(os.dup(path.handle.fileno()), "rb")
+        duplicate.seek(0)
+        return duplicate
     safe = ensure_within_root(path)
-    root = backup_root()
-    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
-        handle = safe.open("rb")
-        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-            handle.close()
-            raise BackupError(422, "The backup file must be a regular file.")
-        return handle
-    relative = safe.relative_to(root)
-    current = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW)
-    try:
-        parts = relative.parts
-        if not parts:
-            raise BackupError(422, "The backup path is invalid.")
-        for part in parts[:-1]:
-            child = os.open(part, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW, dir_fd=current)
-            os.close(current)
-            current = child
-        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=current)
-    finally:
-        os.close(current)
+    with _directory_fd(safe.parent) as parent:
+        fd = os.open(safe.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
         raise BackupError(422, "The backup file must be a regular file.")
@@ -211,24 +314,12 @@ def open_archive_read(path: Path):
 def unlink_archive(path: Path, *, missing_ok: bool = True) -> None:
     """Unlink under the configured root without following a swapped symlink."""
     safe = ensure_within_root(path)
-    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
-        safe.unlink(missing_ok=missing_ok)
-        return
-    root = backup_root()
-    relative = safe.relative_to(root)
-    current = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW)
     try:
-        for part in relative.parts[:-1]:
-            child = os.open(part, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW, dir_fd=current)
-            os.close(current)
-            current = child
-        try:
-            os.unlink(relative.parts[-1], dir_fd=current)
-        except FileNotFoundError:
-            if not missing_ok:
-                raise
-    finally:
-        os.close(current)
+        with _directory_fd(safe.parent) as parent:
+            os.unlink(safe.name, dir_fd=parent)
+    except FileNotFoundError:
+        if not missing_ok:
+            raise
 
 
 def sha256_file(path: Path) -> str:
@@ -247,35 +338,21 @@ def verified_archive_snapshot(path: Path, expected_checksums: tuple[str, ...]):
     verification, closing the hash/parse TOCTOU window without loading the archive
     into memory.
     """
-    staging = backup_root() / ".restore-staging"
-    staging.mkdir(mode=0o700, exist_ok=True)
-    try:
-        staging.chmod(0o700)
-    except OSError:
-        pass
-    fd, name = tempfile.mkstemp(prefix="restore-", suffix=".archive", dir=staging)
-    snapshot = Path(name)
     digest = hashlib.sha256()
     size = 0
-    try:
-        with os.fdopen(fd, "wb") as target, open_archive_read(path) as source:
+    with private_temp_file(_configured_root() / ".restore-staging") as target:
+        with open_archive_read(path) as source:
             while block := source.read(1024 * 1024):
                 size += len(block)
                 if size > ARCHIVE_POLICY.compressed_bytes:
                     raise _invalid_archive()
                 digest.update(block)
                 target.write(block)
-            target.flush()
-            os.fsync(target.fileno())
         actual = digest.hexdigest()
         if not expected_checksums or any(not hmac.compare_digest(actual, expected) for expected in expected_checksums):
             raise BackupError(409, "The archive changed after approval or validation.")
-        yield snapshot
-    finally:
-        try:
-            unlink_archive(snapshot, missing_ok=True)
-        except (BackupError, OSError):
-            log.warning("Could not safely remove restore snapshot %s", snapshot)
+        target.flush()
+        yield _Snapshot(target)
 
 
 def as_utc(value: datetime | None) -> datetime | None:
@@ -646,12 +723,9 @@ def write_archive(
     compress: bool = True,
 ) -> dict:
     """Stream the archive to disk; return the counted manifest facts."""
-    directory = ensure_within_root(Path(job.file_path)).parent if job.file_path else None
-    if directory is None:
+    if not job.file_path:
         raise BackupError(500, "The backup destination has not been prepared")
-    directory.mkdir(parents=True, exist_ok=True)
     final_path = ensure_within_root(Path(job.file_path))
-    partial_path = ensure_within_root(final_path.with_name(final_path.name + ".partial"))
     order = table_order(plan)
     metadata = _archive_metadata(db, job.scope, organization_id)
     metadata["compression"] = "gzip" if compress else "none"
@@ -668,69 +742,49 @@ def write_archive(
     counts: dict[str, int] = {}
     total = 0
     audit_rows = 0
-    try:
-        with partial_path.open("wb") as raw:
-            stream = gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=6) if compress else raw
-            text = io.TextIOWrapper(stream, encoding="utf-8", newline="\n")
-            try:
-                text.write(json.dumps({"type": "manifest", **metadata}, ensure_ascii=False, default=to_json_value) + "\n")
-                for name in order:
-                    plan_table = plan[name]
-                    statement = select(*plan_table.columns)
-                    if plan_table.scope is not None:
-                        statement = statement.where(plan_table.scope(organization_id))
-                    if plan_table.primary_key:
-                        statement = statement.order_by(*(plan_table.table.c[column] for column in plan_table.primary_key))
-                    result = db.execute(statement, execution_options={"yield_per": 1000})
-                    names = [column.name for column in plan_table.columns]
-                    row_count = 0
-                    chunk: list[dict] = []
-                    for record in result:
-                        chunk.append({key: to_json_value(value) for key, value in zip(names, record)})
-                        row_count += 1
-                        if len(chunk) >= CHUNK_ROWS:
-                            text.write(json.dumps({"type": "table", "table": name, "rows": chunk}, ensure_ascii=False) + "\n")
-                            chunk = []
-                    if chunk:
+    with _publish_archive(final_path) as artifact:
+        raw = artifact.handle
+        stream = gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=6) if compress else raw
+        text = io.TextIOWrapper(stream, encoding="utf-8", newline="\n")
+        try:
+            text.write(json.dumps({"type": "manifest", **metadata}, ensure_ascii=False, default=to_json_value) + "\n")
+            for name in order:
+                plan_table = plan[name]
+                statement = select(*plan_table.columns)
+                if plan_table.scope is not None:
+                    statement = statement.where(plan_table.scope(organization_id))
+                if plan_table.primary_key:
+                    statement = statement.order_by(*(plan_table.table.c[column] for column in plan_table.primary_key))
+                result = db.execute(statement, execution_options={"yield_per": 1000})
+                names = [column.name for column in plan_table.columns]
+                row_count = 0
+                chunk: list[dict] = []
+                for record in result:
+                    chunk.append({key: to_json_value(value) for key, value in zip(names, record)})
+                    row_count += 1
+                    if len(chunk) >= CHUNK_ROWS:
                         text.write(json.dumps({"type": "table", "table": name, "rows": chunk}, ensure_ascii=False) + "\n")
-                    counts[name] = row_count
-                    total += row_count
-                    if name == "audit_logs":
-                        audit_rows = row_count
-                text.write(json.dumps({"type": "trailer", "tables": counts, "rows": total}, ensure_ascii=False) + "\n")
-            finally:
-                text.flush()
-                text.detach()
+                        chunk = []
+                if chunk:
+                    text.write(json.dumps({"type": "table", "table": name, "rows": chunk}, ensure_ascii=False) + "\n")
+                counts[name] = row_count
+                total += row_count
+                if name == "audit_logs":
+                    audit_rows = row_count
+            text.write(json.dumps({"type": "trailer", "tables": counts, "rows": total}, ensure_ascii=False) + "\n")
+        finally:
+            text.flush()
+            text.detach()
+            if compress:
                 stream.close()
-        try:
-            os.link(partial_path, final_path, follow_symlinks=False)
-        except FileExistsError as error:
-            raise BackupError(409, "An archive already exists at this unique destination.") from error
-        except OSError as error:
-            if error.errno not in {errno.EPERM, errno.EOPNOTSUPP, errno.ENOTSUP}:
-                raise
-            # Filesystems without hardlinks still publish only to a non-existing name.
-            fd = os.open(final_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            with os.fdopen(fd, "wb") as target, open_archive_read(partial_path) as source:
-                shutil.copyfileobj(source, target)
-        unlink_archive(partial_path)
-        try:
-            final_path.chmod(0o600)
-        except OSError:
-            pass
-    except Exception:
-        try:
-            unlink_archive(partial_path, missing_ok=True)
-        except (BackupError, OSError):
-            log.warning("Could not safely remove partial archive %s", partial_path)
-        raise
     return {
         "counts": counts,
         "total_rows": total,
         "audit_rows": audit_rows,
         "tables": len(counts),
-        "file_size": final_path.stat().st_size,
-        "checksum": sha256_file(final_path),
+        "file_size": artifact.identity.st_size,
+        "identity": artifact.identity,
+        "checksum": artifact.checksum,
         "metadata": metadata,
     }
 
@@ -771,9 +825,9 @@ def _json_object(pairs):
     return result
 
 
-def _archive_records(path: Path):
+def _archive_records(path: Path | _Snapshot):
     """Bound reads before UTF-8 decoding or JSON allocation, on every pass."""
-    if not path.is_file():
+    if not isinstance(path, _Snapshot) and not path.is_file():
         raise BackupError(404, "The backup file is not on the server any more.")
     try:
         with open_archive_read(path) as raw:
@@ -853,7 +907,7 @@ def _validate_manifest(manifest: dict) -> dict:
     return manifest
 
 
-def read_manifest(path: Path) -> dict:
+def read_manifest(path: Path | _Snapshot) -> dict:
     records = _archive_records(path)
     try:
         return _validate_manifest(next(records, {}))
@@ -922,7 +976,7 @@ def open_verified_download(db: Session, job: BackupJob):
                 continue
     count = organization_count(db) if job.scope == "full" else 1
     with contextlib.ExitStack() as stack:
-        snapshot = stack.enter_context(tempfile.TemporaryFile(dir=backup_root()))
+        snapshot = stack.enter_context(private_temp_file(_configured_root() / ".download-staging"))
         with open_archive_read(path) as handle:
             if archive_identity_check(handle, job, count, snapshot) != "verified":
                 raise blocked
@@ -930,11 +984,12 @@ def open_verified_download(db: Session, job: BackupJob):
         return snapshot
 
 
-def scan_archive(path: Path, expected_counts: dict[str, int] | None = None) -> dict:
+def scan_archive(path: Path | _Snapshot, expected_counts: dict[str, int] | None = None) -> dict:
     """Validate the complete stream before any registration or restore writes."""
     # Every stream is opened through no-follow descriptors under the configured
     # root, so parsing can never follow a swapped link or read outside it.
-    path = ensure_within_root(path)
+    if not isinstance(path, _Snapshot):
+        path = ensure_within_root(path)
     try:
         records = _archive_records(path)
     except OSError as error:
@@ -956,7 +1011,7 @@ def scan_archive(path: Path, expected_counts: dict[str, int] | None = None) -> d
                     raise _invalid_archive()
                 allowed = set(columns[name])
                 for row in rows:
-                    if not isinstance(row, dict) or not set(row).issubset(allowed):
+                    if not isinstance(row, dict) or row.keys() != allowed:
                         raise _invalid_archive()
                     for value in row.values():
                         if isinstance(value, dict):
@@ -988,9 +1043,19 @@ def scan_archive(path: Path, expected_counts: dict[str, int] | None = None) -> d
 
 
 def _validate_archive_plan(scanned: dict, plan: dict[str, PlanTable]) -> None:
+    differences = []
     for name, columns in scanned["tables"].items():
-        if name not in plan or not set(columns).issubset({c.name for c in plan[name].columns}):
-            raise BackupError(422, "The archive schema is not supported by this database.")
+        if name not in plan:
+            differences.append(f"unsupported table {name}")
+            continue
+        live = {c.name for c in plan[name].columns}
+        archived = set(columns)
+        if live - archived:
+            differences.append(f"{name} missing from archive ({', '.join(sorted(live - archived))})")
+        if archived - live:
+            differences.append(f"{name} missing from database ({', '.join(sorted(archived - live))})")
+    if differences:
+        raise BackupError(422, "Incompatible archive schema. " + ". ".join(differences)[:1700])
 
 
 # ---------------------------------------------------------------------------
@@ -1014,7 +1079,7 @@ def _row_counts(db: Session, plan: dict[str, PlanTable], organization_id: str) -
     return counts
 
 
-def _assert_archive_ownership(path: Path, scanned: dict, plan: dict[str, PlanTable], organization_id: str, scope: str, db: Session) -> None:
+def _assert_archive_ownership(path: Path | _Snapshot, scanned: dict, plan: dict[str, PlanTable], organization_id: str, scope: str, db: Session) -> None:
     """Prove every archived row and FK belongs to the target workspace before writes."""
     if scope != "workspace":
         return
@@ -1113,25 +1178,73 @@ def _assert_archive_ownership(path: Path, scanned: dict, plan: dict[str, PlanTab
                     trusted.setdefault(name, set()).add(row[pk_name])
 
 
-def _assert_workflow_replacement_safe(db: Session, tasks, replaceable: dict[str, PlanTable], organization_id: str) -> None:
-    """Don't cascade task deletion into rows the archive will not replace."""
-    task_ids = select(tasks.c.id).where(tasks.c.organization_id == organization_id)
-    for table in tasks.metadata.tables.values():
-        if "organization_id" not in table.c:
-            continue
-        for fk in table.foreign_keys:
-            if fk.column is not tasks.c.id:
+def _restore_tables(plan: dict[str, PlanTable], covered: set[str]):
+    """Include every direct dependent, even tables excluded from backups."""
+    if not covered:
+        return {}
+    metadata = next(iter(plan.values())).table.metadata
+    return {name: table for name, table in metadata.tables.items()
+            if name in covered or any(fk.column.table.name in covered for fk in table.foreign_keys)}
+
+
+def _lock_replacement(db: Session, plan: dict[str, PlanTable], covered: set[str]) -> None:
+    """Keep writes from changing the dependency check before the last delete."""
+    if not covered:
+        return
+    dialect = db.get_bind().dialect
+    if dialect.name == "postgresql":
+        tables = _restore_tables(plan, covered)
+        quoted = ", ".join(dialect.identifier_preparer.format_table(tables[name]) for name in sorted(tables))
+        try:
+            db.connection().exec_driver_sql(f"LOCK TABLE {quoted} IN SHARE ROW EXCLUSIVE MODE NOWAIT")
+        except SQLAlchemyError as error:
+            raise BackupError(409, "Could not lock restore tables. Retry during a quiet maintenance window.") from error
+    elif dialect.name == "sqlite":
+        # Acquire SQLite's writer reservation without modifying any rows.
+        table = plan[min(covered)].table
+        key = next(c for c in table.columns if c.computed is None)
+        db.execute(table.update().where(False).values({key: key}))
+
+
+def _assert_replacement_safe(db: Session, replaceable: dict[str, PlanTable], organization_id: str) -> None:
+    """Refuse any FK edge from a surviving row to a row we will delete.
+
+    Checking the first edge out of the replacement set also stops transitive
+    cascades. Include composite keys and workspace rows outside the predicate.
+    """
+    from sqlalchemy import or_, tuple_
+
+    affected = []
+    for name, child in _restore_tables(replaceable, set(replaceable)).items():
+        if name in replaceable and replaceable[name].scope is None:
+            continue  # Full restore replaces the entire child table.
+        references = []
+        for fk in child.foreign_key_constraints:
+            parent = replaceable.get(fk.referred_table.name)
+            if parent is None:
                 continue
-            referenced = fk.parent.in_(task_ids)
-            if table.name in replaceable:
-                referenced = referenced & (table.c.organization_id != organization_id)
-            if db.scalar(select(1).where(referenced).exists().select()):
-                raise BackupError(422, "Workflow tasks are referenced by rows outside this workspace restore.")
+            local = [element.parent for element in fk.elements]
+            remote = [element.column for element in fk.elements]
+            keys = select(*remote).correlate(None)
+            if parent.scope is not None:
+                keys = keys.where(parent.scope(organization_id))
+            key = local[0] if len(local) == 1 else tuple_(*local)
+            references.append(key.in_(keys))
+        if not references:
+            continue
+        protected = select(1).select_from(child).where(or_(*references))
+        if name in replaceable:
+            protected = protected.where(replaceable[name].scope(organization_id).is_not(True))
+        if db.scalar(select(protected.exists())):
+            affected.append(name)
+    if affected:
+        raise BackupError(422, "Restore would affect protected records outside this workspace restore in "
+                          + ", ".join(sorted(affected))[:1600] + ". Use a compatible archive.")
 
 
 def _replace_workspace_rows(
     db: Session,
-    path: Path,
+    path: Path | _Snapshot,
     plan: dict[str, PlanTable],
     organization_id: str,
     scope: str,
@@ -1150,8 +1263,7 @@ def _replace_workspace_rows(
     order = table_order(plan)
     replaceable = {name: plan[name] for name in order if name not in PRESERVED_TABLES
                    and name not in {"workspace_storage_usage", "export_events"} and name in manifest_tables}
-    if scope == "workspace" and WORKFLOW_TASKS in replaceable:
-        _assert_workflow_replacement_safe(db, replaceable[WORKFLOW_TASKS].table, replaceable, organization_id)
+    _assert_replacement_safe(db, replaceable, organization_id)
     _defer_foreign_keys(db)
     # Children first on the way out.
     for name in reversed(order):
@@ -1185,9 +1297,8 @@ def _replace_workspace_rows(
                         raise BackupError(422, f"Archive row in {name} is missing or belongs to another workspace.")
                     for key, value in raw.items():
                         column = columns.get(key)
-                        # Unknown columns are a shape change, not a crash: skip them.
                         if column is None:
-                            continue
+                            raise _invalid_archive()
                         row[key] = None if key in self_columns else to_column_value(value, column)
                     rows.append(row)
                     if self_columns:
@@ -1226,11 +1337,12 @@ def restore_archive(
     organization_id: str,
     *,
     dry_run: bool,
-    archive_path: Path | None = None,
+    archive_path: Path | _Snapshot | None = None,
+    expected_live_only: set[str] | None = None,
 ) -> dict:
     """Apply ``job``'s archive, or prove it applies and roll the attempt back."""
-    path = ensure_within_root(archive_path or Path(job.file_path))
-    if not path.exists():
+    path = archive_path if isinstance(archive_path, _Snapshot) else ensure_within_root(archive_path or Path(job.file_path))
+    if not isinstance(path, _Snapshot) and not path.exists():
         raise BackupError(404, "The backup file is missing from the server, so it cannot be restored.")
     scope = job.scope
     if job.compression not in {"gzip", "none"}:
@@ -1249,6 +1361,18 @@ def restore_archive(
     archive_org = (manifest.get("organization") or {}).get("id")
     if scope == "workspace" and archive_org != organization_id:
         raise BackupError(403, "This archive belongs to another workspace and cannot be restored here.")
+    declared = {entry["name"]: entry["columns"] for entry in manifest["tables"]}
+    _validate_archive_plan({"tables": declared}, plan)
+    covered = set(declared) - {"workspace_storage_usage", "export_events"}
+    _lock_replacement(db, plan, covered)
+    # Refresh after locking in case a migration finished during preflight.
+    locked_plan = backup_plan(db, scope, organization_id)
+    _validate_archive_plan({"tables": declared}, locked_plan)
+    if set(_restore_tables(locked_plan, covered)) != set(_restore_tables(plan, covered)):
+        raise BackupError(409, "Restore dependencies changed. Validate the archive again.")
+    plan = locked_plan
+    if expected_live_only is not None and set(plan) - set(declared) != expected_live_only:
+        raise BackupError(409, "The live-only table list changed. Validate the archive again.")
     before = _row_counts(db, plan, organization_id)
     if dry_run:
         savepoint = db.begin_nested()
@@ -1319,6 +1443,7 @@ def execute_job(db: Session, job: BackupJob, *, user: User | None = None, settin
     settings = settings or db.scalar(select(BackupSettings).where(BackupSettings.organization_id == organization_id))
     slug = workspace_slug(db, organization_id)
     lease = None
+    result = None
     claimed = db.execute(update(BackupJob).where(
         BackupJob.id == job.id, BackupJob.organization_id == organization_id, BackupJob.status == "pending"
     ).values(status="running").execution_options(synchronize_session=False))
@@ -1388,12 +1513,8 @@ def execute_job(db: Session, job: BackupJob, *, user: User | None = None, settin
         return job
     except Exception as error:  # a failed archive must leave an inspectable record
         log.exception("Backup %s failed", job.backup_number)
-        if job.file_path:
-            for candidate in (Path(job.file_path), Path(job.file_path + ".partial")):
-                try:
-                    unlink_archive(candidate, missing_ok=True)
-                except (BackupError, OSError):
-                    log.warning("Could not safely clean backup artifact %s", candidate)
+        if result is not None:
+            _discard_created(Path(job.file_path), result["identity"])
         db.rollback()
         if lease:
             lease.renew(db)
@@ -1401,6 +1522,9 @@ def execute_job(db: Session, job: BackupJob, *, user: User | None = None, settin
         if job is None:
             raise
         job.status = "failed"
+        # Never register an unowned collision for later retention cleanup.
+        if result is None:
+            job.file_path = ""
         job.completed_at = datetime.now(timezone.utc)
         job.lease_expires_at = None
         job.heartbeat_at = job.completed_at
@@ -1470,66 +1594,96 @@ def _protected_job_ids(db: Session, organization_id: str) -> set[str]:
     return {row for row in rows if row}
 
 
-def cleanup(db: Session, organization_id: str, user: User | None, *, dry_run: bool = False) -> dict:
+def cleanup(
+    db: Session, organization_id: str, user: User | None, *,
+    dry_run: bool = False, expected_jobs: list[str] | None = None,
+) -> dict:
     """Apply the workspace retention policy: age window, minimum keep, holds, live requests."""
     settings = get_or_create_settings(db, organization_id)
     cutoff = datetime.now(timezone.utc) - timedelta(days=max(1, int(settings.retention_days)))
     completed = list(db.scalars(
         select(BackupJob).where(BackupJob.organization_id == organization_id,
                                 BackupJob.status.in_(["completed", "failed", "checksum_mismatch"]))
-        .order_by(BackupJob.created_at.desc())
+        .order_by(BackupJob.created_at.desc(), BackupJob.backup_number.desc())
     ).all())
     protected = _protected_job_ids(db, organization_id)
-    usable = []
+    minimum = max(1, int(settings.keep_minimum))
+    floor_jobs: list[str] = []
+    workspace_count = organization_count(db)
+    # Manual verification dates are informational. Use the current file identity
+    # in newest-first order. A shared legacy file never displaces a usable copy.
     for job in completed:
-        if job.status != "completed" or not job.file_path:
+        if job.retention_hold:
+            protected.add(job.id)
+        if not job.file_path:
             continue
         try:
-            if not job.checksum_sha256:
+            path = ensure_within_root(Path(job.file_path))
+            if archive_layout(path, organization_id) != "workspace":
+                protected.add(job.id)
                 continue
-            actual = sha256_file(Path(job.file_path))
-            if hmac.compare_digest(actual, job.checksum_sha256):
-                usable.append(job)
-        except (BackupError, OSError):
-            continue
-    usable.sort(key=lambda job: (job.checksum_verified_at is not None, as_utc(job.created_at) or datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
-    keep_always = {job.id for job in usable[:max(1, int(settings.keep_minimum))]}
+            if job.status == "completed":
+                with open_archive_read(path) as handle:
+                    verified = archive_identity_check(handle, job, workspace_count) == "verified"
+                if not verified:
+                    protected.add(job.id)
+                elif len(floor_jobs) < minimum:
+                    floor_jobs.append(job.backup_number)
+                    protected.add(job.id)
+        except (BackupError, OSError, ValueError, RuntimeError):
+            # Unreadable and ambiguous files require operator review.
+            protected.add(job.id)
+    protected_jobs = [job.backup_number for job in completed if job.id in protected]
+    candidates = [
+        job for job in completed if job.id not in protected
+        and job.created_at is not None and as_utc(job.created_at) < cutoff
+    ]
+    if not dry_run and expected_jobs is not None and expected_jobs != [j.backup_number for j in candidates]:
+        raise BackupError(409, "The cleanup selection changed. Preview retention again before removing archives.")
     deleted: list[str] = []
     failed_deletions: list[str] = []
     freed = 0
-    for job in completed:
-        if job.id in protected or job.id in keep_always or job.retention_hold:
-            continue
-        created = as_utc(job.created_at) or datetime.now(timezone.utc)
-        if created >= cutoff:
-            continue
+    for job in candidates:
         path = Path(job.file_path) if job.file_path else None
         if path is not None:
             try:
                 safe = ensure_within_root(path)
+                if archive_layout(safe, organization_id) != "workspace":
+                    raise BackupError(409, "Shared and foreign archive paths require operator review.")
                 if safe.exists():
-                    freed += safe.stat().st_size
+                    size = safe.stat().st_size
                     if not dry_run:
                         unlink_archive(safe)
-            except (BackupError, OSError):
-                log.warning("Could not remove archive %s", job.file_path)
+                    freed += size
+            except (BackupError, OSError, ValueError, RuntimeError):
+                log.warning("Could not remove archive %s", job.backup_number)
                 failed_deletions.append(job.backup_number)
                 continue
         deleted.append(job.backup_number)
         if not dry_run:
             db.delete(job)
     if not dry_run:
+        # Audit summaries allow 500 characters. Batch the exact protected set
+        # so no job number is silently truncated, even at the largest minimum.
+        for offset in range(0, len(protected_jobs), 10):
+            audit.record(
+                db, organization_id=organization_id, actor=user, action="backup_retention",
+                entity_type="backup", entity_label="Retention",
+                summary="Protected by retention: " + ", ".join(protected_jobs[offset:offset + 10]),
+            )
         audit.record(
             db, organization_id=organization_id, actor=user, action="backup_cleanup",
             entity_type="backup", entity_label="Retention",
             summary=(
                 f"Retention removed {len(deleted)} archive(s), freeing {freed:,} bytes "
-                f"(retention {settings.retention_days} days, keep at least {settings.keep_minimum}); "
+                f"({settings.retention_days} days, newest usable minimum {minimum}, {len(protected_jobs)} protected); "
                 f"{len(failed_deletions)} file deletion(s) failed and remain registered"
             ),
         )
         db.commit()
     return {
+        "protected_jobs": protected_jobs,
+        "floor_jobs": floor_jobs,
         "deleted_jobs": deleted,
         "deleted_count": len(deleted),
         "freed_bytes": freed,
@@ -1713,17 +1867,13 @@ def validate_restore_request(db: Session, request: BackupRestoreRequest, user: U
     lease = WorkerLease(db, request)
 
     try:
-        with lease.pumping():
-            path = ensure_within_root(Path(job.file_path))
-            checksum = sha256_file(path)
-            validation.verified_sha256 = checksum
-            validation.checksum_matched = (
-                bool(request.archive_sha256)
-                and hmac.compare_digest(checksum, request.archive_sha256)
-                and hmac.compare_digest(checksum, job.checksum_sha256)
-            )
-            if not validation.checksum_matched:
-                raise BackupError(422, "The archive no longer matches the checksum recorded when restore was requested.")
+        with lease.pumping(), verified_archive_snapshot(
+            Path(job.file_path), (request.archive_sha256 or "", job.checksum_sha256),
+        ) as path:
+            # Validate every pass against the same bytes, including the dry-run
+            # replacement. Execution independently snapshots and checks again.
+            validation.verified_sha256 = job.checksum_sha256
+            validation.checksum_matched = True
             scanned = scan_archive(path, expected_counts=None)
             with open_archive_read(path) as compression_probe:
                 is_gzip = compression_probe.read(2) == b"\x1f\x8b"
@@ -1735,7 +1885,7 @@ def validate_restore_request(db: Session, request: BackupRestoreRequest, user: U
             if job.scope == "workspace" and (manifest.get("organization") or {}).get("id") != request.organization_id:
                 raise BackupError(403, "The archive belongs to a different workspace.")
             plan = backup_plan(db, job.scope, request.organization_id)
-            _assert_archive_ownership(path, scanned, plan, request.organization_id, job.scope, db)
+            _validate_archive_plan(scanned, plan)
             missing_tables = [name for name in scanned["counts"] if name not in plan]
             live_counts = _row_counts(db, plan, request.organization_id)
             live_only_tables = sorted(set(plan) - set(scanned["counts"]))
@@ -1766,7 +1916,10 @@ def validate_restore_request(db: Session, request: BackupRestoreRequest, user: U
                 ))
             # A dry run deletes and re-inserts inside a savepoint, then rolls it back:
             # the strongest proof we can give without touching a single stored row.
-            result = restore_archive(db, job, request.organization_id, dry_run=True)
+            restore_archive(
+                db, job, request.organization_id, dry_run=True, archive_path=path,
+                expected_live_only=set(live_only_tables),
+            )
         lease.renew(db)
         locked_request = db.scalar(
             select(BackupRestoreRequest)
@@ -1794,7 +1947,7 @@ def validate_restore_request(db: Session, request: BackupRestoreRequest, user: U
             entity_type="backup", entity_id=validation.id, entity_label=validation.validation_number,
             summary=(
                 f"Validated {job.backup_number} for {request.request_number}: {scanned['total_rows']:,} rows, "
-                f"dry run {'passed' if result.get('dry_run') else 'not run'}"
+                "dry run passed"
                 + (f", {len(changed)} table(s) differ from live data" if changed else "")
             ),
         )
@@ -1844,10 +1997,13 @@ def execute_restore_request(
     )
     if latest is None or latest.status not in {"passed", "passed_with_warnings"}:
         raise BackupError(409, "There is no passing validation for this request. Validate it again first.")
+    expected_live_only = set(db.scalars(select(BackupValidationTable.table_name).where(
+        BackupValidationTable.validation_id == latest.id, BackupValidationTable.status == "live_only",
+    )))
     if latest.live_only_tables and not preserve_live_only_tables:
         raise BackupError(
             409,
-            "This archive predates live tables that would be preserved: "
+            "This archive omits live tables whose dependencies will be checked again: "
             f"{latest.live_only_tables}. Review the validation and explicitly confirm preservation before running.",
         )
     if not request.archive_sha256 or not latest.verified_sha256 or not job.checksum_sha256:
@@ -1943,6 +2099,7 @@ def execute_restore_request(
         ) as snapshot_path:
             result = restore_archive(
                 db, job, request.organization_id, dry_run=False, archive_path=snapshot_path,
+                expected_live_only=expected_live_only,
             )
         lease.renew(db)
         request.status = "restored"
@@ -2027,9 +2184,7 @@ def readiness(db: Session, organization_id: str) -> dict:
     directory = ""
     try:
         directory = str(archive_directory(settings, workspace_slug(db, organization_id), organization_id))
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, prefix=".probe-", delete=True) as probe:
-            probe.write("ok")
-            probe.flush()
+        probe_directory(Path(directory))
     except Exception as error:
         directory_ok = False
         warnings.append(f"The backup folder is not writable ({error}).")
@@ -2175,14 +2330,12 @@ def start_scheduler() -> bool:
 # ---------------------------------------------------------------------------
 
 
-def import_archive(db: Session, *, organization_id: str, source: Path, file_name: str, user: User, description: str) -> BackupJob:
+def import_archive(db: Session, *, organization_id: str, source: _Snapshot, file_name: str, user: User, description: str) -> BackupJob:
     """Register a previously downloaded archive so it can be validated and restored."""
     manifest = read_manifest(source)
     if manifest.get("scope") == "workspace" and (manifest.get("organization") or {}).get("id") != organization_id:
-        unlink_archive(source, missing_ok=True)
         raise BackupError(403, "This archive belongs to a different workspace.")
     if manifest.get("scope") == "full" and organization_count(db) > 1:
-        unlink_archive(source, missing_ok=True)
         raise BackupError(409, "Full-database archives can only be imported into a single-workspace deployment.")
     scanned = scan_archive(source)
     plan = backup_plan(db, manifest["scope"], organization_id)
@@ -2213,16 +2366,13 @@ def import_archive(db: Session, *, organization_id: str, source: Path, file_name
     created_destination = None
     try:
         destination = ensure_within_root(Path(job.file_path))
-        with open_archive_read(source) as incoming, destination.open("xb") as outgoing:
-            created_destination = destination
-            os.chmod(destination, 0o600)
-            shutil.copyfileobj(incoming, outgoing)
-        unlink_archive(source, missing_ok=True)
-        size = Path(job.file_path).stat().st_size
+        with open_archive_read(source) as incoming, _publish_archive(destination) as artifact:
+            shutil.copyfileobj(incoming, artifact.handle)
+        created_destination = artifact.identity
         job.status = "completed"
         job.completed_at = datetime.now(timezone.utc)
-        job.file_size_bytes = size
-        job.checksum_sha256 = sha256_file(Path(job.file_path))
+        job.file_size_bytes = artifact.identity.st_size
+        job.checksum_sha256 = artifact.checksum
         job.table_count = len(described)
         job.row_count = scanned["total_rows"]
         job.audit_row_count = scanned["counts"].get("audit_logs", 0)
@@ -2243,13 +2393,12 @@ def import_archive(db: Session, *, organization_id: str, source: Path, file_name
     except Exception:
         db.rollback()
         if created_destination is not None:
-            try:
-                unlink_archive(created_destination, missing_ok=True)
-            except (BackupError, OSError):
-                log.warning("Could not safely remove failed imported archive %s", created_destination)
+            _discard_created(destination, created_destination)
         job = db.get(BackupJob, job.id)
         if job is not None:
             job.status = "failed"
+            if created_destination is None:
+                job.file_path = ""
             job.error_message = "The uploaded archive could not be stored."
             db.commit()
         raise

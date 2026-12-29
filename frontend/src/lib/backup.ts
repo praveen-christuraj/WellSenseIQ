@@ -159,6 +159,9 @@ export type BackupRestoreRequestList = {
 }
 
 export type BackupCleanup = {
+  protected_jobs: string[]
+  floor_jobs: string[]
+  failed_deletion_count: number
   deleted_jobs: string[]
   deleted_count: number
   freed_bytes: number
