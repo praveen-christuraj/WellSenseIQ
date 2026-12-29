@@ -21,7 +21,7 @@ def test_limits_on_sparse_objects_and_wide_data():
 
 def test_self_issue_refused_before_code_or_task_changes():
     from app.api.security import issue_code
-    account = SimpleNamespace(id="one", organization_id="org", roles=[], is_active=True, admin_locked_at=None)
+    account = SimpleNamespace(id="one", organization_id="org", roles=[], is_active=True, admin_locked_at=None, locked_until=None)
     db = SimpleNamespace(scalar=lambda _: account)
     with pytest.raises(HTTPException) as refusal:
         issue_code(db, SimpleNamespace(user_id="one"), account, "")

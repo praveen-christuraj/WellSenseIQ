@@ -22,6 +22,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
+from starlette.types import Receive, Scope, Send
 
 from app.api.deps import Current, Db, granted, owner, require
 from app.core.config import get_settings
@@ -90,7 +91,7 @@ def _job_out(db: Db, user: User, job: BackupJob, open_request: str = "") -> Back
         error_message=job.error_message,
         retention_hold=job.retention_hold,
         created_at=service.as_utc(job.created_at) or datetime.now(timezone.utc),
-        can_download=job.status in {"completed", "checksum_mismatch"} and bool(job.file_name),
+        can_download=job.status == "completed" and bool(job.file_name and job.file_path and job.checksum_sha256),
         can_restore=job.status == "completed" and not open_request,
         open_request=open_request or "",
     )
@@ -389,35 +390,45 @@ def verify(job_id: str, request: Request, db: Db, user: Current) -> BackupChecks
     return BackupChecksumOut(**result)
 
 
+class _ArchiveDownload(StreamingResponse):
+    def __init__(self, handle, job: BackupJob):
+        self.handle = handle
+        super().__init__(
+            iter(lambda: handle.read(1024 * 1024), b""),
+            media_type="application/gzip" if job.compression == "gzip" else "application/x-ndjson",
+            headers={
+                "Content-Disposition": f'attachment; filename="{job.file_name or Path(job.file_path).name}"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.handle.close()
+
+
 @router.get("/jobs/{job_id}/download", dependencies=[Depends(require("backup:download"))])
 def download(job_id: str, db: Db, user: Current) -> StreamingResponse:
     job = db.get(BackupJob, job_id)
     if job is None or job.organization_id != user.organization_id:
         raise HTTPException(404, "That backup is not in this workspace.")
-    if job.status not in {"completed", "checksum_mismatch"}:
-        raise HTTPException(409, "Only a completed backup can be downloaded.")
     try:
-        handle = service.open_archive_read(Path(job.file_path))
+        handle = service.open_verified_download(db, job)
     except FileNotFoundError as error:
         raise HTTPException(404, "The archive file is missing from the server. Take a fresh backup.") from error
     except service.BackupError as error:
         raise _fail(error) from error
+    except (OSError, RuntimeError, ValueError) as error:
+        raise HTTPException(409, "The backup could not be safely prepared for download.") from error
     try:
+        response = _ArchiveDownload(handle, job)
         service.audit_export(db, job, user)
-    except Exception:
+        return response
+    except BaseException:
         handle.close()
         raise
-    def chunks():
-        try:
-            while block := handle.read(1024 * 1024):
-                yield block
-        finally:
-            handle.close()
-    media_type = "application/gzip" if job.compression == "gzip" else "application/x-ndjson"
-    return StreamingResponse(chunks(), media_type=media_type, headers={
-        "Content-Disposition": f'attachment; filename="{job.file_name or Path(job.file_path).name}"',
-        "X-Content-Type-Options": "nosniff",
-    })
 
 
 @router.post("/jobs/import", response_model=BackupJobOut, dependencies=[Depends(require("backup:create"))])

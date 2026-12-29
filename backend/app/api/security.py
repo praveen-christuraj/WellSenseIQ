@@ -32,9 +32,8 @@ from app.services import audit, password_policy, workflow
 router = APIRouter(tags=["Security and workflow"])
 PUBLIC_RESET_MESSAGE = "If the account exists, a password reset request has been sent to the workspace administrators."
 PAGE_SIZES = (20, 50, 100)
-# An administrator lock is "until further notice"; the account cannot sign in
-# until somebody with security:unlock clears it.
-LOCK_YEARS = 100
+# Settings bounds automatic failed-login lockouts to 1440 minutes.
+MAX_AUTOMATIC_LOCKOUT = timedelta(days=1)
 
 
 def utcnow() -> datetime:
@@ -131,11 +130,38 @@ def recovery_account(db: Db, organization: str, email: str) -> tuple[Organizatio
     return org, user
 
 
+def recovery_hold(account: User) -> bool:
+    """Keep legacy administrative deadlines effective until explicit unlock.
+
+    Before admin_locked_at, administrators set a 100-year deadline and cleared
+    failed_logins. Do not clear an ambiguous active hold through recovery.
+    """
+    if account.admin_locked_at is not None:
+        return True
+    until = aware(account.locked_until)
+    now = utcnow()
+    return bool(until and until > now and (until - now > MAX_AUTOMATIC_LOCKOUT or not account.failed_logins))
+
+
+def expire_approvals(db: Db, account: User, *, except_id: str | None = None) -> None:
+    """The caller locks the account first, as in approval and redemption."""
+    statement = select(PasswordResetRequest).where(
+        PasswordResetRequest.organization_id == account.organization_id,
+        PasswordResetRequest.user_id == account.id,
+        PasswordResetRequest.status == "approved",
+    )
+    if except_id is not None:
+        statement = statement.where(PasswordResetRequest.id != except_id)
+    for approval in db.scalars(statement.with_for_update()):
+        approval.status = "expired"
+        approval.reset_token_hash = None
+
+
 def issue_code(db: Db, row: PasswordResetRequest, reviewer: User, notes: str) -> tuple[str, datetime]:
     account = db.scalar(select(User).where(
         User.id == row.user_id, User.organization_id == reviewer.organization_id
     ).with_for_update().execution_options(populate_existing=True))
-    if not account or not account.is_active or account.admin_locked_at is not None:
+    if not account or not account.is_active or recovery_hold(account):
         raise HTTPException(409, "This account is inactive or administratively locked; no reset code can be issued.")
     if account.id == reviewer.id:
         if not owner(reviewer):
@@ -144,14 +170,7 @@ def issue_code(db: Db, row: PasswordResetRequest, reviewer: User, notes: str) ->
                      entity_type="password_reset", entity_id=row.id, summary="Owner self-issue exception")
     # One live code per account: issuing a new one retires any earlier code that
     # was never used, so a code lost in transit cannot be redeemed later.
-    for earlier in db.scalars(select(PasswordResetRequest).where(
-        PasswordResetRequest.organization_id == row.organization_id,
-        PasswordResetRequest.user_id == row.user_id,
-        PasswordResetRequest.status == "approved",
-        PasswordResetRequest.id != row.id,
-    )).all():
-        earlier.status = "expired"
-        earlier.reset_token_hash = None
+    expire_approvals(db, account, except_id=row.id)
     code = secrets.token_urlsafe(32)
     expires = utcnow() + timedelta(minutes=get_settings().password_reset_minutes)
     row.status = "approved"
@@ -171,6 +190,23 @@ def revoke_sessions(db: Db, target: User) -> int:
         db.delete(session)
     target.token_version += 1
     return count
+
+
+def apply_admin_lock(db: Db, target: User) -> int:
+    expire_approvals(db, target)
+    target.admin_locked_at = utcnow()
+    target.locked_until = None
+    target.failed_logins = 0
+    return revoke_sessions(db, target)
+
+
+def clear_account_lock(db: Db, target: User) -> None:
+    # A hold applied by an older release may still have an approved code.
+    if recovery_hold(target):
+        expire_approvals(db, target)
+    target.failed_logins = 0
+    target.locked_until = None
+    target.admin_locked_at = None
 
 
 def active_session_count(db: Db, user_ids: list[str]) -> dict[str, int]:
@@ -260,7 +296,7 @@ def reset_password(data: ResetPasswordIn, request: Request, response: Response, 
     org, user = recovery_account(db, data.organization, str(data.email))
     if user:
         user = scoped_user(db, user.id, org.id, lock=True)
-    if user and (not user.is_active or user.admin_locked_at is not None):
+    if user and (not user.is_active or recovery_hold(user)):
         raise HTTPException(409, "This account cannot redeem a reset code. Contact a workspace administrator.")
     row = db.scalar(select(PasswordResetRequest).where(
         PasswordResetRequest.organization_id == org.id,
@@ -527,10 +563,7 @@ def lock_user(user_id: str, data: SecurityActionIn, request: Request, db: Db, us
     if target.id == user.id:
         raise HTTPException(409, "You cannot lock your own account.")
     ensure_can_act_on(target, user, "lock")
-    target.admin_locked_at = utcnow()
-    target.locked_until = None
-    target.failed_logins = 0
-    revoked = revoke_sessions(db, target)
+    revoked = apply_admin_lock(db, target)
     audit.record(db, organization_id=user.organization_id, actor=user, action="lock", entity_type="user",
                  entity_id=target.id, entity_label=target.email,
                  summary=f"Locked account {target.email}; {revoked} session(s) revoked"
@@ -543,9 +576,7 @@ def lock_user(user_id: str, data: SecurityActionIn, request: Request, db: Db, us
 def unlock_user(user_id: str, request: Request, db: Db, user: Current):
     target = scoped_user(db, user_id, user.organization_id, lock=True)
     ensure_can_act_on(target, user, "unlock")
-    target.failed_logins = 0
-    target.locked_until = None
-    target.admin_locked_at = None
+    clear_account_lock(db, target)
     audit.record(db, organization_id=user.organization_id, actor=user, action="unlock", entity_type="user",
                  entity_id=target.id, entity_label=target.email, summary=f"Unlocked account {target.email}", request=request)
     db.commit()
@@ -570,7 +601,7 @@ def bulk_account_action(data: SecurityBulkIn, request: Request, db: Db, user: Cu
         raise HTTPException(422, "Duplicate accounts are not allowed")
     targets = list(db.scalars(select(User).where(
         User.id.in_(unique_ids), User.organization_id == user.organization_id
-    ).with_for_update()).all())
+    ).order_by(User.id).with_for_update().execution_options(populate_existing=True)).all())
     labels = {
         "force-password-change": "Required a new password",
         "revoke-sessions": "Revoked all sessions",
@@ -600,14 +631,9 @@ def bulk_account_action(data: SecurityBulkIn, request: Request, db: Db, user: Cu
                 severity="warning", notification_type="security", actor=user,
             )
         elif data.action == "lock":
-            target.admin_locked_at = utcnow()
-            target.locked_until = None
-            target.failed_logins = 0
-            revoke_sessions(db, target)
+            apply_admin_lock(db, target)
         else:
-            target.locked_until = None
-            target.admin_locked_at = None
-            target.failed_logins = 0
+            clear_account_lock(db, target)
         affected += 1
         names.append(target.email)
     skipped += len(unique_ids) - len(targets)
@@ -624,13 +650,17 @@ def bulk_account_action(data: SecurityBulkIn, request: Request, db: Db, user: Cu
 # Notification centre
 # ---------------------------------------------------------------------------
 
-def notification_filters(user: User, *, status_filter: str, severity: str, notification_type: str,
-                         search: str, date_from: date | None, date_to: date | None):
-    where = [
+def _active_inbox(user: User):
+    return (
         UserNotification.organization_id == user.organization_id,
         UserNotification.recipient_user_id == user.id,
         UserNotification.dismissed_at.is_(None),
-    ]
+    )
+
+
+def notification_filters(user: User, *, status_filter: str, severity: str, notification_type: str,
+                         search: str, date_from: date | None, date_to: date | None):
+    where = list(_active_inbox(user))
     if status_filter == "unread":
         where.append(UserNotification.read_at.is_(None))
     elif status_filter == "read":
@@ -675,16 +705,12 @@ def notifications(
                             .order_by(UserNotification.created_at.desc(), UserNotification.id.desc())
                             .offset((page - 1) * page_size).limit(page_size)).all())
     unread = db.scalar(select(func.count(UserNotification.id)).where(
-        UserNotification.organization_id == user.organization_id,
-        UserNotification.recipient_user_id == user.id,
-        UserNotification.dismissed_at.is_(None),
+        *_active_inbox(user),
         UserNotification.read_at.is_(None),
     )) or 0
     counts = {
         key: db.scalar(select(func.count(UserNotification.id)).where(
-            UserNotification.organization_id == user.organization_id,
-            UserNotification.recipient_user_id == user.id,
-            UserNotification.dismissed_at.is_(None),
+            *_active_inbox(user),
             UserNotification.severity == key,
             UserNotification.read_at.is_(None),
         )) or 0
@@ -695,7 +721,7 @@ def notifications(
 
 @router.get("/notifications/overview", response_model=NotificationOverview)
 def notification_overview(db: Db, user: Current):
-    scope = (UserNotification.organization_id == user.organization_id, UserNotification.recipient_user_id == user.id, UserNotification.dismissed_at.is_(None))
+    scope = _active_inbox(user)
     total = db.scalar(select(func.count(UserNotification.id)).where(*scope)) or 0
     unread = db.scalar(select(func.count(UserNotification.id)).where(*scope, UserNotification.read_at.is_(None))) or 0
     by_severity = {key: db.scalar(select(func.count(UserNotification.id)).where(*scope, UserNotification.severity == key)) or 0
@@ -804,22 +830,23 @@ def recall_announcement(announcement_id: str, request: Request, db: Db, user: Cu
         raise HTTPException(404, "That announcement is not in this workspace. Refresh the sent list and try again.")
     if item.recalled_at:
         raise HTTPException(409, "This announcement was already recalled.")
-    removed = 0
-    for row in db.scalars(select(UserNotification).where(
+    # Put eligibility in the write itself. A concurrent first read and recall
+    # serialize on each copy, so only the operation that wins can change it.
+    stamp = utcnow()
+    removed = db.execute(UserNotification.__table__.update().where(
         UserNotification.organization_id == user.organization_id,
         UserNotification.announcement_id == item.id,
         UserNotification.first_read_at.is_(None),
         UserNotification.dismissed_at.is_(None),
-    )).all():
-        row.dismissed_at = utcnow()
-        removed += 1
-    item.recalled_at = utcnow()
+    ).values(dismissed_at=stamp)).rowcount
+    item.recalled_at = stamp
     item.recalled_by_user_id = user.id
     audit.record(db, organization_id=user.organization_id, actor=user, action="recall", entity_type="notification",
                  entity_id=item.id, entity_label=item.title,
                  summary=f"Recalled announcement '{item.title}'; {removed} unread copy(ies) withdrawn", request=request)
     sender = db.get(User, item.created_by_user_id) if item.created_by_user_id else None
     read_count = db.scalar(select(func.count(UserNotification.id)).where(
+        UserNotification.organization_id == user.organization_id,
         UserNotification.announcement_id == item.id, UserNotification.first_read_at.is_not(None)
     )) or 0
     db.commit()
@@ -831,84 +858,66 @@ def recall_announcement(announcement_id: str, request: Request, db: Db, user: Cu
     )
 
 
+def _mark_read(db: Db, user: User, *criteria) -> int:
+    stamp = utcnow()
+    return db.execute(UserNotification.__table__.update().where(
+        *_active_inbox(user), *criteria,
+    ).values(
+        first_read_at=func.coalesce(UserNotification.first_read_at, UserNotification.read_at, stamp),
+        read_at=func.coalesce(UserNotification.read_at, stamp),
+    )).rowcount
+
+
+def _missing_notification() -> HTTPException:
+    return HTTPException(404, "That notification is not in your inbox. It may have been recalled — refresh the list.")
+
+
 @router.post("/notifications/read-all", status_code=204)
 def read_all_notifications(db: Db, user: Current):
-    rows = db.scalars(select(UserNotification).where(
-        UserNotification.organization_id == user.organization_id,
-        UserNotification.recipient_user_id == user.id,
-        UserNotification.read_at.is_(None),
-    )).all()
-    stamp = utcnow()
-    for row in rows:
-        row.first_read_at = row.first_read_at or stamp
-        row.read_at = stamp
+    _mark_read(db, user, UserNotification.read_at.is_(None))
     db.commit()
 
 
 @router.post("/notifications/read", status_code=204)
 def read_notifications(data: NotificationIdsIn, db: Db, user: Current):
-    rows = db.scalars(select(UserNotification).where(
-        UserNotification.id.in_(data.ids),
-        UserNotification.organization_id == user.organization_id,
-        UserNotification.recipient_user_id == user.id,
-    )).all()
-    stamp = utcnow()
-    for row in rows:
-        row.first_read_at = row.first_read_at or stamp
-        row.read_at = row.read_at or stamp
+    _mark_read(db, user, UserNotification.id.in_(data.ids))
     db.commit()
 
 
 @router.get("/notifications/{notification_id}", response_model=NotificationOut)
 def notification_detail(notification_id: str, db: Db, user: Current):
     row = db.scalar(select(UserNotification).where(
-        UserNotification.id == notification_id,
-        UserNotification.organization_id == user.organization_id,
-        UserNotification.recipient_user_id == user.id,
+        *_active_inbox(user), UserNotification.id == notification_id,
     ))
     if not row:
-        raise HTTPException(404, "That notification is not in your inbox. It may have been recalled — refresh the list.")
+        raise _missing_notification()
     return row
 
 
 @router.post("/notifications/{notification_id}/read", status_code=204)
 def read_notification(notification_id: str, db: Db, user: Current):
-    row = db.scalar(select(UserNotification).where(
-        UserNotification.id == notification_id,
-        UserNotification.organization_id == user.organization_id,
-        UserNotification.recipient_user_id == user.id,
-    ))
-    if not row:
-        raise HTTPException(404, "That notification is not in your inbox. It may have been recalled — refresh the list.")
-    stamp = utcnow()
-    row.first_read_at = row.first_read_at or stamp
-    row.read_at = row.read_at or stamp
+    if not _mark_read(db, user, UserNotification.id == notification_id):
+        raise _missing_notification()
     db.commit()
 
 
 @router.post("/notifications/{notification_id}/unread", status_code=204)
 def unread_notification(notification_id: str, db: Db, user: Current):
-    row = db.scalar(select(UserNotification).where(
-        UserNotification.id == notification_id,
-        UserNotification.organization_id == user.organization_id,
-        UserNotification.recipient_user_id == user.id,
-    ))
-    if not row:
-        raise HTTPException(404, "That notification is not in your inbox. It may have been recalled — refresh the list.")
-    row.read_at = None
+    changed = db.execute(UserNotification.__table__.update().where(
+        *_active_inbox(user), UserNotification.id == notification_id,
+    ).values(read_at=None))
+    if not changed.rowcount:
+        raise _missing_notification()
     db.commit()
 
 
 @router.delete("/notifications/{notification_id}", status_code=204)
 def dismiss_notification(notification_id: str, db: Db, user: Current):
-    row = db.scalar(select(UserNotification).where(
-        UserNotification.id == notification_id,
-        UserNotification.organization_id == user.organization_id,
-        UserNotification.recipient_user_id == user.id,
-    ))
-    if not row:
-        raise HTTPException(404, "That notification is not in your inbox. It may already have been dismissed.")
-    row.dismissed_at = utcnow()
+    changed = db.execute(UserNotification.__table__.update().where(
+        *_active_inbox(user), UserNotification.id == notification_id,
+    ).values(dismissed_at=utcnow()))
+    if not changed.rowcount:
+        raise _missing_notification()
     db.commit()
 
 

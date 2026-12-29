@@ -123,11 +123,15 @@ class BackupError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def backup_root() -> Path:
+def _configured_root() -> Path:
     """The configured archive root. Only folders beneath it are ever writable."""
     configured = (get_settings().backup_directory or os.getenv("BACKUP_DIRECTORY", "")).strip()
     root = Path(configured).expanduser() if configured else Path.cwd() / "backups"
-    root = root.resolve()
+    return root.resolve()
+
+
+def backup_root() -> Path:
+    root = _configured_root()
     root.mkdir(parents=True, exist_ok=True)
     return root
 
@@ -769,42 +773,50 @@ def _json_object(pairs):
 
 def _archive_records(path: Path):
     """Bound reads before UTF-8 decoding or JSON allocation, on every pass."""
-    policy = ARCHIVE_POLICY
     if not path.is_file():
         raise BackupError(404, "The backup file is not on the server any more.")
-    size = path.stat().st_size
+    try:
+        with open_archive_read(path) as raw:
+            yield from _records_from_file(raw)
+    except OSError as error:
+        raise _invalid_archive() from error
+
+
+def _records_from_file(raw):
+    """Apply the same framing and input limits to disk files and private snapshots."""
+    policy = ARCHIVE_POLICY
+    size = os.fstat(raw.fileno()).st_size
     if size > policy.compressed_bytes:
         raise _invalid_archive()
     budget = min(policy.expanded_bytes, max(size, 1) * policy.expansion_ratio)
     expanded = 0
     try:
-        with open_archive_read(path) as raw:
-            magic = raw.read(2)
-            raw.seek(0)
-            if magic not in (b"\x1f\x8b", b"{\""):
+        magic = raw.read(2)
+        raw.seek(0)
+        if magic not in (b"\x1f\x8b", b"{\""):
+            raise _invalid_archive()
+        stream = gzip.GzipFile(fileobj=raw, mode="rb") if magic == b"\x1f\x8b" else raw
+        for index in range(policy.records + 1):
+            ceiling = policy.manifest_bytes if index == 0 else policy.record_bytes
+            line = stream.readline(min(ceiling, budget - expanded) + 1)
+            if not line:
+                return
+            expanded += len(line)
+            if index == policy.records or len(line) > ceiling or expanded > budget:
                 raise _invalid_archive()
-            stream = gzip.GzipFile(fileobj=raw, mode="rb") if magic == b"\x1f\x8b" else raw
-            for index in range(policy.records + 1):
-                ceiling = policy.manifest_bytes if index == 0 else policy.record_bytes
-                line = stream.readline(min(ceiling, budget - expanded) + 1)
-                if not line:
-                    return
-                expanded += len(line)
-                if index == policy.records or len(line) > ceiling or expanded > budget:
+            record = json.loads(line.decode("utf-8"), object_pairs_hook=_json_object,
+                                parse_constant=lambda value: (_ for _ in ()).throw(_invalid_archive()))
+            if not isinstance(record, dict):
+                raise _invalid_archive()
+            if index == 0 and record.get("type") == "manifest":
+                declared = record.get("compression")
+                # Older archives predate the compression field; their framing
+                # is still self-describing, so only a stated value is enforced.
+                if declared not in (None, "gzip", "none"):
                     raise _invalid_archive()
-                record = json.loads(line.decode("utf-8"), object_pairs_hook=_json_object,
-                                    parse_constant=lambda value: (_ for _ in ()).throw(_invalid_archive()))
-                if not isinstance(record, dict):
+                if declared is not None and (declared == "gzip") != (magic == b"\x1f\x8b"):
                     raise _invalid_archive()
-                if index == 0 and record.get("type") == "manifest":
-                    declared = record.get("compression")
-                    # Older archives predate the compression field; their framing
-                    # is still self-describing, so only a stated value is enforced.
-                    if declared not in (None, "gzip", "none"):
-                        raise _invalid_archive()
-                    if declared is not None and (declared == "gzip") != (magic == b"\x1f\x8b"):
-                        raise _invalid_archive()
-                yield record
+            yield record
     except (OSError, EOFError, UnicodeError, ValueError, RecursionError, zlib.error) as error:
         raise _invalid_archive() from error
 
@@ -847,6 +859,75 @@ def read_manifest(path: Path) -> dict:
         return _validate_manifest(next(records, {}))
     finally:
         records.close()
+
+
+def archive_layout(path: Path, organization_id: str) -> str:
+    """Classify a root-checked, resolved path. Old shared folders have no UUID."""
+    parts = path.relative_to(backup_root()).parts
+    if len(parts) < 3 or parts[0] != "workspaces":
+        return "legacy"
+    return "workspace" if parts[1] == organization_id else "foreign"
+
+
+def archive_identity_check(handle, job: BackupJob, workspace_count: int, snapshot=None) -> str:
+    """Verify a registered archive without exposing header fields or file paths."""
+    info = os.fstat(handle.fileno())
+    if info.st_nlink != 1:
+        return "ambiguous_link"
+    if job.scope == "full" and workspace_count != 1:
+        return "full_scope_blocked"
+    if not re.fullmatch(r"[0-9a-f]{64}", job.checksum_sha256 or ""):
+        return "unverified"
+    digest = hashlib.sha256()
+    size = 0
+    while block := handle.read(1024 * 1024):
+        size += len(block)
+        if size > ARCHIVE_POLICY.compressed_bytes:
+            raise _invalid_archive()
+        digest.update(block)
+        if snapshot is not None:
+            snapshot.write(block)
+    if not hmac.compare_digest(digest.hexdigest(), job.checksum_sha256):
+        return "checksum_mismatch"
+    source = snapshot if snapshot is not None else handle
+    source.seek(0)
+    with contextlib.closing(_records_from_file(source)) as records:
+        manifest = _validate_manifest(next(records, {}))
+    if manifest["scope"] != job.scope:
+        return "scope_mismatch"
+    if manifest["organization"]["id"] != job.organization_id:
+        return "owner_mismatch"
+    source.seek(0)
+    return "verified"
+
+
+def open_verified_download(db: Session, job: BackupJob):
+    """Release only the exact bytes whose checksum and manifest were checked."""
+    blocked = BackupError(409, "Archive ownership or integrity could not be verified. Review the backup inventory.")
+    if job.status != "completed" or not job.file_path:
+        raise blocked
+    path = ensure_within_root(Path(job.file_path))
+    layout = archive_layout(path, job.organization_id)
+    if layout == "foreign":
+        raise blocked
+    if layout == "legacy":
+        # Shared folders predate job-specific names. Even the last writer of a
+        # colliding path must wait for an operator to reconcile the records.
+        others = select(BackupJob.file_path).where(BackupJob.id != job.id, BackupJob.file_path != "")
+        for other in db.scalars(others):
+            try:
+                if path == Path(other).resolve():
+                    raise blocked
+            except (OSError, RuntimeError, ValueError):
+                continue
+    count = organization_count(db) if job.scope == "full" else 1
+    with contextlib.ExitStack() as stack:
+        snapshot = stack.enter_context(tempfile.TemporaryFile(dir=backup_root()))
+        with open_archive_read(path) as handle:
+            if archive_identity_check(handle, job, count, snapshot) != "verified":
+                raise blocked
+        stack.pop_all()
+        return snapshot
 
 
 def scan_archive(path: Path, expected_counts: dict[str, int] | None = None) -> dict:

@@ -812,3 +812,53 @@ def test_uncompressed_backup_and_preserved_ledgers():
             assert db.get(ExportEvent, receipt.id).row_count == 1
             ledger = db.get(WorkspaceStorageUsage, org.id)
             assert ledger.limit_bytes == 500 and ledger.used_bytes == 0
+
+
+def test_legacy_archive_download_checks_identity_and_keeps_verified_snapshot():
+    from app.backup_inventory import inventory
+
+    with TestClient(app) as client:
+        headers = login(client)
+        job_id = take_backup(client, headers)["id"]
+        url = f"/api/v1/backup/jobs/{job_id}/download"
+        with SessionLocal() as db:
+            job = db.get(BackupJob, job_id)
+            path = service.backup_root() / (job_id + ".legacy.gz")
+            Path(job.file_path).rename(path)
+            job.file_path = str(path)
+            original = path.read_bytes()
+            records = gzip.decompress(original).splitlines(keepends=True)
+            manifest = json.loads(records[0])
+            manifest.pop("compression", None)
+            legacy = gzip.compress(json.dumps(manifest).encode() + b"\n" + b"".join(records[1:]))
+            path.write_bytes(legacy)
+            job.checksum_sha256 = hashlib.sha256(legacy).hexdigest()
+            db.commit()
+            assert client.get(url, headers=headers).content == legacy
+            with service.open_verified_download(db, job) as snapshot:
+                path.write_bytes(original)
+                assert snapshot.read() == legacy
+            assert client.get(url, headers=headers).status_code == 409
+            path.write_bytes(legacy)
+            job.scope = "full"
+            db.commit()
+            assert client.get(url, headers=headers).status_code == 409
+            job.scope = "workspace"
+            manifest["organization"]["id"] = "unrelated"
+            path.write_bytes(gzip.compress(json.dumps(manifest).encode() + b"\n" + b"".join(records[1:])))
+            job.checksum_sha256 = service.sha256_file(path)
+            db.commit()
+            assert client.get(url, headers=headers).status_code == 409
+            path.write_bytes(legacy)
+            job.checksum_sha256 = hashlib.sha256(legacy).hexdigest()
+            other_org = db.scalar(select(Organization.id).where(Organization.slug == "south"))
+            db.add(BackupJob(organization_id=other_org, file_path=str(path), backup_number="OLD-COPY"))
+            db.commit()
+            assert client.get(url, headers=headers).status_code == 409
+            rows = [r for r in inventory(db) if r["duplicate"]]
+            assert len(rows) == 2 and all(r["review_required"] for r in rows)
+            assert str(path) not in json.dumps(rows)
+            assert path.read_bytes() == legacy
+            assert db.scalar(select(func.count()).select_from(AuditLog).where(
+                AuditLog.action == "backup_download", AuditLog.entity_id == job_id
+            )) == 1

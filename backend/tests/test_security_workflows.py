@@ -139,6 +139,67 @@ def test_administrator_issues_reset_codes_without_a_user_request():
         assert any("without a user request" in row["summary"] for row in audit_rows)
 
 
+@pytest.mark.parametrize("bulk", [False, True])
+def test_admin_lock_retires_approved_code_across_unlock(bulk):
+    with TestClient(app) as client:
+        headers = login(client)
+        member = make_member(client, headers)
+        path = f"/api/v1/security/users/{member['id']}"
+        issued = client.post(f"{path}/reset-code", headers=headers, json={"notes": "Verified"}).json()
+
+        def transition(action):
+            if bulk:
+                result = client.post("/api/v1/security/users/bulk", headers=headers, json={
+                    "user_ids": [member["id"]], "action": action, "notes": "",
+                })
+                assert result.status_code == 200 and result.json()["affected"] == 1
+            else:
+                result = client.post(f"{path}/{action}", headers=headers, json={"notes": ""})
+                assert result.status_code == (200 if action == "lock" else 204)
+
+        transition("lock")
+        with SessionLocal() as db:
+            row = db.get(PasswordResetRequest, issued["request"]["id"])
+            assert row.status == "expired" and row.reset_token_hash is None
+        transition("unlock")
+        payload = {
+            "organization": "north", "email": member["email"], "reset_code": issued["reset_code"],
+            "new_password": "Rotated-password-789!", "confirm_password": "Rotated-password-789!",
+        }
+        assert client.post("/api/v1/auth/reset-password", json=payload).status_code == 400
+        fresh = client.post(f"{path}/reset-code", headers=headers, json={"notes": "Verified again"})
+        assert fresh.status_code == 200
+        payload["reset_code"] = fresh.json()["reset_code"]
+        assert client.post("/api/v1/auth/reset-password", json=payload).status_code == 204
+
+
+@pytest.mark.parametrize("minutes,failures,blocked", [(36500 * 1440, 0, True), (2880, 5, True), (15, 5, False)])
+def test_password_recovery_respects_pre_upgrade_holds(minutes, failures, blocked):
+    from datetime import datetime, timedelta, timezone
+
+    with TestClient(app) as client:
+        headers = login(client)
+        member = make_member(client, headers)
+        path = f"/api/v1/security/users/{member['id']}"
+        issued = client.post(f"{path}/reset-code", headers=headers, json={"notes": "Verified"}).json()
+        with SessionLocal() as db:
+            account = db.get(User, member["id"])
+            account.failed_logins = failures
+            account.locked_until = datetime.now(timezone.utc) + timedelta(minutes=minutes)
+            db.commit()
+        payload = {
+            "organization": "north", "email": member["email"], "reset_code": issued["reset_code"],
+            "new_password": "Rotated-password-789!", "confirm_password": "Rotated-password-789!",
+        }
+        assert client.post("/api/v1/auth/reset-password", json=payload).status_code == (409 if blocked else 204)
+        with SessionLocal() as db:
+            assert (db.get(User, member["id"]).locked_until is not None) == blocked
+        if blocked:
+            assert client.post(f"{path}/reset-code", headers=headers, json={"notes": ""}).status_code == 409
+            assert client.post(f"{path}/unlock", headers=headers).status_code == 204
+            assert client.post("/api/v1/auth/reset-password", json=payload).status_code == 400
+
+
 def test_forced_password_change_closes_the_workspace_until_completed():
     with TestClient(app) as client:
         owner = login(client)
@@ -509,3 +570,45 @@ def test_both_activation_transitions_revoke_once():
                 target = db.get(User, member["id"])
                 assert target.token_version == initial + bumps and not target.sessions
         assert client.get("/api/v1/auth/me", headers=previous).status_code == 401
+
+
+def test_withdrawn_notifications_cannot_gain_read_receipts():
+    inbox = "/api/v1/notifications"
+    with TestClient(app) as client:
+        owner = login(client)
+
+        def send(title):
+            response = client.post(inbox, headers=owner, json={"title": title, "message": "Check the schedule"})
+            assert response.status_code == 201, response.text
+            return response.json()[0]
+
+        recalled = send("Withdrawn announcement")
+        dismissed = send("Dismissed announcement")
+        active = send("Current announcement")
+        recall = client.post(f"{inbox}/announcements/{recalled['announcement_id']}/recall", headers=owner)
+        assert recall.status_code == 200 and recall.json()["read_count"] == 0
+        assert client.delete(f"{inbox}/{dismissed['id']}", headers=owner).status_code == 204
+
+        for item in (recalled, dismissed):
+            url = f"{inbox}/{item['id']}"
+            assert client.get(url, headers=owner).status_code == 404
+            assert client.post(f"{url}/read", headers=owner).status_code == 404
+            assert client.post(f"{url}/unread", headers=owner).status_code == 404
+
+        ids = [item["id"] for item in (recalled, dismissed, active)]
+        assert client.post(f"{inbox}/read", json={"ids": ids}, headers=owner).status_code == 204
+        with SessionLocal() as db:
+            first_read = db.get(UserNotification, active["id"]).first_read_at
+            assert first_read is not None
+        assert client.post(f"{inbox}/{active['id']}/unread", headers=owner).status_code == 204
+        assert client.post(f"{inbox}/read-all", headers=owner).status_code == 204
+        with SessionLocal() as db:
+            for item in (recalled, dismissed):
+                row = db.get(UserNotification, item["id"])
+                assert row.dismissed_at and row.first_read_at is None and row.read_at is None
+            row = db.get(UserNotification, active["id"])
+            assert row.read_at and row.first_read_at == first_read
+        sent = client.get(f"{inbox}/announcements", headers=owner).json()["items"]
+        assert {item["id"]: item["read_count"] for item in sent} == {
+            recalled["announcement_id"]: 0, dismissed["announcement_id"]: 0, active["announcement_id"]: 1,
+        }
