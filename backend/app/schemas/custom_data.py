@@ -1,6 +1,7 @@
 """Contracts for Backdated Records: datasets, columns, rows, imports, links."""
 
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -9,6 +10,8 @@ DataType = Literal["text", "number", "date", "datetime", "boolean", "select"]
 LinkTarget = Literal["", "wells", "rigs", "blocks"]
 DatasetStatus = Literal["draft", "active", "archived"]
 ImportMode = Literal["append", "update", "upsert", "replace"]
+AccessMode = Literal["workspace", "restricted"]
+ColumnSemantic = Literal["", "integer", "quantity", "percentage", "money", "code"]
 
 
 def _trim(value: Any) -> Any:
@@ -39,6 +42,15 @@ class ColumnIn(_Strict):
     agg_hint: Literal["", "none", "sum", "avg", "min", "max", "count"] = ""
     link_target: LinkTarget = ""
     help_text: str = Field(default="", max_length=200)
+    # Typed-store semantics (Package D/E): declared unit/currency are carried
+    # through untouched; bounds and the record-date designation are enforced
+    # by the service on every write path.
+    unit: str = Field(default="", max_length=40)
+    currency: str = Field(default="", max_length=10)
+    semantic: ColumnSemantic = ""
+    min_value: Decimal | None = None
+    max_value: Decimal | None = None
+    is_record_date: bool = False
 
     @field_validator("key", "label", "options", "prefix", "suffix", "help_text", mode="before")
     @classmethod
@@ -63,6 +75,9 @@ class DatasetCreate(_Strict):
     description: str = Field(default="", max_length=1000)
     template: str = Field(default="", max_length=60)
     columns: list[ColumnIn] = Field(default_factory=list)
+    # None -> the service default: restricted to the creator and workspace
+    # administrators until shared through dataset grants (Package D §5.3).
+    access_mode: AccessMode | None = None
 
     @field_validator("name", "description", mode="before")
     @classmethod
@@ -74,6 +89,7 @@ class DatasetUpdate(_Strict):
     name: str | None = Field(default=None, min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=1000)
     status: DatasetStatus | None = None
+    access_mode: AccessMode | None = None
 
     @field_validator("name", "description", mode="before")
     @classmethod
@@ -91,6 +107,16 @@ class ImportSummary(_Strict):
     skipped_rows: int
     created_by: str
     created_at: datetime
+    # Package E: typed per-mode counts and the retained mapping, so a loader
+    # can re-apply the exact mapping a previous version of the file used.
+    schema_version: int = 1
+    inserted_rows: int = 0
+    updated_rows: int = 0
+    unchanged_rows: int = 0
+    conflict_rows: int = 0
+    deleted_rows: int = 0
+    unmatched_rows: int = 0
+    mapping: dict[str, str] | None = None
 
 
 class DatasetSummaryOut(_Strict):
@@ -108,6 +134,8 @@ class DatasetSummaryOut(_Strict):
     created_at: datetime
     updated_at: datetime
     last_import: ImportSummary | None = None
+    access_mode: AccessMode = "workspace"
+    reporting_status: str = "draft"
 
 
 class DatasetOut(DatasetSummaryOut):
@@ -173,6 +201,9 @@ class RowOut(_Strict):
     updated_by: str
     created_at: datetime
     updated_at: datetime
+    revision: int = 1
+    record_date: date | None = None
+    source_file_row: int | None = None
 
 
 class RowsPageOut(_Strict):
@@ -185,6 +216,8 @@ class RowsPageOut(_Strict):
 
 class RowIn(_Strict):
     values: dict[str, Any] = Field(default_factory=dict)
+    # Optimistic concurrency for grid edits (Package D): stale saves get 409.
+    expected_revision: int | None = Field(default=None, ge=1)
 
 
 # --------------------------------------------------------------------------
@@ -226,6 +259,14 @@ class CommitIn(_Strict):
     mode: ImportMode = "append"
     error_policy: Literal["skip", "block"] = "skip"
     date_order: Literal["dmy", "mdy", "iso"] = "dmy"
+    # Package E import guards: a client-generated single-use token makes
+    # retries replay the original result; the preview's schema version makes
+    # stale previews fail; replace needs the replace right plus an explicit
+    # confirmation of the live-row deletion count.
+    idempotency_key: str = Field(default="", max_length=120)
+    expected_schema_version: int | None = Field(default=None, ge=1)
+    confirm_replace: bool = False
+    expected_deletions: int | None = Field(default=None, ge=0)
 
 
 class PreviewOut(_Strict):
@@ -242,6 +283,10 @@ class PreviewOut(_Strict):
     sample: list[dict[str, Any]]
     date_order: str
     same_file_warning: str = ""
+    # Package E: commit echoes these back so a schema change (or a replace
+    # count that moved) since preview is rejected instead of silently applied.
+    schema_version: int = 1
+    live_rows: int = 0
 
 
 class CommitOut(_Strict):
@@ -255,11 +300,110 @@ class CommitOut(_Strict):
     duplicates: int
     links_matched: int
     same_file_warning: str
+    inserted_rows: int = 0
+    updated_rows: int = 0
+    unchanged_rows: int = 0
+    conflict_rows: int = 0
+    deleted_rows: int = 0
+    replayed: bool = False
 
 
 class ImportListOut(_Strict):
     items: list[ImportSummary]
     total: int
+
+
+# --------------------------------------------------------------------------
+# Row history & reporting contract (Package E)
+# --------------------------------------------------------------------------
+class RowHistoryEntry(_Strict):
+    id: str
+    at: datetime
+    actor: str
+    action: str
+    summary: str
+
+
+class RowHistoryOut(_Strict):
+    row_id: str
+    row_no: int
+    revision: int
+    record_date: date | None = None
+    source_file_row: int | None = None
+    import_batch_id: str | None = None
+    is_deleted: bool = False
+    created_by: str
+    updated_by: str
+    created_at: datetime
+    updated_at: datetime
+    values: dict[str, Any] = Field(default_factory=dict)
+    entries: list[RowHistoryEntry] = Field(default_factory=list)
+
+
+class ReportingFieldOut(_Strict):
+    key: str
+    label: str
+    data_type: str
+    semantic: str = ""
+    unit: str = ""
+    currency: str = ""
+    required: bool = False
+    nullable: bool = True
+    is_key: bool = False
+    is_record_date: bool = False
+    link_target: str = ""
+    agg_hint: str = ""
+    decimals: int = 2
+    position: int = 0
+
+
+class ReportingDictionaryOut(_Strict):
+    dataset_id: str
+    dataset_slug: str
+    dataset_name: str
+    schema_version: int
+    reporting_status: str = "draft"
+    published_schema_version: int | None = None
+    fields: list[ReportingFieldOut] = Field(default_factory=list)
+    system_fields: list[str] = Field(default_factory=list)
+
+
+class ReportingExtractOut(_Strict):
+    dataset_id: str
+    dataset_slug: str
+    schema_version: int
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    returned: int
+    has_more: bool = False
+    next_since: str | None = None
+    next_cursor: str = ""
+
+
+# --------------------------------------------------------------------------
+# Dataset grants (restricted datasets)
+# --------------------------------------------------------------------------
+class GrantIn(_Strict):
+    user_id: str | None = Field(default=None, max_length=36)
+    role_id: str | None = Field(default=None, max_length=36)
+    level: Literal["read", "write"] = "read"
+
+
+class GrantsPut(_Strict):
+    grants: list[GrantIn] = Field(default_factory=list, max_length=500)
+
+
+class GrantOut(_Strict):
+    id: str
+    user_id: str | None = None
+    role_id: str | None = None
+    level: str
+    created_by: str = ""
+
+
+class GrantsOut(_Strict):
+    dataset_id: str
+    access_mode: AccessMode = "workspace"
+    grants: list[GrantOut] = Field(default_factory=list)
 
 
 # --------------------------------------------------------------------------

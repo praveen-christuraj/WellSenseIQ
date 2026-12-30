@@ -88,6 +88,8 @@ export default function CustomDataImports() {
                     <TableCell sx={{ fontWeight: 700 }}>STATUS</TableCell>
                     <TableCell sx={{ fontWeight: 700 }} align="right">ROWS IN FILE</TableCell>
                     <TableCell sx={{ fontWeight: 700 }} align="right">IMPORTED</TableCell>
+                    <TableCell sx={{ fontWeight: 700 }} align="right">UNCHANGED</TableCell>
+                    <TableCell sx={{ fontWeight: 700 }} align="right">DELETED</TableCell>
                     <TableCell sx={{ fontWeight: 700 }} align="right">SKIPPED</TableCell>
                     <TableCell sx={{ fontWeight: 700 }}>WHEN</TableCell>
                     <TableCell/>
@@ -106,6 +108,8 @@ export default function CustomDataImports() {
                     </TableCell>
                     <TableCell align="right" className="tnum">{batch.total_rows}</TableCell>
                     <TableCell align="right" className="tnum">{batch.imported_rows}</TableCell>
+                    <TableCell align="right" className="tnum">{batch.unchanged_rows || 0}</TableCell>
+                    <TableCell align="right" className="tnum">{batch.deleted_rows || 0}</TableCell>
                     <TableCell align="right" className="tnum">{batch.skipped_rows}</TableCell>
                     <TableCell>
                       <Typography fontSize={12} color="text.secondary">

@@ -5,7 +5,7 @@ import {
   ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material'
 import {
-  AddRounded, ArrowBackRounded, CloudUploadOutlined, DownloadRounded,
+  AddRounded, ArrowBackRounded, CloudUploadOutlined, ContentPasteRounded, DownloadRounded,
   LinkRounded, SearchRounded, TuneRounded, ViewColumnOutlined,
 } from '@mui/icons-material'
 import { AgGridReact } from 'ag-grid-react'
@@ -18,6 +18,7 @@ import { PageHeading } from '../components/Common'
 import { FilterBuilder } from '../components/custom-data/FilterBuilder'
 import { DetailRail } from '../components/custom-data/DetailRail'
 import { EntityIndex } from '../components/custom-data/EntityIndex'
+import { PasteRows } from '../components/custom-data/PasteRows'
 import { exportPdf } from '../lib/export'
 import {
   exportPath, fetchAllRows, formatValue, getDataset, queryRows,
@@ -26,7 +27,7 @@ import {
 
 ModuleRegistry.registerModules([AllCommunityModule])
 
-const PAGE_SIZES = [25, 50, 100]
+const PAGE_SIZES = [20, 50, 100]
 
 /**
  * The dataset grid (§5.4, figure 04): one dataset, server-paged. Search,
@@ -57,6 +58,7 @@ export default function CustomDataGrid() {
   const [linkColumnKey, setLinkColumnKey] = useState('')
   const [columnsMenu, setColumnsMenu] = useState<null | HTMLElement>(null)
   const [hidden, setHidden] = useState<Set<string>>(new Set())
+  const [pasteOpen, setPasteOpen] = useState(false)
   const [exportMenu, setExportMenu] = useState<null | HTMLElement>(null)
   const [exporting, setExporting] = useState('')
   const [gridTheme, setGridTheme] = useState(() => themeQuartz.withParams(gridThemeParams(mode)))
@@ -203,6 +205,8 @@ export default function CustomDataGrid() {
           onClick={() => navigate(`/backdated/datasets/${dataset.id}/design`)}>Design</Button>}
         {can('custom-data:import') && <Button size="small" variant="outlined" startIcon={<CloudUploadOutlined sx={{ fontSize: 16 }}/>}
           onClick={() => navigate(`/backdated/datasets/${dataset.id}/import`)}>Import</Button>}
+        {can('custom-data:create') && <Button size="small" variant="outlined" startIcon={<ContentPasteRounded sx={{ fontSize: 16 }}/>}
+          onClick={() => setPasteOpen(true)}>Paste rows</Button>}
         {can('custom-data:create') && <Button size="small" variant="contained" startIcon={<AddRounded sx={{ fontSize: 16 }}/>}
           onClick={() => setRail({ row: null, mode: 'new' })}>Add row</Button>}
       </Box>}
@@ -318,6 +322,13 @@ export default function CustomDataGrid() {
       onChanged={() => { void load() }}
       onDeleted={() => { void load() }}
     />}
+
+    <PasteRows
+      dataset={dataset}
+      open={pasteOpen}
+      onClose={() => setPasteOpen(false)}
+      onDone={() => { void load() }}
+    />
 
     {entitiesOpen && <EntityIndex
       open={entitiesOpen}

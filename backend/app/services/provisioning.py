@@ -53,6 +53,9 @@ CAPABILITIES = {resource: actions for resource, actions in {
         # Active -> Upcoming, Final review -> Active, Completed -> Final review).
         # Separate from "update" so undoing a sign-off can be granted on its own.
         "rollback",
+        # Dedicated well-status transition rights (in addition to update/rollback):
+        # a daily-cost editor alone must never start, sign off or reopen a scope.
+        "start", "final-review", "complete", "reactivate", "reopen",
     ),
     # AFE register and cost estimation. Status moves are separately grantable so that
     # estimators, reviewers and approvers can be given different authority.
@@ -105,7 +108,12 @@ CAPABILITIES = {resource: actions for resource, actions in {
     # Backdated Records: named custom datasets. Import is its own hand so a
     # loader never needs edit rights over the library, and restore/purge are
     # separate from ordinary deletes (§8).
-    "custom-data": ("read", "create", "update", "delete", "import", "export", "restore", "permanent-delete"),
+    "custom-data": (
+        "read", "create", "update", "delete", "import", "export", "restore", "permanent-delete",
+        # Schema management, wholesale replacement and reporting-contract
+        # publication are high-impact, separately grantable rights.
+        "schema", "replace", "publish-reporting",
+    ),
     "ops-dashboard": ("read",),
     "ops-doc": ("read", "upload", "update", "delete", "restore", "permanent-delete", "download", "extract", "export"),
     "ops-report": (

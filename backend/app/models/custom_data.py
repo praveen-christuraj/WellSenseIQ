@@ -18,20 +18,24 @@ columns, and follows the platform's two-step soft-delete lifecycle at the
 dataset level.
 """
 
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from uuid import uuid4
 
 from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -102,6 +106,19 @@ class CustomDataset(Base):
     # Bumped on every schema change; each import records the version it wrote.
     schema_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
     row_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    # Access scope: 'workspace' preserves the pre-grant behaviour for datasets
+    # that already exist; new datasets default (in the service) to 'restricted'
+    # (creator + administrators) until explicitly shared through grants.
+    access_mode: Mapped[str] = mapped_column(
+        String(20), default="workspace", server_default="workspace", nullable=False
+    )
+    created_by_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # Reporting contract publication state (Power BI readiness foundation).
+    reporting_status: Mapped[str] = mapped_column(
+        String(20), default="draft", server_default="draft", nullable=False
+    )
+    reporting_published_schema_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reporting_published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[str] = mapped_column(String(120), default="", server_default="", nullable=False)
@@ -142,6 +159,10 @@ class CustomDatasetColumn(Base):
             "link_target IN ('', 'wells', 'rigs', 'blocks')",
             name="ck_custom_dataset_columns_link",
         ),
+        CheckConstraint(
+            "semantic IN ('', 'integer', 'quantity', 'percentage', 'money', 'code')",
+            name="ck_custom_dataset_columns_semantic",
+        ),
         Index("ix_custom_dataset_columns_dataset", "dataset_id", "position"),
     )
 
@@ -170,6 +191,18 @@ class CustomDatasetColumn(Base):
     filterable: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1", nullable=False)
     sortable: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1", nullable=False)
     agg_hint: Mapped[str] = mapped_column(String(10), default="", server_default="", nullable=False)
+    # Typed-cell semantics (Package D): constrained numeric kinds share the
+    # NUMERIC store; unit/currency are declared, never converted implicitly.
+    unit: Mapped[str] = mapped_column(String(40), default="", server_default="", nullable=False)
+    currency: Mapped[str] = mapped_column(String(10), default="", server_default="", nullable=False)
+    semantic: Mapped[str] = mapped_column(
+        String(20), default="", server_default="", nullable=False
+    )
+    min_value: Mapped[Decimal | None] = mapped_column(Numeric(28, 8), nullable=True)
+    max_value: Mapped[Decimal | None] = mapped_column(Numeric(28, 8), nullable=True)
+    # At most one column per dataset designates the business record date; the
+    # value is copied to the row header for range filtering and Power BI.
+    is_record_date: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
     # Declares a text column as a link to live master data (§4 of the plan):
     # values are matched, never created, and the resolved id lands on the row.
     link_target: Mapped[str] = mapped_column(String(10), default="", server_default="", nullable=False)
@@ -214,6 +247,16 @@ class CustomDatasetImport(Base):
     imported_rows: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     skipped_rows: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     schema_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    inserted_rows: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    updated_rows: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    unchanged_rows: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    conflict_rows: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    deleted_rows: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    unmatched_rows: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    # Idempotent commit: one token per actor+tenant+dataset+payload fingerprint.
+    idempotency_key: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    payload_fingerprint: Mapped[str] = mapped_column(String(64), default="", server_default="", nullable=False)
+    preview_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Serialised audit snapshots — the one place a JSON blob is legitimate,
     # with precedent in report_definition_versions: never queried as data.
     mapping: Mapped[dict | list | None] = mapped_column(JSON_VALUE, nullable=True)
@@ -235,6 +278,14 @@ class CustomDatasetRow(Base):
         Index("ix_custom_dataset_rows_well", "well_id"),
         Index("ix_custom_dataset_rows_rig", "rig_id"),
         Index("ix_custom_dataset_rows_block", "block_id"),
+        Index("ix_custom_dataset_rows_record_date", "organization_id", "dataset_id", "record_date"),
+        Index(
+            "uq_custom_dataset_rows_business_key",
+            "organization_id", "dataset_id", "business_key",
+            unique=True,
+            postgresql_where=text("business_key IS NOT NULL AND is_deleted = false"),
+            sqlite_where=text("business_key IS NOT NULL AND is_deleted = 0"),
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
@@ -261,6 +312,15 @@ class CustomDatasetRow(Base):
     import_batch_id: Mapped[str | None] = mapped_column(
         ForeignKey("custom_dataset_imports.id", ondelete="SET NULL"), nullable=True
     )
+    # Typed-store migration state (Package D): once cells_migrated is set the
+    # typed cells are authoritative and `data` is a legacy read fallback only.
+    cells_migrated: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    schema_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    source_file_row: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    record_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Normalized, length-delimited business key (active rows only, DB-enforced).
+    business_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[str] = mapped_column(String(120), default="", server_default="", nullable=False)
@@ -315,3 +375,182 @@ class CustomDatasetLink(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now, onupdate=now, nullable=False
     )
+
+
+class CustomDatasetOption(Base):
+    """One permitted value of a select column, with a stable identity.
+
+    The legacy free-text ``options`` column remains as a mirror during the
+    rollout window; cells reference this row so a label rename never rewrites
+    historical values and a retired option stays readable on old rows.
+    """
+
+    __tablename__ = "custom_dataset_options"
+    __table_args__ = (
+        UniqueConstraint("column_id", "value", name="uq_custom_dataset_options_value"),
+        Index("ix_custom_dataset_options_column", "dataset_id", "column_id", "position"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    dataset_id: Mapped[str] = mapped_column(
+        ForeignKey("custom_datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    column_id: Mapped[str] = mapped_column(
+        ForeignKey("custom_dataset_columns.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    value: Mapped[str] = mapped_column(String(500), nullable=False)
+    label: Mapped[str] = mapped_column(String(500), default="", server_default="", nullable=False)
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    is_retired: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, onupdate=now, nullable=False
+    )
+
+
+class CustomDatasetCell(Base):
+    """One present typed value of one row/column (Package D typed store).
+
+    Exactly one storage slot is populated, matching the column's declared
+    storage kind; a missing optional value has no cell row at all, while
+    ``false``, ``0`` and an intentional empty string each keep their slot.
+    Numbers are exact ``NUMERIC(28, 8)`` decimals parsed from the original
+    text — never floats.
+    """
+
+    __tablename__ = "custom_dataset_cells"
+    __table_args__ = (
+        UniqueConstraint("row_id", "column_id", name="uq_custom_dataset_cells_row_column"),
+        CheckConstraint(
+            "(CASE WHEN text_value IS NOT NULL THEN 1 ELSE 0 END"
+            " + CASE WHEN numeric_value IS NOT NULL THEN 1 ELSE 0 END"
+            " + CASE WHEN date_value IS NOT NULL THEN 1 ELSE 0 END"
+            " + CASE WHEN datetime_value IS NOT NULL THEN 1 ELSE 0 END"
+            " + CASE WHEN boolean_value IS NOT NULL THEN 1 ELSE 0 END) = 1",
+            name="ck_custom_dataset_cells_one_value",
+        ),
+        Index("ix_custom_dataset_cells_column_row", "organization_id", "dataset_id", "column_id", "row_id"),
+        Index("ix_custom_dataset_cells_numeric", "organization_id", "dataset_id", "column_id", "numeric_value", "row_id"),
+        Index("ix_custom_dataset_cells_date", "organization_id", "dataset_id", "column_id", "date_value", "row_id"),
+        Index("ix_custom_dataset_cells_text", "organization_id", "dataset_id", "column_id", "text_value", "row_id"),
+        Index("ix_custom_dataset_cells_bool", "organization_id", "dataset_id", "column_id", "boolean_value", "row_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    dataset_id: Mapped[str] = mapped_column(
+        ForeignKey("custom_datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    row_id: Mapped[str] = mapped_column(
+        ForeignKey("custom_dataset_rows.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    column_id: Mapped[str] = mapped_column(
+        ForeignKey("custom_dataset_columns.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    column_key: Mapped[str] = mapped_column(String(60), nullable=False)
+    text_value: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    numeric_value: Mapped[Decimal | None] = mapped_column(Numeric(28, 8), nullable=True)
+    date_value: Mapped[date | None] = mapped_column(Date, nullable=True)
+    datetime_value: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    boolean_value: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    option_id: Mapped[str | None] = mapped_column(
+        ForeignKey("custom_dataset_options.id", ondelete="SET NULL"), nullable=True
+    )
+
+    row: Mapped["CustomDatasetRow"] = relationship(lazy="noload")
+    column: Mapped["CustomDatasetColumn"] = relationship(lazy="noload")
+    option: Mapped["CustomDatasetOption | None"] = relationship(lazy="noload")
+
+
+class CustomDatasetGrant(Base):
+    """Dataset-level sharing for restricted datasets (user or role grant)."""
+
+    __tablename__ = "custom_dataset_grants"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "dataset_id", "user_id", name="uq_custom_dataset_grants_user"),
+        UniqueConstraint("organization_id", "dataset_id", "role_id", name="uq_custom_dataset_grants_role"),
+        CheckConstraint(
+            "level IN ('read', 'write')", name="ck_custom_dataset_grants_level"
+        ),
+        Index("ix_custom_dataset_grants_dataset", "dataset_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    dataset_id: Mapped[str] = mapped_column(
+        ForeignKey("custom_datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    role_id: Mapped[str | None] = mapped_column(
+        ForeignKey("roles.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    level: Mapped[str] = mapped_column(String(10), default="read", server_default="read", nullable=False)
+    created_by: Mapped[str] = mapped_column(String(120), default="", server_default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+
+
+class CustomDatasetSchemaRevision(Base):
+    """One immutable accepted schema version of a dataset."""
+
+    __tablename__ = "custom_dataset_schema_revisions"
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "version", name="uq_custom_dataset_schema_revisions_version"),
+        Index("ix_custom_dataset_schema_revisions_dataset", "dataset_id", "version"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    dataset_id: Mapped[str] = mapped_column(
+        ForeignKey("custom_datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    author: Mapped[str] = mapped_column(String(200), default="", server_default="", nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), default="", server_default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+
+
+class CustomDatasetFieldRevision(Base):
+    """The typed field definition of one column inside one schema revision."""
+
+    __tablename__ = "custom_dataset_field_revisions"
+    __table_args__ = (
+        UniqueConstraint("revision_id", "column_id", name="uq_custom_dataset_field_revisions_column"),
+        Index("ix_custom_dataset_field_revisions_revision", "revision_id", "position"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    revision_id: Mapped[str] = mapped_column(
+        ForeignKey("custom_dataset_schema_revisions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    column_id: Mapped[str] = mapped_column(
+        ForeignKey("custom_dataset_columns.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    key: Mapped[str] = mapped_column(String(60), nullable=False)
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    data_type: Mapped[str] = mapped_column(String(10), nullable=False)
+    required: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    is_key: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    is_record_date: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    semantic: Mapped[str] = mapped_column(String(20), default="", server_default="", nullable=False)
+    unit: Mapped[str] = mapped_column(String(40), default="", server_default="", nullable=False)
+    currency: Mapped[str] = mapped_column(String(10), default="", server_default="", nullable=False)
+    link_target: Mapped[str] = mapped_column(String(10), default="", server_default="", nullable=False)
+    agg_hint: Mapped[str] = mapped_column(String(10), default="", server_default="", nullable=False)
+    decimals: Mapped[int] = mapped_column(Integer, default=2, server_default="2", nullable=False)
+    min_value: Mapped[Decimal | None] = mapped_column(Numeric(28, 8), nullable=True)
+    max_value: Mapped[Decimal | None] = mapped_column(Numeric(28, 8), nullable=True)

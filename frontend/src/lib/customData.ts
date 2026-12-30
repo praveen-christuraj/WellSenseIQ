@@ -13,6 +13,8 @@ import { api, body, uploadFiles } from './api'
 
 export type DataType = 'text' | 'number' | 'date' | 'datetime' | 'boolean' | 'select'
 export type LinkTarget = '' | 'wells' | 'rigs' | 'blocks'
+export type AccessMode = 'workspace' | 'restricted'
+export type ColumnSemantic = '' | 'integer' | 'quantity' | 'percentage' | 'money' | 'code'
 export type DatasetStatus = 'draft' | 'active' | 'archived'
 export type ImportMode = 'append' | 'update' | 'upsert' | 'replace'
 
@@ -35,6 +37,12 @@ export type Column = {
   agg_hint: '' | 'none' | 'sum' | 'avg' | 'min' | 'max' | 'count'
   link_target: LinkTarget
   help_text: string
+  unit: string
+  currency: string
+  semantic: ColumnSemantic
+  min_value: number | string | null
+  max_value: number | string | null
+  is_record_date: boolean
 }
 
 export type ImportSummary = {
@@ -47,6 +55,14 @@ export type ImportSummary = {
   skipped_rows: number
   created_by: string
   created_at: string
+  schema_version: number
+  inserted_rows: number
+  updated_rows: number
+  unchanged_rows: number
+  conflict_rows: number
+  deleted_rows: number
+  unmatched_rows: number
+  mapping: Record<string, string> | null
 }
 
 export type DatasetSummary = {
@@ -64,6 +80,8 @@ export type DatasetSummary = {
   created_at: string
   updated_at: string
   last_import: ImportSummary | null
+  access_mode: AccessMode
+  reporting_status: string
 }
 
 export type Dataset = DatasetSummary & { columns: Column[] }
@@ -106,6 +124,67 @@ export type Row = {
   updated_by: string
   created_at: string
   updated_at: string
+  revision: number
+  record_date: string | null
+  source_file_row: number | null
+}
+
+export type RowHistory = {
+  row_id: string
+  row_no: number
+  revision: number
+  record_date: string | null
+  source_file_row: number | null
+  import_batch_id: string | null
+  is_deleted: boolean
+  created_by: string
+  updated_by: string
+  created_at: string
+  updated_at: string
+  values: Record<string, unknown>
+  entries: { id: string; at: string; actor: string; action: string; summary: string }[]
+}
+
+export type Grant = {
+  id: string
+  user_id: string | null
+  role_id: string | null
+  level: 'read' | 'write'
+  created_by: string
+}
+
+export type Grants = {
+  dataset_id: string
+  access_mode: AccessMode
+  grants: Grant[]
+}
+
+export type ReportingField = {
+  key: string
+  label: string
+  data_type: DataType
+  semantic: string
+  unit: string
+  currency: string
+  required: boolean
+  nullable: boolean
+  is_key: boolean
+  is_record_date: boolean
+  link_target: string
+  agg_hint: string
+  decimals: number
+  position: number
+}
+
+export type ReportingDictionary = {
+  dataset_id: string
+  dataset_slug: string
+  dataset_name: string
+  schema_version: number
+  reporting_status: string
+  published_schema_version: number | null
+  fields: ReportingField[]
+  system_fields: string[]
 }
 
 export type FilterOp =
@@ -150,6 +229,8 @@ export type ImportPreview = {
   sample: { row: number; values: Record<string, unknown> }[]
   date_order: string
   same_file_warning: string
+  schema_version: number
+  live_rows: number
 }
 
 export type ImportCommitResult = {
@@ -163,6 +244,12 @@ export type ImportCommitResult = {
   duplicates: number
   links_matched: number
   same_file_warning: string
+  inserted_rows: number
+  updated_rows: number
+  unchanged_rows: number
+  conflict_rows: number
+  deleted_rows: number
+  replayed: boolean
 }
 
 export type Entity = {
@@ -312,7 +399,7 @@ export const getDataset = (id: string) => api<Dataset>(`${BASE}/datasets/${id}`)
 
 export const getOverview = () => api<Overview>(`${BASE}/overview`)
 
-export const putDataset = (id: string, patch: { name?: string; description?: string; status?: DatasetStatus }) =>
+export const putDataset = (id: string, patch: { name?: string; description?: string; status?: DatasetStatus; access_mode?: AccessMode }) =>
   api<Dataset>(`${BASE}/datasets/${id}`, { method: 'PUT', body: body(patch) })
 
 export const putSchema = (id: string, payload: { columns: DraftColumn[] }) =>
@@ -358,15 +445,50 @@ export function previewImport(
 export function commitImport(
   datasetId: string,
   file: File,
-  options: { mapping: Record<string, string>; mode: ImportMode; error_policy: 'skip' | 'block'; date_order: string },
+  options: {
+    mapping: Record<string, string>
+    mode: ImportMode
+    error_policy: 'skip' | 'block'
+    date_order: string
+    /** Single-use token: a retry with the same payload replays the result. */
+    idempotency_key?: string
+    /** The preview's schema version; the commit is refused if it moved. */
+    expected_schema_version?: number | null
+    confirm_replace?: boolean
+    expected_deletions?: number | null
+  },
 ): Promise<ImportCommitResult> {
-  return uploadFiles<ImportCommitResult>(`${BASE}/datasets/${datasetId}/imports/commit`, [file], {
+  const fields: Record<string, string> = {
     mapping: JSON.stringify(options.mapping),
     mode: options.mode,
     error_policy: options.error_policy,
     date_order: options.date_order,
-  }, 'file')
+    idempotency_key: options.idempotency_key ?? '',
+    confirm_replace: options.confirm_replace ? 'true' : 'false',
+  }
+  if (options.expected_schema_version != null) fields.expected_schema_version = String(options.expected_schema_version)
+  if (options.expected_deletions != null) fields.expected_deletions = String(options.expected_deletions)
+  return uploadFiles<ImportCommitResult>(`${BASE}/datasets/${datasetId}/imports/commit`, [file], fields, 'file')
 }
+
+export const getGrants = (datasetId: string) => api<Grants>(`${BASE}/datasets/${datasetId}/grants`)
+
+export const putGrants = (datasetId: string, grants: { user_id: string | null; role_id: string | null; level: 'read' | 'write' }[]) =>
+  api<Grants>(`${BASE}/datasets/${datasetId}/grants`, { method: 'PUT', body: body({ grants }) })
+
+export const getRowHistory = (datasetId: string, rowId: string) =>
+  api<RowHistory>(`${BASE}/datasets/${datasetId}/rows/${rowId}/history`)
+
+export const getReportingDictionary = (datasetId: string) =>
+  api<ReportingDictionary>(`${BASE}/datasets/${datasetId}/reporting/dictionary`)
+
+export const SEMANTICS: { value: ColumnSemantic; label: string }[] = [
+  { value: '', label: 'Plain number' },
+  { value: 'integer', label: 'Whole number' },
+  { value: 'quantity', label: 'Quantity' },
+  { value: 'percentage', label: 'Percentage' },
+  { value: 'money', label: 'Money' },
+]
 
 export const listImports = (datasetId: string) =>
   api<{ items: ImportSummary[]; total: number }>(`${BASE}/datasets/${datasetId}/imports`)

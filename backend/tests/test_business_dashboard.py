@@ -121,6 +121,11 @@ def _setup(client, headers):
         "action": "configure", "remarks": "Plan checked",
     })
     assert transition.status_code == 200, transition.text
+    # Package B: cost sheets no longer auto-activate an Upcoming scope.
+    started = client.post(f"/api/v1/rig-well/wells/{well['id']}/transition", headers=headers, json={
+        "action": "start", "remarks": "Operations begun",
+    })
+    assert started.status_code == 200, started.text
 
     def sub(code, activity_id):
         return _post(client, "/api/v1/rig-well/sub-activities", headers, {

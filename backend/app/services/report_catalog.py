@@ -183,19 +183,66 @@ def _relations_for(info: TableInfo, browsable: dict) -> dict[str, Relation]:
     return relations
 
 
-def _dataset_sources(engine: Engine, organization_id: str) -> list[dict]:
-    """The workspace's live datasets, in designer order: id, slug, name, columns."""
-    from app.models import CustomDataset, CustomDatasetColumn
+def _dataset_sources(engine: Engine, organization_id: str, user_id: str | None = None) -> list[dict]:
+    """The workspace's live datasets, in designer order: id, slug, name, columns.
+
+    Restricted datasets are filtered by the caller's grants (Package D §5.3):
+    a dataset the caller cannot read never enters the catalog. ``user_id``
+    is always supplied by the API paths; internal callers passing None keep
+    the capability-gated behaviour.
+    """
+    from app.models import CustomDataset, CustomDatasetColumn, CustomDatasetGrant
+    from app.models import Role, User
 
     with engine.connect() as connection:
         datasets = list(connection.execute(
-            select(CustomDataset.__table__.c.id, CustomDataset.__table__.c.slug, CustomDataset.__table__.c.name)
+            select(
+                CustomDataset.__table__.c.id, CustomDataset.__table__.c.slug,
+                CustomDataset.__table__.c.name, CustomDataset.__table__.c.access_mode,
+                CustomDataset.__table__.c.created_by_user_id,
+            )
             .where(
                 CustomDataset.__table__.c.organization_id == organization_id,
                 CustomDataset.__table__.c.is_deleted.is_(False),
             )
             .order_by(CustomDataset.__table__.c.name)
         ).mappings())
+        if user_id and datasets:
+            # Roles of this user and owner flag, via the user_roles link table.
+            from app.models import user_roles
+
+            role_rows = connection.execute(
+                select(Role.__table__.c.id, Role.__table__.c.is_owner)
+                .join(user_roles, user_roles.c.role_id == Role.__table__.c.id)
+                .where(user_roles.c.user_id == user_id)
+            ).all()
+            is_owner = any(bool(row[1]) for row in role_rows)
+            if not is_owner:
+                role_ids = [row[0] for row in role_rows]
+                restricted_ids = {
+                    item["id"] for item in datasets if (item["access_mode"] or "workspace") == "restricted"
+                }
+                visible_restricted = {
+                    item["id"] for item in datasets
+                    if item["id"] in restricted_ids and item["created_by_user_id"] == user_id
+                }
+                if restricted_ids:
+                    from sqlalchemy import or_ as _or
+
+                    grant_rows = connection.execute(
+                        select(CustomDatasetGrant.__table__.c.dataset_id).where(
+                            CustomDatasetGrant.__table__.c.dataset_id.in_(list(restricted_ids)),
+                            _or(
+                                CustomDatasetGrant.__table__.c.user_id == user_id,
+                                CustomDatasetGrant.__table__.c.role_id.in_(role_ids) if role_ids else CustomDatasetGrant.__table__.c.role_id.is_(None),
+                            ),
+                        )
+                    ).scalars().all()
+                    visible_restricted.update(grant_rows)
+                    datasets = [
+                        item for item in datasets
+                        if (item["access_mode"] or "workspace") != "restricted" or item["id"] in visible_restricted
+                    ]
         if not datasets:
             return []
         columns_by_dataset: dict[str, list] = {}
@@ -214,6 +261,7 @@ def _append_dataset_sources(
     browsable: dict,
     engine: Engine,
     organization_id: str,
+    user_id: str | None = None,
 ) -> None:
     """One virtual source per Backdated Records dataset (§7).
 
@@ -223,11 +271,11 @@ def _append_dataset_sources(
     per-dataset. Gated on ``custom-data:read``, mirroring the Database Browser.
     """
     from app.models import CustomDatasetRow
-    from app.services.custom_data import column_expression
+    from app.services.custom_data import typed_column_expression
 
     row_table = CustomDatasetRow.__table__
     sqlite = engine.dialect.name == "sqlite"
-    for dataset in _dataset_sources(engine, organization_id):
+    for dataset in _dataset_sources(engine, organization_id, user_id):
         if len(catalog) >= MAX_TABLES:
             return
         source_name = f"cd:{dataset['slug']}"
@@ -237,8 +285,9 @@ def _append_dataset_sources(
         for column in dataset["columns"]:
             # .label(key) gives the expression the .name the engine's
             # normalisation reads, without changing the SQL it compiles to.
-            expressions[column["key"]] = column_expression(
-                column["key"], column["data_type"], row_table.c.data, sqlite=sqlite
+            expressions[column["key"]] = typed_column_expression(
+                key=column["key"], data_type=column["data_type"], column_id=column["id"],
+                row_id_col=row_table.c.id, data_col=row_table.c.data, sqlite=sqlite,
             ).label(column["key"])
         info = TableInfo(
             name=source_name,
@@ -289,7 +338,7 @@ def build_catalog(
         info.relations = _relations_for(info, browsable)
         catalog[name] = info
     if organization_id and ("custom-data:read" in capabilities or "*" in capabilities):
-        _append_dataset_sources(catalog, browsable, engine, organization_id)
+        _append_dataset_sources(catalog, browsable, engine, organization_id, user_id)
     return catalog
 
 

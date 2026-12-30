@@ -1422,3 +1422,91 @@ def test_well_purge_removes_paths_instances_and_intervals():
                 if model is WellOccurrenceEvent:
                     remaining = db.query(model).filter(model.well_id == well["id"]).count()
                 assert remaining == 0, f"{model.__name__} rows survived the purge"
+
+
+# --------------------------------------------------------------------------- #
+# Package F audit — closed drilling scopes freeze structural path writers
+# --------------------------------------------------------------------------- #
+def test_closed_drilling_scope_blocks_path_and_rig_writers():
+    with TestClient(app) as client:
+        headers = login(client)
+        master = _master_data(client, headers)
+        well, config = _configured_ph_well(client, headers, master, code="WELL-LOCK")
+        path_id = config["sections"][0]["path_id"]
+
+        # While Active, a rig assignment opens normally.
+        created = client.post(
+            f"/api/v1/rig-well/wells/{well['id']}/rig-assignments", headers=headers, json={
+                "scope": "drilling", "rig_id": master["rig"]["id"],
+                "effective_from": "2024-01-01T00:00:00Z", "reason": "Initial assignment",
+            })
+        assert created.status_code == 201, created.text
+        assignment_id = created.json()["id"]
+
+        # Move the drilling scope under Final review directly: the transition
+        # ladder itself is covered by test_well_lifecycle; here the writers
+        # under audit only read the resulting state.
+        from app.models import Well
+
+        with SessionLocal() as db:
+            row = db.get(Well, well["id"])
+            row.status = "final_review"
+            row.config_status = "completed"
+            db.commit()
+
+        # Path transitions are structural: frozen under Final review.
+        denied = client.post(
+            f"/api/v1/rig-well/wells/{well['id']}/paths/{path_id}/transition",
+            headers=headers, json={"status": "suspended", "reason": "Pause work"})
+        assert denied.status_code == 409 and "closed" in denied.text
+
+        # Rig assignment windows cannot move either.
+        blocked = client.post(
+            f"/api/v1/rig-well/wells/{well['id']}/rig-assignments", headers=headers, json={
+                "scope": "drilling", "rig_id": master["rig"]["id"],
+                "effective_from": "2024-02-01T00:00:00Z", "reason": "Handover rig",
+            })
+        assert blocked.status_code == 409 and "closed" in blocked.text
+        closed = client.post(
+            f"/api/v1/rig-well/wells/{well['id']}/rig-assignments/{assignment_id}/close",
+            headers=headers, json={"effective_to": "2024-03-01T00:00:00Z", "reason": "Handover done"})
+        assert closed.status_code == 409 and "closed" in closed.text
+
+
+def test_mapping_apply_preserves_closed_scopes():
+    from fastapi import HTTPException
+
+    from app.models import Well
+    from app.services.drilling_paths import ensure_default_paths
+
+    with TestClient(app) as client:
+        headers = login(client)
+        master = _master_data(client, headers)
+        _enable_enhanced(client, headers)
+        well = _create_well(client, headers, master, "WELL-MAP")
+        _configure(client, headers, well["id"], [_section(master, "hole_a", 0, 1000)])
+
+        # Simulate the legacy shape the mapping exists for — sections with no
+        # mapped occurrences — but on a scope that has since Completed.
+        from app.services.drilling_paths import purge_well_path_data
+
+        with SessionLocal() as db:
+            row = db.get(Well, well["id"])
+            purge_well_path_data(db, row.organization_id, well["id"])
+            row.status = "completed"
+            row.config_status = "completed"
+            db.commit()
+            with pytest.raises(HTTPException) as caught:
+                ensure_default_paths(db, row.organization_id, row)
+            assert caught.value.status_code == 409
+            db.rollback()
+
+        preview = client.get("/api/v1/rig-well/mapping/preview", headers=headers)
+        assert preview.status_code == 200, preview.text
+        proposals = [p for p in preview.json()["proposals"] if p["well_code"] == "WELL-MAP"]
+        assert proposals and proposals[0]["confidence"] == "n/a"
+        assert "closed" in proposals[0]["exception"]
+
+        applied = client.post("/api/v1/rig-well/mapping/apply", headers=headers)
+        assert applied.status_code == 200, applied.text
+        assert _paths(client, headers, well["id"])["paths"] == []

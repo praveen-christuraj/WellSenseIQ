@@ -73,6 +73,21 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _closed_scope_blocker(well: Well, scope: str, purpose: str) -> str:
+    """Lifecycle wording when the scope is deleted or closed (Package F audit).
+
+    Narrower than ``planning_blocker``: plan-readiness (configured/sections)
+    does not apply to path transitions or rig assignments, but a scope in
+    Final review or Completed is frozen to structural changes — path status
+    moves, new paths and rig-assignment windows included.
+    """
+    from app.services import well_lifecycle
+
+    if well.scope_is_deleted(scope) or well.scope_value(scope, "status") in well_lifecycle.WELL_CLOSED_STATUSES:
+        return well_lifecycle.planning_blocker(well, scope, purpose)
+    return ""
+
+
 def _actor_name(user: User | None) -> str:
     if user is None:
         return ""
@@ -287,6 +302,9 @@ def ensure_default_paths(
     existing = paths_for_well(db, organization_id, well.id)
     if existing:
         return existing, False
+    blocker = _closed_scope_blocker(well, "drilling", "provisioning drilling paths")
+    if blocker:
+        raise HTTPException(status_code=409, detail=blocker)
     selection = (path_selection or "mh").strip().lower()
     if selection not in ("mh", "ph", "ph_mh"):
         raise HTTPException(
@@ -1100,6 +1118,9 @@ def transition_path(
     require_enhanced_writes(db, organization_id)
     lock_well(db, well)
     path = path_or_404(db, organization_id, well.id, path_id)
+    blocker = _closed_scope_blocker(well, "drilling", "transitioning a drilling path")
+    if blocker:
+        raise HTTPException(status_code=409, detail=blocker)
     to_status = (to_status or "").strip().lower()
     if to_status not in PATH_STATUSES:
         raise HTTPException(status_code=422, detail=f"Unknown path status '{to_status}'")
@@ -1427,6 +1448,9 @@ def _mapping_candidates(db: Session, organization_id: str) -> list[dict[str, Any
         elif deleted:
             exception = "Scope deleted — lifecycle preserved, no new path"
             confidence = "n/a"
+        elif well.scope_value("drilling", "status") in ("final_review", "completed"):
+            exception = "Drilling scope is closed (Final review/Completed) — lifecycle preserved, no new path"
+            confidence = "n/a"
         elif not sections:
             exception = "No configured drilling sections — unknown baseline, left unmapped"
             confidence = "unknown"
@@ -1506,7 +1530,7 @@ def mapping_apply(
     exception_lines: list[str] = []
     details: list[str] = []
     for proposal in proposals:
-        if proposal["exception"] and not proposal["sections_without_occurrence"]:
+        if proposal["confidence"] == "n/a" or (proposal["exception"] and not proposal["sections_without_occurrence"]):
             exception_lines.append(f"{proposal['well_code']}: {proposal['exception']}")
             continue
         well = well_or_404(db, organization_id, proposal["well_id"])
@@ -1668,6 +1692,9 @@ def create_rig_assignment(
     scope = str(payload.get("scope") or "drilling").strip()
     if scope not in ("drilling", "completion"):
         raise HTTPException(status_code=422, detail="scope must be drilling or completion")
+    blocker = _closed_scope_blocker(well, scope, "changing rig assignments")
+    if blocker:
+        raise HTTPException(status_code=409, detail=blocker)
     rig_id = str(payload.get("rig_id") or "").strip()
     if not rig_id:
         raise HTTPException(status_code=422, detail="rig_id is required")
@@ -1797,6 +1824,9 @@ def close_rig_assignment(
     )
     if row is None:
         raise HTTPException(status_code=404, detail="Rig assignment not found on this well")
+    blocker = _closed_scope_blocker(well, row.scope, "changing rig assignments")
+    if blocker:
+        raise HTTPException(status_code=409, detail=blocker)
     if row.effective_to is not None:
         raise HTTPException(status_code=409, detail="This assignment window is already closed")
     effective_to = as_utc(effective_to)

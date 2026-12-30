@@ -101,7 +101,7 @@ export function ImportMapping({ preview, columns, mapping, dateOrder, mode, erro
         {!hasKey
           ? 'Update by key and Upsert need a key column — mark one in the designer first.'
           : MODES.find(item => item.value === mode)?.help}
-        {mode === 'replace' && hasRows ? ' This removes the current rows first.' : ''}
+        {mode === 'replace' && hasRows ? ' This removes the current rows first — it needs the replace permission and an explicit confirmation.' : ''}
       </Typography>
     </Box>
 
@@ -163,6 +163,9 @@ export function ImportResult({ result, columns }: { result: ImportCommitResult; 
     <Alert severity={result.errors.length ? 'warning' : 'success'}>
       <Typography fontSize={13} fontWeight={700}>
         {result.imported_rows} row{result.imported_rows === 1 ? '' : 's'} imported
+        {result.unchanged_rows ? `, ${result.unchanged_rows} unchanged` : ''}
+        {result.deleted_rows ? `, ${result.deleted_rows} replaced` : ''}
+        {result.replayed ? ', replayed result (no rows written twice)' : ''}
         {result.skipped_rows ? `, ${result.skipped_rows} skipped` : ''}
         {result.links_matched ? `, ${result.links_matched} value${result.links_matched === 1 ? '' : 's'} matched to existing entities` : ''}
       </Typography>

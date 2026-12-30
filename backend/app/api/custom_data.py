@@ -35,6 +35,12 @@ from app.schemas.custom_data import (
     MatchRunIn,
     OverviewOut,
     PreviewOut,
+    ReportingDictionaryOut,
+    ReportingExtractOut,
+    RowHistoryOut,
+    GrantOut,
+    GrantsOut,
+    GrantsPut,
     RowIn,
     RowOut,
     RowsPageOut,
@@ -118,6 +124,19 @@ def delete_dataset(dataset_id: str, request: Request, db: Db, user: Current) -> 
 def purge_dataset(dataset_id: str, request: Request, db: Db, user: Current) -> Response:
     svc.purge_dataset(db, user, dataset_id, request)
     return Response(status_code=204)
+
+
+@router.get("/datasets/{dataset_id}/grants", response_model=GrantsOut, dependencies=[Update])
+def get_grants(dataset_id: str, db: Db, user: Current) -> GrantsOut:
+    """Who a restricted dataset is shared with (write access required)."""
+    return svc.list_grants(db, user, dataset_id)
+
+
+@router.put("/datasets/{dataset_id}/grants", response_model=GrantsOut, dependencies=[Update])
+def put_grants(dataset_id: str, data: GrantsPut, request: Request, db: Db, user: Current) -> GrantsOut:
+    """Replace the sharing list. The service additionally requires the
+    ``custom-data:schema`` right (owners always hold it)."""
+    return svc.replace_grants(db, user, dataset_id, data.grants, request)
 
 
 @router.put("/datasets/{dataset_id}/schema", response_model=DatasetOut, dependencies=[Update])
@@ -233,6 +252,10 @@ def commit_import(
     mode: str = Form(default="append"),
     error_policy: str = Form(default="skip"),
     date_order: str = Form(default="dmy"),
+    idempotency_key: str = Form(default=""),
+    expected_schema_version: int | None = Form(default=None),
+    confirm_replace: bool = Form(default=False),
+    expected_deletions: int | None = Form(default=None),
 ) -> CommitOut:
     content = _read_upload(file)
     try:
@@ -241,6 +264,10 @@ def commit_import(
             mode=mode,
             error_policy=error_policy,
             date_order=date_order,
+            idempotency_key=idempotency_key,
+            expected_schema_version=expected_schema_version,
+            confirm_replace=confirm_replace,
+            expected_deletions=expected_deletions,
         )
     except (json.JSONDecodeError, ValidationError) as error:
         raise HTTPException(status_code=409, detail=f"Import options are not valid: {error}") from error
@@ -261,6 +288,49 @@ def export_import_errors(dataset_id: str, batch_id: str, db: Db, user: Current):
 # --------------------------------------------------------------------------#
 # Exports (§5.4)
 # --------------------------------------------------------------------------#
+@router.get(
+    "/datasets/{dataset_id}/rows/{row_id}/history",
+    response_model=RowHistoryOut,
+    dependencies=[Read],
+)
+def row_history(dataset_id: str, row_id: str, db: Db, user: Current) -> RowHistoryOut:
+    """Provenance + audited changes for one row (grid history drawer)."""
+    return svc.row_history(db, user, dataset_id, row_id)
+
+
+@router.get(
+    "/datasets/{dataset_id}/reporting/dictionary",
+    response_model=ReportingDictionaryOut,
+    dependencies=[Export],
+)
+def reporting_dictionary(dataset_id: str, db: Db, user: Current) -> ReportingDictionaryOut:
+    """The flat-projection data dictionary for BI tools (Package E §5.4)."""
+    return svc.reporting_dictionary(db, user, dataset_id)
+
+
+@router.get(
+    "/datasets/{dataset_id}/reporting/extract",
+    response_model=ReportingExtractOut,
+    dependencies=[Export],
+)
+def reporting_extract(
+    dataset_id: str,
+    db: Db,
+    user: Current,
+    since: str = "",
+    cursor: str = "",
+    limit: int = 1000,
+    include_deleted: bool = False,
+) -> ReportingExtractOut:
+    """Bounded, incremental-safe flat extract. Page with (next_since,
+    next_cursor) until has_more is false; include_deleted=true yields
+    tombstones for delete-aware refreshes. No live connection exists."""
+    return svc.reporting_extract(
+        db, user, dataset_id, since=since, cursor=cursor,
+        limit=limit, include_deleted=include_deleted,
+    )
+
+
 @router.get("/datasets/{dataset_id}/export/{fmt}", dependencies=[Export])
 def export_rows(
     dataset_id: str,

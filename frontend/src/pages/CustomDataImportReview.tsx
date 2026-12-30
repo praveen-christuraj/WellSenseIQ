@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
-  Alert, Box, Button, Chip, CircularProgress, Paper, Typography,
+  Alert, Box, Button, Checkbox, Chip, CircularProgress, FormControlLabel, MenuItem, Paper, TextField, Typography,
 } from '@mui/material'
 import {
   ArrowBackRounded, CheckCircleOutlineRounded, CloudUploadOutlined, DownloadRounded, TuneRounded,
@@ -12,9 +12,14 @@ import { useAuth } from '../context/AuthContext'
 import { PageHeading } from '../components/Common'
 import { ImportMapping, ImportResult } from '../components/custom-data/ImportMapping'
 import {
-  commitImport, getDataset, previewImport,
-  type Column, type ImportCommitResult, type ImportMode, type ImportPreview,
+  commitImport, getDataset, listImports, previewImport,
+  type Column, type ImportCommitResult, type ImportMode, type ImportPreview, type ImportSummary,
 } from '../lib/customData'
+
+/** One token per payload: retries replay, edits start a fresh token. */
+const newToken = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto)
+  ? crypto.randomUUID()
+  : `imp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 
 /**
  * The import review (§5.3, figure 03): upload, map, validate, confirm.
@@ -34,6 +39,10 @@ export default function CustomDataImportReview() {
   const [mode, setMode] = useState<ImportMode>('append')
   const [errorPolicy, setErrorPolicy] = useState<'skip' | 'block'>('skip')
   const [result, setResult] = useState<ImportCommitResult | null>(null)
+  const [idempotencyKey, setIdempotencyKey] = useState('')
+  const [confirmReplace, setConfirmReplace] = useState(false)
+  const [pastBatches, setPastBatches] = useState<ImportSummary[]>([])
+  const [reuseId, setReuseId] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState<'preview' | 'commit' | ''>('')
   const fileInput = useRef<HTMLInputElement>(null)
@@ -49,6 +58,14 @@ export default function CustomDataImportReview() {
 
   useEffect(() => { void load() }, [load])
 
+  // Retained per-version mappings from earlier commits, offered for reuse.
+  useEffect(() => {
+    if (!datasetId) return
+    void listImports(datasetId)
+      .then(list => setPastBatches(list.items.filter(batch => batch.mapping && Object.keys(batch.mapping).length > 0)))
+      .catch(() => setPastBatches([]))
+  }, [datasetId])
+
   const columns = dataset?.columns ?? []
   const hasKey = columns.some(column => column.is_key)
   const hasRows = (dataset?.row_count ?? 0) > 0
@@ -56,6 +73,7 @@ export default function CustomDataImportReview() {
   const pickFile = async (chosen: File | null) => {
     if (!chosen) return
     setFile(chosen); setPreview(null); setResult(null); setError('')
+    setIdempotencyKey(newToken()); setConfirmReplace(false); setReuseId('')
     setBusy('preview')
     try {
       const next = await previewImport(datasetId, chosen, { mapping, dateOrder })
@@ -75,6 +93,7 @@ export default function CustomDataImportReview() {
     const nextMapping = override?.mapping ?? mapping
     const nextDateOrder = override?.dateOrder ?? dateOrder
     setBusy('preview'); setError('')
+    setIdempotencyKey(newToken())
     try {
       const next = await previewImport(datasetId, file, { mapping: nextMapping, dateOrder: nextDateOrder })
       setPreview(next)
@@ -93,6 +112,10 @@ export default function CustomDataImportReview() {
       // contract detail so the written snapshot belongs to exactly what was mapped.
       const outcome = await commitImport(datasetId, file, {
         mapping, date_order: dateOrder, mode, error_policy: errorPolicy,
+        idempotency_key: idempotencyKey,
+        expected_schema_version: preview.schema_version,
+        confirm_replace: mode === 'replace' ? confirmReplace : false,
+        expected_deletions: mode === 'replace' ? preview.live_rows : null,
       })
       if (outcome.errors.length && errorPolicy === 'block' && outcome.imported_rows === 0) {
         throw new Error('The file was refused — fix the problems below and try again.')
@@ -184,7 +207,9 @@ export default function CustomDataImportReview() {
         {preview && <Chip color="success" size="small" label={`${preview.valid_rows} valid`}/>}
         {preview && preview.error_rows > 0 && <Chip color="warning" size="small" label={`${preview.error_rows} problems`}/>}
         <Box flex={1}/>
-        {preview && <Button variant="contained" disabled={busy === 'commit' || !can('custom-data:import')}
+        {preview && <Button variant="contained"
+          disabled={busy === 'commit' || !can('custom-data:import')
+            || (mode === 'replace' && (!confirmReplace || !can('custom-data:replace')))}
           onClick={() => { void commit() }}>
           {busy === 'commit' ? 'Importing…' : `Commit — ${preview.valid_rows} row${preview.valid_rows === 1 ? '' : 's'}`}
         </Button>}
@@ -205,6 +230,44 @@ export default function CustomDataImportReview() {
       </Box>}
     </Paper>}
 
+    {preview && mode === 'replace' && <Paper sx={{ p: 2, mb: 2 }}>
+      {!can('custom-data:replace')
+        ? <Alert severity="error">
+            Replacing every row needs the <b>custom-data:replace</b> permission, which your account does not hold.
+          </Alert>
+        : <Alert severity="warning"
+            action={<FormControlLabel
+              control={<Checkbox size="small" checked={confirmReplace}
+                onChange={event => setConfirmReplace(event.target.checked)}/>}
+              label={<Typography fontSize={12.5}>Delete the current rows and load this file instead</Typography>}
+            />}>
+            Replace deletes all <b>{preview.live_rows.toLocaleString()} live row{preview.live_rows === 1 ? '' : 's'}</b> in{' '}
+            {dataset?.name ?? 'this dataset'} first, then loads the file. Rows with problems are skipped, as below.
+          </Alert>}
+    </Paper>}
+
+    {preview && pastBatches.length > 0 && <Paper sx={{ p: 2, mb: 2 }}>
+      <Box display="flex" gap={1} alignItems="center" flexWrap="wrap">
+        <TextField select size="small" label="Reuse a retained mapping" value={reuseId} sx={{ minWidth: 320 }}
+          onChange={event => {
+            const batch = pastBatches.find(item => item.id === event.target.value)
+            setReuseId(event.target.value)
+            if (batch?.mapping) {
+              setMapping(batch.mapping)
+              void repreview({ mapping: batch.mapping })
+            }
+          }}>
+          <MenuItem value=""><em>Choose a previous import…</em></MenuItem>
+          {pastBatches.map(batch => <MenuItem key={batch.id} value={batch.id}>
+            {batch.file_name} · {batch.mode} · {new Date(batch.created_at).toLocaleDateString()}
+          </MenuItem>)}
+        </TextField>
+        <Typography fontSize={12} color="text.secondary">
+          Mappings are retained per schema version; picking one re-previews this file through it.
+        </Typography>
+      </Box>
+    </Paper>}
+
     {preview && <Paper sx={{ p: 2 }}>
       <ImportMapping
         preview={preview}
@@ -217,7 +280,7 @@ export default function CustomDataImportReview() {
         hasRows={hasRows}
         onMapping={next => { setMapping(next); void repreview({ mapping: next }) }}
         onDateOrder={next => { setDateOrder(next); void repreview({ dateOrder: next }) }}
-        onMode={next => setMode(next)}
+        onMode={next => { setMode(next); setIdempotencyKey(newToken()); setConfirmReplace(false) }}
         onErrorPolicy={next => setErrorPolicy(next)}
       />
     </Paper>}

@@ -164,7 +164,9 @@ def csv_bytes(headers: list[str], rows: list[list]) -> bytes:
 
 
 def upload(client, headers, dataset_id, content: bytes, *, filename="history.csv", mode="append",
-           mapping=None, error_policy="skip", date_order="dmy", commit=True):
+           mapping=None, error_policy="skip", date_order="dmy", commit=True,
+           idempotency_key="", expected_schema_version=None,
+           confirm_replace=False, expected_deletions=None):
     path = f"{BASE}/datasets/{dataset_id}/imports/{'commit' if commit else 'preview'}"
     data = {"date_order": date_order}
     if commit:
@@ -172,7 +174,13 @@ def upload(client, headers, dataset_id, content: bytes, *, filename="history.csv
             "mapping": json.dumps(mapping or {}),
             "mode": mode,
             "error_policy": error_policy,
+            "idempotency_key": idempotency_key,
+            "confirm_replace": "true" if confirm_replace else "false",
         })
+        if expected_schema_version is not None:
+            data["expected_schema_version"] = str(expected_schema_version)
+        if expected_deletions is not None:
+            data["expected_deletions"] = str(expected_deletions)
     return client.post(
         path, headers=headers,
         data=data,
@@ -467,11 +475,25 @@ def test_import_preview_commit_update_upsert_and_replace():
         assert appended.json()["skipped_rows"] == 1
         assert "already exists" in appended.json()["errors"][0]["problem"]
 
-        # Replace: the file becomes the dataset.
-        replaced = upload(client, headers, dataset_id, csv_bytes(
+        # Replace: the file becomes the dataset — gated on the replace right,
+        # an explicit confirmation and the exact live-row count.
+        replace_csv = csv_bytes(
             ["Well", "Spud Date", "Planned Days"], [["Only", "05/05/2015", "10"]],
-        ), mode="replace")
+        )
+        unconfirmed = upload(client, headers, dataset_id, replace_csv, mode="replace")
+        assert unconfirmed.status_code == 409
+        live = client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()["row_count"]
+        stale_count = upload(
+            client, headers, dataset_id, replace_csv, mode="replace",
+            confirm_replace=True, expected_deletions=live + 5,
+        )
+        assert stale_count.status_code == 409
+        replaced = upload(
+            client, headers, dataset_id, replace_csv, mode="replace",
+            confirm_replace=True, expected_deletions=live,
+        )
         assert replaced.status_code == 200, replaced.text
+        assert replaced.json()["deleted_rows"] == live
         grid = client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=headers, json={}).json()
         assert grid["total"] == 1
         assert grid["items"][0]["values"]["well_name"] == "Only"
@@ -659,6 +681,15 @@ def test_permissions_gate_every_surface():
         ))
 
         loader = login(client, email="loader@example.com")
+        # New datasets default to restricted (creator + administrators): the
+        # loader is denied through 404 until the owner shares the dataset.
+        assert client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=loader, json={}).status_code == 404
+        with SessionLocal() as db:
+            loader_id = db.scalar(select(User).where(User.email == "loader@example.com")).id
+        share = client.put(f"{BASE}/datasets/{dataset_id}/grants", headers=owner, json={
+            "grants": [{"user_id": loader_id, "level": "write"}],
+        })
+        assert share.status_code == 200, share.text
         # Read and import and export — but never create or edit.
         assert client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=loader, json={}).status_code == 200
         preview = upload(client, loader, dataset_id, csv_bytes(["Well"], [["W2"]]), commit=False)
@@ -816,3 +847,648 @@ def test_report_builder_reads_a_dataset_as_a_virtual_source():
             gated = build_catalog(engine, capabilities={"report-builder:read"}, user_id=None,
                                   organization_id=north.id)
             assert source not in gated
+
+
+# ---------------------------------------------------------------------------#
+# Package D — typed cells, exact decimals, grants, backfill
+# ---------------------------------------------------------------------------#
+def _org_and_user(email="owner@example.com"):
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.email == email))
+        return user.organization_id, user.id
+
+
+def test_exact_decimals_overflow_scale_and_bounds_rejected_visibly():
+    from decimal import Decimal
+
+    from app.models import CustomDatasetCell, CustomDatasetColumn
+    from app.services.custom_data import _api_number
+
+    # Pure-function exactness (PostgreSQL stores NUMERIC natively; SQLite
+    # floats cannot prove the widest case, so the string fallback is pinned
+    # here directly).
+    assert _api_number(Decimal("9999999999999999.99999999")) == "9999999999999999.99999999"
+    assert _api_number(Decimal("45.50")) == 45.5
+
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset = make_dataset(client, headers, name="Exact Money", columns=[
+            {"key": "line", "label": "Line", "data_type": "text", "required": True, "is_key": True},
+            {"key": "amount", "label": "Amount", "data_type": "number",
+             "semantic": "money", "min_value": "0", "max_value": "99999999999999999999"},
+            {"key": "qty", "label": "Qty", "data_type": "number", "semantic": "integer"},
+            {"key": "flag", "label": "Flag", "data_type": "boolean"},
+        ])
+        dataset_id = dataset["id"]
+
+        ok = client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=headers, json={
+            "values": {"line": "L1", "amount": "123456789.12345678", "qty": "3", "flag": False},
+        })
+        assert ok.status_code == 201, ok.text
+        body = ok.json()
+        assert body["values"]["amount"] == 123456789.12345678
+        assert body["values"]["flag"] is False
+        assert body["revision"] == 1
+
+        # Nine decimal places cannot be held exactly at NUMERIC(28, 8) scale.
+        scale = client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=headers, json={
+            "values": {"line": "L2", "amount": "0.123456789"},
+        })
+        assert scale.status_code == 409 and "decimal places" in scale.text
+
+        # Twenty-one integer digits overflow NUMERIC(28, 8).
+        big = client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=headers, json={
+            "values": {"line": "L3", "amount": "999999999999999999999"},
+        })
+        assert big.status_code == 409 and "Too large" in big.text
+
+        # Declared bounds are enforced on the write path.
+        low = client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=headers, json={
+            "values": {"line": "L4", "amount": "-5"},
+        })
+        assert low.status_code == 409 and "at least" in low.text
+
+        # Integer semantics reject fractions.
+        frac = client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=headers, json={
+            "values": {"line": "L5", "qty": "2.5"},
+        })
+        assert frac.status_code == 409 and "whole number" in frac.text
+
+        # The typed cell holds the exact decimal; false is not 0 is not "".
+        with SessionLocal() as db:
+            amount_col = db.scalar(select(CustomDatasetColumn).where(
+                CustomDatasetColumn.dataset_id == dataset_id,
+                CustomDatasetColumn.key == "amount",
+            ))
+            cell = db.scalar(select(CustomDatasetCell).where(
+                CustomDatasetCell.column_id == amount_col.id,
+            ))
+            assert cell.numeric_value is not None
+            assert Decimal(str(cell.numeric_value)).quantize(Decimal("0.00000001")) == Decimal("123456789.12345678")
+
+        # Stale grid edits are a 409, not a silent overwrite.
+        row_id = body["id"]
+        first = client.put(f"{BASE}/datasets/{dataset_id}/rows/{row_id}", headers=headers, json={
+            "values": {"line": "L1", "amount": "10"}, "expected_revision": 1,
+        })
+        assert first.status_code == 200 and first.json()["revision"] == 2
+        stale = client.put(f"{BASE}/datasets/{dataset_id}/rows/{row_id}", headers=headers, json={
+            "values": {"line": "L1", "amount": "11"}, "expected_revision": 1,
+        })
+        assert stale.status_code == 409 and "revision" in stale.text
+
+
+def test_composite_business_key_uniqueness():
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset = make_dataset(client, headers, name="Completion Usage", columns=[
+            {"key": "well_code", "label": "Well", "data_type": "text", "is_key": True},
+            {"key": "svc_date", "label": "Service date", "data_type": "date", "is_key": True,
+             "is_record_date": True},
+            {"key": "line_id", "label": "Line ID", "data_type": "text", "is_key": True},
+            {"key": "qty", "label": "Quantity", "data_type": "number"},
+        ])
+        dataset_id = dataset["id"]
+
+        def add(line):
+            return client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=headers, json={
+                "values": {"well_code": "W1", "svc_date": "2016-03-14", "line_id": line, "qty": "2"},
+            })
+
+        first = add("L1")
+        assert first.status_code == 201, first.text
+        assert first.json()["record_date"] == "2016-03-14"
+        assert add("L1").status_code == 409           # exact duplicate key
+        assert add("L2").status_code == 201           # second line on the same date is valid
+
+        # Text key parts are case-folded: "w1" is the same business key.
+        variant = client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=headers, json={
+            "values": {"well_code": "w1", "svc_date": "2016-03-14", "line_id": "L1", "qty": "9"},
+        })
+        assert variant.status_code == 409
+
+        # An update that collides with another row's key is refused.
+        rows = client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=headers, json={}).json()["items"]
+        second = next(row for row in rows if row["values"]["line_id"] == "L2")
+        clash = client.put(f"{BASE}/datasets/{dataset_id}/rows/{second['id']}", headers=headers, json={
+            "values": {"well_code": "W1", "svc_date": "2016-03-14", "line_id": "L1", "qty": "2"},
+        })
+        assert clash.status_code == 409
+
+        # Deleting frees the key (the DB index is partial over active rows).
+        assert client.delete(
+            f"{BASE}/datasets/{dataset_id}/rows/{first.json()['id']}", headers=headers,
+        ).status_code == 204
+        assert add("L1").status_code == 201
+
+
+def test_restricted_dataset_grants_gate_every_surface():
+    with TestClient(app) as client:
+        owner = login(client)
+        loader = login(client, email="loader@example.com")
+        org_id, loader_id = _org_and_user("loader@example.com")
+
+        # Default: a new dataset is restricted to its creator + administrators.
+        created = client.post(f"{BASE}/datasets", headers=owner, json={
+            "name": "Shared Carefully", "columns": COLUMNS,
+        })
+        assert created.status_code == 201, created.text
+        dataset = created.json()
+        assert dataset["access_mode"] == "restricted"
+        dataset_id = dataset["id"]
+        upload(client, owner, dataset_id, csv_bytes(
+            ["Well", "Spud Date", "Planned Days"], [["W1", "14/03/2016", "45"]],
+        ))
+
+        # No grant: invisible everywhere, including the report catalogue.
+        assert client.get(f"{BASE}/datasets/{dataset_id}", headers=loader).status_code == 404
+        listed = client.get(f"{BASE}/datasets", headers=loader).json()
+        assert all(item["id"] != dataset_id for item in listed)
+        assert client.post(
+            f"{BASE}/datasets/{dataset_id}/rows/query", headers=loader, json={},
+        ).status_code == 404
+        assert client.get(
+            f"{BASE}/datasets/{dataset_id}/export/csv", headers=loader, params={"q": "{}"},
+        ).status_code == 404
+        source = f"cd:{dataset['slug']}"
+        before = build_catalog(
+            engine, capabilities={"custom-data:read"},
+            user_id=loader_id, organization_id=org_id,
+        )
+        assert source not in before
+
+        # A read grant opens reads but not writes.
+        share = client.put(f"{BASE}/datasets/{dataset_id}/grants", headers=owner, json={
+            "grants": [{"user_id": loader_id, "level": "read"}],
+        })
+        assert share.status_code == 200, share.text
+        assert client.post(
+            f"{BASE}/datasets/{dataset_id}/rows/query", headers=loader, json={},
+        ).status_code == 200
+        # The loader role holds no create permission at all (RBAC fires first);
+        # its write attempts are refused either way.
+        assert client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=loader, json={
+            "values": {"well_name": "Nope"},
+        }).status_code == 403
+        # And a read grant alone does not open import commits (write level).
+        denied_commit = upload(
+            client, loader, dataset_id,
+            csv_bytes(["Well"], [["W2"]]), mode="append",
+        )
+        assert denied_commit.status_code == 404
+        after = build_catalog(
+            engine, capabilities={"custom-data:read"},
+            user_id=loader_id, organization_id=org_id,
+        )
+        assert source in after
+
+        # The loader holds no schema right: replacing grants is refused.
+        denied = client.put(f"{BASE}/datasets/{dataset_id}/grants", headers=loader, json={
+            "grants": [{"user_id": loader_id, "level": "write"}],
+        })
+        assert denied.status_code == 403
+
+        # A write grant opens row creation; imports follow the same rule.
+        upgrade = client.put(f"{BASE}/datasets/{dataset_id}/grants", headers=owner, json={
+            "grants": [{"user_id": loader_id, "level": "write"}],
+        })
+        assert upgrade.status_code == 200, upgrade.text
+        committed = upload(
+            client, loader, dataset_id,
+            csv_bytes(["Well", "Spud Date", "Planned Days"], [["W9", "01/01/2018", "30"]]),
+            mode="append",
+        )
+        assert committed.status_code == 200, committed.text
+        assert committed.json()["imported_rows"] == 1
+
+        # Explicit workspace datasets keep the pre-grant behaviour.
+        open_dataset = client.post(f"{BASE}/datasets", headers=owner, json={
+            "name": "Open Shelf", "columns": COLUMNS, "access_mode": "workspace",
+        }).json()
+        assert open_dataset["access_mode"] == "workspace"
+        assert client.get(
+            f"{BASE}/datasets/{open_dataset['id']}", headers=loader,
+        ).status_code == 200
+
+
+def test_backfill_converts_flags_and_verifies_parity():
+    from decimal import Decimal
+
+    from app.custom_data_backfill import _backfill_dataset, _verify_dataset
+    from app.models import CustomDataset, CustomDatasetCell, CustomDatasetRow
+    from app.services import custom_data as svc
+
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset = make_dataset(client, headers, name="Legacy Rows", columns=COLUMNS)
+        dataset_id = dataset["id"]
+        org_id, _ = _org_and_user()
+        # A pre-typed-store row: legacy JSON only, cells_migrated False, with
+        # one float whose stored form cannot be exact at 8 places.
+        with SessionLocal() as db:
+            db.add(CustomDatasetRow(
+                organization_id=org_id, dataset_id=dataset_id, row_no=77,
+                data={
+                    "well_name": "Legacy", "spud_date": "2016-03-14",
+                    "planned_days": 0.30000000000000004, "remarks": "old workbook",
+                },
+                created_by="import", updated_by="import",
+            ))
+            db.commit()
+            stored = db.get(CustomDataset, dataset_id)
+
+        flags: list[str] = []
+        with SessionLocal() as db:
+            dataset_row = db.get(CustomDataset, dataset_id)
+            columns = svc._columns_of(db, dataset_row)
+            assert _backfill_dataset(db, dataset_row, columns, 500, flags) == 1
+            # Resumable: a second run converts nothing.
+            assert _backfill_dataset(db, dataset_row, columns, 500, flags) == 0
+            assert _verify_dataset(db, dataset_row, columns) == []
+            cell = db.scalar(select(CustomDatasetCell).where(
+                CustomDatasetCell.dataset_id == dataset_id,
+            ))
+            assert cell is not None
+        assert any("planned_days" in flag for flag in flags)
+
+        # The grid reads the migrated value; parity catches later corruption.
+        queried = client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=headers, json={}).json()
+        legacy_row = next(item for item in queried["items"] if item["row_no"] == 77)
+        assert legacy_row["values"]["planned_days"] == 0.3
+        with SessionLocal() as db:
+            dataset_row = db.get(CustomDataset, dataset_id)
+            columns = svc._columns_of(db, dataset_row)
+            assert _verify_dataset(db, dataset_row, columns) == []
+            suspect = db.scalar(select(CustomDatasetCell).where(
+                CustomDatasetCell.dataset_id == dataset_id,
+                CustomDatasetCell.column_key == "planned_days",
+            ))
+            assert Decimal(str(suspect.numeric_value)) == Decimal("0.30000000")
+            suspect.numeric_value = Decimal("9")
+            db.commit()
+            problems = _verify_dataset(db, dataset_row, columns)
+        assert problems and "planned_days" in problems[0]
+
+
+def test_import_writes_typed_cells_counts_and_record_dates():
+    from datetime import date
+    from decimal import Decimal
+
+    from app.models import CustomDatasetCell, CustomDatasetImport, CustomDatasetRow
+
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset = make_dataset(client, headers, name="Usage Import", columns=[
+            {"key": "line_id", "label": "Line", "data_type": "text", "is_key": True},
+            {"key": "svc_date", "label": "Service date", "data_type": "date", "is_record_date": True},
+            {"key": "qty", "label": "Quantity", "data_type": "number"},
+        ])
+        dataset_id = dataset["id"]
+        content = csv_bytes(
+            ["Line", "Service date", "Quantity"],
+            [["L1", "14/03/2016", "10.5"], ["L2", "15/03/2016", "0.123456789"]],
+        )
+        # The second row's quantity exceeds NUMERIC(28, 8) scale: skipped visibly.
+        committed = upload(client, headers, dataset_id, content)
+        assert committed.status_code == 200, committed.text
+        body = committed.json()
+        assert body["imported_rows"] == 1 and body["skipped_rows"] == 1
+
+        with SessionLocal() as db:
+            batch = db.scalar(select(CustomDatasetImport).where(
+                CustomDatasetImport.dataset_id == dataset_id,
+            ).order_by(CustomDatasetImport.created_at.desc()))
+            assert batch.inserted_rows == 1 and batch.updated_rows == 0
+            assert batch.conflict_rows == 0
+            row = db.scalar(select(CustomDatasetRow).where(
+                CustomDatasetRow.dataset_id == dataset_id,
+            ))
+            assert row.cells_migrated is True
+            assert row.record_date == date(2016, 3, 14)
+            assert row.source_file_row == 1
+            assert row.business_key is not None
+            qty_cell = db.scalar(select(CustomDatasetCell).where(
+                CustomDatasetCell.row_id == row.id,
+                CustomDatasetCell.column_key == "qty",
+            ))
+            assert Decimal(str(qty_cell.numeric_value)) == Decimal("10.5")
+
+        # Upsert updates the same business key in place.
+        again = upload(
+            client, headers, dataset_id,
+            csv_bytes(["Line", "Service date", "Quantity"], [["L1", "14/03/2016", "12.25"]]),
+            mode="upsert",
+        )
+        assert again.status_code == 200, again.text
+        with SessionLocal() as db:
+            batch = db.scalar(select(CustomDatasetImport).where(
+                CustomDatasetImport.dataset_id == dataset_id,
+            ).order_by(CustomDatasetImport.created_at.desc()))
+            assert batch.updated_rows == 1 and batch.inserted_rows == 0
+            qty_cell = db.scalar(select(CustomDatasetCell).where(
+                CustomDatasetCell.dataset_id == dataset_id,
+                CustomDatasetCell.column_key == "qty",
+            ))
+            assert Decimal(str(qty_cell.numeric_value)) == Decimal("12.25")
+
+        # Replace records how many live rows it deleted.
+        replaced = upload(
+            client, headers, dataset_id,
+            csv_bytes(["Line", "Service date", "Quantity"], [["L9", "01/01/2017", "1"]]),
+            mode="replace", confirm_replace=True, expected_deletions=1,
+        )
+        assert replaced.status_code == 200, replaced.text
+        with SessionLocal() as db:
+            batch = db.scalar(select(CustomDatasetImport).where(
+                CustomDatasetImport.dataset_id == dataset_id,
+            ).order_by(CustomDatasetImport.created_at.desc()))
+            assert batch.deleted_rows == 1 and batch.inserted_rows == 1
+
+
+def test_report_sum_reads_typed_cells():
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset = make_dataset(client, headers, name="Typed Totals", columns=[
+            {"key": "well_name", "label": "Well", "data_type": "text", "is_key": True},
+            {"key": "amount", "label": "Amount", "data_type": "number"},
+        ])
+        dataset_id = dataset["id"]
+        for line, amount in (("W1", "45.5"), ("W2", "4.5")):
+            created = client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=headers, json={
+                "values": {"well_name": line, "amount": amount},
+            })
+            assert created.status_code == 201, created.text
+        source = f"cd:{dataset['slug']}"
+        design = _report_design(
+            source_table=source, date_basis="NONE", date_column="",
+            columns=[
+                _column("well", "well_name", label="Well"),
+                _column("amt", "amount", label="Amount", data_type="number",
+                        aggregate="SUM", show_total=True),
+            ],
+        )
+        definition = client.post("/api/v1/report-builder/definitions", headers=headers, json=design)
+        assert definition.status_code == 201, definition.text
+        run = client.post(
+            f"/api/v1/report-builder/definitions/{definition.json()['id']}/run",
+            headers=headers, json={"page_size": 50},
+        )
+        assert run.status_code == 200, run.text
+        body = run.json()
+        assert body["total_rows"] == 2
+        amounts = sorted(float(row["amt"]) for row in body["rows"])
+        assert amounts == [4.5, 45.5]
+
+
+# ---------------------------------------------------------------------------#
+# Package E — import guards, reporting contract, history, isolation
+# ---------------------------------------------------------------------------#
+def test_import_idempotency_replay_and_stale_preview_rejection():
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset = make_dataset(client, headers, name="Guarded Import", columns=COLUMNS)
+        dataset_id = dataset["id"]
+        content = csv_bytes(
+            ["Well", "Spud Date", "Planned Days"],
+            [["W1", "14/03/2016", "45"], ["W2", "01/07/2015", "120"]],
+        )
+
+        first = upload(client, headers, dataset_id, content, idempotency_key="tok-1")
+        assert first.status_code == 200, first.text
+        assert first.json()["replayed"] is False
+        assert first.json()["imported_rows"] == 2
+
+        # Same token + same payload: original result, no second write.
+        replay = upload(client, headers, dataset_id, content, idempotency_key="tok-1")
+        assert replay.status_code == 200, replay.text
+        assert replay.json()["replayed"] is True
+        assert replay.json()["import_id"] == first.json()["import_id"]
+        assert replay.json()["imported_rows"] == 2
+        assert client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()["row_count"] == 2
+
+        # Same token, different payload: refused visibly.
+        other = csv_bytes(["Well"], [["W9"]])
+        clash = upload(client, headers, dataset_id, other, idempotency_key="tok-1")
+        assert clash.status_code == 409 and "token" in clash.text
+
+        # A schema change since preview makes the commit stale.
+        preview = upload(client, headers, dataset_id, content, commit=False).json()
+        assert preview["schema_version"] >= 1
+        schema = client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()
+        columns = [
+            {key: column[key] for key in (
+                "key", "label", "data_type", "required", "is_key", "options",
+                "decimals", "is_record_date", "link_target", "semantic",
+            ) if key in column}
+            for column in schema["columns"]
+        ]
+        columns.append({"key": "extra", "label": "Extra", "data_type": "text"})
+        saved = client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "columns": columns,
+        })
+        assert saved.status_code == 200, saved.text
+        stale = upload(
+            client, headers, dataset_id, csv_bytes(["Well"], [["W3"]]),
+            expected_schema_version=preview["schema_version"],
+        )
+        assert stale.status_code == 409 and "schema changed" in stale.text
+
+
+def test_replace_requires_the_replace_permission_and_a_valid_file():
+    with TestClient(app) as client:
+        owner = login(client)
+        loader = login(client, email="loader@example.com")
+        dataset = make_dataset(client, owner, name="Replace-Guarded", columns=COLUMNS)
+        dataset_id = dataset["id"]
+        upload(client, owner, dataset_id, csv_bytes(
+            ["Well", "Spud Date", "Planned Days"], [["W1", "14/03/2016", "45"]],
+        ))
+        _, loader_id = _org_and_user("loader@example.com")
+        share = client.put(f"{BASE}/datasets/{dataset_id}/grants", headers=owner, json={
+            "grants": [{"user_id": loader_id, "level": "write"}],
+        })
+        assert share.status_code == 200, share.text
+
+        content = csv_bytes(["Well"], [["W2"]])
+        denied = upload(
+            client, loader, dataset_id, content, mode="replace",
+            confirm_replace=True, expected_deletions=1,
+        )
+        assert denied.status_code == 403 and "custom-data:replace" in denied.text
+
+        # An all-invalid replacement file deletes nothing.
+        invalid = csv_bytes(
+            ["Well", "Spud Date"], [["Ghost", "not a date"]],
+        )
+        refused = upload(
+            client, owner, dataset_id, invalid, mode="replace",
+            confirm_replace=True, expected_deletions=1,
+        )
+        assert refused.status_code == 409 and "no valid rows" in refused.text
+        assert client.get(f"{BASE}/datasets/{dataset_id}", headers=owner).json()["row_count"] == 1
+
+
+def test_upsert_counts_unchanged_and_retains_mapping():
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset = make_dataset(client, headers, name="Counting Import", columns=COLUMNS)
+        dataset_id = dataset["id"]
+        content = csv_bytes(
+            ["Well", "Spud Date", "Planned Days"],
+            [["W1", "14/03/2016", "45"], ["W2", "01/07/2015", "120"]],
+        )
+        assert upload(client, headers, dataset_id, content).status_code == 200
+
+        same = upload(client, headers, dataset_id, content, mode="upsert")
+        assert same.status_code == 200, same.text
+        body = same.json()
+        assert body["unchanged_rows"] == 2
+        assert body["updated_rows"] == 0 and body["inserted_rows"] == 0
+
+        history = client.get(f"{BASE}/datasets/{dataset_id}/imports", headers=headers).json()
+        latest = history["items"][0]
+        assert latest["unchanged_rows"] == 2
+        assert latest["mapping"]["Well"] == "well_name"
+        assert latest["mapping"]["Planned Days"] == "planned_days"
+        assert latest["schema_version"] >= 1
+
+
+def test_reporting_dictionary_extract_and_tombstones():
+    with TestClient(app) as client:
+        owner = login(client)
+        loader = login(client, email="loader@example.com")
+        dataset = make_dataset(client, owner, name="BI Ready", columns=[
+            {"key": "well_name", "label": "Well", "data_type": "text", "is_key": True,
+             "link_target": "wells"},
+            {"key": "spud_date", "label": "Spud Date", "data_type": "date", "is_record_date": True},
+            {"key": "planned_days", "label": "Planned Days", "data_type": "number",
+             "semantic": "quantity", "unit": "days"},
+        ])
+        dataset_id = dataset["id"]
+        upload(client, owner, dataset_id, csv_bytes(
+            ["Well", "Spud Date", "Planned Days"],
+            [["W1", "14/03/2016", "45"], ["W2", "01/07/2015", "120"], ["W3", "20/11/2017", "60"]],
+        ))
+
+        dictionary = client.get(
+            f"{BASE}/datasets/{dataset_id}/reporting/dictionary", headers=owner,
+        )
+        assert dictionary.status_code == 200, dictionary.text
+        body = dictionary.json()
+        fields = {field["key"]: field for field in body["fields"]}
+        assert fields["spud_date"]["is_record_date"] is True
+        assert fields["planned_days"]["unit"] == "days"
+        assert fields["planned_days"]["semantic"] == "quantity"
+        assert "row_id" in body["system_fields"]
+
+        # Bounded paging with the (since, cursor) high-water mark.
+        seen: list[dict] = []
+        since, cursor = "", ""
+        for _ in range(5):
+            page = client.get(
+                f"{BASE}/datasets/{dataset_id}/reporting/extract", headers=owner,
+                params={"since": since, "cursor": cursor, "limit": 2},
+            )
+            assert page.status_code == 200, page.text
+            payload = page.json()
+            seen.extend(payload["rows"])
+            since, cursor = payload["next_since"] or "", payload["next_cursor"]
+            if not payload["has_more"]:
+                break
+        assert len(seen) == 3
+        w1 = next(row for row in seen if row["well_name"] == "W1")
+        assert w1["well_id"] and w1["record_date"] == "2016-03-14"
+        assert w1["planned_days"] == 45 and w1["is_deleted"] is False
+        assert w1["dataset_slug"] == dataset["slug"]
+
+        # Grants gate the extract too; a delete leaves a tombstone behind.
+        assert client.get(
+            f"{BASE}/datasets/{dataset_id}/reporting/extract", headers=loader,
+        ).status_code == 404
+        row_id = w1["row_id"]
+        assert client.delete(
+            f"{BASE}/datasets/{dataset_id}/rows/{row_id}", headers=owner,
+        ).status_code == 204
+        live = client.get(
+            f"{BASE}/datasets/{dataset_id}/reporting/extract", headers=owner,
+        ).json()
+        assert live["returned"] == 2
+        tomb = client.get(
+            f"{BASE}/datasets/{dataset_id}/reporting/extract", headers=owner,
+            params={"include_deleted": "true"},
+        ).json()
+        dead = [row for row in tomb["rows"] if row["is_deleted"]]
+        assert len(dead) == 1 and dead[0]["row_id"] == row_id
+
+
+def test_row_history_reports_provenance_and_changes():
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset = make_dataset(client, headers, name="History Check", columns=[
+            {"key": "well_name", "label": "Well", "data_type": "text", "is_key": True},
+            {"key": "spud_date", "label": "Spud Date", "data_type": "date", "is_record_date": True},
+        ])
+        dataset_id = dataset["id"]
+        created = client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=headers, json={
+            "values": {"well_name": "W1", "spud_date": "2016-03-14"},
+        })
+        assert created.status_code == 201, created.text
+        row_id = created.json()["id"]
+        updated = client.put(f"{BASE}/datasets/{dataset_id}/rows/{row_id}", headers=headers, json={
+            "values": {"well_name": "W1", "spud_date": "2016-03-15"},
+        })
+        assert updated.status_code == 200, updated.text
+
+        history = client.get(f"{BASE}/datasets/{dataset_id}/rows/{row_id}/history", headers=headers)
+        assert history.status_code == 200, history.text
+        body = history.json()
+        assert body["revision"] == 2
+        assert body["record_date"] == "2016-03-15"
+        actions = {entry["action"] for entry in body["entries"]}
+        assert {"create", "update"} <= actions
+
+        south = login(client, email="south@example.com", organization="south")
+        assert client.get(
+            f"{BASE}/datasets/{dataset_id}/rows/{row_id}/history", headers=south,
+        ).status_code == 404
+
+
+def test_historical_rows_never_write_master_data():
+    from sqlalchemy import func
+
+    from app.models import Block, Rig, Well
+
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset = make_dataset(client, headers, name="Isolation Check", columns=[
+            {"key": "well_name", "label": "Well", "data_type": "text", "is_key": True,
+             "link_target": "wells"},
+            {"key": "rig_name", "label": "Rig", "data_type": "text", "link_target": "rigs"},
+            {"key": "planned_days", "label": "Planned Days", "data_type": "number"},
+        ])
+        dataset_id = dataset["id"]
+
+        def counts():
+            with SessionLocal() as db:
+                org = db.scalar(select(Organization).where(Organization.slug == "north"))
+                return (
+                    db.scalar(select(func.count()).select_from(Well).where(Well.organization_id == org.id)),
+                    db.scalar(select(func.count()).select_from(Rig).where(Rig.organization_id == org.id)),
+                    db.scalar(select(func.count()).select_from(Block).where(Block.organization_id == org.id)),
+                )
+
+        before = counts()
+        upload(client, headers, dataset_id, csv_bytes(
+            ["Well", "Rig", "Planned Days"],
+            [["Brand New Well", "Brand New Rig", "30"], ["W1", "NR1", "45"]],
+        ))
+        matched = client.post(
+            f"{BASE}/datasets/{dataset_id}/match", headers=headers, json={"column": "well_name"},
+        )
+        assert matched.status_code == 200, matched.text
+        assert counts() == before
+        with SessionLocal() as db:
+            ghost = db.scalar(select(Well).where(Well.well_name == "Brand New Well"))
+            assert ghost is None
+            ghost_rig = db.scalar(select(Rig).where(Rig.rig_name == "Brand New Rig"))
+            assert ghost_rig is None

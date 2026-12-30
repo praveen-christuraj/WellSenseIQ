@@ -55,7 +55,7 @@ CATEGORY_LABELS = {
 METHODS = [
     "Tangibles separation: tangibles (casing, tubing, wellhead, completion hardware) are normally booked in lump sums "
     "at the end of a scope rather than daily. Daily unusual-day detection, trend monitoring and burn-rate projections "
-    "evaluate recurring operational cost (services, consumables and other expenses) so tangible entry days never "
+    "evaluate recurring operational cost — total actual minus net tangible postings, other expenses and non-tangible lump-sum reconciliation adjustments, each classified once — so tangible entry days never "
     "falsely trigger spike alerts or place a healthy well at risk. Tangible spend is instead evaluated against its "
     "total tangible AFE allowance.",
     "Unusual days: each day's operational cost (excluding tangibles) is compared with the median of up to 7 days "
@@ -64,7 +64,7 @@ METHODS = [
     "is not reported.",
     "Cost trend: Page's two-sided CUSUM on daily operational cost, standardised against the median of the well's "
     "opening period (slack 0.5, limit 4). It detects a sustained change of level that no single day would reveal.",
-    "Forecast: recorded cost + mean of the last 7 operational days (unusual days and tangibles excluded) x remaining "
+    "Forecast: recorded cost + mean of the last 7 recurring operational days (unusual days, tangibles and one-time adjustments excluded) x remaining "
     "planned days + unbooked tangible AFE allowance. The range reflects the recent day-to-day operational spread (80% band).",
     "Budget, depth & efficiency: monitors Actual / AFE %, cost-group variance, operational burn vs depth progress, "
     "NPT & UPA shares, unit economics (cost/day, cost/metre, Cost Performance Index), and record quality.",
@@ -112,6 +112,7 @@ def _well_input(row, detail=None) -> domain.WellInput:
                 consumables=float(getattr(point, "consumables", 0) or 0),
                 other_expenses=float(getattr(point, "other_expenses", 0) or 0),
                 lump_sum_reconciliation=float(getattr(point, "lump_sum_reconciliation_adjustment", 0) or 0),
+                lump_sum_tangibles=float(getattr(point, "lump_sum_tangibles_adjustment", 0) or 0),
             )
             for point in detail.daily
         )
@@ -185,7 +186,7 @@ def _forecast_out(item: domain.Forecast) -> IntelligenceForecast:
     return IntelligenceForecast(
         available=item.available, reason=item.reason, recent_daily=_round(item.recent_daily or None),
         planned_daily=_round(item.planned_daily), remaining_days=_round(item.remaining_days, 1),
-        remaining_tangibles=_round(item.remaining_tangibles) or 0.0,
+        remaining_tangibles=_round(item.remaining_tangibles),
         estimate=_round(item.estimate), low=_round(item.low), high=_round(item.high), variance=_round(item.variance),
         variance_percent=_round(item.variance_percent, 1), exhaustion_date=item.exhaustion_date,
         days_to_exhaustion=_round(item.days_to_exhaustion, 1), past_plan=item.past_plan,
@@ -196,10 +197,16 @@ def _well_out(row, analysis: domain.WellAnalysis, analysed: bool = True) -> Inte
     well = analysis.well
     counts = {key: sum(1 for item in analysis.findings if item.severity == key) for key in ("critical", "warning", "info")}
     tangible_total = sum(day.tangibles for day in well.days) if well.days else float(getattr(row, "tangibles_amount", 0) or 0)
-    operational_total = (
-        max(0.0, well.actual_amount - tangible_total)
-        if well.actual_amount is not None else None
-    )
+    if well.actual_amount is not None and well.days:
+        # Recurring operational spend: each posting classified once (§4.2).
+        operational_total = sum(day.operational for day in well.days)
+    elif well.actual_amount is not None:
+        other_once_off = (
+            sum(day.other_expenses + (day.lump_sum_reconciliation - day.lump_sum_tangibles) for day in well.days)
+        )
+        operational_total = well.actual_amount - tangible_total - other_once_off
+    else:
+        operational_total = None
     return IntelligenceWell(
         well_id=well.well_id, well_code=well.well_code, well_name=well.well_name, rig_code=row.rig_code,
         status=well.status, currency=well.currency, afe_amount=_round(well.afe_amount),
@@ -283,24 +290,42 @@ def overview(
     )
     recon_adj_total = sum(item.total_reconciliation_adjustment for item in wells) if actuals else 0.0
     any_recon = any(item.has_any_reconciliation for item in wells) if actuals else False
-    # A well without a forecast contributes what it has spent (if it has
-    # started) or its AFE (if it has not): the portfolio figure stays complete.
+    # Portfolio outlook = each eligible well's estimate once + closed wells'
+    # actuals once (Package C §4.1.4). A well/scope without a reliable
+    # estimate is never replaced by its AFE or actual under a forecast label:
+    # the combined figure is omitted and coverage reported as partial.
     forecast_total = None
+    forecast_coverage = "none"
+    at_risk = None
     if budget and actuals:
-        forecast_total = 0.0
-        for item in wells:
-            if item.forecast.available and item.forecast.estimate is not None:
-                forecast_total += max(item.forecast.estimate, item.actual_amount or 0)
-            elif item.actual_amount:
-                forecast_total += max(item.actual_amount, item.afe_amount or 0) if item.status not in ("completed", "closed") else item.actual_amount
-            else:
-                forecast_total += item.afe_amount or 0
+        active_without_estimate = any(
+            item.status == "active"
+            and not (item.forecast.available and item.forecast.estimate is not None)
+            and item.analysed
+            for item in wells
+        )
+        estimates = [
+            item.forecast.estimate for item in wells
+            if item.forecast.available and item.forecast.estimate is not None
+        ]
+        closed_actuals = sum(
+            item.actual_amount or 0 for item in wells
+            if item.status in ("completed", "closed", "final_review")
+        )
+        if estimates and not active_without_estimate:
+            forecast_total = closed_actuals + sum(estimates)
+            forecast_coverage = "complete"
+        elif estimates or closed_actuals:
+            forecast_coverage = "partial"
+        at_risk = sum(
+            max(
+                (item.forecast.estimate if item.forecast.available and item.forecast.estimate is not None else item.actual_amount or 0)
+                - (item.afe_amount or 0), 0,
+            )
+            for item in wells
+            if item.afe_amount and item.status not in ("completed", "closed", "final_review")
+        ) if budget and actuals else None
     variance = forecast_total - afe_total if forecast_total is not None and afe_total else None
-    at_risk = sum(
-        max((item.forecast.estimate if item.forecast.available and item.forecast.estimate is not None else item.actual_amount or 0)
-            - (item.afe_amount or 0), 0)
-        for item in wells if item.afe_amount
-    ) if budget and actuals else None
     score = domain.portfolio_score([analysis for _, analysis, _ in results])
     kpis = IntelligenceKpis(
         wells=len(wells), analysed_wells=sum(1 for item in wells if item.analysed and item.recorded_days),
@@ -312,6 +337,7 @@ def overview(
         utilisation_percent=_round(actual_total / afe_total * 100, 1)
         if afe_total and actual_total is not None else None,
         forecast_amount=_round(forecast_total),
+        forecast_coverage=forecast_coverage,
         forecast_variance=_round(variance),
         forecast_variance_percent=_round(variance / afe_total * 100, 1) if variance is not None and afe_total else None,
         amount_at_risk=_round(at_risk),
