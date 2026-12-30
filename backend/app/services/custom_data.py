@@ -45,6 +45,7 @@ from sqlalchemy.orm import Session
 
 from app.core.spreadsheets import safe_csv_cell
 from app.models import (
+    AuditLog,
     Block,
     CustomDataset,
     CustomDatasetColumn,
@@ -690,6 +691,16 @@ def _require_schema_right(user: Any) -> None:
     raise HTTPException(
         status_code=403,
         detail="Permission denied. Changing a dataset schema needs custom-data:schema.",
+    )
+
+
+def _require_replace_right(user: Any) -> None:
+    """Wholesale replacement is a separately grantable right (Package E §5.3)."""
+    if _is_owner(user) or "custom-data:replace" in _permission_keys(user):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="Permission denied. Replacing all rows needs custom-data:replace.",
     )
 
 
@@ -2149,6 +2160,173 @@ def replace_grants(db: Session, user: Any, dataset_id: str, grants: list[Any], r
     )
     _commit(db)
     return list_grants(db, user, dataset_id)
+
+
+def row_history(db: Session, user: Any, dataset_id: str, row_id: str) -> dict:
+    """Provenance + audited change history for one row (Package E §5.1.4)."""
+    dataset = _dataset_or_404(db, user, dataset_id)
+    row = get_row_record(db, dataset, row_id)
+    columns = _columns_of(db, dataset)
+    values = _values_for_rows(db, [row], columns).get(row.id, {})
+    entries = list(db.scalars(
+        select(AuditLog)
+        .where(
+            AuditLog.organization_id == user.organization_id,
+            AuditLog.entity_type == "custom_dataset_row",
+            AuditLog.entity_id == row.id,
+        )
+        .order_by(AuditLog.created_at.desc())
+        .limit(100)
+    ))
+    return {
+        "row_id": row.id,
+        "row_no": row.row_no,
+        "revision": int(row.revision or 1),
+        "record_date": row.record_date.isoformat() if row.record_date else None,
+        "source_file_row": row.source_file_row,
+        "import_batch_id": row.import_batch_id,
+        "is_deleted": bool(row.is_deleted),
+        "created_by": row.created_by,
+        "updated_by": row.updated_by,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+        "values": values,
+        "entries": [
+            {
+                "id": entry.id,
+                "at": entry.created_at,
+                "actor": entry.actor_name or entry.actor_email,
+                "action": entry.action,
+                "summary": entry.summary,
+            }
+            for entry in entries
+        ],
+    }
+
+
+# --------------------------------------------------------------------------
+# Reporting contract: data dictionary + bounded flat extract (Package E §5.4)
+#
+# One projected row = one logical record, keyed by stable machine keys (never
+# display labels). The extract is incremental-safe: order by (updated_at, id)
+# with a (since, cursor) high-water mark, tombstones when include_deleted,
+# and a hard page bound — oversized output is segmented via has_more, never
+# silently truncated. No live connection or credential is involved; this is
+# an authenticated tenant-scoped API over the approved projection.
+# --------------------------------------------------------------------------
+def reporting_dictionary(db: Session, user: Any, dataset_id: str) -> dict:
+    dataset = _dataset_or_404(db, user, dataset_id)
+    columns = _columns_of(db, dataset)
+    return {
+        "dataset_id": dataset.id,
+        "dataset_slug": dataset.slug,
+        "dataset_name": dataset.name,
+        "schema_version": dataset.schema_version,
+        "reporting_status": dataset.reporting_status or "draft",
+        "published_schema_version": dataset.reporting_published_schema_version,
+        "fields": [
+            {
+                "key": column.key,
+                "label": column.label,
+                "data_type": column.data_type,
+                "semantic": column.semantic or "",
+                "unit": column.unit or "",
+                "currency": column.currency or "",
+                "required": bool(column.required),
+                "nullable": not bool(column.required),
+                "is_key": bool(column.is_key),
+                "is_record_date": bool(column.is_record_date),
+                "link_target": column.link_target or "",
+                "agg_hint": column.agg_hint or "",
+                "decimals": column.decimals,
+                "position": column.position,
+            }
+            for column in columns
+        ],
+        "system_fields": [
+            "dataset_id", "dataset_slug", "row_id", "row_no", "schema_version",
+            "business_key", "record_date", "well_id", "rig_id", "block_id",
+            "revision", "created_at", "updated_at", "is_deleted",
+        ],
+    }
+
+
+def _parse_since(value: str) -> datetime:
+    text = value.strip().replace("Z", "+00:00")
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        raise HTTPException(status_code=409, detail=f"since={value!r} is not an ISO timestamp.") from None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment
+
+
+def reporting_extract(
+    db: Session,
+    user: Any,
+    dataset_id: str,
+    *,
+    since: str = "",
+    cursor: str = "",
+    limit: int = 1000,
+    include_deleted: bool = False,
+) -> dict:
+    """Bounded flat extract for BI tools; see module notes above."""
+    dataset = _dataset_or_404(db, user, dataset_id)
+    columns = _columns_of(db, dataset)
+    page_size = max(1, min(int(limit or 1000), 5000))
+    stmt = select(CustomDatasetRow).where(
+        CustomDatasetRow.organization_id == user.organization_id,
+        CustomDatasetRow.dataset_id == dataset.id,
+    )
+    if not include_deleted:
+        stmt = stmt.where(CustomDatasetRow.is_deleted.is_(False))
+    since_moment = _parse_since(since) if since.strip() else None
+    if since_moment is not None:
+        stmt = stmt.where(or_(
+            CustomDatasetRow.updated_at > since_moment,
+            and_(CustomDatasetRow.updated_at == since_moment, CustomDatasetRow.id > cursor),
+        ))
+    rows = list(db.scalars(
+        stmt.order_by(CustomDatasetRow.updated_at, CustomDatasetRow.id).limit(page_size + 1)
+    ))
+    has_more = len(rows) > page_size
+    rows = rows[:page_size]
+    values_map = _values_for_rows(db, rows, columns)
+    flat_rows: list[dict[str, Any]] = []
+    for row in rows:
+        flat: dict[str, Any] = {
+            "dataset_id": dataset.id,
+            "dataset_slug": dataset.slug,
+            "row_id": row.id,
+            "row_no": row.row_no,
+            "schema_version": row.schema_version or dataset.schema_version,
+            "business_key": row.business_key,
+            "record_date": row.record_date.isoformat() if row.record_date else None,
+            "well_id": row.well_id,
+            "rig_id": row.rig_id,
+            "block_id": row.block_id,
+            "revision": int(row.revision or 1),
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+            "is_deleted": bool(row.is_deleted),
+        }
+        values = values_map.get(row.id, {})
+        for column in columns:
+            flat[column.key] = values.get(column.key)
+        flat_rows.append(flat)
+    last = rows[-1] if rows else None
+    return {
+        "dataset_id": dataset.id,
+        "dataset_slug": dataset.slug,
+        "schema_version": dataset.schema_version,
+        "rows": flat_rows,
+        "returned": len(flat_rows),
+        "has_more": has_more,
+        "next_since": last.updated_at.isoformat() if last and last.updated_at else (since or None),
+        "next_cursor": last.id if last else cursor,
+    }
 
 
 def fetch_all_rows(db: Session, user: Any, dataset_id: str, query: Any) -> list[dict]:

@@ -21,7 +21,9 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import json
 import re
+from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -41,6 +43,7 @@ from app.services.custom_data import (
     _dataset_or_404,
     _json_values,
     _require_editable,
+    _require_replace_right,
     _typed_row_values,
     _write_cells,
     actor_name,
@@ -344,6 +347,63 @@ def preview(
         "sample": sample,
         "date_order": order,
         "same_file_warning": warning,
+        "schema_version": dataset.schema_version,
+        "live_rows": int(dataset.row_count or 0),
+    }
+
+
+def _canonical(column, value):
+    """Comparison form for unchanged-row detection across storage shapes."""
+    if value is None or value == "":
+        return None
+    if column.data_type == "number":
+        try:
+            return Decimal(str(value)).normalize()
+        except (InvalidOperation, ValueError):
+            return str(value)
+    if column.data_type == "boolean":
+        return bool(value)
+    if column.data_type == "date":
+        return str(value)[:10]
+    if column.data_type == "datetime":
+        return str(value).replace("T", " ")[:19]
+    return str(value)
+
+
+def _payload_fingerprint(user: Any, dataset: CustomDataset, payload: Any, mapping: dict, content: bytes) -> str:
+    """Binds the idempotency token to actor, tenant, dataset and payload."""
+    material = "|".join([
+        str(getattr(user, "id", "") or ""),
+        str(user.organization_id),
+        str(dataset.id),
+        payload.mode,
+        payload.date_order,
+        hashlib.sha256(content).hexdigest(),
+        json.dumps(mapping, sort_keys=True, default=str),
+    ])
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def _replayed_result(batch: CustomDatasetImport) -> dict:
+    snapshot = batch.error_snapshot if isinstance(batch.error_snapshot, dict) else {}
+    errors = snapshot.get("errors", []) if snapshot else []
+    return {
+        "import_id": batch.id,
+        "mode": batch.mode,
+        "status": batch.status,
+        "total_rows": batch.total_rows,
+        "imported_rows": batch.imported_rows,
+        "skipped_rows": batch.skipped_rows,
+        "errors": errors,
+        "duplicates": len({e["row"] for e in errors if "Duplicate" in e.get("problem", "")}),
+        "links_matched": int(snapshot.get("links_matched", 0)) if snapshot else 0,
+        "same_file_warning": "",
+        "inserted_rows": batch.inserted_rows or 0,
+        "updated_rows": batch.updated_rows or 0,
+        "unchanged_rows": batch.unchanged_rows or 0,
+        "conflict_rows": batch.conflict_rows or 0,
+        "deleted_rows": batch.deleted_rows or 0,
+        "replayed": True,
     }
 
 
@@ -360,6 +420,13 @@ def commit(
     _require_editable(dataset)
     if payload.mode not in {"append", "update", "upsert", "replace"}:
         raise HTTPException(status_code=409, detail=f"{payload.mode!r} is not an import mode.")
+    if payload.mode == "replace":
+        _require_replace_right(user)
+        if not getattr(payload, "confirm_replace", False):
+            raise HTTPException(
+                status_code=409,
+                detail="Replace deletes every live row first. Confirm the deletion explicitly before committing.",
+            )
     columns = _columns_of(db, dataset)
     key_columns = [column for column in columns if column.is_key]
     if payload.mode in {"update", "upsert"} and not key_columns:
@@ -375,6 +442,37 @@ def commit(
     else:
         # No mapping sent → the same suggestions the preview showed.
         mapping = auto_map(headers, columns)
+
+    # Idempotent replay: the same token + payload returns the original result
+    # without touching a row twice; the same token on a different payload is
+    # a client bug and is refused visibly.
+    fingerprint = _payload_fingerprint(user, dataset, payload, mapping, content)
+    idempotency_key = (getattr(payload, "idempotency_key", "") or "").strip()
+    if idempotency_key:
+        prior = db.scalar(select(CustomDatasetImport).where(
+            CustomDatasetImport.organization_id == user.organization_id,
+            CustomDatasetImport.dataset_id == dataset.id,
+            CustomDatasetImport.idempotency_key == idempotency_key,
+        ))
+        if prior is not None:
+            if prior.payload_fingerprint != fingerprint:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This import token was already used for a different file or mapping. Start a new import.",
+                )
+            return _replayed_result(prior)
+
+    # Stale preview: the schema moved since the loader reviewed the file.
+    expected_version = getattr(payload, "expected_schema_version", None)
+    if expected_version is not None and int(expected_version) != int(dataset.schema_version):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"The dataset schema changed since this file was previewed "
+                f"(version {expected_version} → {dataset.schema_version}). Preview the file again."
+            ),
+        )
+
     valid, errors, _, _ = _validate_file(
         columns, rows, mapping, date_order=payload.date_order, key_strict=True
     )
@@ -386,6 +484,32 @@ def commit(
                 "errors": errors[:50],
             },
         )
+    if payload.mode == "replace":
+        if not valid:
+            raise HTTPException(
+                status_code=409,
+                detail="The replacement file has no valid rows, so nothing was deleted. Fix the file and try again.",
+            )
+        live_rows = int(db.scalar(
+            select(func.count()).select_from(CustomDatasetRow).where(
+                CustomDatasetRow.dataset_id == dataset.id,
+                CustomDatasetRow.is_deleted.is_(False),
+            )
+        ) or 0)
+        expected_deletions = getattr(payload, "expected_deletions", None)
+        if expected_deletions is None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"State how many live rows this replace deletes (currently {live_rows}) to proceed.",
+            )
+        if int(expected_deletions) != live_rows:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"The dataset now holds {live_rows} live rows, not {expected_deletions}. "
+                    "Preview the replacement again before deleting anything."
+                ),
+            )
     projected = dataset.row_count + (len(valid) if payload.mode in {"append", "upsert", "replace"} else 0)
     if payload.mode == "replace":
         projected = len(valid)
@@ -407,6 +531,8 @@ def commit(
         status="committed",
         schema_version=dataset.schema_version,
         mapping={**mapping, "__date_order__": payload.date_order},
+        idempotency_key=idempotency_key or None,
+        payload_fingerprint=fingerprint,
         created_by=actor_name(user),
         committed_at=datetime.now(timezone.utc),
     )
@@ -414,7 +540,7 @@ def commit(
     db.flush()
 
     # Rows the validator rejected are skipped too — they never reach the loop.
-    inserted = updated = 0
+    inserted = updated = unchanged = 0
     skipped = len(rows) - len(valid)
     insert_errors = list(errors)
 
@@ -456,9 +582,16 @@ def commit(
                 if row is None:  # pragma: no cover - index built from live rows
                     skipped += 1
                     continue
-                merged = dict(_typed_row_values(db, [row], columns).get(row.id, {}))
+                existing_values = dict(_typed_row_values(db, [row], columns).get(row.id, {}))
+                merged = dict(existing_values)
                 merged.update(clean)
                 merged_clean, merge_errors = validate_values(columns, merged, partial=True, date_order=payload.date_order)
+                if not merge_errors and all(
+                    _canonical(column, merged_clean.get(column.key)) == _canonical(column, existing_values.get(column.key))
+                    for column in columns
+                ):
+                    unchanged += 1
+                    continue
                 if merge_errors:
                     skipped += 1
                     insert_errors.append({
@@ -521,6 +654,7 @@ def commit(
     batch.skipped_rows = skipped
     batch.inserted_rows = inserted
     batch.updated_rows = updated
+    batch.unchanged_rows = unchanged
     batch.deleted_rows = deleted_rows
     batch.conflict_rows = len({
         e["row"] for e in insert_errors
@@ -530,7 +664,8 @@ def commit(
         "errors": insert_errors[:MAX_ERROR_SNAPSHOT],
         "error_rows": len({e["row"] for e in insert_errors}),
         "date_order": payload.date_order,
-    } if insert_errors else None
+        "links_matched": 0,  # filled in after the matching pass below
+    }
 
     # Row count straight from the table — correct after replace/update/delete.
     dataset.row_count = int(db.scalar(
@@ -547,6 +682,9 @@ def commit(
     link_stats = refresh_links_core(db, user, dataset, link_columns) if link_columns else {
         "matched": 0, "ambiguous": 0, "unmatched": 0,
     }
+    batch.unmatched_rows = int(link_stats.get("unmatched", 0))
+    if isinstance(batch.error_snapshot, dict):
+        batch.error_snapshot = {**batch.error_snapshot, "links_matched": int(link_stats["matched"])}
 
     audit.record(
         db, organization_id=user.organization_id, actor=user, action="import",
@@ -569,6 +707,12 @@ def commit(
         "duplicates": len({e["row"] for e in insert_errors if "Duplicate" in e["problem"]}),
         "links_matched": link_stats["matched"],
         "same_file_warning": "",
+        "inserted_rows": inserted,
+        "updated_rows": updated,
+        "unchanged_rows": unchanged,
+        "conflict_rows": batch.conflict_rows,
+        "deleted_rows": deleted_rows,
+        "replayed": False,
     }
 
 
@@ -626,6 +770,17 @@ def list_imports(db: Session, user: Any, dataset_id: str, limit: int = 50) -> di
                 "skipped_rows": item.skipped_rows,
                 "created_by": item.created_by,
                 "created_at": item.created_at,
+                "schema_version": item.schema_version or 1,
+                "inserted_rows": item.inserted_rows or 0,
+                "updated_rows": item.updated_rows or 0,
+                "unchanged_rows": item.unchanged_rows or 0,
+                "conflict_rows": item.conflict_rows or 0,
+                "deleted_rows": item.deleted_rows or 0,
+                "unmatched_rows": item.unmatched_rows or 0,
+                "mapping": (
+                    {k: v for k, v in item.mapping.items() if not k.startswith("__")}
+                    if isinstance(item.mapping, dict) else None
+                ),
             }
             for item in items
         ],

@@ -1,16 +1,23 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
-  Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Divider, TextField, Typography,
+  Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Divider, IconButton, MenuItem, TextField, Typography,
 } from '@mui/material'
 import {
-  ArrowBackRounded, CloudUploadOutlined, DeleteOutlineRounded, SaveOutlined,
+  AddRounded, ArrowBackRounded, CloseRounded, CloudUploadOutlined, DeleteOutlineRounded, DownloadRounded, SaveOutlined,
 } from '@mui/icons-material'
 import { api } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
 import { PageHeading, Tag } from '../components/Common'
 import { ColumnBuilder, type DraftColumn } from '../components/custom-data/ColumnBuilder'
-import { getDataset, putDataset, putSchema, toDrafts, toSchema, type Dataset } from '../lib/customData'
+import {
+  getDataset, getGrants, getReportingDictionary, putDataset, putGrants, putSchema, toDrafts, toSchema,
+  type AccessMode, type Dataset, type Grant, type ReportingDictionary,
+} from '../lib/customData'
+
+type GrantDraft = { kind: 'user' | 'role'; id: string; level: 'read' | 'write' }
+type PickerUser = { id: string; full_name: string; email: string }
+type PickerRole = { id: string; name: string }
 
 const STATUS_TONE = { draft: 'warning', active: 'success', archived: 'neutral' } as const
 
@@ -32,6 +39,12 @@ export default function CustomDataDesigner() {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [accessMode, setAccessMode] = useState<AccessMode>('workspace')
+  const [grantDrafts, setGrantDrafts] = useState<GrantDraft[]>([])
+  const [users, setUsers] = useState<PickerUser[]>([])
+  const [roles, setRoles] = useState<PickerRole[]>([])
+  const [grantsBusy, setGrantsBusy] = useState(false)
+  const [dictionary, setDictionary] = useState<ReportingDictionary | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true); setError('')
@@ -41,6 +54,17 @@ export default function CustomDataDesigner() {
       setDrafts(toDrafts(meta.columns))
       setName(meta.name)
       setDescription(meta.description)
+      setAccessMode(meta.access_mode ?? 'workspace')
+      // Sharing + reporting panels are best-effort: a caller without the
+      // extra reads simply does not see them.
+      void getGrants(datasetId)
+        .then(result => setGrantDrafts(result.grants.map((grant: Grant) => grant.user_id
+          ? { kind: 'user' as const, id: grant.user_id, level: grant.level }
+          : { kind: 'role' as const, id: grant.role_id ?? '', level: grant.level })))
+        .catch(() => setGrantDrafts([]))
+      void getReportingDictionary(datasetId).then(setDictionary).catch(() => setDictionary(null))
+      void api<PickerUser[]>('/users').then(setUsers).catch(() => setUsers([]))
+      void api<PickerRole[]>('/roles').then(setRoles).catch(() => setRoles([]))
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The dataset could not be loaded')
     } finally {
@@ -71,7 +95,7 @@ export default function CustomDataDesigner() {
     setBusy(true); setError(''); setNotice('')
     try {
       // Rename/metadata first — the API freezes key and type changes while rows exist.
-      await putDataset(dataset.id, { name: name.trim(), description: description.trim() })
+      await putDataset(dataset.id, { name: name.trim(), description: description.trim(), access_mode: accessMode })
       await putSchema(dataset.id, toSchema(drafts))
       setNotice('Design saved.')
       await load()
@@ -81,6 +105,27 @@ export default function CustomDataDesigner() {
       setBusy(false)
     }
   }
+
+  const saveGrants = async () => {
+    if (!dataset) return
+    setGrantsBusy(true); setError(''); setNotice('')
+    try {
+      await putGrants(dataset.id, grantDrafts.map(draft => ({
+        user_id: draft.kind === 'user' ? draft.id : null,
+        role_id: draft.kind === 'role' ? draft.id : null,
+        level: draft.level,
+      })))
+      setNotice('Sharing saved.')
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The sharing list could not be saved')
+    } finally {
+      setGrantsBusy(false)
+    }
+  }
+
+  const grantLabel = (draft: GrantDraft) => draft.kind === 'user'
+    ? (users.find(user => user.id === draft.id)?.email ?? draft.id)
+    : (roles.find(role => role.id === draft.id)?.name ?? draft.id)
 
   if (loading) return <Box py={8} display="grid" sx={{ placeItems: 'center' }}><CircularProgress size={26}/></Box>
   if (!dataset) return <>
@@ -122,7 +167,15 @@ export default function CustomDataDesigner() {
             <TextField fullWidth size="small" label="Name" value={name} inputProps={{ maxLength: 160 }}
               onChange={event => setName(event.target.value)} sx={{ mb: 1.25 }}/>
             <TextField fullWidth size="small" label="Description" multiline minRows={2} value={description}
-              onChange={event => setDescription(event.target.value)}/>
+              onChange={event => setDescription(event.target.value)} sx={{ mb: 1.25 }}/>
+            <TextField select fullWidth size="small" label="Access" value={accessMode}
+              helperText={accessMode === 'restricted'
+                ? 'Only you, administrators and people below can open this dataset.'
+                : 'Everyone with Backdated Records permission in this workspace.'}
+              onChange={event => setAccessMode(event.target.value as AccessMode)}>
+              <MenuItem value="workspace">Workspace</MenuItem>
+              <MenuItem value="restricted">Restricted — shared by grant</MenuItem>
+            </TextField>
           </CardContent>
         </Card>
 
@@ -141,6 +194,77 @@ export default function CustomDataDesigner() {
                 </Box>)}
           </CardContent>
         </Card>
+
+        {accessMode === 'restricted' && <Card>
+          <CardContent>
+            <Typography fontSize={12.5} fontWeight={700} mb={.75}>SHARING</Typography>
+            <Typography fontSize={12} color="text.secondary" mb={1}>
+              Restricted datasets are invisible until shared — including in lists, exports and reports.
+            </Typography>
+            <Box display="grid" gap={.75} mb={1}>
+              {grantDrafts.map((draft, index) => <Box key={index} display="flex" gap={.75} alignItems="center">
+                <TextField select size="small" sx={{ flex: 1 }} value={`${draft.kind}:${draft.id}`}
+                  onChange={event => {
+                    const [kind, ...rest] = event.target.value.split(':')
+                    setGrantDrafts(previous => previous.map((item, i) => i === index
+                      ? { ...item, kind: kind as GrantDraft['kind'], id: rest.join(':') } : item))
+                  }}>
+                  {users.map(user => <MenuItem key={user.id} value={`user:${user.id}`}>
+                    {user.full_name} ({user.email})
+                  </MenuItem>)}
+                  {roles.map(role => <MenuItem key={role.id} value={`role:${role.id}`}>
+                    Role: {role.name}
+                  </MenuItem>)}
+                  {grantLabel(draft) && !users.some(user => user.id === draft.id) && !roles.some(role => role.id === draft.id)
+                    && <MenuItem value={`${draft.kind}:${draft.id}`}>{grantLabel(draft)}</MenuItem>}
+                </TextField>
+                <TextField select size="small" value={draft.level} sx={{ width: 105 }}
+                  onChange={event => setGrantDrafts(previous => previous.map((item, i) => i === index
+                    ? { ...item, level: event.target.value as GrantDraft['level'] } : item))}>
+                  <MenuItem value="read">Read</MenuItem>
+                  <MenuItem value="write">Write</MenuItem>
+                </TextField>
+                <IconButton size="small" aria-label="Remove grant"
+                  onClick={() => setGrantDrafts(previous => previous.filter((_, i) => i !== index))}>
+                  <CloseRounded sx={{ fontSize: 16 }}/>
+                </IconButton>
+              </Box>)}
+            </Box>
+            <Box display="flex" gap={.75} flexWrap="wrap">
+              <Button size="small" variant="outlined" startIcon={<AddRounded sx={{ fontSize: 15 }}/>}
+                onClick={() => setGrantDrafts(previous => [...previous, { kind: 'user', id: users[0]?.id ?? '', level: 'read' }])}>
+                Add user or role
+              </Button>
+              <Button size="small" variant="contained" disabled={grantsBusy} onClick={() => { void saveGrants() }}>
+                {grantsBusy ? 'Saving…' : 'Save sharing'}
+              </Button>
+            </Box>
+          </CardContent>
+        </Card>}
+
+        {dictionary && <Card>
+          <CardContent>
+            <Typography fontSize={12.5} fontWeight={700} mb={.75}>REPORTING (BI)</Typography>
+            <Typography fontSize={12} color="text.secondary" mb={1}>
+              Status <b>{dictionary.reporting_status}</b> · schema v{dictionary.schema_version}
+              {dictionary.published_schema_version ? ` · published v${dictionary.published_schema_version}` : ''} ·{' '}
+              {dictionary.fields.length} fields. The flat extract serves stable machine keys by
+              (updated_at, row id) pages — see docs/backdated-records-powerbi.md.
+            </Typography>
+            <Button size="small" variant="outlined" startIcon={<DownloadRounded sx={{ fontSize: 15 }}/>}
+              onClick={() => {
+                const blob = new Blob([JSON.stringify(dictionary, null, 2)], { type: 'application/json' })
+                const url = URL.createObjectURL(blob)
+                const anchor = document.createElement('a')
+                anchor.href = url
+                anchor.download = `${dictionary.dataset_slug}-dictionary.json`
+                anchor.click()
+                URL.revokeObjectURL(url)
+              }}>
+              Download data dictionary
+            </Button>
+          </CardContent>
+        </Card>}
 
         <Card>
           <CardContent>

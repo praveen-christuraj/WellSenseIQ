@@ -57,12 +57,12 @@ Unaudited claims are marked *pending*, never verified.
 
 ## Package E — Historical experience
 
-- [ ] Designer: unit/currency/semantics (integer/quantity/percentage/money), record-date column, composite key, permitted values, bounds, reference target, aggregation hint.
-- [ ] Grid: server filter/sort/pagination (20/50/100), paste multi-row preview with row errors, stale-row 409 resolution, provenance + history display.
-- [ ] Import: atomic commit, idempotency token replay, stale preview rejection, replace requires replace-permission + confirmed deletion count, per-version mappings retained.
-- [ ] Export: formula-safe, precision-safe; errors downloadable with file row/column/reason.
-- [ ] Power BI readiness: documented flat projection + bounded extract endpoint + data dictionary; no live connection/credentials.
-- [ ] Historical rows never write wells/rigs/blocks/costs (existing isolation preserved and regression-tested).
+- [x] Designer: unit/currency/semantics (integer/quantity/percentage/money), record-date column, composite key, permitted values, bounds, reference target, aggregation hint. *(Backend fields + enforcement in D; designer controls in ColumnBuilder, composite-key guidance, single record-date picker.)*
+- [x] Grid: server filter/sort/pagination (20/50/100), paste multi-row preview with row errors, stale-row 409 resolution, provenance + history display. *(PasteRows dialog previews and commits through the audited create endpoint; DetailRail sends `expected_revision` and offers reload-on-409; history endpoint + rail timeline.)*
+- [x] Import: atomic commit, idempotency token replay, stale preview rejection, replace requires replace-permission + confirmed deletion count, per-version mappings retained. *(Token bound to actor/tenant/dataset/payload fingerprint; `expected_schema_version`; replace gated on `custom-data:replace` + confirm + exact count + non-empty valid file; mappings retained on batch and reusable in the review screen; unchanged-row counting.)*
+- [x] Export: formula-safe, precision-safe; errors downloadable with file row/column/reason. *(Existing safe-cell + exact-decimal export from D; errors.csv carries file_row/column/label/value/problem; preview problems downloadable too.)*
+- [x] Power BI readiness: documented flat projection + bounded extract endpoint + data dictionary; no live connection/credentials. *(`docs/backdated-records-powerbi.md`; `/reporting/dictionary` + `/reporting/extract` with (since, cursor) high-water paging, tombstones, 5,000-row page cap; designer reporting panel.)*
+- [x] Historical rows never write wells/rigs/blocks/costs (existing isolation preserved and regression-tested). *(`test_historical_rows_never_write_master_data` snapshots master counts across import + match.)*
 
 ## Package F — Release rehearsal & deliverables
 

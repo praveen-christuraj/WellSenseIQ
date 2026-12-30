@@ -5,7 +5,9 @@ import {
 import {
   AddRounded, ArrowDownwardOutlined, ArrowUpwardOutlined, CloseRounded, LockOutlined,
 } from '@mui/icons-material'
-import { DATA_TYPES, LINK_TARGETS, type Column, type DataType, type LinkTarget } from '../../lib/customData'
+import {
+  DATA_TYPES, LINK_TARGETS, SEMANTICS, type Column, type ColumnSemantic, type DataType, type LinkTarget,
+} from '../../lib/customData'
 
 /** Draft column: the builder works on plain objects, the page saves the list. */
 export type DraftColumn = Omit<Column, 'id' | 'position'>
@@ -17,7 +19,8 @@ export function blankColumn(): DraftColumn {
     key: `column_${draftSeq}`, label: `Column ${draftSeq}`, data_type: 'text',
     required: false, is_key: false, options: '', decimals: 2, prefix: '', suffix: '',
     width: 0, default_visible: true, filterable: true, sortable: true, agg_hint: '',
-    link_target: '', help_text: '',
+    link_target: '', help_text: '', unit: '', currency: '', semantic: '',
+    min_value: null, max_value: null, is_record_date: false,
   }
 }
 
@@ -92,6 +95,19 @@ export function ColumnBuilder({ columns, frozen, onChange }: {
             <Checkbox size="small" checked={column.required}
               onChange={event => update(index, { required: event.target.checked })}/>
             <Typography fontSize={11.5} color="text.secondary" mr={.5}>Required</Typography>
+            <Tooltip title={column.data_type === 'date' || column.data_type === 'datetime'
+              ? 'The business date of the row, kept apart from import time (one per dataset)'
+              : 'The record date must be a date column'}>
+              <span><Checkbox size="small" checked={column.is_record_date}
+                disabled={column.data_type !== 'date' && column.data_type !== 'datetime'}
+                onChange={event => {
+                  const checked = event.target.checked
+                  onChange(columns.map((candidate, i) => i === index
+                    ? { ...candidate, is_record_date: checked }
+                    : checked ? { ...candidate, is_record_date: false } : candidate))
+                }}/></span>
+            </Tooltip>
+            <Typography fontSize={11.5} color="text.secondary" mr={.5}>Record date</Typography>
             <Checkbox size="small" checked={column.default_visible}
               onChange={event => update(index, { default_visible: event.target.checked })}/>
             <Typography fontSize={11.5} color="text.secondary">Shown</Typography>
@@ -125,6 +141,27 @@ export function ColumnBuilder({ columns, frozen, onChange }: {
               onChange={event => update(index, { prefix: event.target.value })}/>
             <TextField label="Suffix" size="small" sx={{ width: 90 }} value={column.suffix} inputProps={{ maxLength: 10 }}
               onChange={event => update(index, { suffix: event.target.value })}/>
+            <TextField select label="Meaning" size="small" sx={{ minWidth: 140 }} value={column.semantic}
+              onChange={event => update(index, { semantic: event.target.value as ColumnSemantic })}>
+              {SEMANTICS.map(item => <MenuItem key={item.value || 'plain'} value={item.value}>{item.label}</MenuItem>)}
+            </TextField>
+            <TextField label="Unit" size="small" sx={{ width: 100 }} value={column.unit} inputProps={{ maxLength: 40 }}
+              helperText="e.g. days, bbl" onChange={event => update(index, { unit: event.target.value })}/>
+            {column.semantic === 'money' && <TextField label="Currency" size="small" sx={{ width: 100 }}
+              value={column.currency} inputProps={{ maxLength: 10 }} helperText="e.g. USD"
+              onChange={event => update(index, { currency: event.target.value })}/>}
+            <TextField label="Min" size="small" type="number" sx={{ width: 110 }}
+              value={column.min_value ?? ''} inputProps={{ step: 'any' }}
+              onChange={event => {
+                const text = event.target.value
+                update(index, { min_value: text === '' ? null : text })
+              }}/>
+            <TextField label="Max" size="small" type="number" sx={{ width: 110 }}
+              value={column.max_value ?? ''} inputProps={{ step: 'any' }}
+              onChange={event => {
+                const text = event.target.value
+                update(index, { max_value: text === '' ? null : text })
+              }}/>
             <TextField select label="Aggregation" size="small" sx={{ minWidth: 130 }} value={column.agg_hint}
               onChange={event => update(index, { agg_hint: event.target.value as Column['agg_hint'] })}>
               <MenuItem value="">None</MenuItem>
@@ -164,6 +201,10 @@ export function ColumnBuilder({ columns, frozen, onChange }: {
       </Button>
       {keyCount === 0 && columns.length > 0 && <Typography fontSize={11.5} color="text.secondary" mt={.75}>
         No key column yet — imports can still append, but Update by key and Upsert need one.
+      </Typography>}
+      {keyCount > 1 && <Typography fontSize={11.5} color="text.secondary" mt={.75}>
+        {keyCount} key columns form a composite business key — a row is identified by the combination,
+        so several lines can share a well and date as long as the full key differs.
       </Typography>}
     </Box>
   </Box>
