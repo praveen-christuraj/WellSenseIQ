@@ -254,6 +254,19 @@ def test_the_register_offers_exactly_the_moves_the_api_accepts():
                 assert move(client, headers, well_id, action).status_code == 200
             current = refreshed()
             allowed, disabled = expected_by_state[state(current)]
+            preview = client.get(f"/api/v1/rig-well/wells/{well_id}/completion-preview?scope=drilling", headers=headers)
+            if "complete" in allowed:
+                assert preview.status_code == 200, preview.text
+                assert preview.json()["lifecycle_revision"] == current["lifecycle_revision"]
+                assert preview.json()["blockers"] == []
+                assert not preview.json()["acknowledgement_required"]
+                stale = client.post(f"/api/v1/rig-well/wells/{well_id}/transition", headers=headers, json={
+                    "action": "complete", "remarks": "Review changed",
+                    "reviewed_tangibles": {"planned": None, "booked": "123", "currency": ""},
+                })
+                assert stale.status_code == 409
+            else:
+                assert preview.status_code == 409
             options = offered(current)
             assert {name for name, option in options.items() if option["allowed"]} == allowed
             assert {name for name, option in options.items() if not option["allowed"]} == disabled

@@ -546,7 +546,22 @@ class WellConfigurationOut(BaseModel):
     lifecycle_revision: int = 1
 
 
+class TangibleReview(BaseModel):
+    planned: Decimal | None
+    booked: Decimal
+    currency: str
+
+
+class WellCompletionPreview(TangibleReview):
+    remaining: Decimal | None
+    acknowledgement_required: bool
+    lifecycle_revision: int
+    blockers: list[str]
+    approver: str
+
+
 class WellTransitionIn(BaseModel):
+    reviewed_tangibles: TangibleReview | None = None
     scope: Literal["drilling", "completion"] = "drilling"
     # Forward: `configure` (plan), `start`, `final_review`, `complete` (well).
     # Rollback, always one step: `draft` (plan), `defer`, `reactivate`, `reopen`.

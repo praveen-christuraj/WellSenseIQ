@@ -1,5 +1,10 @@
 # Durable project memory
 
+## Well closeout interface (API 0.49.0)
+
+- Use the loaded lifecycle revision for status changes. The completion dialog previews outstanding drafts and tangible figures for authorized approvers. Send the reviewed values with the acknowledgement so the locked transition can reject changed amounts. Multiple currencies need separate review before the dialog can approve them.
+- In Well Cost Analysis, show a combined projection only for complete coverage with a usable estimate and rate, outside date filters. Period actuals, provisional actuals and final actuals have distinct labels in the page and PDF. Scope history and audited CSV export are in Wells → Status → Status history.
+
 ## Completion earned progress (schema f8c31b6a029e)
 
 - Completion only. Each programme version uses effective, non-skipped planned hours as weights. Keep earned work separate from the sequence verdict and schedule position.

@@ -592,6 +592,7 @@ export function WellConfigurationDialog({ open, well, initialScope, onClose, onS
     <WellTransitionDialog
       well={well}
       scope={scope}
+      revision={configuration?.lifecycle_revision}
       option={transition}
       status={configuration?.status ?? 'upcoming'}
       plan={configuration?.config_status ?? 'draft'}

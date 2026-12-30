@@ -79,6 +79,7 @@ export type WellTransitionOption = {
 }
 
 export type Well = {
+  lifecycle_revision: number
   completion_status: WellStatus
   completion_config_status: PlanStatus
   /** The scope this row represents when the page lists scope-segregated wells. */
@@ -184,6 +185,7 @@ export type WellSectionDraft = {
 }
 
 export type WellConfiguration = {
+  lifecycle_revision: number
   scope: WellConfigurationScope
   well_id: string
   well_code: string

@@ -12,7 +12,7 @@ import WellPathsDialog from '../components/WellPathsDialog'
 import WellboreAnnualDialog from '../components/WellboreAnnualDialog'
 import { WellConfigurationDialog } from '../components/WellConfigurationDialog'
 import { CasingPolicyAssignDialog, type PolicyAssignTarget } from '../components/CasingPolicyAssignDialog'
-import { PlanStatusTag, WellStatusTag, WellTransitionDialog } from '../components/WellLifecycle'
+import { LifecycleHistory, PlanStatusTag, WellStatusTag, WellTransitionDialog } from '../components/WellLifecycle'
 import { useAuth } from '../context/AuthContext'
 import { api, body } from '../lib/api'
 import { rolloutSessionKey } from '../lib/drillingPaths'
@@ -126,6 +126,7 @@ export function WellActions({
   onTransition,
   onAdjustPlan,
   onActivateOtherScope,
+  onHistory,
   onPaths,
 }: {
   well: Well
@@ -140,6 +141,7 @@ export function WellActions({
   onTransition: (option: WellTransitionOption) => void
   onAdjustPlan: () => void
   onActivateOtherScope: (otherScope: WellConfigurationScope) => void
+  onHistory?: () => void
   onPaths: () => void
 }) {
   const plan = scopeState(well, scope)
@@ -197,9 +199,10 @@ export function WellActions({
       {canPaths && <Tooltip title="Wellbore paths, sidetracks, advances, rig and policy history">
         <Button size="small" onClick={onPaths}>Paths</Button>
       </Tooltip>}
-      {(moves.length > 0 || canEdit || canDelete) && <>
+      {(moves.length > 0 || canEdit || canDelete || onHistory) && <>
         <Button size="small" color="inherit" endIcon={<ArrowDropDownRounded/>} aria-label={`Change ${label} status of ${well.well_code}`} onClick={event => setAnchor(event.currentTarget)}>Status</Button>
         <Menu anchorEl={anchor} open={menuOpen} onClose={close}>
+          {onHistory && <MenuItem onClick={() => { close(); onHistory() }}>Status history</MenuItem>}
           {forward.length > 0 && subheader('MOVE FORWARD')}
           {forward.map(moveItem)}
           {rollback.length > 0 && subheader('ROLL BACK ONE STEP')}
@@ -265,6 +268,7 @@ function WellsRegister({ sessionKey }: { sessionKey: string }) {
   const [annualOpen, setAnnualOpen] = useState(false)
   const loadedBlock = useRef<string | null>(null)
   const loadGeneration = useRef(0)
+  const [historyTarget, setHistoryTarget] = useState<ScopeRow | null>(null)
   const [transitionTarget, setTransitionTarget] = useState<ScopeRow | null>(null)
   const [transitionOption, setTransitionOption] = useState<WellTransitionOption | null>(null)
   const [policies, setPolicies] = useState<CasingPolicyOption[]>([])
@@ -590,6 +594,7 @@ function WellsRegister({ sessionKey }: { sessionKey: string }) {
         onTransition={option => openTransition(data, option)}
         onAdjustPlan={() => setAdjustTarget(data)}
         onActivateOtherScope={otherScope => void activateScope(data.well, otherScope)}
+        onHistory={can('rig-well:read') ? () => setHistoryTarget(data) : undefined}
         onPaths={() => setPathsTarget(data)}
       />,
     },
@@ -899,6 +904,8 @@ function WellsRegister({ sessionKey }: { sessionKey: string }) {
         onChanged={() => void load()}
       />
 
+      {historyTarget && <LifecycleHistory well={historyTarget.well} scope={historyTarget.scope}
+        canExport={can('rig-well:export')} onClose={() => setHistoryTarget(null)} />}
       <WellTransitionDialog
         well={transitionTarget?.well ?? null}
         scope={transitionTarget?.scope ?? 'drilling'}

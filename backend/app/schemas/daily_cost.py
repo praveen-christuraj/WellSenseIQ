@@ -1537,6 +1537,7 @@ class DailyCostForecast(BaseModel):
     actual_to_date: Decimal = Decimal("0")
     forecast_final_cost: Decimal | None = None
     planned_final_cost: Decimal = Decimal("0")
+    actual_variance: Decimal | None = None
     forecast_variance: Decimal | None = None
     forecast_over_budget: bool | None = None
     days_to_budget: Decimal | None = None

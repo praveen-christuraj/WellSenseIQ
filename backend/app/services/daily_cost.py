@@ -8302,6 +8302,10 @@ def well_cost_summary(
         actual_to_date=_money(actual_total),
         forecast_final_cost=combined_estimate,
         planned_final_cost=_money(effective_planned),
+        actual_variance=(
+            _money(actual_total - effective_planned)
+            if date_from is None and date_to is None else None
+        ),
         forecast_variance=(_money(combined_estimate - effective_planned) if combined_estimate is not None else None),
         forecast_over_budget=(bool(combined_estimate > effective_planned) if combined_estimate is not None else None),
         days_to_budget=days_to_budget if top_state == "projected" else None,

@@ -95,6 +95,7 @@ from app.schemas.rig_well import (
     WellSubActivityOut,
     WellSubActivityUpdate,
     WellTransitionIn,
+    WellCompletionPreview,
     WellCloseoutOut,
     WellLifecycleHistoryOut,
     WellLifecycleHistoryPage,
@@ -3231,6 +3232,31 @@ def save_well_configuration(
     return _well_configuration_out(well, data.scope, user, db=db)
 
 
+def _completion_preview(db: Db, well: Well, scope: str, user: Current) -> WellCompletionPreview:
+    if not well_lifecycle.required_permissions("complete", "forward", _can(user)):
+        raise HTTPException(status_code=403, detail="Completion authority is required.")
+    if not any(move.action == "complete" and move.allowed for move in _transition_options(well, scope, user)):
+        raise HTTPException(status_code=409, detail="Refresh the well and check its Final Review status.")
+    blockers = [item["message"] for item in well_lifecycle.complete_blockers(db, well, scope)]
+    currencies = {row.standard_currency for row in well_lifecycle._scope_entries(db, well, scope)}
+    if len(currencies) > 1:
+        raise HTTPException(status_code=409, detail="Separate currency review is required before sign-off.")
+    return WellCompletionPreview(
+        **well_lifecycle.tangible_closeout(db, well, scope),
+        currency=next(iter(currencies), None) or "",
+        lifecycle_revision=int(well.lifecycle_revision or 1),
+        blockers=blockers, approver=user.full_name or "",
+    )
+
+
+@router.get("/wells/{well_id}/completion-preview")
+def completion_preview(
+    well_id: str, scope: Literal["drilling", "completion"], db: Db, user: Current,
+) -> WellCompletionPreview:
+    well = _well_or_404(db, well_id, user.organization_id, include_deleted=False)
+    return _completion_preview(db, well, scope, user)
+
+
 @router.post(
     "/wells/{well_id}/transition",
     response_model=WellOut,
@@ -3264,6 +3290,10 @@ def transition_well(
     # refresh so eligibility and the lifecycle revision are read from the
     # locked row — never from a stale identity-map copy.
     paths.lock_well(db, well)
+    if data.action == "complete" and data.reviewed_tangibles is not None:
+        current = _completion_preview(db, well, data.scope, user)
+        if any(getattr(current, key) != value for key, value in data.reviewed_tangibles.model_dump().items()):
+            raise HTTPException(status_code=409, detail="Tangible costs changed. Reopen the dialog to review them.")
     applied = well_lifecycle.apply_transition(
         db, well, data.scope, data.action, can,
         remarks=data.remarks,
@@ -3350,6 +3380,7 @@ def lifecycle_history_export(
     scope: Literal["drilling", "completion"] | None = None,
 ) -> Response:
     """Audited CSV export of the transition history (``rig-well:export``)."""
+    from app.core.spreadsheets import safe_csv_cell
     from app.models.rig_well import WellLifecycleTransition
 
     well = _well_or_404(db, well_id, user.organization_id, include_deleted=True)
@@ -3377,7 +3408,7 @@ def lifecycle_history_export(
     for row in rows:
         writer.writerow([row.scope, row.sequence, row.action, row.direction, row.event_kind,
                          row.status_before, row.status_after, row.plan_before, row.plan_after,
-                         row.actor_name, row.reason, row.closeout_revision or "",
+                         safe_csv_cell(row.actor_name), safe_csv_cell(row.reason), row.closeout_revision or "",
                          row.created_at.isoformat() if row.created_at else ""])
     return Response(
         content=buffer.getvalue(), media_type="text/csv",

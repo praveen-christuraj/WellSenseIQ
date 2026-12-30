@@ -192,6 +192,16 @@ export default function DailyCostAnalysis() {
   useEffect(() => { void load() }, [load])
 
   const currency = summary?.totals.currency ?? ''
+  const position = summary?.forecast
+  const projected = position?.available && position.calculation_state === 'projected'
+    && position.coverage === 'complete' && !position.period_filtered
+    && position.forecast_final_cost != null && position.run_rate != null
+    && position.forecast_over_budget != null && position.forecast_variance != null
+  const costTitle = position?.period_filtered ? 'Selected period actual cost'
+    : position?.calculation_state === 'final' ? 'Final actual cost'
+    : position?.calculation_state === 'under_review' ? 'Provisional actual cost · Final Review'
+    : position?.calculation_state === 'budget_only' ? 'Upcoming · approved budget'
+    : projected ? 'Forecast at completion' : 'Actual cost to date'
   const factorGroups = summary?.factors ?? []
   const activeGroup = factorGroups[Math.min(tab, Math.max(0, factorGroups.length - 1))]
 
@@ -387,7 +397,12 @@ export default function DailyCostAnalysis() {
           ...(hasAdjustment && summary.totals.adjusted_planned != null
             ? [{ label: 'Adjusted AFE', value: dailyMoney(summary.totals.adjusted_planned, currency), hint: `${summary.totals.adjusted_used_percent ?? '—'}% of the adjusted AFE spent` }]
             : []),
-          { label: 'Actual to date', value: dailyMoney(summary.totals.actual, currency) },
+          { label: projected || position?.calculation_state === 'budget_only' ? 'Actual to date' : costTitle,
+            value: dailyMoney(position?.actual_to_date ?? summary.totals.actual, currency) },
+          ...(projected && position.forecast_final_cost != null
+            ? [{ label: costTitle, value: dailyMoney(position.forecast_final_cost, currency) }] : []),
+          ...(position && !position.period_filtered && position.calculation_state !== 'budget_only' && position.actual_variance != null
+            ? [{ label: 'Actual less effective AFE', value: dailyMoney(position.actual_variance, currency) }] : []),
           { label: 'Actual / AFE %', value: `${Number(comparisonUsedPercent).toFixed(1)}%`, hint: '(Actual cost ÷ AFE) × 100' },
           { label: 'Other expenses', value: dailyMoney(summary.totals.other_expenses, currency), hint: 'Deducted from the AFE' },
           { label: 'Remaining balance', value: dailyMoney(comparisonBalance, currency), hint: Number(comparisonBalance) < 0 ? 'Over the AFE budget' : 'Planned less actual' },
@@ -644,7 +659,7 @@ export default function DailyCostAnalysis() {
               : 'days not counted yet'}
             {' '}· {summary.totals.recorded_days} recorded day{summary.totals.recorded_days === 1 ? '' : 's'}
             {' '}· first day {displayDate(summary.totals.first_day)} · last day {displayDate(summary.totals.last_day)}
-            {summary.totals.days_to_budget ? ` · at this burn rate the AFE lasts ${summary.totals.days_to_budget} more days` : ''}
+            {projected && position.days_to_budget ? ` · at this burn rate the AFE lasts ${position.days_to_budget} more days` : ''}
           </Typography>
         </Box>
         <Box sx={{ overflowX: 'auto' }}>
@@ -674,36 +689,37 @@ export default function DailyCostAnalysis() {
         </Box>
       </Paper>
 
-      {summary.forecast && <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, mb: 1.8 }}>
-        <Box display="flex" justifyContent="space-between" alignItems="flex-start" gap={1} flexWrap="wrap" mb={1.2}>
-          <Box>
-            <Typography fontWeight={800} fontSize={15}>Forecast and out-of-scope cost</Typography>
-            <Typography color="text.secondary" fontSize={11.5} mt={.25}>
-              What the well is heading for at the rate it is actually spending, and what has been spent
-              without an AFE allowance behind it.
-            </Typography>
-          </Box>
-          <Tag tone={summary.forecast.forecast_over_budget ? 'error' : 'success'}>
-            {summary.forecast.forecast_over_budget ? 'Forecast above the plan' : 'Forecast within the plan'}
-          </Tag>
+      {position && <Paper variant="outlined" sx={{ p: 2, mb: 1.8 }}>
+        <Box display="flex" justifyContent="space-between" alignItems="center" gap={1} flexWrap="wrap" mb={1.2}>
+          <Typography fontWeight={800} fontSize={15}>{costTitle}</Typography>
+          {projected && <Tag tone={position.forecast_over_budget ? 'error' : 'success'}>
+            {position.forecast_over_budget ? 'Forecast above the plan' : 'Forecast within the plan'}</Tag>}
         </Box>
-        <Box display="grid" gap={1.3} mb={1.4} sx={{ gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' } }}>
-          <Box sx={{ p: 1.3, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
-            <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} color="text.secondary">FORECAST FINAL COST</Typography>
-            <Typography fontSize={19} fontWeight={800} mt={.4} color={summary.forecast.forecast_over_budget ? 'error.main' : 'text.primary'}>
-              {<KpiMoney value={summary.forecast.forecast_final_cost} currency={currency}/>}
-            </Typography>
-            <Typography fontSize={10.8} color="text.secondary">
-              {summary.forecast.forecast_over_budget ? 'Over' : 'Within'} the plan by {dailyMoney(Math.abs(Number(summary.forecast.forecast_variance)), currency)}
-            </Typography>
-          </Box>
-          <Box sx={{ p: 1.3, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
-            <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} color="text.secondary">RUN RATE</Typography>
-            <Typography fontSize={19} fontWeight={800} mt={.4}>{<KpiMoney value={summary.forecast.run_rate} currency={currency}/>}</Typography>
-            <Typography fontSize={10.8} color="text.secondary">
-              per {summary.forecast.basis === 'spud' ? 'elapsed day' : 'recorded day'} · {Number(summary.forecast.remaining_planned_days).toFixed(3)} planned days ahead
-            </Typography>
-          </Box>
+        <Box display="grid" gap={1.3} mb={1.4} sx={{ gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: projected ? 'repeat(4, 1fr)' : 'repeat(3, 1fr)' } }}>
+          {projected ? <>
+            <Box sx={{ p: 1.3, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
+              <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} color="text.secondary">FORECAST FINAL COST</Typography>
+              <Typography fontSize={19} fontWeight={800} mt={.4} color={position.forecast_over_budget ? 'error.main' : 'text.primary'}>
+                {<KpiMoney value={position.forecast_final_cost} currency={currency}/>}
+              </Typography>
+              <Typography fontSize={10.8} color="text.secondary">
+                {position.forecast_over_budget ? 'Over' : 'Within'} the plan by {dailyMoney(Math.abs(Number(position.forecast_variance)), currency)}
+              </Typography>
+            </Box>
+            <Box sx={{ p: 1.3, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
+              <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} color="text.secondary">RUN RATE</Typography>
+              <Typography fontSize={19} fontWeight={800} mt={.4}>{<KpiMoney value={position.run_rate} currency={currency}/>}</Typography>
+              <Typography fontSize={10.8} color="text.secondary">
+                per {position.basis === 'spud' ? 'elapsed day' : 'recorded day'} · {Number(position.remaining_planned_days).toFixed(3)} planned days ahead
+              </Typography>
+            </Box>
+          </> : (position.period_filtered || position.calculation_state !== 'budget_only') && <Box sx={{ p: 1.3, border: 1, borderColor: 'divider' }}>
+            <Typography variant="caption">ACTUAL</Typography>
+            <Typography fontSize={19} fontWeight={800}><KpiMoney value={position.actual_to_date} currency={currency}/></Typography>
+            {!position.period_filtered && position.actual_variance != null && <Typography variant="caption">
+              Actual less effective AFE · {dailyMoney(position.actual_variance, currency)}
+            </Typography>}
+          </Box>}
           <Box sx={{ p: 1.3, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
             <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} color="text.secondary">OUT OF SCOPE</Typography>
             <Typography fontSize={19} fontWeight={800} mt={.4} color={Number(summary.out_of_scope?.amount ?? 0) > 0 ? 'warning.main' : 'text.primary'}>
@@ -719,13 +735,18 @@ export default function DailyCostAnalysis() {
           </Box>
           <Box sx={{ p: 1.3, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
             <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} color="text.secondary">PLAN COMPARISON</Typography>
-            <Typography fontSize={19} fontWeight={800} mt={.4}>{<KpiMoney value={summary.forecast.planned_final_cost} currency={currency}/>}</Typography>
+            <Typography fontSize={19} fontWeight={800} mt={.4}>{<KpiMoney value={position.planned_final_cost} currency={currency}/>}</Typography>
             <Typography fontSize={10.8} color="text.secondary">
-              {summary.totals.days_to_budget ? `${summary.totals.days_to_budget} more days at this rate` : 'Effective plan (adjusted where approved)'}
+              {projected && position.days_to_budget ? `${position.days_to_budget} more days at this rate` : 'Effective plan (adjusted where approved)'}
             </Typography>
           </Box>
         </Box>
-        <Typography color="text.secondary" fontSize={11.5}>{summary.forecast.note}</Typography>
+        <Typography color="text.secondary" fontSize={11.5}>{projected ? position.note : position.period_filtered ? 'Period totals exclude costs outside the selected dates.' : position.calculation_state === 'partial' ? 'Incomplete coverage across active scopes.' : ''}</Typography>
+        {!position.period_filtered && position.scopes?.map(row => <Typography key={row.scope} color="text.secondary" variant="body2">
+          {row.scope === 'completion' ? 'Completion' : 'Drilling'} · {row.status.replaceAll('_', ' ')}
+          {row.calculation_state !== 'budget_only' && <> · Actual {dailyMoney(row.actual, row.currency)}</>}
+          {row.calculation_state === 'projected' && row.forecast_final_cost != null && <> · Forecast {dailyMoney(row.forecast_final_cost, row.currency)}</>}
+        </Typography>)}
         {Boolean(summary.out_of_scope?.lines.length) && <Box mt={1.4} sx={{ overflowX: 'auto' }}>
           <Typography fontSize={10.5} fontWeight={800} letterSpacing={.6} color="text.secondary" mb={.6}>UNBUDGETED COST LINES</Typography>
           <Box component="table" sx={{

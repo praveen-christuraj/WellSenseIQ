@@ -3165,6 +3165,7 @@ def test_forecast_states_follow_the_scope_ladder_and_recurring_basis():
         # A period filter never shrinks the lifetime forecast basis (§4.1.3).
         filtered = summary(**{"from": "2026-10-11"})
         assert filtered["forecast"]["period_filtered"] is True
+        assert filtered["forecast"]["actual_variance"] is None
         filt_drilling = next(r for r in filtered["forecast"]["scopes"] if r["scope"] == "drilling")
         assert Decimal(filt_drilling["actual"]) == Decimal("520")
 
@@ -3190,6 +3191,7 @@ def test_forecast_states_follow_the_scope_ladder_and_recurring_basis():
         assert move("complete").status_code == 200
         body = summary()
         assert body["forecast"]["calculation_state"] == "final"
+        assert Decimal(body["forecast"]["actual_variance"]) == Decimal("520") - Decimal(body["forecast"]["planned_final_cost"])
         assert body["forecast"]["forecast_final_cost"] is None
         assert body["forecast"]["forecast_variance"] is None
         assert body["forecast"]["days_to_budget"] is None
@@ -3204,3 +3206,46 @@ def test_forecast_states_follow_the_scope_ladder_and_recurring_basis():
         completion = next(row for row in body["forecast"]["scopes"] if row["scope"] == "completion")
         assert completion["calculation_state"] == "budget_only"
         assert completion["forecast_final_cost"] is None
+
+
+def test_completion_review_requires_explicit_tangible_acknowledgement():
+    with TestClient(app) as client:
+        headers = login(client)
+        setup = _setup_daily_sheet(client, headers)
+        entry_id = setup["entry"]["id"]
+        path = f"/api/v1/rig-well/wells/{setup['well']['id']}"
+        with SessionLocal() as db:
+            entry = db.get(DailyCostEntry, entry_id)
+            db.get(DailyCostBaseline, entry.baseline_id).tangibles_total = Decimal("125")
+            db.commit()
+
+        def move(action, **extra):
+            return client.post(f"{path}/transition", headers=headers, json={
+                "action": action, "scope": "drilling", "remarks": "=Reviewed costs", **extra,
+            })
+
+        def preview():
+            response = client.get(f"{path}/completion-preview?scope=drilling", headers=headers)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        assert move("final_review").status_code == 200
+        assert preview()["blockers"]
+        submitted = client.post(f"/api/v1/daily-cost/entries/{entry_id}/submit", headers=headers,
+                                json={"remarks": "Reviewed"})
+        assert submitted.status_code == 200, submitted.text
+        review = preview()
+        assert not review["blockers"]
+        assert Decimal(review["remaining"]) == Decimal("125")
+        assert review["acknowledgement_required"]
+        fields = {
+            "expected_revision": review["lifecycle_revision"],
+            "reviewed_tangibles": {key: review[key] for key in ("planned", "booked", "currency")},
+        }
+        assert move("complete", **fields).status_code == 409
+        completed = move("complete", acknowledge_tangible_difference=True, **fields)
+        assert completed.status_code == 200, completed.text
+        history = client.get(f"{path}/lifecycle-history?scope=drilling", headers=headers)
+        assert history.json()["items"][0]["action"] == "complete"
+        export = client.get(f"{path}/lifecycle-history/export?scope=drilling", headers=headers)
+        assert export.status_code == 200 and "'=Reviewed costs" in export.text

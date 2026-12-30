@@ -855,9 +855,17 @@ export type DailyCostWellSummary = {
 export type DailyCostForecast = {
   available: boolean; currency: string; basis: string
   elapsed_days: string | null; recorded_days: number
-  planned_days: string; remaining_planned_days: string; run_rate: string
-  actual_to_date: string; forecast_final_cost: string; planned_final_cost: string
-  forecast_variance: string; forecast_over_budget: boolean
+  planned_days: string; remaining_planned_days: string; run_rate: string | null
+  actual_to_date: string; forecast_final_cost: string | null; planned_final_cost: string
+  forecast_variance: string | null; forecast_over_budget: boolean | null
+  actual_variance: string | null
+  calculation_state: 'projected' | 'final' | 'under_review' | 'budget_only' | 'partial' | 'insufficient_data'
+  coverage: 'complete' | 'partial' | 'none'
+  period_filtered: boolean
+  scopes: Array<{
+    scope: string; status: string; calculation_state: string; currency: string
+    actual: string; forecast_final_cost: string | null
+  }>
   days_to_budget: string | null; note: string
 }
 

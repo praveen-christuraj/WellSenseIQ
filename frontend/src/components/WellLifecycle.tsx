@@ -1,8 +1,9 @@
 import { type ReactNode, useEffect, useState } from 'react'
 import { ArrowForwardRounded } from '@mui/icons-material'
-import { Box, TextField, Typography } from '@mui/material'
+import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, TablePagination, TextField, Typography } from '@mui/material'
 import { ErrorMessage, FormDialog, Tag } from './Common'
-import { api, body } from '../lib/api'
+import { formatWatDateTime } from '../lib/time'
+import { api, body, downloadFile } from '../lib/api'
 import {
   planLabel,
   planStatusTone,
@@ -15,6 +16,11 @@ import {
   type WellStatus,
   type WellTransitionOption,
 } from '../lib/rigWell'
+
+type CompletionPreview = {
+  planned: string | null; booked: string; remaining: string | null; currency: string
+  acknowledgement_required: boolean; lifecycle_revision: number; blockers: string[]; approver: string
+}
 
 /** The well status chip. One component, so every page prints the same word and tone. */
 export function WellStatusTag({ status }: { status: WellStatus | string | null | undefined }) {
@@ -51,13 +57,15 @@ export function WellTransitionDialog({
   well,
   scope,
   option,
+  revision,
   status,
   plan,
   onClose,
   onDone,
 }: {
-  well: Pick<Well, 'id' | 'well_code' | 'well_name' | 'rig_code'> | null
+  well: Pick<Well, 'id' | 'well_code' | 'well_name' | 'rig_code' | 'lifecycle_revision'> | null
   scope: WellConfigurationScope
+  revision?: number
   option: WellTransitionOption | null
   status: WellStatus | string
   plan: PlanStatus | string
@@ -69,18 +77,46 @@ export function WellTransitionDialog({
   const [busy, setBusy] = useState(false)
   const open = Boolean(well && option)
 
+  const [preview, setPreview] = useState<CompletionPreview | null>(null)
+  const [acknowledged, setAcknowledged] = useState(false)
+  const expectedRevision = revision ?? well?.lifecycle_revision
+  const completing = option?.action === 'complete'
+  const wellId = well?.id
+
   useEffect(() => {
-    if (open) { setRemarks(''); setError('') }
-  }, [open, option?.action, well?.id, scope])
+    setRemarks('')
+    setError('')
+    setPreview(null)
+    setAcknowledged(false)
+    if (!wellId || !completing) return
+    let active = true
+    api<CompletionPreview>(`/rig-well/wells/${wellId}/completion-preview?scope=${scope}`, { cache: 'no-store' })
+      .then(result => {
+        if (!active) return
+        if (result.lifecycle_revision !== expectedRevision) setError('Status changed. Refresh the well before continuing.')
+        else setPreview(result)
+      })
+      .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'Review unavailable') })
+    return () => { active = false }
+  }, [wellId, completing, scope, expectedRevision, option?.action])
+
+  const blocked = !expectedRevision || remarks.trim().length < 3 || (completing &&
+    (!preview || preview.blockers.length > 0 || (preview.acknowledgement_required && !acknowledged)))
 
   const confirm = async () => {
-    if (!well || !option) return
+    if (!well || !option || busy || blocked) return
     setBusy(true)
     setError('')
     try {
       await api(`/rig-well/wells/${well.id}/transition`, {
         method: 'POST',
-        body: body({ action: option.action, scope, remarks: remarks.trim() }),
+        body: body({
+          action: option.action, scope, remarks: remarks.trim(), expected_revision: expectedRevision,
+          ...(completing && preview ? {
+            acknowledge_tangible_difference: preview.acknowledgement_required && acknowledged,
+            reviewed_tangibles: { planned: preview.planned, booked: preview.booked, currency: preview.currency },
+          } : {}),
+        }),
       })
       onDone(option)
     } catch (caught) {
@@ -99,7 +135,7 @@ export function WellTransitionDialog({
       onClose={() => { if (!busy) onClose() }}
       onSubmit={() => void confirm()}
       busy={busy}
-      submitDisabled={remarks.trim().length < 3}
+      submitDisabled={blocked}
       submitLabel={rollback ? 'Roll back' : 'Confirm'}
     >
       <Box display="grid" gap={1.7} pt={.5}>
@@ -125,6 +161,20 @@ export function WellTransitionDialog({
             after={<PlanStatusTag status={option.to_plan} />}
           />
         </Box>}
+        {completing && !preview && !error && <Typography role="status">Checking cost sheets and reconciliations…</Typography>}
+        {completing && preview && <>
+          {preview.blockers.map(message => <Alert severity="warning" key={message}>{message}</Alert>)}
+          <Box>
+            <Typography variant="subtitle2">Tangible review · {preview.currency} · {preview.approver}</Typography>
+            <Typography variant="body2">
+              Planned {preview.planned ?? '—'} · Booked {preview.booked} · Planned less booked {preview.remaining ?? '—'}
+            </Typography>
+          </Box>
+          {preview.acknowledgement_required && <FormControlLabel
+            control={<Checkbox checked={acknowledged} disabled={busy} onChange={event => setAcknowledged(event.target.checked)} />}
+            label="I reviewed the difference between planned and booked tangibles. This approval leaves booked costs unchanged."
+          />}
+        </>}
         <TextField
           label={rollback ? 'Reason for the rollback' : 'Reason / audit note'}
           required
@@ -140,4 +190,61 @@ export function WellTransitionDialog({
       </Box>
     </FormDialog>
   )
+}
+
+type HistoryPage = {
+  total: number
+  items: Array<{
+    id: string; created_at: string; actor_name: string; reason: string; action: string
+    status_before: string; status_after: string; plan_before: string; plan_after: string
+    closeout_revision: number | null
+  }>
+}
+
+export function LifecycleHistory({ well, scope, canExport, onClose }: {
+  well: Well; scope: WellConfigurationScope; canExport: boolean; onClose: () => void
+}) {
+  const [page, setPage] = useState(0)
+  const [size, setSize] = useState(20)
+  const [history, setHistory] = useState<HistoryPage | null>(null)
+  const [error, setError] = useState('')
+  const path = `/rig-well/wells/${well.id}/lifecycle-history`
+
+  useEffect(() => {
+    let active = true
+    setHistory(null)
+    setError('')
+    api<HistoryPage>(`${path}?scope=${scope}&page=${page + 1}&page_size=${size}`, { cache: 'no-store' })
+      .then(result => { if (active) setHistory(result) })
+      .catch(reason => { if (active) setError(reason.message) })
+    return () => { active = false }
+  }, [path, scope, page, size])
+
+  return <Dialog open fullWidth maxWidth="sm" onClose={onClose}>
+    <DialogTitle>{well.well_code} · {scopeLabel(scope)} status history</DialogTitle>
+    <DialogContent dividers>
+      <ErrorMessage message={error} />
+      {!history && !error && <Typography role="status">Loading history…</Typography>}
+      {history?.total === 0 && <Typography>No status changes recorded.</Typography>}
+      {history?.items.map(item => <Box key={item.id} py={1} borderBottom={1} borderColor="divider">
+        <Typography variant="caption">{formatWatDateTime(item.created_at)} · {item.actor_name || '—'} · {item.action.replaceAll('_', ' ')}</Typography>
+        <Typography variant="subtitle2">
+          {trackingLabel(item.status_before)} → {trackingLabel(item.status_after)}
+          {' · Plan '}{planLabel(item.plan_before)} → {planLabel(item.plan_after)}
+          {item.closeout_revision != null && ` · Closeout #${item.closeout_revision}`}
+        </Typography>
+        <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{item.reason}</Typography>
+      </Box>)}
+      {history && history.total > 20 && <TablePagination component="div" count={history.total}
+        rowsPerPageOptions={[20, 50, 100]} page={page} rowsPerPage={size}
+        onPageChange={(_, next) => setPage(next)}
+        onRowsPerPageChange={event => { setPage(0); setSize(Number(event.target.value)) }} />}
+    </DialogContent>
+    <DialogActions>
+      {canExport && <Button disabled={!history?.total} onClick={() => void downloadFile(
+        `${path}/export?scope=${scope}`, 'status-history.csv',
+      ).catch(reason => setError(reason.message))}>Export CSV</Button>}
+      <Button onClick={onClose}>Close</Button>
+    </DialogActions>
+  </Dialog>
 }

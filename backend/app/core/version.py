@@ -1,2 +1,2 @@
 """Version of the browser-facing API contract."""
-API_VERSION = "0.48.0"
+API_VERSION = "0.49.0"
