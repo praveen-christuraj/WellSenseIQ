@@ -1,3 +1,4 @@
+import { api, body } from './api'
 import { exportCsv, exportPdf, exportXlsx, spreadsheetText, type ExportColumn } from './export'
 import { formatAmount, formatPrecise } from './invoiceCalculations'
 import { buildIdvsSheet, type IdvsSheet, type SheetCell } from './idvsSheet'
@@ -5,6 +6,20 @@ import { idvsSheet as sheetTokens } from '../designSystem'
 import { APPROVAL_STATUS_LABEL, INVOICE_STATUS_LABEL, SIGNATURE_LABELS, type Invoice, type InvoiceDashboard, type InvoiceDetail } from './invoiceProcessing'
 import { watNowFormatted } from './time'
 import { printable } from './printText'
+
+// Keep the browser contract aligned with InvoiceExportAudit.
+type InvoiceExportModule =
+  | 'register' | 'deleted' | 'deleted_entries' | 'dashboard' | 'configuration' | 'idvs'
+  | 'inbox' | 'payments' | 'reconciliation' | 'statements' | 'ageing' | 'analytics'
+  | 'exceptions' | 'workflow_tracker' | 'unified_register' | 'vendor_statements'
+
+export function recordInvoiceExport(module: InvoiceExportModule, format: 'csv' | 'xlsx' | 'pdf', recordCount: number, detail: string) {
+  return api<void>('/invoice-processing/export-audit', {
+    method: 'POST',
+    body: body({ module, format, record_count: recordCount, detail: Array.from(detail).slice(0, 200).join('') }),
+    action: 'Record the invoice export',
+  })
+}
 
 export const invoiceExportColumns: ExportColumn<Invoice>[] = [
   { header: 'IDVS Number', value: row => row.idvs_number }, { header: 'IDVS Date', value: row => row.idvs_date },

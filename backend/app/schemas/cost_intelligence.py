@@ -251,8 +251,8 @@ class IntelligenceOverview(BaseModel):
 
 class IntelligenceExportAudit(BaseModel):
     format: Literal["csv", "xlsx", "pdf"]
-    record_count: int = 0
-    sections: str = ""
+    record_count: int = Field(default=0, ge=0, le=2_147_483_647)
+    sections: str = Field(default="", max_length=320)
 
 
 AiReviewScope = Literal["portfolio", "well"]

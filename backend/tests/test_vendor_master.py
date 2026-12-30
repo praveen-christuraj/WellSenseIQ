@@ -240,6 +240,46 @@ def test_vendor_lifecycle_protects_orders_and_deleted_entries():
         assert [row["vendor_code"] for row in client.get("/api/v1/master-data/vendors", headers=headers).json()] == ["VEND-02"]
 
 
+def test_amendment_reserves_all_copies_or_rolls_back():
+    from app.models import WorkspaceStorageUsage
+    from app.services.storage_quota import reconcile
+
+    with TestClient(app) as client:
+        headers = login(client)
+        original = add_order(client, headers, add_vendor(client, headers)["id"])
+        files = [b"%PDF-1.4 original", b"%PDF-1.4 additional"]
+        for i, data in enumerate(files):
+            assert upload(client, headers, original["id"], f"file{i}.pdf", data).is_success
+        total = sum(map(len, files))
+        with SessionLocal() as db:
+            ledger = db.scalars(select(WorkspaceStorageUsage)).one()
+            org_id = ledger.organization_id
+            assert ledger.used_bytes == total
+            ledger.limit_bytes = total * 2 - 1
+            db.commit()
+
+        base = "/api/v1/master-data/po-so-orders"
+        url = f"{base}/{original['id']}/amendment"
+        payload = {"revision_note": "Carry forward both documents", "copy_documents": True}
+        assert client.post(url, json=payload, headers=headers).status_code == 413
+        orders = client.get(base, headers=headers).json()
+        assert [(o["id"], o["is_current"]) for o in orders] == [(original["id"], True)]
+        with SessionLocal() as db:
+            report = reconcile(db, org_id)
+            assert report["recorded"] == report["measured"] == total
+            db.get(WorkspaceStorageUsage, org_id).limit_bytes = total * 2
+            db.commit()
+
+        copied = client.post(url, json=payload, headers=headers)
+        assert copied.status_code == 201, copied.text
+        assert copied.json()["document_count"] == 2
+        payload["copy_documents"] = False
+        assert client.post(url, json=payload, headers=headers).status_code == 201
+        with SessionLocal() as db:
+            report = reconcile(db, org_id)
+            assert report["recorded"] == report["measured"] == total * 2
+
+
 def test_amendments_form_a_revision_chain_and_carry_files_forward():
     with TestClient(app) as client:
         headers = login(client)

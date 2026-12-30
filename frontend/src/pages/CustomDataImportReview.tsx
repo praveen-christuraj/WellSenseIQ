@@ -7,6 +7,7 @@ import {
   ArrowBackRounded, CheckCircleOutlineRounded, CloudUploadOutlined, DownloadRounded, TuneRounded,
 } from '@mui/icons-material'
 import { downloadFile } from '../lib/api'
+import { downloadCsv } from '../lib/export'
 import { useAuth } from '../context/AuthContext'
 import { PageHeading } from '../components/Common'
 import { ImportMapping, ImportResult } from '../components/custom-data/ImportMapping'
@@ -111,18 +112,12 @@ export default function CustomDataImportReview() {
   // built here; committed batches re-download their snapshot from the API.
   const downloadPreviewErrors = () => {
     if (!preview) return
-    const escape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`
-    const lines = [
-      'row,column,value,problem',
-      ...preview.errors.map(error =>
-        [error.row, error.label || error.column, error.value, error.problem].map(escape).join(',')),
-    ]
-    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' }))
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = 'import-problems.csv'
-    anchor.click()
-    URL.revokeObjectURL(url)
+    downloadCsv('import-problems.csv', [
+      ['row', 'column', 'value', 'problem'],
+      ...preview.errors.map(error => [
+        error.row, error.label || error.column || '', error.value ?? '', error.problem ?? '',
+      ]),
+    ])
   }
 
   if (!dataset && error && !busy) {

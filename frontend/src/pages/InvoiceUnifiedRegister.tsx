@@ -14,6 +14,8 @@ import { DataTable } from '../components/DataTable'
 import { SectionCard } from '../components/ui/SectionCard'
 import { CurrencyBalancesSummary, StageTag, StatusDimensionTag, formatMoneyCcy } from '../components/invoice/InvoiceStatusTags'
 import { useAuth } from '../context/AuthContext'
+import { recordInvoiceExport } from '../lib/invoiceExport'
+import { useExportReceipt } from '../lib/exportReceipt'
 import { api, body } from '../lib/api'
 import { exportCsv, exportXlsx, type ExportColumn } from '../lib/export'
 import { formatDate } from '../lib/invoiceCalculations'
@@ -59,6 +61,7 @@ const emptyFilters: Filters = {
 }
 
 export default function InvoiceUnifiedRegister() {
+  const receipt = useExportReceipt()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { can } = useAuth()
@@ -226,12 +229,15 @@ export default function InvoiceUnifiedRegister() {
       { header: 'On Hold', value: r => r.is_on_hold ? 'Yes' : 'No' },
       { header: 'Assigned To', value: r => r.assigned_user_name },
     ]
-    if (fmt === 'csv') exportCsv('unified-invoice-register.csv', items, cols)
-    else await exportXlsx('unified-invoice-register.xlsx', items, cols)
-    void api('/invoice-processing/export-audit', {
-      method: 'POST', silent: true,
-      body: body({ format: fmt, module: 'unified_register', record_count: items.length, detail: filters.lifecycle_stage || filters.search || 'all' }),
-    }).catch(() => undefined)
+    setError('')
+    try {
+      if (fmt === 'csv') exportCsv('unified-invoice-register.csv', items, cols)
+      else await exportXlsx('unified-invoice-register.xlsx', items, cols)
+    } catch (caught) {
+      setError((caught as Error).message)
+      return
+    }
+    await receipt.send(() => recordInvoiceExport('unified_register', fmt, items.length, filters.lifecycle_stage || filters.search || 'all'))
   }
 
   const columns = useMemo<ColDef<CanonicalInvoiceSummary>[]>(() => [
@@ -305,6 +311,7 @@ export default function InvoiceUnifiedRegister() {
         }
       />
 
+      {receipt.notice}
       {error && <ErrorMessage message={error} />}
       {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
 

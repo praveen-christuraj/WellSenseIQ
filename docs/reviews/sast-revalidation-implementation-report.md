@@ -94,3 +94,25 @@ The following controls apply to new decisions, including decisions by Owners. Th
 ### Local checks
 
 Five assistant checks, two Operations cases, two mud reconciliation cases, an invoice lifecycle and a delegated administrator case passed. Separate checks covered the historical migration and inventory, prior preparers and immediate import refusal. The isolated SQLite migration chain reached one head. Local API route inventory reported no dependency violations. The production frontend build passed with existing chunk-size and browser externalization warnings. No full suite, GitHub checks, production migration or live grant changes were performed.
+
+## Stage 4 — Export receipts, spreadsheet safety and storage budgets
+
+| IT notes | Implementation | Verification boundary |
+| --- | --- | --- |
+| 08.1–08.3 | Invoice pages share a typed receipt helper. The API accepts Unified Register and Vendor Statements. File generation precedes submission. A failed receipt stays visible with a retry action while the page remains mounted. | Each module accepted CSV and XLSX. An unknown module failed validation. Generation does not establish that the recipient saved a file. |
+| 08.4–08.6 | The browser creates a fresh key for each export and replays the original request on retry. The API derives a receipt ID, binds it to the actor, workspace, route, format, selection fingerprint and count, and writes the event and audit row in one transaction. A unique insert elects one writer. Cost Intelligence reports the generated sheets or PDF sections and counts data rows. | Counts remain explicitly client-reported for browser files. Report Builder retains its own server-counted workflow. Replaying a committed key returned success once per request with one stored outcome. Reuse across workspaces or with changed count or sections returned conflict. |
+| 20.1–20.3 | Custom dataset headers and text values use spreadsheet-safe output. Import-error downloads apply the same protection in the backend and browser. | Checked formula-like text, Unicode, quoting, multiline fields, negative numeric values, dates and error row references. |
+| 21.1 | PO/SO amendments lock active source documents, measure payload bytes in the database, reserve the aggregate and copy inside the amendment transaction. | Insufficient quota rolled back the amendment and usage change. Exact capacity and copying disabled were checked. |
+| 21.2 | The Stage 2 implementation already bounds the preview cache per worker, expires entries on lookup and invalidates them locally on deletion or purge. | Rechecked the preview case. Allow 16 MiB of cached PNG data per worker, up to 64 entries and five minutes of reuse. |
+
+### Deployment and historical records
+
+1. Deploy the API first, then refresh the web client. Earlier clients without a key get a separate receipt per submission. Only keyed requests provide replay protection. A page reload clears unsent browser retries. Do not infer or backfill missing historical export events from current rows.
+2. Pause attachment writes, including amendments, uploads and deletes. From the backend directory run `python -m app.services.storage_quota <workspace_id>` for each workspace. Review any differences, then run the same command with `--apply` for affected workspaces. Repeat the dry run to verify equality before resuming writes.
+3. Before rollout, verify simultaneous receipt submissions and competing amendment reservations on a disposable PostgreSQL 18 copy. No schema, database version, Compose or port changes are needed for this stage.
+
+### Local checks
+
+Focused SQLite API, amendment and preview cases, spreadsheet writer checks and browser-side security checks covered the changes. No production data, historical ledgers or deployment settings were changed.
+
+Six focused backend cases passed. The frontend production build and security checks passed. Vite retained the existing large chunk and browser externalization warnings. PostgreSQL concurrency checks and IT revalidation remain pending.

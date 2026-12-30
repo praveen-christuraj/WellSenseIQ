@@ -861,7 +861,7 @@ class InvoiceExportAudit(_Strict):
     module: Literal[
         "register", "deleted", "deleted_entries", "dashboard", "configuration", "idvs",
         "inbox", "payments", "reconciliation", "statements", "ageing", "analytics",
-        "exceptions", "workflow_tracker",
+        "exceptions", "workflow_tracker", "unified_register", "vendor_statements",
     ]
     format: ExportFormat
     record_count: int = Field(ge=0)

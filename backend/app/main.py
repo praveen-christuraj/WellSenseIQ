@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -21,6 +21,7 @@ from app.core.performance import CacheInvalidationMiddleware, RequestBudgetMiddl
 from app.core.logging import configure_logging
 from app.services import backup as backup_service
 from app.services.catalogue import CatalogueError
+from app.services.export_receipts import capture_export
 
 log = logging.getLogger("app")
 settings = get_settings()
@@ -57,6 +58,7 @@ app = FastAPI(
     description=settings.app_tagline,
     version=API_VERSION,
     lifespan=lifespan,
+    dependencies=[Depends(capture_export)],
     docs_url="/docs" if settings.docs_enabled else None,
     redoc_url="/redoc" if settings.docs_enabled else None,
     openapi_url="/openapi.json" if settings.docs_enabled else None,
@@ -66,7 +68,7 @@ app.add_middleware(
     allow_origins=settings.cors_origin_list,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Authorization", "Content-Type", "Accept"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "X-Export-Key"],
     expose_headers=["Retry-After", "X-Document-Page-Count"],
     max_age=600,
 )

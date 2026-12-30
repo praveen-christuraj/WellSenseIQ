@@ -7,8 +7,9 @@ import { IdvsSheet } from '../components/invoice/IdvsSheet'
 import { formatAmount, formatDate, formatPrecise, numeric } from '../lib/invoiceCalculations'
 import { SectionCard } from '../components/ui/SectionCard'
 import { useAuth } from '../context/AuthContext'
+import { useExportReceipt } from '../lib/exportReceipt'
 import { api, body, downloadFile, previewFile, uploadFiles } from '../lib/api'
-import { exportIdvs } from '../lib/invoiceExport'
+import { exportIdvs, recordInvoiceExport } from '../lib/invoiceExport'
 import { APPROVAL_STATUS_LABEL, INVOICE_STATUS_LABEL, MAX_ATTACHMENT_BYTES, SIGNATURE_LABELS, SIGNATURE_ROLES, SIGNATURE_SPACE, WORKFLOW_ACTION, formatFileSize, type ApprovalAction, type InvoiceAttachment, type InvoiceDetail, type SignatureRole, type WorkflowAction } from '../lib/invoiceProcessing'
 import { formatWatDateTime, watTodayIso } from '../lib/time'
 
@@ -16,6 +17,7 @@ const statusTone = (status: string): 'neutral' | 'success' | 'info' | 'warning' 
 const today = () => watTodayIso()
 
 export default function InvoiceDetailPage() {
+  const receipt = useExportReceipt()
   const { id = '' } = useParams()
   const navigate = useNavigate()
   const { can } = useAuth()
@@ -95,7 +97,7 @@ export default function InvoiceDetailPage() {
     setExportAnchor(null); setError('')
     try {
       await exportIdvs(invoice, format)
-      await api('/invoice-processing/export-audit', { method: 'POST', body: body({ module: 'idvs', format, record_count: 1, detail: invoice.idvs_number }) })
+      await receipt.send(() => recordInvoiceExport('idvs', format, 1, invoice.idvs_number))
     } catch (caught) { setError((caught as Error).message) }
   }
   const chooseFiles = (selected: File[]) => {
@@ -143,6 +145,7 @@ export default function InvoiceDetailPage() {
       {can('invoice-processing:export') && <Button variant="outlined" startIcon={<FileDownloadOutlined/>} onClick={event => setExportAnchor(event.currentTarget)}>Generate / export</Button>}
     </Stack>}/>
     <Menu anchorEl={exportAnchor} open={Boolean(exportAnchor)} onClose={() => setExportAnchor(null)}><MenuItem onClick={() => void runExport('pdf')}><PictureAsPdfOutlined fontSize="small"/>&nbsp; IDVS PDF</MenuItem><MenuItem onClick={() => void runExport('xlsx')}><Download fontSize="small"/>&nbsp; IDVS Excel</MenuItem><MenuItem onClick={() => void runExport('csv')}><Download fontSize="small"/>&nbsp; IDVS CSV</MenuItem></Menu>
+    {receipt.notice}
     {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}{notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
     <Paper variant="outlined" sx={{ mb: 2, px: 2 }}><Tabs value={tab} onChange={(_event, value) => setTab(value)} variant="scrollable"><Tab label="Generated IDVS"/><Tab label={`Digital approval (${invoice.approval_assignments.length})`}/><Tab label={`Tracking history (${invoice.history.length})`}/><Tab label={`Supporting documents (${invoice.attachments.length})`}/></Tabs></Paper>
     {tab === 0 && <Box display="grid" gap={2}>

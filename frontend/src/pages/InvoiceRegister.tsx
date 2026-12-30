@@ -7,6 +7,7 @@ import { FormDialog, PageHeading, Tag } from '../components/Common'
 import { DataTable } from '../components/DataTable'
 import { ImportDialog } from '../components/ImportDialog'
 import { useAuth } from '../context/AuthContext'
+import { recordInvoiceExport } from '../lib/invoiceExport'
 import { api, body } from '../lib/api'
 import type { ImportRow } from '../lib/export'
 import { formatAmount, formatDate, numeric } from '../lib/invoiceCalculations'
@@ -239,7 +240,7 @@ export default function InvoiceRegister({ deletedView = false }: { deletedView?:
       {showDeleted && can('invoice-processing:restore') && <Button size="small" onClick={() => setConfirm({ kind: 'restore', ids: selected.map(row => row.id) })}>Restore</Button>}
       {showDeleted && can('invoice-processing:permanent-delete') && <Button color="error" size="small" onClick={() => setConfirm({ kind: 'purge', ids: selected.map(row => row.id) })}>Delete permanently</Button>}
     </Stack></Paper>}
-    <DataTable rows={rows} columns={columns} selectable onSelectionChange={setSelected} selectionResetKey={`${showDeleted}-${query}`} fillHeight exportName={showDeleted ? 'deleted-idvs-register' : 'idvs-tracking-register'} canExport={can('invoice-processing:export')} onExport={async (format, count) => { await api('/invoice-processing/export-audit', { method: 'POST', body: body({ module: showDeleted ? 'deleted_entries' : 'idvs', format, record_count: count, detail: query }) }) }} searchPlaceholder="Quick search IDVS, invoice, vendor, PO/SO, block…"/>
+    <DataTable rows={rows} columns={columns} selectable onSelectionChange={setSelected} selectionResetKey={`${showDeleted}-${query}`} fillHeight exportName={showDeleted ? 'deleted-idvs-register' : 'idvs-tracking-register'} canExport={can('invoice-processing:export')} onExport={(format, count) => recordInvoiceExport(showDeleted ? 'deleted_entries' : 'idvs', format, count, query)} searchPlaceholder="Quick search IDVS, invoice, vendor, PO/SO, block…"/>
     {loading && <Typography color="text.secondary">Loading invoice register…</Typography>}
     <ImportDialog open={importOpen} onClose={() => setImportOpen(false)} title="Import IDVS invoices" subtitle="Repeat the invoice header on each line to create one multi-line IDVS. The preview shows the first 50 rows; reference and calculation errors identify the spreadsheet row." headers={INVOICE_IMPORT_HEADERS} optionalHeaders={INVOICE_IMPORT_OPTIONAL} sample={INVOICE_IMPORT_SAMPLE} templateName="idvs-invoice-import" onRows={importRows}/>
     <FormDialog open={Boolean(workflow)} onClose={() => setWorkflow(null)} onSubmit={() => void runWorkflow()} busy={busy} dirty={Boolean(actionRemarks || paymentReference)} title={actionLabel} subtitle={`${workflow?.rows.length ?? 0} selected IDVS record(s). Enter only the tracking date and optional remarks; EPICOR itself remains external.`} submitLabel={actionLabel}>

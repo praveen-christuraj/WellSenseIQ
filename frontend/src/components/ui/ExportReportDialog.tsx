@@ -45,7 +45,7 @@ export function ExportReportDialog({ open, onClose, figures, buildDocument, onEx
     orientation: 'landscape' | 'portrait'
   }) => ReportDocument | Promise<ReportDocument>
   /** Audit hook, called once per completed export. */
-  onExport?: (format: 'pdf', recordCount: number) => Promise<void> | void
+  onExport?: (format: 'pdf', recordCount: number, sectionTitles: string[]) => Promise<void> | void
   fileName: string
   title?: string
 }) {
@@ -88,7 +88,7 @@ export function ExportReportDialog({ open, onClose, figures, buildDocument, onEx
       await exportReportPdf({ ...report, fileName })
       await onExport?.('pdf', report.sections.reduce(
         (sum, section) => sum + (section.tables ?? []).reduce((count, table) => count + table.body.length, 0), 0,
-      ))
+      ), report.sections.map(section => section.title))
       setProgress('')
       onClose()
     } catch (caught) {

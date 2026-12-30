@@ -1871,26 +1871,39 @@ def create_amendment(
 
     copied = 0
     if data.copy_documents:
-        for document in db.scalars(
-            select(OrderDocument).where(
+        from app.services.storage_quota import reserve_storage
+
+        # Lock the exact copy set and reserve its actual byte count before
+        # copying. The revision and ledger share one commit (or rollback).
+        documents = db.execute(
+            select(OrderDocument, func.length(OrderDocument.content))
+            .where(
                 OrderDocument.order_id == source.id,
                 OrderDocument.organization_id == user.organization_id,
                 OrderDocument.is_deleted.is_(False),
             )
-        ).all():
+            .order_by(OrderDocument.id)
+            .with_for_update()
+        ).all()
+        reserve_storage(db, user.organization_id, sum(size for _, size in documents))
+        for document, size in documents:
             db.add(
                 OrderDocument(
                     organization_id=user.organization_id,
                     order_id=amendment.id,
                     file_name=document.file_name,
                     content_type=document.content_type,
-                    size_bytes=document.size_bytes,
+                    size_bytes=size,
                     checksum_sha256=document.checksum_sha256,
                     document_kind="amendment_copy" if document.document_kind == "po_copy" else document.document_kind,
                     label=document.label,
                     description=document.description,
                     revision_number=amendment.revision_number,
-                    content=bytes(document.content),
+                    # Keep the payload inside the database.
+                    content=select(OrderDocument.content).where(
+                        OrderDocument.id == document.id,
+                        OrderDocument.organization_id == user.organization_id,
+                    ).scalar_subquery(),
                     uploaded_by_user_id=user.id,
                     uploaded_by_name=user.full_name,
                 )

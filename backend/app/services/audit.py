@@ -15,6 +15,7 @@ from fastapi import Request
 from sqlalchemy.orm import Session
 from app.core.request_security import client_ip
 from app.models import AuditLog, User
+from app.services.export_receipts import acknowledge
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
@@ -47,9 +48,11 @@ def record(
 ) -> AuditLog:
     """Append an audit entry. The caller commits; failures roll back with the change."""
     ip, agent = _request_meta(request)
-    # Legacy grid receipts describe a client assertion, never server delivery.
-    if (request is not None and entity_type != "report_builder"
+    # A browser reports file generation. It cannot prove delivery.
+    payload = None
+    if (request is not None and action in {"export", "print"} and entity_type != "report_builder"
             and request.url.path.rstrip("/").endswith(("/export-audit", "/cost-intelligence/exports"))):
+        payload = getattr(request.state, "export_payload", None)
         summary = f"[client_generated, client-reported count] {summary}"
     entry = AuditLog(
         organization_id=organization_id,
@@ -64,5 +67,7 @@ def record(
         ip_address=ip[:45],
         user_agent=agent,
     )
+    if request is not None and payload is not None:
+        return acknowledge(db, request, entry, payload)
     db.add(entry)
     return entry

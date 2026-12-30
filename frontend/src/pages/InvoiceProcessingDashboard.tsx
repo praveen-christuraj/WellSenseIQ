@@ -10,17 +10,19 @@ import { SectionCard } from '../components/ui/SectionCard'
 import { StatCard } from '../components/ui/StatCard'
 import { InvoiceControlCentreBand } from '../components/invoice/InvoiceControlCentreBand'
 import { useAuth } from '../context/AuthContext'
-import { api, body } from '../lib/api'
+import { useExportReceipt } from '../lib/exportReceipt'
+import { api } from '../lib/api'
 import { chartPalette } from '../designSystem'
 import { useColorMode } from '../context/ThemeContext'
 import { formatAmount, formatDate } from '../lib/invoiceCalculations'
 import { APPROVAL_STATUS_LABEL, INVOICE_STATUS_LABEL, SIGNATURE_LABELS, type ApprovalQueueItem, type ApprovalStageRow, type InvoiceDashboard } from '../lib/invoiceProcessing'
-import { exportInvoiceDashboardPdf } from '../lib/invoiceExport'
+import { exportInvoiceDashboardPdf, recordInvoiceExport } from '../lib/invoiceExport'
 
 const toneForStatus = (status: string): 'neutral' | 'success' | 'info' | 'warning' | 'error' =>
   status === 'paid' || status === 'approved' ? 'success' : status === 'draft' ? 'neutral' : status === 'submitted' || status === 'sent_to_accounts' ? 'info' : 'warning'
 
 export default function InvoiceProcessingDashboard() {
+  const receipt = useExportReceipt()
   const navigate = useNavigate()
   const { can } = useAuth()
   const theme = useTheme()
@@ -74,16 +76,23 @@ export default function InvoiceProcessingDashboard() {
   }
   const exportPdf = async () => {
     if (!data) return
-    exportInvoiceDashboardPdf(data, currency || total?.currency_code || '')
-    await api('/invoice-processing/export-audit', { method: 'POST', body: body({ module: 'dashboard', format: 'pdf', record_count: data.total_invoices, detail: currency || total?.currency_code || 'all currencies' }) })
+    setError('')
+    try {
+      await exportInvoiceDashboardPdf(data, currency || total?.currency_code || '')
+    } catch (caught) {
+      setError((caught as Error).message)
+      return
+    }
+    await receipt.send(() => recordInvoiceExport('dashboard', 'pdf', data.total_invoices, currency || total?.currency_code || 'all currencies'))
   }
   return <Box>
     <PageHeading eyebrow="Commercial Control" title="Invoice Processing" subtitle="From invoice receipt and verification through EPICOR tracking—without losing the commercial detail behind every IDVS." action={<Stack direction="row" gap={1} flexWrap="wrap">
       <Button variant="outlined" startIcon={<AssessmentOutlined/>} onClick={() => navigate('/invoice-processing/register')}>IDVS register</Button>
       {can('invoice-processing:configure') && <Button variant="outlined" startIcon={<SettingsOutlined/>} onClick={() => navigate('/invoice-processing/configuration')}>Configuration</Button>}
-      <Button variant="outlined" startIcon={<FileDownloadOutlined/>} disabled={!data} onClick={() => void exportPdf()}>Export PDF</Button>
+      {can('invoice-processing:export') && <Button variant="outlined" startIcon={<FileDownloadOutlined/>} disabled={!data} onClick={() => void exportPdf()}>Export PDF</Button>}
       {can('invoice-processing:create') && <Button variant="contained" startIcon={<Add/>} onClick={() => navigate('/invoice-processing/idvs/new')}>New IDVS</Button>}
     </Stack>}/>
+    {receipt.notice}
     {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
     <InvoiceControlCentreBand />
     <Paper variant="outlined" sx={{ p: 1.5, mb: 2, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>

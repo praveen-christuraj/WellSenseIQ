@@ -10,13 +10,16 @@ import { SectionCard } from '../components/ui/SectionCard'
 import { StatCard } from '../components/ui/StatCard'
 import { StageTag, StatusDimensionTag, formatMoneyCcy } from '../components/invoice/InvoiceStatusTags'
 import { useAuth } from '../context/AuthContext'
-import { api, body } from '../lib/api'
+import { recordInvoiceExport } from '../lib/invoiceExport'
+import { useExportReceipt } from '../lib/exportReceipt'
+import { api } from '../lib/api'
 import { exportCsv, exportXlsx, type ExportColumn } from '../lib/export'
 import { formatAmount, formatDate } from '../lib/invoiceCalculations'
 import { buildQuery, humanize, type VendorStatement, type VendorStatementLine } from '../lib/invoiceManagement'
 import type { InvoiceReference } from '../lib/invoiceProcessing'
 
 export default function InvoiceVendorStatements() {
+  const receipt = useExportReceipt()
   const navigate = useNavigate()
   const { can } = useAuth()
   const [refData, setRefData] = useState<InvoiceReference | null>(null)
@@ -69,12 +72,15 @@ export default function InvoiceVendorStatements() {
       { header: 'Stage', value: r => humanize(r.lifecycle_stage) },
     ]
     const base = `vendor-statement-${stmt.vendor_code}-${stmt.currency_code || 'ALL'}`
-    if (fmt === 'csv') exportCsv(`${base}.csv`, stmt.lines, cols)
-    else await exportXlsx(`${base}.xlsx`, stmt.lines, cols)
-    void api('/invoice-processing/export-audit', {
-      method: 'POST', silent: true,
-      body: body({ format: fmt, module: 'vendor_statements', record_count: stmt.lines.length, detail: `${stmt.vendor_code} ${stmt.currency_code}` }),
-    }).catch(() => undefined)
+    setError('')
+    try {
+      if (fmt === 'csv') exportCsv(`${base}.csv`, stmt.lines, cols)
+      else await exportXlsx(`${base}.xlsx`, stmt.lines, cols)
+    } catch (caught) {
+      setError((caught as Error).message)
+      return
+    }
+    await receipt.send(() => recordInvoiceExport('vendor_statements', fmt, stmt.lines.length, `${stmt.vendor_code} ${stmt.currency_code}`))
   }
 
   const cols = useMemo<ColDef<VendorStatementLine>[]>(() => [
@@ -123,6 +129,7 @@ export default function InvoiceVendorStatements() {
         }
       />
 
+      {receipt.notice}
       {error && <ErrorMessage message={error} />}
 
       <Paper variant="outlined" sx={{ p: 1.5, borderRadius: '8px', borderColor: 'divider' }}>

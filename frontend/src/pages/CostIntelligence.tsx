@@ -21,6 +21,7 @@ import { Caution, RestoreCautions } from '../components/ui/Caution'
 import { useAuth } from '../context/AuthContext'
 import { useColorMode } from '../context/ThemeContext'
 import { chartPalette } from '../designSystem'
+import { useExportReceipt } from '../lib/exportReceipt'
 import { api, body } from '../lib/api'
 import { chartData, chartDrillHandler, chartRowId } from '../lib/chartInteraction'
 
@@ -56,6 +57,7 @@ const plottedWell = (row: IntelligenceWell) => chartRowId('ci-well', row.well_id
  * point that selects a well carries that well's identity (never its position).
  */
 export default function CostIntelligence() {
+  const receipt = useExportReceipt()
   const { can } = useAuth()
   const navigate = useNavigate()
   const theme = useTheme()
@@ -280,12 +282,11 @@ export default function CostIntelligence() {
   const trendAvailable = days.some(row => row.cusum_up !== null)
 
   // ---- export ----------------------------------------------------------------
-  const recordExport = async (format: 'csv' | 'xlsx' | 'pdf', recordCount: number) => {
-    await api('/cost-intelligence/exports', {
-      method: 'POST', body: body({ format, record_count: recordCount, sections: sections.join(',') }),
+  const recordExport = (format: 'csv' | 'xlsx' | 'pdf', recordCount: number, exportedSections: string[]) =>
+    receipt.send(() => api('/cost-intelligence/exports', {
+      method: 'POST', body: body({ format, record_count: recordCount, sections: exportedSections.map(title => Array.from(title).slice(0, 40).join('')).join(',') }),
       action: 'Record the export',
-    })
-  }
+    }))
   const findingRecord = (row: IntelligenceFinding) => ({
     severity: SEVERITY_LABEL[row.severity], subject: CATEGORY_LABEL[row.category], well: row.well_code,
     cost_date: row.cost_date ?? '', finding: row.title, detail: row.detail, amount: row.amount ?? '',
@@ -314,7 +315,7 @@ export default function CostIntelligence() {
     { key: 'notes', label: 'Notes', numeric: true }, { key: 'summary', label: 'Summary' },
   ]
   const exportFile = async (format: 'xlsx' | 'csv') => {
-    setExportAnchor(null); setError('')
+    setExportAnchor(null); setError(''); setNotice('')
     try {
       const rows = findings.map(findingRecord)
       if (format === 'xlsx') {
@@ -348,11 +349,13 @@ export default function CostIntelligence() {
           )
         }
         await writeWorkbook('cost-intelligence.xlsx', sheets)
+        // Each detail sheet contains one header followed by the exported records.
+        await recordExport(format, sheets.reduce((n, sheet) => n + sheet.rows.length - 1, 0), sheets.map(sheet => sheet.name))
       } else {
         exportCostFindingsCsv(rows, findingColumns)
+        await recordExport(format, rows.length, ['Findings'])
       }
-      await recordExport(format, rows.length)
-      setNotice(`Exported ${rows.length} finding(s) as ${format.toUpperCase()}.`)
+      setNotice(`Generated a ${format.toUpperCase()} file with ${rows.length} finding(s).`)
     } catch (caught) { setError((caught as Error).message) }
   }
 
@@ -526,6 +529,7 @@ export default function CostIntelligence() {
       <MenuItem onClick={() => void exportFile('csv')}><DownloadRounded fontSize="small" sx={{ mr: 1 }}/>CSV (findings as filtered)</MenuItem>
     </Menu>
 
+    {receipt.notice}
     <ErrorMessage message={error}/>
     {notice && <Alert severity="success" onClose={() => setNotice('')} sx={{ mb: 2 }}>{notice}</Alert>}
 
@@ -895,7 +899,7 @@ export default function CostIntelligence() {
       onClose={() => setExportOpen(false)}
       figures={FIGURES}
       buildDocument={buildDocument}
-      onExport={(format, recordCount) => recordExport(format, recordCount)}
+      onExport={recordExport}
       fileName="cost-intelligence-report"
       title="Export the Cost Intelligence report"
     />

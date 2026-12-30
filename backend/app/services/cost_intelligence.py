@@ -568,7 +568,7 @@ def record_export(db: Session, user: User, *, fmt: str, record_count: int, secti
         db, organization_id=user.organization_id, actor=user, action="export", entity_type="cost_intelligence",
         entity_label="Cost Intelligence",
         summary=f"Exported the Cost Intelligence report as {fmt.upper()} ({record_count} rows"
-                + (f"; sections: {sections[:200]}" if sections else "") + ")",
+                + (f"; sections: {sections}" if sections else "") + ")",
         request=request,
     )
     db.commit()

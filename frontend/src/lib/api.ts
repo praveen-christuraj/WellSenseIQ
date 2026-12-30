@@ -123,6 +123,23 @@ async function renew(): Promise<boolean> {
 }
 
 export async function api<T>(path: string, options: ApiOptions = {}, retry = true): Promise<T> {
+  const route = path.split('?')[0].replace(/\/$/, '')
+  if (options.method?.toUpperCase() === 'POST' && route !== '/report-builder/export-audit'
+      && (route.endsWith('/export-audit') || route === '/cost-intelligence/exports')) {
+    const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+    const original = { ...options, headers: { ...options.headers, 'X-Export-Key': key } }
+    const submit = () => requestApi<T>(path, original, false)
+    try {
+      return await submit()
+    } catch (error) {
+      if (error instanceof ApiError) error.retryReceipt = submit
+      throw error
+    }
+  }
+  return requestApi<T>(path, options, retry)
+}
+
+async function requestApi<T>(path: string, options: ApiOptions, retry: boolean): Promise<T> {
   const { action, silent, ...request } = options
   const headers: Record<string, string> = { ...(request.headers as Record<string, string> || {}) }
   if (request.body) headers['Content-Type'] = 'application/json'
@@ -184,6 +201,7 @@ export async function api<T>(path: string, options: ApiOptions = {}, retry = tru
 // returned (for example one line per invalid estimate row), so pages can list them.
 // `code` tags a machine-recognisable failure class when one applies.
 export class ApiError extends Error {
+  retryReceipt?: () => Promise<unknown>
   status: number
   details: string[]
   action?: string

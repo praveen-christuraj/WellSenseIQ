@@ -113,6 +113,22 @@ try {
   assert.equal(reload.getAccessToken(), 'fresh')
   assert.deepEqual(calls.slice(-2), ['/api/v1/auth/logout', '/api/v1/auth/login'])
   assert(![...storage.values()].includes('fresh'))
+  const attempts = []
+  globalThis.fetch = async (path, request) => {
+    attempts.push([path, request.headers['X-Export-Key'], request.body])
+    if (attempts.length === 1) throw new Error('lost acknowledgement')
+    return new Response(null, { status: 204 })
+  }
+  const submit = () => reload.api('/invoice-processing/export-audit', {
+    method: 'POST', silent: true, body: JSON.stringify({ module: 'unified_register', format: 'csv', record_count: 4 }),
+  })
+  const failure = await submit().catch(error => error)
+  await failure.retryReceipt()
+  await submit()
+  assert.match(attempts[0][1], /^[0-9a-f]{32}$/)
+  assert.deepEqual(attempts[0], attempts[1])
+  assert.notEqual(attempts[1][1], attempts[2][1])
+  console.log('Export retry reused the original key and body. A separate export received a new key.')
   console.log('Session checks passed (late refresh, offline sign-out, reload and retry).')
 } finally {
   await unlink(authUrl)

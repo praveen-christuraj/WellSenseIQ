@@ -71,7 +71,7 @@ export function exportCostFindingsCsv(rows: Record<string, string | number | nul
   ])
 }
 
-function downloadCsv(filename: string, cells: (string | number)[][]) {
+export function downloadCsv(filename: string, cells: (string | number)[][]) {
   const csv = cells.map(line => line.map(csvCell).join(',')).join('\r\n')
   download(filename, 'text/csv;charset=utf-8', '\uFEFF' + csv)
 }

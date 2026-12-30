@@ -30,6 +30,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app.core.spreadsheets import safe_csv_cell
 from app.models import CustomDataset, CustomDatasetImport, CustomDatasetRow
 from app.models.custom_data import MAX_ERROR_SNAPSHOT, MAX_ROWS_PER_DATASET, MAX_ROWS_PER_IMPORT
 from app.services import audit
@@ -564,8 +565,8 @@ def export_errors_csv(db: Session, user: Any, dataset_id: str, batch_id: str):
     writer.writerow(["file_row", "column", "label", "value", "problem"])
     for item in errors:
         writer.writerow([
-            item.get("row", ""), item.get("column", ""), item.get("label", ""),
-            item.get("value", ""), item.get("problem", ""),
+            safe_csv_cell(item.get(field, ""))
+            for field in ("row", "column", "label", "value", "problem")
         ])
     safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(batch.file_name or "import").stem)[:60] or "import"
     return Response(

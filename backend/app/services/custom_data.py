@@ -42,6 +42,7 @@ from sqlalchemy import (
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.spreadsheets import safe_csv_cell
 from app.models import (
     Block,
     CustomDataset,
@@ -1410,7 +1411,7 @@ def export_rows(db: Session, user: Any, dataset_id: str, query: Any, fmt: str, r
     dataset = _dataset_or_404(db, user, dataset_id)
     columns = _columns_of(db, dataset)
     items = fetch_all_rows(db, user, dataset_id, query)
-    labels = [column.label for column in columns]
+    labels = [safe_csv_cell(column.label) for column in columns]
     safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", dataset.name)[:80] or "dataset"
     if fmt == "csv":
         buffer = io.StringIO()
@@ -1460,7 +1461,7 @@ def _export_cell(value: Any, column: CustomDatasetColumn) -> Any:
         return "Yes" if value else "No"
     if column.data_type == "number" and isinstance(value, (int, float)):
         return round(float(value), column.decimals)
-    return value
+    return safe_csv_cell(value)
 
 
 def fetch_all_rows(db: Session, user: Any, dataset_id: str, query: Any) -> list[dict]:

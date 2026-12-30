@@ -1,3 +1,4 @@
+import { useExportReceipt } from '../lib/exportReceipt'
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Alert, Box, Button, Checkbox, Chip, Collapse, Divider, IconButton, InputAdornment, Menu, MenuItem, Paper, TextField, Tooltip, Typography } from '@mui/material'
 import { AddRounded, CloseRounded, DensityMediumRounded, DensitySmallRounded, DownloadRounded, FilterListRounded, SearchRounded, UploadRounded, ViewColumnOutlined } from '@mui/icons-material'
@@ -117,7 +118,7 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
   const [columnsAnchor, setColumnsAnchor] = useState<null | HTMLElement>(null)
   const [hiddenFields, setHiddenFields] = useState<ReadonlySet<string>>(() => new Set())
   const [exportBusy, setExportBusy] = useState(false)
-  const [pendingAudit, setPendingAudit] = useState<{ send: () => Promise<void> | void } | null>(null)
+  const { send: sendAudit, notice, pending: pendingAudit } = useExportReceipt()
   const [exportError, setExportError] = useState('')
   const [pageSize, setPageSize] = useState(20)
   // Row density is a per-browser preference, shared by every register: 42px
@@ -312,18 +313,6 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
     setHiddenFields(new Set())
   }
 
-  const sendAudit = async (send: () => Promise<void> | void) => {
-    setExportBusy(true)
-    try {
-      await send()
-      setPendingAudit(null)
-    } catch {
-      setPendingAudit({ send })
-    } finally {
-      setExportBusy(false)
-    }
-  }
-
   const doExport = async (kind: 'csv' | 'xlsx' | 'pdf') => {
     setExportAnchor(null)
     if (pendingAudit || exportBusy) return
@@ -445,12 +434,7 @@ export function DataTable<T extends object>({ rows, columns, rowKey = 'id', sear
         <Button size="small" color="inherit" onClick={() => { setSearch(''); clearFilters() }} sx={{ minWidth: 0, py: 0, fontSize: 11.5 }}>Clear all</Button>
       </Box>}
     </Box>
-    {pendingAudit && canExport && <Alert severity="warning" sx={{ mx: 1.75, mt: 1.25 }} action={<>
-      <Button disabled={exportBusy} onClick={() => void sendAudit(pendingAudit.send)}>Retry receipt</Button>
-      <Button disabled={exportBusy} onClick={() => setPendingAudit(null)}>Dismiss</Button>
-    </>}>
-      File generated. Audit confirmation failed. Retrying only sends the receipt and may duplicate an entry if the response was lost.
-    </Alert>}
+    {canExport && notice}
     {exportError && <Alert severity="error" onClose={() => setExportError('')} sx={{ mx: 1.75, mt: 1.25 }}>{exportError}</Alert>}
     <Collapse in={filtersOpen} unmountOnExit timeout={Number.parseInt(motion.enterDuration, 10)}>
       <Box sx={{ px: 1.5, py: 1.5, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.default' }}>
