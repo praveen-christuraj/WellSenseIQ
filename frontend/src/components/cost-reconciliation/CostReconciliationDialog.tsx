@@ -74,7 +74,6 @@ type Props = {
   existingRecord?: CostReconciliationOut | null
   /** Pre-switch stage to `actual_invoice` for fast Proforma -> Actual upgrade. */
   upgradeProforma?: boolean
-  canFinalize: boolean
 }
 
 export function CostReconciliationDialog({
@@ -86,7 +85,6 @@ export function CostReconciliationDialog({
   item,
   existingRecord,
   upgradeProforma = false,
-  canFinalize,
 }: Props) {
   const existing = existingRecord ?? item?.reconciliation ?? null
   const isNewInvoiceOnly = !item && !existing
@@ -125,7 +123,6 @@ export function CostReconciliationDialog({
   const [linkedInvoiceId, setLinkedInvoiceId] = useState<string | null>(null)
   const [vendorId, setVendorId] = useState<string | null>(null)
   const [remarks, setRemarks] = useState('')
-  const [saveAndFinalize, setSaveAndFinalize] = useState(false)
 
   // Async state
   const [itemDates, setItemDates] = useState<CostReconciliationItemDatesOut | null>(null)
@@ -160,7 +157,6 @@ export function CostReconciliationDialog({
     setPreview(null)
     setShowAllocations(false)
     setConfirmModeSwitch(false)
-    setSaveAndFinalize(false)
 
     const defaultAfe = existing?.afe_id || item?.afe_id || workspace.afe_id || workspace.afes[0]?.id || ''
     const afeObj = workspace.afes.find(a => a.id === defaultAfe) ?? workspace.afes[0]
@@ -370,7 +366,7 @@ export function CostReconciliationDialog({
       }))
   }, [dateDrafts, inputCurrency, exchangeRate, usdExchangeRate, invoiceStage, invoiceNumber, invoiceDate])
 
-  const buildCreatePayload = (forFinalize: boolean): CostReconciliationCreatePayload => {
+  const buildCreatePayload = (): CostReconciliationCreatePayload => {
     const unplannedId = sectionKey.startsWith('unplan:') ? sectionKey.slice(7) : null
     const holeSecId = sectionKey.startsWith('plan:') ? sectionKey.slice(5) : null
     const effKind =
@@ -410,7 +406,7 @@ export function CostReconciliationDialog({
       vendor_id: vendorId,
       remarks: remarks.trim(),
       unplanned_mud_type: needsFluid ? unplannedFluid : undefined,
-      finalize: forFinalize,
+      finalize: false,
     }
   }
 
@@ -420,7 +416,7 @@ export function CostReconciliationDialog({
     if (mode === 'date_wise' && builtDateLines.length === 0) return
     setPreviewLoading(true)
     try {
-      const payload = buildCreatePayload(false)
+      const payload = buildCreatePayload()
       const res = await costReconciliationApi.preview({
         ...payload,
         remarks: payload.remarks || 'Preview calculation',
@@ -462,13 +458,12 @@ export function CostReconciliationDialog({
       linkedInvoiceId,
       vendorId,
       remarks,
-      saveAndFinalize,
     }),
     [
       afeId, costGroup, targetKind, serviceId, consumableCategory, consumableId, sectionKey,
       mode, allocationMethod, effectiveDate, inputCurrency, exchangeRate, usdExchangeRate,
       lumpSumAmount, unplannedFluid, mudShares, invoiceTotal, dateDrafts, invoiceStage, proformaRef, proformaAmount, invoiceNumber,
-      invoiceDate, linkedInvoiceId, vendorId, remarks, saveAndFinalize,
+      invoiceDate, linkedInvoiceId, vendorId, remarks,
     ],
   )
   const dirty = useFormDirty(formSnapshot, open)
@@ -520,7 +515,6 @@ export function CostReconciliationDialog({
 
     setBusy(true)
     try {
-      const doFinalize = Boolean(saveAndFinalize && canFinalize)
       let saved: CostReconciliationOut
       if (existing) {
         saved = await costReconciliationApi.update(existing.id, {
@@ -542,10 +536,10 @@ export function CostReconciliationDialog({
           linked_invoice_id: linkedInvoiceId,
           vendor_id: vendorId,
           remarks: remarks.trim(),
-          finalize: doFinalize,
+          finalize: false,
         })
       } else {
-        const payload = buildCreatePayload(doFinalize)
+        const payload = buildCreatePayload()
         if (item?.item_kind === 'mud_section') payload.expected_technical = item.recorded_amount
         if (shares.length) {
           if (!invoiceNumber.trim() || !invoiceTotal.trim() || Math.abs(allocated - num(invoiceTotal)) >= 0.0005) {
@@ -624,8 +618,8 @@ export function CostReconciliationDialog({
       onClose={onClose}
       onSubmit={handleSubmit}
       busy={busy}
-      busyLabel={saveAndFinalize ? 'Saving & finalizing...' : 'Saving...'}
-      submitLabel={saveAndFinalize && canFinalize ? 'Save & finalize' : existing ? 'Update draft' : 'Save draft'}
+      busyLabel="Saving..."
+      submitLabel={existing ? 'Update draft' : 'Save draft'}
       submitDisabled={isFinalizedLocked || workspace.is_frozen}
       maxWidth="lg"
       dirty={dirty}
@@ -1112,7 +1106,7 @@ export function CostReconciliationDialog({
           </Grid>
         </Box>
 
-        {/* Live server preview + Save & finalize option */}
+        {/* Live server preview */}
         <Box display="flex" flexWrap="wrap" alignItems="center" justifyContent="space-between" gap={1.5}>
           <Box display="flex" alignItems="center" gap={1}>
             <Button
@@ -1130,21 +1124,10 @@ export function CostReconciliationDialog({
               </Button>
             )}
           </Box>
-          {canFinalize && !isFinalizedLocked && (
-            <FormControlLabel
-              control={
-                <Checkbox
-                  size="small"
-                  checked={saveAndFinalize}
-                  onChange={e => setSaveAndFinalize(e.target.checked)}
-                />
-              }
-              label={
-                <Typography fontSize={12.5} fontWeight={700}>
-                  Save &amp; finalize immediately
-                </Typography>
-              }
-            />
+          {!isFinalizedLocked && (
+            <Typography variant="body2" color="text.secondary">
+              Save a draft for a separate authorized reviewer to finalize.
+            </Typography>
           )}
         </Box>
 

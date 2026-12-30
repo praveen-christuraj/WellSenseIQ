@@ -552,6 +552,7 @@ class OpsReportOut(_Strict):
     reopen_reason: str = ""
     submitted_at: datetime | None = None
     submitted_by: str = ""
+    submitted_by_user_id: str | None = None
     approved_at: datetime | None = None
     approved_by: str = ""
     baseline_plan_id: str | None = None

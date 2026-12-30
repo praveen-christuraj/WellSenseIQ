@@ -632,6 +632,7 @@ class InvoiceAdjustment(InvoiceRecord):
     adjustment_date: Mapped[date] = mapped_column(Date, nullable=False)
     reference_number: Mapped[str] = mapped_column(String(150), default="", server_default="", nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="pending", server_default="pending", nullable=False)
+    created_by_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     approved_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     approved_by_name: Mapped[str] = mapped_column(String(160), default="", server_default="", nullable=False)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

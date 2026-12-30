@@ -268,7 +268,6 @@ def create_entry(payload: CostReconciliationCreate, request: Request, db: Db, us
         db,
         user,
         payload,
-        can_finalize=_has_permission(user, "daily-cost:reconcile-finalize"),
         can_read_invoices=_has_permission(user, "invoice-processing:read"),
         request=request,
     )
@@ -291,7 +290,6 @@ def update_entry(
         user,
         entry_id,
         payload,
-        can_finalize=_has_permission(user, "daily-cost:reconcile-finalize"),
         can_read_invoices=_has_permission(user, "invoice-processing:read"),
         request=request,
     )
@@ -420,7 +418,6 @@ def import_reconciliations(
         db,
         user,
         payload,
-        can_finalize=_has_permission(user, "daily-cost:reconcile-finalize"),
         request=request,
     )
 

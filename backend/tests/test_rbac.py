@@ -195,7 +195,17 @@ def test_delete_user_requires_permission_and_protects_owners():
         manager = {"Authorization": f"Bearer {manager_token}"}
         assert client.delete(f"/api/v1/users/{target_id}", headers=manager).status_code == 403
         assert client.put(f"/api/v1/roles/{role_id}/permissions", headers=north,
-                          json={"ids": [permissions["users:read"], permissions["users:delete"]]}).status_code == 200
+                          json={"ids": [permissions["users:read"], permissions["users:delete"], permissions["assignments:write"]]}).status_code == 200
         assert client.delete(f"/api/v1/users/{second_owner_id}", headers=manager).status_code == 403
         assert client.delete(f"/api/v1/users/{manager_id}", headers=manager).status_code == 403
+        higher = client.post("/api/v1/roles", headers=north, json={"name": "Senior"}).json()["id"]
+        assert client.put(f"/api/v1/roles/{higher}/permissions", headers=north,
+                          json={"ids": [permissions["roles:update"]]}).status_code == 200
+        senior = client.post("/api/v1/users", headers=north, json={
+            "email": "senior@example.com", "full_name": "Senior", "password": "Senior-secret-123!",
+            "role_ids": [higher],
+        }).json()["id"]
+        assert client.delete(f"/api/v1/users/{senior}", headers=manager).status_code == 403
+        assert client.post(f"/api/v1/roles/{higher}/apply-template", headers=manager,
+                           json={"template": "invoice-checker", "mode": "replace"}).status_code == 403
         assert client.delete(f"/api/v1/users/{target_id}", headers=manager).status_code == 204

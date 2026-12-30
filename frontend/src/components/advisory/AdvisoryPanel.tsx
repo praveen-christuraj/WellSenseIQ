@@ -113,7 +113,7 @@ export default function AdvisoryPanel({
 }: {
   advice: AdviceRecord[]
   onDismiss: (id: string) => void
-  onRefresh: () => void
+  onRefresh?: () => void
   refreshing?: boolean
   error?: string
   notice?: string
@@ -128,11 +128,11 @@ export default function AdvisoryPanel({
             ? 'Nothing to explain yet.'
             : `${advice.length} item${advice.length === 1 ? '' : 's'}${warnings ? ` · ${warnings} caution${warnings === 1 ? '' : 's'}` : ''}`}
         </Typography>
-        <Box ml="auto" display="flex" gap={1} alignItems="center">
+        {onRefresh && <Box ml="auto" display="flex" gap={1} alignItems="center">
           <Button size="small" variant="outlined" startIcon={refreshing ? <CircularProgress size={13}/> : <SmsOutlined/>} onClick={onRefresh} disabled={refreshing}>
             {refreshing ? 'Refreshing…' : 'Refresh from entry checks'}
           </Button>
-        </Box>
+        </Box>}
       </Box>
       {notice && <Alert severity="success" sx={{ '& .MuiAlert-message': { fontSize: 11.5 } }}>{notice}</Alert>}
       {error && <Alert severity="error">{error}</Alert>}

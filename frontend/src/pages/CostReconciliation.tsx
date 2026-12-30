@@ -481,7 +481,9 @@ export default function CostReconciliation() {
   }, [workspace?.items])
 
   const stdCur = workspace?.kpis.standard_currency || reference?.default_currency || 'USD'
-  const canEditWell = canReconcile && Boolean(workspace && !workspace.is_frozen && !workspace.blocker_message)
+  const writable = Boolean(workspace && !workspace.is_frozen && !workspace.blocker_message)
+  const canEditWell = canReconcile && writable
+  const canReviewWell = canFinalize && writable
 
   // ── Column definitions ────────────────────────────────────────────────────
 
@@ -749,20 +751,19 @@ export default function CostReconciliation() {
                     </IconButton>
                   </Tooltip>
                 )}
-                {canFinalize && (
-                  <Tooltip title="Finalize">
-                    <IconButton
-                      size="small"
-                      color="success"
-                      onClick={() => setConfirmAction({ kind: 'finalize', records: [rec] })}
-                    >
-                      <CheckCircleOutlineRounded fontSize="small" />
-                    </IconButton>
-                  </Tooltip>
-                )}
               </>
             )}
-            {rec.status === 'finalized' && canFinalize && canEditWell && (
+            {rec.status === 'draft' && canReviewWell && (
+              <Tooltip title={rec.review_blocker || 'Finalize'}>
+                <span>
+                  <IconButton size="small" color="success" disabled={Boolean(rec.review_blocker)}
+                    aria-label="Finalize" onClick={() => setConfirmAction({ kind: 'finalize', records: [rec] })}>
+                    <CheckCircleOutlineRounded fontSize="small" />
+                  </IconButton>
+                </span>
+              </Tooltip>
+            )}
+            {rec.status === 'finalized' && canReviewWell && (
               <Tooltip title="Reopen for editing (reason required)">
                 <IconButton size="small" color="warning" onClick={() => { setReopenTarget(rec); setReopenRemarks('') }}>
                   <LockOpenRounded fontSize="small" />
@@ -789,7 +790,7 @@ export default function CostReconciliation() {
         )
       },
     },
-  ], [stdCur, workspace?.well_id, canEditWell, canFinalize])
+  ], [stdCur, workspace?.well_id, canEditWell, canReviewWell])
 
   const entryColumns = useMemo<ColDef<CostReconciliationOut>[]>(() => [
     { headerName: 'Code', field: 'reconciliation_code', width: 140, cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontWeight: 700, fontSize: 12.5 } },
@@ -866,14 +867,17 @@ export default function CostReconciliation() {
                 </IconButton>
               </Tooltip>
             )}
-            {rec.status === 'draft' && canFinalize && canEditWell && (
-              <Tooltip title="Finalize">
-                <IconButton size="small" color="success" onClick={() => setConfirmAction({ kind: 'finalize', records: [rec] })}>
-                  <CheckCircleOutlineRounded fontSize="small" />
-                </IconButton>
+            {rec.status === 'draft' && canReviewWell && (
+              <Tooltip title={rec.review_blocker || 'Finalize'}>
+                <span>
+                  <IconButton size="small" color="success" disabled={Boolean(rec.review_blocker)}
+                    aria-label="Finalize" onClick={() => setConfirmAction({ kind: 'finalize', records: [rec] })}>
+                    <CheckCircleOutlineRounded fontSize="small" />
+                  </IconButton>
+                </span>
               </Tooltip>
             )}
-            {rec.status === 'finalized' && canFinalize && canEditWell && (
+            {rec.status === 'finalized' && canReviewWell && (
               <Tooltip title="Reopen">
                 <IconButton size="small" color="warning" onClick={() => { setReopenTarget(rec); setReopenRemarks('') }}>
                   <LockOpenRounded fontSize="small" />
@@ -896,7 +900,7 @@ export default function CostReconciliation() {
         )
       },
     },
-  ], [tab, canEditWell, canFinalize, canRestore, canPermanentDelete])
+  ], [tab, canEditWell, canReviewWell, canRestore, canPermanentDelete])
 
   const ledgerColumns = useMemo<ColDef<CostReconciliationLedgerRow>[]>(() => [
     { headerName: 'Date', field: 'cost_date', width: 115, filter: 'agDateColumnFilter', cellStyle: { fontFamily: 'var(--wcp-font-mono)', fontWeight: 700, fontSize: 12.5 } },
@@ -1248,12 +1252,12 @@ export default function CostReconciliation() {
           {/* Bulk action buttons */}
           {tab === 'saved' && selectedSaved.length > 0 && (
             <Box display="flex" gap={1} py={0.75}>
-              {canFinalize && canEditWell && (
+              {canReviewWell && (
                 <Button
                   size="small"
                   variant="contained"
                   color="success"
-                  disabled={!selectedSaved.some(r => r.status === 'draft')}
+                  disabled={!selectedSaved.some(r => r.status === 'draft') || selectedSaved.some(r => r.status === 'draft' && r.review_blocker)}
                   onClick={() =>
                     setConfirmAction({
                       kind: 'bulk-finalize',
@@ -1420,7 +1424,6 @@ export default function CostReconciliation() {
           item={editorState.item}
           existingRecord={editorState.existingRecord}
           upgradeProforma={editorState.upgradeProforma}
-          canFinalize={canFinalize}
         />
       )}
 

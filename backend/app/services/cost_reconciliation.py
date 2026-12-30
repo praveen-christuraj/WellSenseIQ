@@ -940,10 +940,29 @@ def facts_by_well(res: ResolutionOutput) -> dict[str, list[AdjustmentFact]]:
 # ── Serialization helpers ───────────────────────────────────────────────────
 
 
+def _require_draft(finalize: bool) -> None:
+    if finalize:
+        raise HTTPException(403, "Save a draft first. Another authorized user must finalize the reconciliation.")
+
+
+def _review_blocker(row: CostReconciliation, reviewer_id: str) -> str:
+    preparers = {row.created_by_user_id, row.prepared_by_user_id}
+    preparers.update(
+        event.actor_user_id for event in row.events
+        if event.action in {"create", "import", "update", "mode_switch"}
+    )
+    if not all(preparers):
+        return "Historical preparer identity is unresolved. Request an audit review before finalization."
+    if reviewer_id in preparers:
+        return "A separate reviewer must finalize this reconciliation. You created or edited it."
+    return ""
+
+
 def _serialize_reconciliation(
     row: CostReconciliation,
     recorded_lines: Iterable[RecordedLineFact] | None = None,
     *,
+    reviewer_id: str,
     include_events: bool = False,
 ) -> CostReconciliationOut:
     target = _model_to_target(row)
@@ -1146,6 +1165,7 @@ def _serialize_reconciliation(
         revision=row.revision,
         finalized_at=row.finalized_at,
         finalized_by=row.finalized_by or "",
+        review_blocker=_review_blocker(row, reviewer_id) if row.status == "draft" else "",
         is_deleted=bool(row.is_deleted),
         deleted_at=row.deleted_at,
         created_by=row.created_by or "",
@@ -1706,6 +1726,7 @@ def _add_event(
             invoice_stage=rec.invoice_stage or "",
             invoice_number=rec.invoice_number or "",
             remarks=(remarks or "")[:1000],
+            actor_user_id=user.id,
             actor_name=_actor_name(user),
             actor_email=(user.email or "")[:255],
             acted_at=_now(),
@@ -2197,7 +2218,7 @@ def workspace(
         (r.afe_id, r.target_signature): r for r in recon_rows
     }
     recon_out_by_id: dict[str, CostReconciliationOut] = {
-        r.id: _serialize_reconciliation(r, recorded_lines, include_events=False) for r in recon_rows
+        r.id: _serialize_reconciliation(r, recorded_lines, reviewer_id=user.id, include_events=False) for r in recon_rows
     }
     recon_targets_by_afe: dict[str, list[tuple[CostReconciliation, TargetSpec]]] = defaultdict(list)
     for r in recon_rows:
@@ -2862,7 +2883,7 @@ def item_dates(
             CostReconciliation.is_deleted.is_(False),
         )
     )
-    existing_out = _serialize_reconciliation(existing, recorded_lines) if existing else None
+    existing_out = _serialize_reconciliation(existing, recorded_lines, reviewer_id=user.id) if existing else None
     dl_by_date_total: dict[date, CostReconciliationDateLineOut] = {}
     dl_by_date_line: dict[tuple[date, str], CostReconciliationDateLineOut] = {}
     if existing_out and existing_out.reconciliation_mode == "date_wise":
@@ -3031,7 +3052,7 @@ def list_entries(
         if not deleted
         else None
     )
-    return [_serialize_reconciliation(r, recorded_lines, include_events=False) for r in rows]
+    return [_serialize_reconciliation(r, recorded_lines, reviewer_id=user.id, include_events=False) for r in rows]
 
 
 def list_date_ledger(
@@ -3145,7 +3166,7 @@ def get_entry(db: Session, user: User, entry_id: str) -> CostReconciliationOut:
         if not row.is_deleted
         else None
     )
-    return _serialize_reconciliation(row, recorded_lines, include_events=True)
+    return _serialize_reconciliation(row, recorded_lines, reviewer_id=user.id, include_events=True)
 
 
 def preview_entry(db: Session, user: User, payload: CostReconciliationPreviewIn) -> CostReconciliationPreviewOut:
@@ -3290,18 +3311,13 @@ def create_entry(
     user: User,
     payload: CostReconciliationCreate,
     *,
-    can_finalize: bool = False,
     can_read_invoices: bool = False,
     request: Request | None = None,
     action_label: str = "create",
     auto_commit: bool = True,
 ) -> CostReconciliationOut:
     org_id = user.organization_id
-    if payload.finalize and not can_finalize:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Permission denied. Finalizing requires daily-cost:reconcile-finalize.",
-        )
+    _require_draft(payload.finalize)
 
     well, rig, afe, scope = _resolve_afe_and_well(db, org_id, payload.well_id, payload.afe_id)
     if payload.item_kind == "mud_section":
@@ -3324,7 +3340,7 @@ def create_entry(
                 "hole_section_id": None if line.unplanned_section_id else line.hole_section_id,
                 "expected_technical": share.expected_technical, "unplanned_mud_type": None,
             }))
-        saved = [create_entry(db, user, part, can_finalize=can_finalize, can_read_invoices=can_read_invoices,
+        saved = [create_entry(db, user, part, can_read_invoices=can_read_invoices,
                               request=request, action_label=action_label, auto_commit=False) for part in parts]
         if auto_commit:
             db.commit()
@@ -3424,7 +3440,7 @@ def create_entry(
         reconciliation_mode=payload.reconciliation_mode,
         allocation_method=payload.allocation_method,
         effective_date=eff_date,
-        status="finalized" if payload.finalize else "draft",
+        status="draft",
         standard_currency=std_cur,
         input_currency=payload.input_currency,
         exchange_rate=fx,
@@ -3439,8 +3455,8 @@ def create_entry(
         linked_invoice_number_snapshot=linked_num,
         remarks=payload.remarks,
         revision=1,
-        finalized_at=now_ts if payload.finalize else None,
-        finalized_by=actor if payload.finalize else "",
+        created_by_user_id=user.id,
+        prepared_by_user_id=user.id,
         created_by=actor,
         updated_by=actor,
         created_at=now_ts,
@@ -3498,22 +3514,11 @@ def create_entry(
         remarks=payload.remarks,
         user=user,
     )
-    if payload.finalize:
-        _add_event(
-            db,
-            rec=row,
-            action="finalize",
-            previous_total=row.reconciled_standard_total,
-            new_total=row.reconciled_standard_total,
-            remarks="Finalized on save.",
-            user=user,
-        )
-
     sign = "+" if row.adjustment_standard_snapshot > 0 else ""
     audit.record(
         db,
         organization_id=org_id,
-        action="create_and_finalize" if payload.finalize else action_label,
+        action=action_label,
         entity_type="cost_reconciliation",
         actor=user,
         entity_id=row.id,
@@ -3528,7 +3533,7 @@ def create_entry(
     if auto_commit:
         db.commit()
         db.refresh(row)
-    return _serialize_reconciliation(row, recorded_lines, include_events=True)
+    return _serialize_reconciliation(row, recorded_lines, reviewer_id=user.id, include_events=True)
 
 
 def update_entry(
@@ -3537,7 +3542,6 @@ def update_entry(
     entry_id: str,
     payload: CostReconciliationUpdate,
     *,
-    can_finalize: bool = False,
     can_read_invoices: bool = False,
     request: Request | None = None,
 ) -> CostReconciliationOut:
@@ -3547,7 +3551,7 @@ def update_entry(
             CostReconciliation.organization_id == org_id,
             CostReconciliation.id == entry_id,
             CostReconciliation.is_deleted.is_(False),
-        )
+        ).with_for_update().execution_options(populate_existing=True)
     )
     if not row:
         raise HTTPException(status_code=404, detail="Cost reconciliation record not found.")
@@ -3567,11 +3571,7 @@ def update_entry(
                 f"(expected revision {payload.expected_revision}, current is {row.revision}). Reload and retry."
             ),
         )
-    if payload.finalize and not can_finalize:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Permission denied. Finalizing requires daily-cost:reconcile-finalize.",
-        )
+    _require_draft(payload.finalize)
 
     well, _rig, afe, scope = _resolve_afe_and_well(db, org_id, row.well_id, row.afe_id)
     blocker = well_lifecycle.reconciliation_blocker(well, scope, "editing a cost reconciliation")
@@ -3641,6 +3641,7 @@ def update_entry(
     row.linked_invoice_number_snapshot = linked_num
     row.remarks = payload.remarks
     row.revision += 1
+    row.prepared_by_user_id = user.id
     row.updated_by = _actor_name(user)
     row.updated_at = _now()
 
@@ -3680,11 +3681,6 @@ def update_entry(
         row.adjustment_usd_snapshot = adj_usd
         row.date_line_count = len(dl_models)
 
-    if payload.finalize:
-        row.status = "finalized"
-        row.finalized_at = _now()
-        row.finalized_by = _actor_name(user)
-
     _flush(db, operation="updating cost reconciliation")
     ev_action = "mode_switch" if mode_switched else "update"
     _add_event(
@@ -3696,21 +3692,10 @@ def update_entry(
         remarks=payload.remarks,
         user=user,
     )
-    if payload.finalize:
-        _add_event(
-            db,
-            rec=row,
-            action="finalize",
-            previous_total=row.reconciled_standard_total,
-            new_total=row.reconciled_standard_total,
-            remarks="Finalized on save.",
-            user=user,
-        )
-
     audit.record(
         db,
         organization_id=org_id,
-        action="update_and_finalize" if payload.finalize else ev_action,
+        action=ev_action,
         entity_type="cost_reconciliation",
         actor=user,
         entity_id=row.id,
@@ -3723,7 +3708,7 @@ def update_entry(
     )
     db.commit()
     db.refresh(row)
-    return _serialize_reconciliation(row, recorded_lines, include_events=True)
+    return _serialize_reconciliation(row, recorded_lines, reviewer_id=user.id, include_events=True)
 
 
 def finalize_entry(
@@ -3742,12 +3727,15 @@ def finalize_entry(
             CostReconciliation.organization_id == org_id,
             CostReconciliation.id == entry_id,
             CostReconciliation.is_deleted.is_(False),
-        )
+        ).with_for_update().execution_options(populate_existing=True)
     )
     if not row:
         raise HTTPException(status_code=404, detail="Cost reconciliation record not found.")
     if row.status == "finalized":
         raise HTTPException(status_code=409, detail=f"{row.reconciliation_code} is already finalized.")
+    blocker = _review_blocker(row, user.id)
+    if blocker:
+        raise HTTPException(403, blocker)
     if expected_revision is not None and row.revision != expected_revision:
         raise HTTPException(
             status_code=409,
@@ -3804,6 +3792,7 @@ def finalize_entry(
     row.status = "finalized"
     row.finalized_at = now_ts
     row.finalized_by = _actor_name(user)
+    row.finalized_by_user_id = user.id
     row.status_remarks = remarks[:500]
     row.revision += 1
     row.updated_by = _actor_name(user)
@@ -3832,7 +3821,7 @@ def finalize_entry(
     if auto_commit:
         db.commit()
         db.refresh(row)
-    return _serialize_reconciliation(row, recorded_lines, include_events=True)
+    return _serialize_reconciliation(row, recorded_lines, reviewer_id=user.id, include_events=True)
 
 
 def reopen_entry(
@@ -3850,7 +3839,7 @@ def reopen_entry(
             CostReconciliation.organization_id == org_id,
             CostReconciliation.id == entry_id,
             CostReconciliation.is_deleted.is_(False),
-        )
+        ).with_for_update().execution_options(populate_existing=True)
     )
     if not row:
         raise HTTPException(status_code=404, detail="Cost reconciliation record not found.")
@@ -3893,7 +3882,7 @@ def reopen_entry(
     db.commit()
     db.refresh(row)
     recorded_lines = _load_recorded_lines(db, org_id, afe_ids=[row.afe_id], include_draft=True)
-    return _serialize_reconciliation(row, recorded_lines, include_events=True)
+    return _serialize_reconciliation(row, recorded_lines, reviewer_id=user.id, include_events=True)
 
 
 def bulk_finalize(
@@ -3905,7 +3894,7 @@ def bulk_finalize(
     request: Request | None = None,
 ) -> CostReconciliationBulkResult:
     unique_ids = list(dict.fromkeys(ids))
-    for eid in unique_ids:
+    for eid in sorted(unique_ids):
         finalize_entry(db, user, eid, remarks=remarks, request=request, auto_commit=False)
     db.commit()
     return CostReconciliationBulkResult(processed=len(unique_ids), ids=unique_ids)
@@ -3925,7 +3914,7 @@ def soft_delete_entry(
             CostReconciliation.organization_id == org_id,
             CostReconciliation.id == entry_id,
             CostReconciliation.is_deleted.is_(False),
-        )
+        ).with_for_update().execution_options(populate_existing=True)
     )
     if not row:
         raise HTTPException(status_code=404, detail="Cost reconciliation record not found.")
@@ -3993,7 +3982,7 @@ def restore_entry(
             CostReconciliation.organization_id == org_id,
             CostReconciliation.id == entry_id,
             CostReconciliation.is_deleted.is_(True),
-        )
+        ).with_for_update().execution_options(populate_existing=True)
     )
     if not row:
         raise HTTPException(status_code=404, detail="Deleted cost reconciliation record not found.")
@@ -4045,7 +4034,7 @@ def restore_entry(
         db.commit()
         db.refresh(row)
     recorded_lines = _load_recorded_lines(db, org_id, afe_ids=[row.afe_id], include_draft=True)
-    return _serialize_reconciliation(row, recorded_lines, include_events=True)
+    return _serialize_reconciliation(row, recorded_lines, reviewer_id=user.id, include_events=True)
 
 
 def bulk_restore(
@@ -4117,16 +4106,11 @@ def import_rows(
     user: User,
     payload: CostReconciliationImportRequest,
     *,
-    can_finalize: bool = False,
     request: Request | None = None,
 ) -> CostReconciliationImportResponse:
     """Atomic bulk import supporting both lump-sum rows and grouped date-wise rows."""
     org_id = user.organization_id
-    if payload.finalize and not can_finalize:
-        raise HTTPException(
-            status_code=403,
-            detail="Permission denied. Importing directly as finalized requires daily-cost:reconcile-finalize.",
-        )
+    _require_draft(payload.finalize)
 
     errors: list[CostReconciliationImportError] = []
     wells_by_code = {
@@ -4364,7 +4348,7 @@ def import_rows(
                     invoice_number=fr.invoice_number,
                     invoice_date=fr.invoice_date,
                     remarks=fr.remarks,
-                    finalize=payload.finalize,
+                    finalize=False,
                 )
             else:
                 dls = [
@@ -4407,14 +4391,13 @@ def import_rows(
                     invoice_number=fr.invoice_number,
                     invoice_date=fr.invoice_date,
                     remarks=fr.remarks,
-                    finalize=payload.finalize,
+                    finalize=False,
                 )
             try:
                 create_entry(
                     db,
                     user,
                     create_payload,
-                    can_finalize=can_finalize,
                     can_read_invoices=False,
                     request=request,
                     action_label="import",

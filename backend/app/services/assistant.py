@@ -1266,16 +1266,21 @@ def _answer_cost_position(
     summary = _summary_for(db, organization_id, well)
     totals = summary.totals
     currency = totals.currency or ""
+    can_afe = _can(permissions, "afe:read")
     facts = [
-        AssistantFact(label="AFE planned", value=f"{currency} {_money(totals.planned)}"),
         AssistantFact(label="Actual to date", value=f"{currency} {_money(totals.actual)}",
-                      hint=f"{_money(totals.used_percent)}% of the locked AFE"),
-        AssistantFact(label="Remaining balance", value=f"{currency} {_money(totals.balance)}",
-                      hint="over budget" if Decimal(totals.balance) < 0 else "within budget"),
+                      hint=f"{_money(totals.used_percent)}% of the locked AFE" if can_afe else ""),
         AssistantFact(label="Actual days", value=_days(totals.actual_days or totals.spud_actual_days),
                       hint=f"{totals.recorded_days} recorded cost date(s)"),
         AssistantFact(label="NPT / UPA cost", value=f"{currency} {_money(totals.npt)} / {currency} {_money(totals.upa)}"),
     ]
+    spent = f"{_well_label(well)}: {currency} {_money(totals.actual)} spent"
+    if can_afe:
+        facts.insert(0, AssistantFact(label="AFE planned", value=f"{currency} {_money(totals.planned)}"))
+        facts.insert(2, AssistantFact(label="Remaining balance", value=f"{currency} {_money(totals.balance)}",
+                                     hint="over budget" if Decimal(totals.balance) < 0 else "within budget"))
+        pct = f"{_money(totals.used_percent)}%" if totals.planned and Decimal(totals.planned) > 0 else "—"
+        spent += f" of {currency} {_money(totals.planned)} ({pct} of AFE), leaving {currency} {_money(totals.balance)}"
     if summary.forecast is not None and summary.forecast.available:
         facts.append(AssistantFact(
             label="Forecast final cost",
@@ -1283,7 +1288,7 @@ def _answer_cost_position(
             hint=(
                 f"{'over' if summary.forecast.forecast_over_budget else 'within'} the plan by "
                 f"{currency} {_money(abs(Decimal(summary.forecast.forecast_variance)))}"
-            ),
+            ) if can_afe else "",
         ))
     if summary.out_of_scope is not None and summary.out_of_scope.available:
         facts.append(AssistantFact(
@@ -1297,7 +1302,8 @@ def _answer_cost_position(
     for line in getattr(summary, "budget_lines", []) or []:
         grp = line.cost_group or "Other"
         bucket = group_totals.setdefault(grp, [Decimal("0"), Decimal("0")])
-        bucket[0] += Decimal(str(line.planned or 0))
+        if can_afe:
+            bucket[0] += Decimal(str(line.planned or 0))
         line_actual_val = getattr(line, "actual_to_date", None)
         if line_actual_val is None:
             line_actual_val = getattr(line, "actual", 0)
@@ -1350,7 +1356,7 @@ def _answer_cost_position(
             [
                 line.cost_group or "—",
                 line.item_name or line.item_code or "—",
-                f"{currency} {_money(line.planned)}" if (_can(permissions, "afe:read") and line.is_planned) else "Unbudgeted",
+                f"{currency} {_money(line.planned)}" if can_afe and line.is_planned else ("Unbudgeted" if can_afe else "—"),
                 f"{currency} {_money(_line_actual(line))}",
             ]
             for line in candidate_lines[:10]
@@ -1364,12 +1370,9 @@ def _answer_cost_position(
             rows=item_rows,
             note=f"Showing top {len(item_rows)} of {len(candidate_lines)} active cost line(s).",
         ))
-    afe_pct = f"{_money(totals.used_percent)}%" if totals.planned and Decimal(totals.planned) > 0 else "—"
     return AssistantAnswer(
         answer=(
-            f"{_well_label(well)}: {currency} {_money(totals.actual)} spent of "
-            f"{currency} {_money(totals.planned)} ({afe_pct} of AFE) on the {currency} AFE, leaving "
-            f"{currency} {_money(totals.balance)}. {totals.recorded_days} cost date(s) are recorded and "
+            f"{spent}. {totals.recorded_days} cost date(s) are recorded and "
             f"the exact actual days are {_days(totals.actual_days or totals.spud_actual_days)}. "
             f"NPT is {currency} {_money(totals.npt)} and UPA {currency} {_money(totals.upa)}."
         ),
@@ -1387,7 +1390,7 @@ def _answer_cost_position(
     )
 
 
-def _answer_forecast(db: Session, organization_id: str, question: str) -> AssistantAnswer:
+def _answer_forecast(db: Session, organization_id: str, question: str, permissions: set[str]) -> AssistantAnswer:
     well = _find_well(db, organization_id, question)
     if well is None:
         return AssistantAnswer(
@@ -1411,25 +1414,31 @@ def _answer_forecast(db: Session, organization_id: str, question: str) -> Assist
             sources=[AssistantSource(label="Well cost analysis", route=f"/daily-cost/analysis/{well.id}")],
         )
     currency = forecast.currency
-    verdict = "above" if forecast.forecast_over_budget else "within"
+    answer = (
+        f"At {currency} {_money(forecast.run_rate)} per "
+        f"{'elapsed day' if forecast.basis == 'spud' else 'recorded day'} and "
+        f"{_days(forecast.remaining_planned_days)} planned days still ahead, {_well_label(well)} is "
+        f"projected to finish at {currency} {_money(forecast.forecast_final_cost)}."
+    )
+    facts = [
+        AssistantFact(label="Run rate", value=f"{currency} {_money(forecast.run_rate)}"),
+        AssistantFact(label="Days ahead", value=_days(forecast.remaining_planned_days)),
+        AssistantFact(label="Forecast final cost", value=f"{currency} {_money(forecast.forecast_final_cost)}"),
+    ]
+    if _can(permissions, "afe:read"):
+        verdict = "above" if forecast.forecast_over_budget else "within"
+        answer += (
+            f" The plan is {currency} {_money(forecast.planned_final_cost)}. "
+            f"The forecast is {verdict} the plan by {currency} {_money(abs(Decimal(forecast.forecast_variance)))}. "
+            f"{forecast.note}"
+        )
+        facts.append(AssistantFact(label="Plan", value=f"{currency} {_money(forecast.planned_final_cost)}"))
     return AssistantAnswer(
-        answer=(
-            f"At {currency} {_money(forecast.run_rate)} per "
-            f"{'elapsed day' if forecast.basis == 'spud' else 'recorded day'} and "
-            f"{_days(forecast.remaining_planned_days)} planned days still ahead, {_well_label(well)} is "
-            f"projected to finish at {currency} {_money(forecast.forecast_final_cost)} against a plan of "
-            f"{currency} {_money(forecast.planned_final_cost)} — {verdict} the plan by "
-            f"{currency} {_money(abs(Decimal(forecast.forecast_variance)))}. {forecast.note}"
-        ),
+        answer=answer,
         intent="forecast",
         confidence="high",
         category="calculation",
-        facts=[
-            AssistantFact(label="Run rate", value=f"{currency} {_money(forecast.run_rate)}"),
-            AssistantFact(label="Days ahead", value=_days(forecast.remaining_planned_days)),
-            AssistantFact(label="Forecast final cost", value=f"{currency} {_money(forecast.forecast_final_cost)}"),
-            AssistantFact(label="Plan", value=f"{currency} {_money(forecast.planned_final_cost)}"),
-        ],
+        facts=facts,
         sources=[AssistantSource(label="Well cost analysis", route=f"/daily-cost/analysis/{well.id}")],
         follow_ups=["How is the forecast calculated?", "What is out of scope on this well?"],
     )
@@ -2344,7 +2353,7 @@ def ask(
             elif intent == "actual_days" and _can(permissions, "daily-cost:read"):
                 answer = _answer_actual_days(db, organization_id, text)
             elif intent == "forecast" and _can(permissions, "daily-cost:read"):
-                answer = _answer_forecast(db, organization_id, text)
+                answer = _answer_forecast(db, organization_id, text, permissions)
             elif intent == "out_of_scope" and _can(permissions, "daily-cost:read"):
                 answer = _answer_out_of_scope(db, organization_id, text)
             elif intent == "npt_upa" and _can(permissions, "daily-cost:read"):

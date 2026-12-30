@@ -880,6 +880,7 @@ class AdjustmentOut(_Strict):
     adjustment_date: date
     reference_number: str
     status: str
+    can_decide: bool
     approved_by_name: str
     approved_at: datetime | None
     reversed_at: datetime | None

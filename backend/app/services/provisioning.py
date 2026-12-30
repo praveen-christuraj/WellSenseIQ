@@ -88,7 +88,7 @@ CAPABILITIES = {resource: actions for resource, actions in {
         # Enterprise Invoice Inbox, tracking, reconciliation, payment & governance.
         "inbox-register", "inbox-screen", "duplicate-override", "idvs-cancel",
         "accounts-track", "epicor-track", "reconcile", "reconcile-commit",
-        "payment-record", "payment-verify", "payment-reverse", "adjustment-manage",
+        "payment-record", "payment-verify", "payment-reverse", "adjustment-manage", "adjustment-decide",
         "exception-manage", "followup-manage", "close",
     ),
     # The in-application guide: read answers from memory and the workspace's own

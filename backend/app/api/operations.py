@@ -592,6 +592,7 @@ def _to_report_out(report, db=None):
         "reopen_reason": getattr(report, "reopen_reason", "") or "",
         "submitted_at": report.submitted_at,
         "submitted_by": report.submitted_by or "",
+        "submitted_by_user_id": report.submitted_by_user_id,
         "approved_at": report.approved_at,
         "approved_by": report.approved_by or "",
         "baseline_plan_id": report.baseline_plan_id,

@@ -514,6 +514,7 @@ class CostReconciliationOut(BaseModel):
     revision: int
     finalized_at: datetime | None = None
     finalized_by: str = ""
+    review_blocker: str = ""
     is_deleted: bool = False
     deleted_at: datetime | None = None
     created_by: str = ""

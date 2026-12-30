@@ -94,6 +94,7 @@ from app.services.invoice_shared import (
     batch_build_summaries,
     canonical_or_404,
     get_workspace_settings,
+    can_decide_adjustment,
     has_cap,
     next_code,
     now_utc,
@@ -2023,6 +2024,7 @@ def get_canonical_invoice_detail(
     # Adjustments
     adj_out = [
         AdjustmentOut(
+            can_decide=can_decide_adjustment(user, a),
             id=a.id, adjustment_number=a.adjustment_number, canonical_invoice_id=a.canonical_invoice_id,
             tracking_number=row.tracking_number, invoice_number=row.invoice_number,
             obligation_id=a.obligation_id, adjustment_type=a.adjustment_type,

@@ -147,6 +147,7 @@ export type Adjustment = {
   id: string; adjustment_number: string; canonical_invoice_id: string; tracking_number: string; invoice_number: string
   obligation_id: string | null; adjustment_type: string; currency_code: string; signed_amount: string
   adjustment_date: string; reference_number: string; status: string
+  can_decide: boolean
   approved_by_name: string; approved_at: string | null; reversed_at: string | null
   reversed_by: string; reversal_reason: string; reason: string; created_by: string; created_at: string
 }

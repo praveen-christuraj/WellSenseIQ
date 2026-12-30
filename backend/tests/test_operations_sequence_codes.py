@@ -768,3 +768,38 @@ def test_completion_quantity_weighting_and_verified_cutoff():
         card = good(client.get(OPS + "/dashboard", headers=headers, params=folder))["kpis"]["completion_progress"]
         assert card == programme["snapshots"][0]
         assert (card["planned"], card["earned"], card["gap"]) == (50, 18, -12.5)
+
+
+
+def test_skip_recode_requires_report_edit_and_legacy_approval_needs_resubmission():
+    from app.models.operations import OpsDailyReport
+    from test_operations_workflow import scoped_login
+
+    with TestClient(app) as client:
+        owner = login(client)
+        rig, well = _well(client, owner)
+        plan = _programme(client, owner, well, [
+            {"sequence_no": 1, "description": "Drill surface hole", "planned_hours": "24"},
+            {"sequence_no": 2, "description": "Run surface casing", "planned_hours": "48"},
+        ])
+        report = _report(client, owner, rig, well, [("Drill surface hole", 20, "PT", "1")], submit=False)
+        first, second = _items(client, owner, plan)
+        editor = scoped_login(client, "plan-editor", ["ops-plan:update"])
+        path = OPS + f"/plans/{plan['id']}/items/"
+        payload = {"state": "skipped", "reason": "Plan updated"}
+        for disposition in ("completed_elsewhere", "charge_time"):
+            denied = client.post(path + first["id"] + "/state", headers=editor,
+                                 json=dict(payload, disposition=disposition, relief_item_id=second["id"]))
+            assert denied.status_code == 403 and "ops-report:update" in denied.json()["detail"]
+        good(client.post(path + second["id"] + "/state", headers=editor, json=payload))
+        url = OPS + f"/reports/{report['id']}"
+        assert good(client.get(url, headers=owner))["blocks"][0]["timeline_code"] == "1"
+        good(client.post(path + first["id"] + "/state", headers=owner,
+                         json=dict(payload, disposition="charge_time")))
+        assert not good(client.get(url, headers=owner))["blocks"][0]["timeline_code"]
+        with SessionLocal() as db:
+            row = db.get(OpsDailyReport, report["id"])
+            row.status = "submitted"
+            row.submitted_by = "historic@example.com"
+            db.commit()
+        assert client.post(url + "/approve", headers=owner).status_code == 409

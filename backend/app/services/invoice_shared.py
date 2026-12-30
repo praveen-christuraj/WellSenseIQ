@@ -99,6 +99,15 @@ def has_cap(user: User, capability: str) -> bool:
     return owner(user) or capability in granted(user)
 
 
+def can_decide_adjustment(user: User, row) -> bool:
+    return bool(
+        row.organization_id == user.organization_id and row.status == "pending"
+        and row.created_by_user_id and row.created_by_user_id != user.id
+        and has_cap(user, "invoice-processing:adjustment-decide")
+        and has_cap(user, "invoice-processing:read")
+    )
+
+
 def require_cap(user: User, capability: str, message: str | None = None) -> None:
     if not has_cap(user, capability):
         raise HTTPException(403, message or f"Missing required permission: {capability}")

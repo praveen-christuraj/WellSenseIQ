@@ -770,7 +770,7 @@ export default function InvoiceWorkspace() {
                             <TableCell align="right">{formatMoneyCcy(a.signed_amount, a.currency_code)}</TableCell>
                             <TableCell><Tag tone={a.status === 'approved' ? 'success' : a.status === 'rejected' || a.status === 'reversed' ? 'error' : 'warning'}>{humanize(a.status)}</Tag></TableCell>
                             <TableCell align="right">
-                              {a.status === 'pending' && can('invoice-processing:adjustment-manage') && (
+                              {a.can_decide && (
                                 <Button size="small" onClick={() => void runAction(() => api(`/invoice-processing/adjustments/${a.id}/decide`, { method: 'POST', body: body({ decision: 'approved', remarks: 'Approved' }) }), 'Adjustment approved.')}>Approve</Button>
                               )}
                             </TableCell>

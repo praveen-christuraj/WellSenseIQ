@@ -35,6 +35,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.deps import require
 from app.core.precision import rounded
 from app.domain.operations import sequence
 from app.domain.operations.durations import utc
@@ -875,8 +876,14 @@ def _require_editable(db: Session, organization_id: str, blocks: list[OpsActivit
     if not blocks:
         return blocks
     reports = db.scalars(
-        select(OpsDailyReport).where(OpsDailyReport.id.in_({b.report_id for b in blocks}))
+        select(OpsDailyReport).where(
+            OpsDailyReport.organization_id == organization_id,
+            OpsDailyReport.id.in_({b.report_id for b in blocks}),
+            OpsDailyReport.is_deleted.is_(False),
+        ).order_by(OpsDailyReport.id).with_for_update().execution_options(populate_existing=True)
     ).all()
+    if len(reports) != len({b.report_id for b in blocks}):
+        raise HTTPException(409, "A daily report is no longer available. Reload the programme.")
     locked = [r for r in reports if r.status not in EDITABLE]
     if locked:
         raise HTTPException(
@@ -953,6 +960,8 @@ def set_item_state(
             )
         if len(reason) < 3:
             raise HTTPException(422, "Say why this activity is skipped (at least 3 characters). It is kept.")
+        if disposition != sequence.SKIP_NOT_NEEDED:
+            require("ops-report:update")(user)
         coded = _coded_lines(db, baseline, item.id)
         selected_ids = [b for b in (getattr(data, "block_ids", None) or []) if b]
         if disposition == sequence.SKIP_NOT_NEEDED:

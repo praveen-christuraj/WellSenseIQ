@@ -490,6 +490,12 @@
           "keys": [
             "assistant:read"
           ]
+        },
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:read"
+          ]
         }
       ],
       "handler": "app.api.advisory.refresh",
@@ -3590,7 +3596,7 @@
         {
           "mode": "all",
           "keys": [
-            "invoice-processing:adjustment-manage"
+            "invoice-processing:adjustment-decide"
           ]
         }
       ],

@@ -249,6 +249,11 @@ class CostReconciliation(Base):
     # Concurrency, lifecycle & audit
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
     finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Immutable identity snapshots survive account deletion. Lifecycle actions
+    # such as reopening never transfer preparation responsibility.
+    created_by_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    prepared_by_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    finalized_by_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     finalized_by: Mapped[str] = mapped_column(String(255), default="", server_default="", nullable=False)
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False, index=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -386,6 +391,7 @@ class CostReconciliationEvent(Base):
     invoice_stage: Mapped[str] = mapped_column(String(30), default="", server_default="", nullable=False)
     invoice_number: Mapped[str] = mapped_column(String(120), default="", server_default="", nullable=False)
     remarks: Mapped[str] = mapped_column(String(1000), default="", server_default="", nullable=False)
+    actor_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     actor_name: Mapped[str] = mapped_column(String(255), default="", server_default="", nullable=False)
     actor_email: Mapped[str] = mapped_column(String(255), default="", server_default="", nullable=False)
     acted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)

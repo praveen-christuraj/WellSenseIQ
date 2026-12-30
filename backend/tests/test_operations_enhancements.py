@@ -365,6 +365,7 @@ def test_reopen_submitted_and_approved_reports_30day_guard_and_summary(fresh_dat
         assert r1["reopened_at"] is not None
         assert "pipe tally" in r1["reopen_reason"]
 
+        approver = scoped_login(client, "ops-review", ["ops-report:approve", "ops-report:read"])
         # Revise closing MD to 1455m, submit -> approve -> reopen from approved -> re-submit -> re-approve
         r1 = good(
             client.put(
@@ -374,7 +375,8 @@ def test_reopen_submitted_and_approved_reports_30day_guard_and_summary(fresh_dat
             )
         )
         r1 = good(client.post(OPS + f"/reports/{r1['id']}/submit", headers=headers))
-        r1 = good(client.post(OPS + f"/reports/{r1['id']}/approve", headers=headers))
+        assert client.post(OPS + f"/reports/{r1['id']}/approve", headers=headers).status_code == 403
+        r1 = good(client.post(OPS + f"/reports/{r1['id']}/approve", headers=approver))
         assert r1["status"] == "approved"
 
         # Caller without ops-report:reopen gets 403
@@ -404,7 +406,8 @@ def test_reopen_submitted_and_approved_reports_30day_guard_and_summary(fresh_dat
             )
         )
         r1 = good(client.post(OPS + f"/reports/{r1['id']}/submit", headers=headers))
-        r1 = good(client.post(OPS + f"/reports/{r1['id']}/approve", headers=headers))
+        assert client.post(OPS + f"/reports/{r1['id']}/approve", headers=headers).status_code == 403
+        r1 = good(client.post(OPS + f"/reports/{r1['id']}/approve", headers=approver))
         assert r1["status"] == "approved"
         assert Decimal(r1["mud_weight_ppg"]) == Decimal("10.600")
 
@@ -1081,7 +1084,8 @@ def test_f20_approved_revision_keeps_attribution_after_reopen_and_reassignment(m
     signed_pairs = _ddr_attribution(report["blocks"])
     submitted = good(client.post(url + "/submit", headers=headers, json={"expected_updated_at": report["updated_at"]}))
     assert submitted["status"] == "submitted"
-    approved = good(client.post(url + "/approve", headers=headers))
+    approver = scoped_login(client, "ops-review", ["ops-report:approve", "ops-report:read"])
+    approved = good(client.post(url + "/approve", headers=approver))
     assert approved["status"] == "approved"
     reopened = good(client.post(url + "/reopen", headers=headers, json={"remarks": "Correct late branch assignment"}))
     assert reopened["status"] == "draft" and reopened["revision_no"] == approved["revision_no"] + 1

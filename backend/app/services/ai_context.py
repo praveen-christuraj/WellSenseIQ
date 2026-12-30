@@ -485,7 +485,7 @@ def build_well_comparison(
         if ta.has_cost_reconciliation or tb.has_cost_reconciliation:
             rows.append(["S&C reconciliation adj.", _signed_money(ca, ta.cost_reconciliation_adjustment), _signed_money(cb, tb.cost_reconciliation_adjustment), diff_cell(ta.cost_reconciliation_adjustment, tb.cost_reconciliation_adjustment)])
         used_diff = "—"
-        if used_a is not None and used_b is not None:
+        if can_afe and used_a is not None and used_b is not None:
             d_pct = used_a - used_b
             used_diff = f"{'+' if d_pct > 0 else ''}{d_pct:.1f} pp"
         day_diff = days_a - days_b
@@ -612,9 +612,13 @@ def build_well_comparison(
                 + (f"AFE budget {diff_cell(afe_a, afe_b)}, Balance {diff_cell(bal_a, bal_b)}, " if can_afe else "AFE figures withheld. ")
                 + f"Services {diff_cell(ta.services, tb.services)}, Consumables {diff_cell(ta.consumables, tb.consumables)}, "
                 f"Tangibles {diff_cell(ta.tangibles, tb.tangibles)}, Other {diff_cell(ta.other_expenses, tb.other_expenses)}, "
-                f"NPT {diff_cell(ta.npt, tb.npt)}, UPA {diff_cell(ta.upa, tb.upa)}, Actual/AFE {used_diff}, Days {day_diff_text}."
+                f"NPT {diff_cell(ta.npt, tb.npt)}, UPA {diff_cell(ta.upa, tb.upa)}, "
+                + (f"Actual/AFE {used_diff}, " if can_afe else "")
+                + f"Days {day_diff_text}."
                 if same_cur
-                else f"Different standard currencies ({ca} vs {cb}); do not subtract cash amounts. Actual/AFE delta: {used_diff}, Days delta: {day_diff_text}."
+                else f"Different standard currencies ({ca} vs {cb}); do not subtract cash amounts. "
+                + (f"Actual/AFE delta: {used_diff}, " if can_afe else "")
+                + f"Days delta: {day_diff_text}."
             ),
         ]
         if missing_note:

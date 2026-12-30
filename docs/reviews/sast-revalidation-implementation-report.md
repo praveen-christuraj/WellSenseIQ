@@ -65,3 +65,32 @@ This stage covers eight notes. It adds no database migration and leaves PostgreS
 ### Local verification
 
 Eleven selected backup integration cases passed using temporary SQLite databases and archives. These covered creation and import, restore round trips, workflow task scope and legacy empty sections, compressed and plain files, readiness, legacy downloads, and retention including stale preview rejection. Three isolated restore tests, three filesystem checks and one local preview cache check also passed. The frontend TypeScript and Vite production build succeeded with warnings about large chunks and the existing browser externalization of node:fs/promises in matrixWorkbook.ts. No full suite or GitHub checks were run.
+
+## Stage 3 — AFE confidentiality and independent decisions
+
+The following controls apply to new decisions, including decisions by Owners. They do not reopen or reprice completed work. A workspace needs at least two appropriately authorized accounts to prepare and approve work.
+
+| Note | Implementation | Verification |
+|---|---|---|
+| 23.1 | Cost-position facts, narrative, group balances and hints use the caller's AFE permission. Daily-cost readers retain permitted actuals. | Restricted and authorized assistant fixtures |
+| 23.2 | Forecast composition receives permissions. Plan figures and budget differences require `afe:read`. The model tools also restrict their inputs. | Forecast and tool cases |
+| 23.3 | Two-well context suppresses the restricted utilization delta in both currency branches. | Comparison fixtures |
+| 23.4 | Apply the advice audience before pagination, totals, detail, explanation and dismissal. Refresh additionally requires `daily-cost:read`. | Audience and workspace selection cases |
+| 24.1 | Apply the existing delegation limit to the target account's full role set before deletion. | Lower administrator denied and authorized deletion retained |
+| 24.2 | Check authority over the existing role before template replacement or extension. Continue to check proposed grants. | Higher role replacement denied |
+| 24.3 | Store stable submitter and approver IDs in the report and revision snapshots. Require another authorized approver. Unresolved submissions need reopening and resubmission. | Operations approval, reopen and identity cases |
+| 24.4 | Keep `invoice-processing:adjustment-manage` for creation. Require `invoice-processing:adjustment-decide` and invoice read access for decisions. Reject the creator and unresolved creators. Both invoice views use server eligibility. | Invoice lifecycle including creator, reader and independent reviewer |
+| 24.5 | Save or import as drafts. A separate authorized reviewer finalizes via individual or bulk actions. Creators, preparers and earlier editors cannot finalize their own work. Missing preparer evidence blocks finalization. | Individual and split mud invoice cases, bulk review and import checks |
+| 24.6 | Plan-only skips remain possible. Moving or clearing report codes also requires `ops-report:update` and editable reports. | Both recoding dispositions and plan-only skip |
+| 24.7 | Added a read-only grant and assignment inventory. Existing IDVS stage grants are unchanged. | Synthetic mixed-role fixture passed. Production grant review remains open. |
+
+### Deployment and evidence
+
+1. Apply revision `b53a78f42e1d` after `a0e9d447fa21` on a disposable PostgreSQL 18.6 copy first. It adds nullable actor IDs, recovers historical identities from tenant-scoped audit evidence and provisions the new adjustment decision right for Owner roles only. No existing non-owner gets it automatically. Deploy the backend and web client together. Earlier backup schemas require compatibility review under Stage 2.
+2. Assign invoice read and adjustment decision permissions to designated independent reviewers. Confirm report submitters have another account with report approval rights, and reconciliation preparers have another account with daily-cost read and reconciliation finalization rights. Review any pending records with unknown identities against retained evidence. Never substitute a current account based on its display name.
+3. From the backend directory with a read-only database account, run `python -m app.invoice_grant_inventory`. Keep the output private. Compare role and effective account grants, active sign-off categories and individual invoice assignments against the authorized matrix. Review combinations across multiple roles. Each IDVS stage normally belongs to its corresponding preparer, checker, verifier or approver. Obtain IT authorization before changing historical grants. A current mismatch on a signed invoice does not establish an improper historical decision.
+4. Validate concurrent decisions and migration duration on PostgreSQL. Keep the additive schema on rollback. The migration refuses a destructive downgrade that would erase identity history. Older code lacks these controls, so suspend affected actions if rolling back.
+
+### Local checks
+
+Five assistant checks, two Operations cases, two mud reconciliation cases, an invoice lifecycle and a delegated administrator case passed. Separate checks covered the historical migration and inventory, prior preparers and immediate import refusal. The isolated SQLite migration chain reached one head. Local API route inventory reported no dependency violations. The production frontend build passed with existing chunk-size and browser externalization warnings. No full suite, GitHub checks, production migration or live grant changes were performed.

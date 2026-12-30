@@ -1152,15 +1152,9 @@ def _daily_cost_summary(context: ToolContext, args: ToolArguments) -> dict[str, 
         "date_to": end.isoformat(),
         "currency": totals.currency,
         "include_drafts": data.include_drafts,
-        "planned": str(totals.planned),
         "actual": str(totals.actual),
-        "balance": str(totals.balance),
-        "used_percent": str(totals.used_percent),
-        "adjusted_planned": str(totals.adjusted_planned) if totals.adjusted_planned is not None else None,
-        "adjusted_balance": str(totals.adjusted_balance) if totals.adjusted_balance is not None else None,
         "actual_including_lih": str(totals.actual_including_lih),
         "lih_cost": str(totals.lih_cost),
-        "has_adjustment": totals.has_adjustment,
         "has_any_reconciliation": totals.has_any_reconciliation,
         "total_reconciliation_adjustment": str(totals.total_reconciliation_adjustment),
         "actual_days": str(totals.actual_days) if totals.actual_days is not None else None,
@@ -1172,6 +1166,13 @@ def _daily_cost_summary(context: ToolContext, args: ToolArguments) -> dict[str, 
         "first_day": totals.first_day.isoformat() if totals.first_day else None,
         "last_day": totals.last_day.isoformat() if totals.last_day else None,
     }
+    if context.permissions.intersection({"*", "afe:read"}):
+        record.update(
+            planned=str(totals.planned), balance=str(totals.balance), used_percent=str(totals.used_percent),
+            adjusted_planned=str(totals.adjusted_planned) if totals.adjusted_planned is not None else None,
+            adjusted_balance=str(totals.adjusted_balance) if totals.adjusted_balance is not None else None,
+            has_adjustment=totals.has_adjustment,
+        )
     return {
         "status": "ok",
         "records": [record],
@@ -1207,11 +1208,27 @@ def _cost_intelligence(context: ToolContext, args: ToolArguments) -> dict[str, A
         "well_code": detail.well.well_code,
         "currency": detail.well.currency,
         "status": detail.well.status,
-        "afe_amount": detail.well.afe_amount,
         "actual_amount": detail.well.actual_amount,
+        "actual_days": detail.well.actual_days,
+    }
+    # Findings, forecast text and evidence can embed approved budget figures.
+    if context.permissions.intersection({"*", "afe:read"}):
+        record.update(_budget_review(detail))
+    return {
+        "status": "ok",
+        "records": [record],
+        "count": 1,
+        "as_of": _as_of().isoformat(),
+        "filters": {"well_code": well.well_code, "date_from": start.isoformat(), "date_to": end.isoformat(), "currency": data.currency, "include_drafts": data.include_drafts},
+        "limits": ["One well per query; dates and findings are bounded to the selected period and the existing Cost Intelligence service."],
+    }
+
+
+def _budget_review(detail) -> dict[str, Any]:
+    return {
+        "afe_amount": detail.well.afe_amount,
         "utilisation_percent": detail.well.utilisation_percent,
         "planned_days": detail.well.planned_days,
-        "actual_days": detail.well.actual_days,
         "score": detail.well.score,
         "band": detail.well.band,
         "forecast": _model_dict(detail.well.forecast),
@@ -1229,14 +1246,6 @@ def _cost_intelligence(context: ToolContext, args: ToolArguments) -> dict[str, A
             }
             for item in detail.findings[:12]
         ],
-    }
-    return {
-        "status": "ok",
-        "records": [record],
-        "count": 1,
-        "as_of": _as_of().isoformat(),
-        "filters": {"well_code": well.well_code, "date_from": start.isoformat(), "date_to": end.isoformat(), "currency": data.currency, "include_drafts": data.include_drafts},
-        "limits": ["One well per query; dates and findings are bounded to the selected period and the existing Cost Intelligence service."],
     }
 
 
@@ -1712,7 +1721,8 @@ def render_execution(run: ToolExecution) -> AssistantAnswer:
         else:
             record = records[0]
             currency = record.get("currency", "")
-            message = f"Well {record.get('well_code')} has {currency} {record.get('actual')} actual and {currency} {record.get('balance')} balance in the selected cost summary. The application includes LIH and reconciliation according to the existing daily-cost rules; review the date window and draft filter below."
+            balance = f" and {currency} {record['balance']} balance" if "balance" in record else ""
+            message = f"Well {record.get('well_code')} has {currency} {record.get('actual')} actual{balance} in the selected cost summary. The application includes LIH and reconciliation according to the existing daily-cost rules; review the date window and draft filter below."
             for key, label in (("planned", "AFE planned"), ("actual", "Actual cost"), ("balance", "Balance"), ("actual_including_lih", "Actual including LIH"), ("lih_cost", "LIH cost"), ("total_reconciliation_adjustment", "Reconciliation adjustment")):
                 if record.get(key) is not None:
                     facts.append(_fact(label, f"{currency} {record[key]}", currency=currency, module=run.module, record_id=record.get("well_id", ""), as_of=as_of))
@@ -1727,13 +1737,18 @@ def render_execution(run: ToolExecution) -> AssistantAnswer:
             message = "Cost Intelligence returned no findings for this well and period."
         else:
             record = records[0]
-            message = f"Cost Intelligence rates Well {record.get('well_code')} as {record.get('band')} (score {record.get('score')}) for the selected period. These are deterministic advisory findings, not confirmed errors or approved changes."
+            message = f"Well {record.get('well_code')} has {record.get('currency')} {record.get('actual_amount')} actual cost."
             facts = [
-                _fact("Health score", record.get("score"), hint=record.get("band"), module=run.module, record_id=record.get("well_id", ""), as_of=as_of, kind="deterministic_calculation"),
-                _fact("AFE", f"{record.get('currency')} {record.get('afe_amount')}", currency=record.get("currency", ""), module=run.module, record_id=record.get("well_id", ""), as_of=as_of),
                 _fact("Actual", f"{record.get('currency')} {record.get('actual_amount')}", currency=record.get("currency", ""), module=run.module, record_id=record.get("well_id", ""), as_of=as_of),
-                _fact("Utilisation", f"{record.get('utilisation_percent')}%", module=run.module, record_id=record.get("well_id", ""), as_of=as_of),
             ]
+            if "afe_amount" in record:
+                message = f"Cost Intelligence rates Well {record.get('well_code')} as {record.get('band')} (score {record.get('score')}) for the selected period. These are deterministic advisory findings, not confirmed errors or approved changes."
+                facts = [
+                    _fact("Health score", record.get("score"), hint=record.get("band"), module=run.module, record_id=record.get("well_id", ""), as_of=as_of, kind="deterministic_calculation"),
+                    _fact("AFE", f"{record.get('currency')} {record.get('afe_amount')}", currency=record.get("currency", ""), module=run.module, record_id=record.get("well_id", ""), as_of=as_of),
+                    _fact("Actual", f"{record.get('currency')} {record.get('actual_amount')}", currency=record.get("currency", ""), module=run.module, record_id=record.get("well_id", ""), as_of=as_of),
+                    _fact("Utilisation", f"{record.get('utilisation_percent')}%", module=run.module, record_id=record.get("well_id", ""), as_of=as_of),
+                ]
             findings = record.get("findings", [])
             if findings:
                 tables.append(_table("Deterministic findings", ["Severity", "Category", "Finding", "Evidence", "Suggestion"], [[item.get("severity"), item.get("category"), item.get("title"), item.get("basis"), item.get("suggestion")] for item in findings[:10]], note="Suggestions are advice only; no record is modified."))

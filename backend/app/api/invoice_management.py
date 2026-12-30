@@ -493,7 +493,7 @@ def create_adjustment(data: AdjustmentCreateIn, request: Request, db: Db, user: 
     return invoice_payments.create_adjustment(db, user.organization_id, data, user, request)
 
 
-@router.post("/adjustments/{adjustment_id}/decide", response_model=AdjustmentOut, dependencies=[Depends(require("invoice-processing:adjustment-manage"))])
+@router.post("/adjustments/{adjustment_id}/decide", response_model=AdjustmentOut, dependencies=[Depends(require("invoice-processing:adjustment-decide"))])
 def decide_adjustment(adjustment_id: str, data: AdjustmentDecisionIn, request: Request, db: Db, user: Current):
     return invoice_payments.decide_adjustment(db, user.organization_id, adjustment_id, data, user, request)
 

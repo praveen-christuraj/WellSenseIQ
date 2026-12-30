@@ -151,6 +151,7 @@ def delete_user(item_id: str, request: Request, db: Db, user: Current):
         raise HTTPException(403, "Cannot delete your own account")
     if any(role.is_owner for role in item.roles):
         raise HTTPException(403, "Organization owner accounts cannot be deleted")
+    assert_assignable(user, item.roles)
     # Identity and private user-owned shortcuts are removed by their FK cascades;
     # audit history stores actor snapshots and remains intact.
     audit.record(db, organization_id=user.organization_id, actor=user, action="delete", entity_type="user",
@@ -314,6 +315,7 @@ def apply_role_template(item_id: str, data: RoleTemplateApply, request: Request,
     item = scoped(db, Role, item_id, user.organization_id)
     if item.is_owner:
         raise HTTPException(403, "Owner role permissions are managed by provisioning")
+    assert_assignable(user, [item])
     template = role_templates.template_for(data.template)
     if template is None:
         known = ", ".join(entry.key for entry in role_templates.TEMPLATES)

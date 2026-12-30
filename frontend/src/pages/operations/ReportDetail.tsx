@@ -220,7 +220,7 @@ export default function OperationsReportDetail({
    */
   peek?: boolean
 }) {
-  const { can } = useAuth()
+  const { can, user } = useAuth()
   // The page is one work area: the activity log. Everything else is a
   // collapsible band under the header — never a tab that hides the grid.
   const [band, setBand] = useState<'' | 'measurements' | 'sources' | 'revisions'>('')
@@ -390,6 +390,14 @@ export default function OperationsReportDetail({
   const submitBlockers =
     canSubmitNow && !dirty && can('ops-report:submit') && readiness ? readiness.blockers : []
   const submitBlocked = submitBlockers.length > 0
+
+  const approvalBlock = report?.status === 'submitted' && can('ops-report:approve')
+    ? !report.submitted_by_user_id
+      ? 'The submitter could not be verified. Reopen and resubmit this report before approval.'
+      : report.submitted_by_user_id === user?.id
+        ? 'A different authorized user must approve your submission.'
+        : ''
+    : ''
 
   const mayReopen =
     !!report &&
@@ -789,7 +797,7 @@ export default function OperationsReportDetail({
               )}
             {!report.is_deleted && report.status === 'submitted' && can('ops-report:approve') && (
               <>
-                <Button size="small" variant="contained" disabled={busy} onClick={() => void transition('approve')}>
+                <Button size="small" variant="contained" disabled={busy || !!approvalBlock} onClick={() => void transition('approve')}>
                   Approve
                 </Button>
                 <Button
@@ -872,6 +880,7 @@ export default function OperationsReportDetail({
               {report.reopen_reason ? ` — Reason: ${report.reopen_reason}` : ''}.
             </Caution>
           )}
+          {approvalBlock && !report.is_deleted && <Alert severity="info">{approvalBlock}</Alert>}
           {['submitted', 'approved'].includes(report.status) && !report.is_deleted && (
             <Alert severity="success">
               This report is <strong>{report.status}</strong>

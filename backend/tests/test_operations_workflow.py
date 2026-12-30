@@ -268,7 +268,9 @@ def test_real_programme_to_reviewed_daily_kpis():
         assert get("/dashboard", params={"from": "2027-01-01"})["kpis"]["total_reports"] == 0
         assert c.post(OPS + "/reports/bulk-delete", headers=h, json={"ids": [draft["id"]]}).status_code == 409
         assert c.put(OPS + address, headers=h, json=edited).status_code == 409
-        assert post(address + "/approve")["status"] == "approved"
+        assert c.post(OPS + address + "/approve", headers=h).status_code == 403
+        approver = scoped_login(c, "ops-review", ["ops-report:approve", "ops-report:read"])
+        assert good(c.post(OPS + address + "/approve", headers=approver))["status"] == "approved"
 
 
 def test_register_lifecycle_permissions_and_exports():

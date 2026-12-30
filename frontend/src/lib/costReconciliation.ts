@@ -265,6 +265,7 @@ export type CostReconciliationOut = {
   revision: number
   finalized_at: string | null
   finalized_by: string
+  review_blocker: string
   is_deleted: boolean
   deleted_at: string | null
   created_by: string

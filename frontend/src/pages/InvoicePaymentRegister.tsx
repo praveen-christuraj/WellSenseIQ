@@ -230,7 +230,7 @@ export default function InvoicePaymentRegister() {
       cellRenderer: (p: ICellRendererParams<Adjustment>) => {
         const r = p.data
         if (!r) return null
-        if (r.status === 'pending' && can('invoice-processing:adjustment-manage')) {
+        if (r.can_decide) {
           return <Button size="small" onClick={async () => {
             try { await api(`/invoice-processing/adjustments/${r.id}/decide`, { method: 'POST', body: body({ decision: 'approved', remarks: 'Approved' }) }); setNotice('Approved.'); void load() }
             catch (c) { setError((c as Error).message) }

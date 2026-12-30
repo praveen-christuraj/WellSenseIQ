@@ -91,7 +91,7 @@ def list_advice(
     items, total = advisory_service.list_advice(
         db,
         user.organization_id,
-        user.id,
+        user,
         undismissed_only=not include_dismissed,
         subject_type=subject_type or None,
         severity=severity or None,
@@ -106,7 +106,7 @@ def list_advice(
     )
 
 
-@router.post("/advice/refresh", response_model=AdviceRefreshOut, dependencies=[Depends(require("assistant:read"))])
+@router.post("/advice/refresh", response_model=AdviceRefreshOut, dependencies=[Depends(require("assistant:read")), Depends(require("daily-cost:read"))])
 def refresh(
     db: Db,
     user: Current,
@@ -165,7 +165,7 @@ def refresh(
 @router.get("/advice/{advice_id}", response_model=AdviceOut, dependencies=[Depends(require("assistant:read"))])
 def get_advice(advice_id: str, db: Db, user: Current):
     """One advisory with its full evidence trail."""
-    row = advisory_service.get_advice(db, user.organization_id, advice_id)
+    row = advisory_service.get_advice(db, user.organization_id, advice_id, user)
     if row is None:
         raise HTTPException(status_code=404, detail="That advice is not in this workspace.")
     return _out(db, user.organization_id, row)

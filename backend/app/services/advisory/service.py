@@ -256,12 +256,22 @@ def refresh_recent(db, organization_id: str, actor: User | None = None, *, limit
 # ---------------------------------------------------------------------------
 
 
-def get_advice(db, organization_id: str, advice_id: str) -> AdviceRecord | None:
-    """One record, scoped to the workspace. Never returns another tenant's row."""
-    return db.scalar(select(AdviceRecord).where(
-        AdviceRecord.id == advice_id,
+def _visible_advice(organization_id: str, user: User):
+    """Apply the audience before returning a record, evidence, totals or a page."""
+    statement = select(AdviceRecord).where(
         AdviceRecord.organization_id == organization_id,
-    ))
+        AdviceRecord.organization_id == user.organization_id,
+    )
+    if any(role.is_owner for role in user.roles):
+        return statement
+    capabilities = {permission.key for role in user.roles for permission in role.permissions}
+    # An empty audience has no additional restriction beyond the guide route.
+    return statement.where(AdviceRecord.audience_permission.in_(capabilities | {""}))
+
+
+def get_advice(db, organization_id: str, advice_id: str, user: User) -> AdviceRecord | None:
+    """One record, scoped to the workspace. Never returns another tenant's row."""
+    return db.scalar(_visible_advice(organization_id, user).where(AdviceRecord.id == advice_id))
 
 
 def _evidence_for(db, organization_id: str, advice_id: str) -> list[AdviceEvidence]:
@@ -274,7 +284,7 @@ def _evidence_for(db, organization_id: str, advice_id: str) -> list[AdviceEviden
 def list_advice(
     db,
     organization_id: str,
-    user_id: str,
+    user: User,
     *,
     undismissed_only: bool = True,
     subject_type: str | None = None,
@@ -283,7 +293,7 @@ def list_advice(
     offset: int = 0,
 ) -> tuple[list[AdviceRecord], int]:
     """Paginated advice list, excluding what this reader dismissed."""
-    statement = select(AdviceRecord).where(AdviceRecord.organization_id == organization_id)
+    statement = _visible_advice(organization_id, user)
     if subject_type:
         statement = statement.where(AdviceRecord.subject_type == subject_type)
     if severity:
@@ -292,7 +302,7 @@ def list_advice(
         statement = statement.where(
             AdviceRecord.dismissed_at.is_(None),
             AdviceRecord.id.notin_(
-                select(AdviceDismissal.advice_id).where(AdviceDismissal.user_id == user_id)
+                select(AdviceDismissal.advice_id).where(AdviceDismissal.user_id == user.id)
             ),
         )
     total = db.scalar(select(func.count()).select_from(statement.subquery())) or 0
@@ -312,7 +322,7 @@ def dismiss_advice(
     request=None,
 ) -> AdviceRecord:
     """Record a reader's dismissal and suppress regeneration of the finding."""
-    row = get_advice(db, organization_id, advice_id)
+    row = get_advice(db, organization_id, advice_id, user)
     if row is None:
         raise LookupError("That advice is not in this workspace.")
     moment = datetime.now(timezone.utc)
@@ -395,7 +405,7 @@ def explain_advice(
     persisted in ``model_text`` alongside — never instead of — the verified
     detail, so turning the model off later does not lose the explanation.
     """
-    row = get_advice(db, organization_id, advice_id)
+    row = get_advice(db, organization_id, advice_id, user)
     if row is None:
         raise LookupError("That advice is not in this workspace.")
     candidate = _candidate_from_record(db, organization_id, row)

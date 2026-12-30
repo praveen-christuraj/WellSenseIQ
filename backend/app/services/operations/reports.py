@@ -3000,6 +3000,7 @@ def submit_report(
     db.flush()
     report.submitted_at = datetime.now(UTC)
     report.submitted_by = _actor(user)
+    report.submitted_by_user_id = user.id
     # Submitting is the human act the overrun policy needs. The lines above are now
     # confirmed, so a code this report pushed past its plan can be closed on this
     # submission instead of staying open for ever and leaving the month without an
@@ -3099,10 +3100,16 @@ def approve_report(db: Session, organization_id: str, report_id: str, user: User
     report = get_report(db, organization_id, report_id, lock=True)
     if report.status != "submitted":
         raise HTTPException(409, "Only submitted reports can be approved")
+    # Display names and email addresses can change between submission and review.
+    if not report.submitted_by_user_id:
+        raise HTTPException(409, "The submitter cannot be verified. Reopen and resubmit this report before approval.")
+    if report.submitted_by_user_id == user.id:
+        raise HTTPException(403, "A different authorized user must approve this report.")
     report.status = "approved"
     _metric_state(db, report)
     report.approved_at = datetime.now(UTC)
     report.approved_by = _actor(user)
+    report.approved_by_user_id = user.id
     _refresh_schedule_metric(db, report)
     audit_record(
         db,
@@ -3167,8 +3174,10 @@ def _snapshot_report_revision(
         remarks=report.remarks or "",
         submitted_at=report.submitted_at,
         submitted_by=report.submitted_by or "",
+        submitted_by_user_id=report.submitted_by_user_id,
         approved_at=report.approved_at,
         approved_by=report.approved_by or "",
+        approved_by_user_id=report.approved_by_user_id,
         logged_minutes=tb.logged_minutes,
         planned_minutes=tb.planned_minutes,
         upa_minutes=tb.upa_minutes,
@@ -3339,6 +3348,10 @@ def reopen_report(
     report.status = "draft"
     report.approved_at = None
     report.approved_by = ""
+    report.approved_by_user_id = None
+    report.submitted_at = None
+    report.submitted_by = ""
+    report.submitted_by_user_id = None
     report.reopened_at = now
     report.reopened_by = actor
     report.reopen_reason = reason[:500]

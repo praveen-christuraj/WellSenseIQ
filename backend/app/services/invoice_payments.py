@@ -62,6 +62,7 @@ from app.services.invoice_shared import (
     canonical_or_404,
     compute_invoice_currency_balances,
     get_workspace_settings,
+    can_decide_adjustment,
     has_cap,
     lock_for_update,
     next_code,
@@ -840,6 +841,7 @@ def list_adjustments(
         stmt = stmt.where(InvoiceAdjustment.status == status)
     return [
         AdjustmentOut(
+            can_decide=can_decide_adjustment(user, a),
             id=a.id, adjustment_number=a.adjustment_number, canonical_invoice_id=a.canonical_invoice_id,
             tracking_number=tnum, invoice_number=inum, obligation_id=a.obligation_id,
             adjustment_type=a.adjustment_type, currency_code=a.currency_code,
@@ -857,6 +859,7 @@ def create_adjustment(
     db: Session, organization_id: str, data: AdjustmentCreateIn, user: User, request: Request | None
 ) -> AdjustmentOut:
     require_cap(user, "invoice-processing:adjustment-manage")
+    require_cap(user, "invoice-processing:read")
     if q(data.signed_amount) == ZERO:
         raise HTTPException(422, "Adjustment amount cannot be zero")
     ccy = _check_currency(db, organization_id, data.currency_code)
@@ -878,6 +881,7 @@ def create_adjustment(
         status="pending",
         attachment_id=data.attachment_id,
         reason=data.reason,
+        created_by_user_id=user.id,
         created_by=actor,
         updated_by=actor,
     )
@@ -902,18 +906,23 @@ def create_adjustment(
 def decide_adjustment(
     db: Session, organization_id: str, adjustment_id: str, data: AdjustmentDecisionIn, user: User, request: Request | None
 ) -> AdjustmentOut:
-    require_cap(user, "invoice-processing:adjustment-manage")
+    require_cap(user, "invoice-processing:adjustment-decide")
+    require_cap(user, "invoice-processing:read")
     row = db.scalar(
         select(InvoiceAdjustment).where(
             InvoiceAdjustment.id == adjustment_id,
             InvoiceAdjustment.organization_id == organization_id,
             InvoiceAdjustment.is_deleted.is_(False),
-        )
+        ).with_for_update().execution_options(populate_existing=True)
     )
     if row is None:
         raise HTTPException(404, "Adjustment not found")
     if row.status != "pending":
         raise HTTPException(409, f"Adjustment is already {row.status}")
+    if not row.created_by_user_id:
+        raise HTTPException(409, "The original adjustment creator must be verified before a decision.")
+    if not can_decide_adjustment(user, row):
+        raise HTTPException(403, "A different authorized user must decide this adjustment.")
     canonical = canonical_or_404(db, organization_id, row.canonical_invoice_id, for_update=True)
     actor = actor_name(user)
     row.status = data.decision

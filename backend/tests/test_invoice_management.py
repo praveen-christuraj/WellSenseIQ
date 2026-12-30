@@ -13,6 +13,7 @@ os.environ["SECRET_KEY"] = "test-only-secret-do-not-deploy-12345"
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
@@ -30,7 +31,7 @@ NEW_CAPABILITIES = [
     "inbox-register", "inbox-screen", "duplicate-override", "idvs-cancel",
     "accounts-track", "epicor-track", "reconcile", "reconcile-commit",
     "payment-record", "payment-verify", "payment-reverse",
-    "adjustment-manage", "exception-manage", "followup-manage", "close",
+    "adjustment-manage", "adjustment-decide", "exception-manage", "followup-manage", "close",
 ]
 BASE_CAPABILITIES = [
     *(f"master-data:{a}" for a in ("read", "create", "update", "delete", "restore", "permanent-delete", "import", "export")),
@@ -207,7 +208,19 @@ def test_end_to_end_inbox_idvs_reconciliation_payments_and_closure():
             "adjustment_date": "2026-12-11", "reason": "Agreed rebate",
         })
         assert adj.status_code == 201, adj.text
-        dec = client.post(f"/api/v1/invoice-processing/adjustments/{adj.json()['id']}/decide", headers=h, json={"decision": "approved"})
+        url = f"/api/v1/invoice-processing/adjustments/{adj.json()['id']}/decide"
+        assert not adj.json()["can_decide"]
+        assert client.post(url, headers=h, json={"decision": "approved"}).status_code == 403
+        reviewer = _login(client, "alpha", "reader@alpha.example.com")
+        assert client.post(url, headers=reviewer, json={"decision": "approved"}).status_code == 403
+        with SessionLocal() as db:
+            account = db.scalar(select(User).where(User.email == "reader@alpha.example.com"))
+            account.roles[0].permissions.append(db.scalar(select(Permission).where(
+                Permission.organization_id == account.organization_id,
+                Permission.key == "invoice-processing:adjustment-decide",
+            )))
+            db.commit()
+        dec = client.post(url, headers=reviewer, json={"decision": "approved"})
         assert dec.status_code == 200, dec.text
 
         d_paid = client.get(f"/api/v1/invoice-processing/canonical/{cid}", headers=h).json()

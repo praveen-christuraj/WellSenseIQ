@@ -417,6 +417,7 @@ export type OpsReport = {
   reopen_reason: string
   submitted_at: string | null
   submitted_by: string
+  submitted_by_user_id?: string | null
   approved_at: string | null
   approved_by: string
   baseline_plan_id: string | null

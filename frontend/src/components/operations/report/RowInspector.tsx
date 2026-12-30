@@ -24,6 +24,7 @@ import {
   type OpsReportTimelineCodes,
   type OpsSkipDisposition,
 } from '../../../lib/operations'
+import { useAuth } from '../../../context/AuthContext'
 import { DISPOSITION_EFFECTS, DISPOSITION_LABELS, hours, signed, STATE_LABELS } from './sequenceBudget'
 import { lineHours } from './ActivityGrid'
 import { formatWatInterval } from '../../../lib/time'
@@ -779,6 +780,7 @@ function SkipPanel({
   onClosePanel: () => void
   onAction: (message: string) => void
 }) {
+  const { can } = useAuth()
   const [disposition, setDisposition] = useState<OpsSkipDisposition>('not_needed')
   const [relief, setRelief] = useState('')
   const [reason, setReason] = useState('')
@@ -854,6 +856,7 @@ function SkipPanel({
 
   return (
     <Stack spacing={1.25}>
+      {!can('ops-plan:update') && <Alert severity="info">Skipping an activity requires programme edit access.</Alert>}
       <Typography fontWeight={700} fontSize={13}>
         Skip sequence {code.sequence_no}
       </Typography>
@@ -870,7 +873,7 @@ function SkipPanel({
             <FormControlLabel
               value={key}
               control={<Radio size="small" />}
-              disabled={key === 'not_needed' && codedLines.length > 0}
+              disabled={key === 'not_needed' ? codedLines.length > 0 : !can('ops-report:update')}
               label={<Typography fontSize={12.5} fontWeight={700}>{DISPOSITION_LABELS[key]}</Typography>}
             />
             <Typography variant="caption" color="text.secondary" display="block" sx={{ pl: 4 }}>
@@ -995,7 +998,8 @@ function SkipPanel({
         <Button size="small" onClick={onClosePanel} disabled={busy}>
           Cancel
         </Button>
-        <Button size="small" variant="contained" onClick={() => void run()} disabled={busy || !editable}>
+        <Button size="small" variant="contained" onClick={() => void run()}
+          disabled={busy || !editable || !can('ops-plan:update') || (disposition !== 'not_needed' && !can('ops-report:update'))}>
           {busy ? 'Skipping…' : `Skip sequence ${code.sequence_no} · option ${{ not_needed: 'A', completed_elsewhere: 'B', charge_time: 'C' }[disposition]}${disposition === 'not_needed' ? (credit ? ' · credit' : '') : ''}`}
         </Button>
       </Stack>

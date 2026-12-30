@@ -652,7 +652,7 @@ export default function Assistant() {
       <AdvisoryPanel
         advice={advice}
         onDismiss={item => void dismissAdviceItem(item)}
-        onRefresh={() => void refreshAdviceList()}
+        onRefresh={can('daily-cost:read') ? () => void refreshAdviceList() : undefined}
         refreshing={adviceBusy}
         error={adviceError}
         notice={adviceNotice}

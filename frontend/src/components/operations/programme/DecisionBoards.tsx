@@ -17,6 +17,7 @@
  * Every confirm button repeats the choice in its label, so the act is never
  * anonymous and the audit line reads like the screen did.
  */
+import { useAuth } from '../../../context/AuthContext'
 import { useState } from 'react'
 import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material'
 import {
@@ -57,6 +58,8 @@ type BoardProps = {
 }
 
 export function SkipBoard({ planId, code, codes, creditDefault = 'separate', onDone, onBack }: BoardProps) {
+  const { can } = useAuth()
+  const canEditReport = can('ops-report:update')
   const [disposition, setDisposition] = useState<OpsSkipDisposition>('not_needed')
   const [relief, setRelief] = useState('')
   const [reason, setReason] = useState('')
@@ -117,7 +120,7 @@ export function SkipBoard({ planId, code, codes, creditDefault = 'separate', onD
         <Button
           variant="contained"
           color="warning"
-          disabled={busy || short || optionABlocked || optionBNeedsRelief}
+          disabled={busy || short || optionABlocked || optionBNeedsRelief || (!canEditReport && disposition !== 'not_needed')}
           onClick={() => void submit()}
         >
           {busy ? 'Skipping…' : `Skip sequence ${code.sequence_no} · option ${option}`}
@@ -126,6 +129,7 @@ export function SkipBoard({ planId, code, codes, creditDefault = 'separate', onD
     >
       <Stack spacing={1.25}>
         {error && <Alert severity="error">{error}</Alert>}
+        {!canEditReport && <Alert severity="info">Moving or clearing logged hours requires daily report edit access.</Alert>}
         <Typography variant="body2" color="text.secondary">
           Its {fmt(code.planned_hours)} planned hours leave the plan's scope and are reported once as{' '}
           <strong>released</strong>; every later activity's effective position moves{' '}
@@ -135,7 +139,7 @@ export function SkipBoard({ planId, code, codes, creditDefault = 'separate', onD
 
         {/* The three meanings, each printing its own effect before it can be picked. */}
         {(Object.keys(DISPOSITION_LABELS) as OpsSkipDisposition[]).map((key) => {
-          const blocked = key === 'not_needed' && codedLines > 0
+          const blocked = key === 'not_needed' ? codedLines > 0 : !canEditReport
           const selected = disposition === key
           return (
             <Box
