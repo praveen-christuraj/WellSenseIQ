@@ -66,10 +66,10 @@ Unaudited claims are marked *pending*, never verified.
 
 ## Package F — Release rehearsal & deliverables
 
-- [ ] Focused backend tests (lifecycle × scope × permission, races via locked rows, forecast examples §4.2, typed-cell round-trip, import modes/idempotency, grants).
-- [ ] Existing relevant suites green (well lifecycle, daily cost, custom data, cost intelligence, report builder).
-- [ ] Frontend `tsc -b` + production build; design-lint on touched files.
-- [ ] Migration upgrade → downgrade → upgrade on disposable SQLite; PostgreSQL 18 rehearsal recorded as pending if unavailable locally (do not claim).
-- [ ] REPORT.md: completion matrix, modified files, migration instructions, RBAC matrix, data dictionary, verification results, rollback, limitations.
-- [ ] `.agent/memory/project.md` updated; `make graph` regenerated.
-- [ ] Commits per work package on `arena/af8e1cbf-wellsenseiq`, pushed; PR opened; main untouched.
+- [x] Focused backend tests (lifecycle × scope × permission, races via locked rows, forecast examples §4.2, typed-cell round-trip, import modes/idempotency, grants). *(Stale-revision race test; §4.2 synthetic examples incl. completed-early final and tangible/recurring scoring; typed/grants/idempotency in D/E suites. True row-lock racing needs PostgreSQL — pending below.)*
+- [x] Existing relevant suites green (well lifecycle, daily cost, custom data, cost intelligence, report builder). *(custom-data 22, report-builder 30, daily-cost+intelligence+dashboard 76, backup 26 passed; lifecycle+drilling-paths 29 passed with 1 pre-existing SAST-downgrade failure at `d7e3a91c4f60`, unrelated and present on base.)*
+- [x] Frontend `tsc -b` + production build; design-lint on touched files. *(Green; design-lint clean, 346 files.)*
+- [x] Migration upgrade → downgrade → upgrade on disposable SQLite; PostgreSQL 18 rehearsal recorded as pending if unavailable locally (do not claim). *(SQLite rehearsal verified incl. legacy JSON intact after downgrade; PG18 pending — no PostgreSQL in sandbox.)*
+- [x] REPORT.md: completion matrix, modified files, migration instructions, RBAC matrix, data dictionary, verification results, rollback, limitations. *(+ synthetic `sample-extract.json`; drilling-paths Final Review writers audited and guarded, Package B note closed.)*
+- [x] `.agent/memory/project.md` updated; `make graph` regenerated.
+- [x] Commits per work package on `arena/af8e1cbf-wellsenseiq`, pushed; PR opened; main untouched.

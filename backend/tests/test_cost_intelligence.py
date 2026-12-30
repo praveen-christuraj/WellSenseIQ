@@ -298,3 +298,61 @@ def test_recurring_classification_splits_each_posting_once():
     )
     # Returns/credits stay visible instead of being floored to a suspicious zero day.
     assert credited.operational == -110.0
+
+
+def test_section_4_2_completed_early_is_final_actual_only():
+    # Plan §4.2: completed early with actual 680 and approved AFE 800 ->
+    # final 680, actual variance -120; no forecast or implied remaining spend.
+    values = [20.0] * 29 + [100.0]
+    analysis = ci.analyse_well(
+        well(values, afe=800.0, planned=35.0, status="completed"),
+        as_of=START + timedelta(days=29),
+    )
+    assert analysis.well.actual_amount == 680.0
+    assert analysis.well.afe_amount == 800.0
+    assert analysis.well.actual_amount - analysis.well.afe_amount == -120.0
+    assert analysis.forecast.available is False
+    assert analysis.forecast.estimate is None
+    assert analysis.forecast.remaining_tangibles is None
+    assert analysis.forecast.variance is None
+    assert not {"forecast-overrun", "burn-ahead", "afe-exceeded"} & set(codes(analysis))
+
+
+def test_section_4_2_tangible_postings_do_not_move_recurring_scoring():
+    # Plan §4.2: typical day 20 + 500 tangibles -> total 520, recurring 20,
+    # no abnormality from the 500; a 500-only posting day changes actuals
+    # without a false operational dip or spike, and the run-rate stays 20.
+    days = [ci.DayCost(cost_date=START + timedelta(days=i), actual=20.0) for i in range(30)]
+    days[28] = ci.DayCost(cost_date=START + timedelta(days=28), actual=520.0, tangibles=500.0)
+    days[29] = ci.DayCost(cost_date=START + timedelta(days=29), actual=500.0, tangibles=500.0)
+    assert days[28].operational == 20.0 and days[29].operational == 0.0
+    w = ci.WellInput(
+        well_id="w-tang", well_code="W-TANG", status="active", currency="USD",
+        afe_amount=100_000.0, actual_amount=sum(day.actual for day in days),
+        planned_days=35.0, actual_days=30.0, sheet_count=30, days=tuple(days),
+    )
+    analysis = ci.analyse_well(w, as_of=START + timedelta(days=29))
+    spike_days = [f.cost_date for f in analysis.findings if f.code == "cost-spike"]
+    assert START + timedelta(days=28) not in spike_days
+    assert START + timedelta(days=29) not in spike_days
+    assert analysis.forecast.available
+    assert analysis.forecast.recent_daily == 20.0
+
+
+def test_section_4_2_services_spike_still_detectable_beside_tangibles():
+    # Plan §4.2: a real services spike plus tangibles remains independently
+    # detectable on the recurring portion; the return to normal afterwards
+    # does not create a second artificial surge.
+    days = [ci.DayCost(cost_date=START + timedelta(days=i), actual=20.0) for i in range(30)]
+    days[20] = ci.DayCost(
+        cost_date=START + timedelta(days=20), actual=720.0, tangibles=500.0, services=200.0,
+    )
+    assert days[20].operational == 220.0
+    w = ci.WellInput(
+        well_id="w-spike", well_code="W-SPIKE", status="active", currency="USD",
+        afe_amount=100_000.0, actual_amount=sum(day.actual for day in days),
+        planned_days=35.0, actual_days=30.0, sheet_count=30, days=tuple(days),
+    )
+    analysis = ci.analyse_well(w, as_of=START + timedelta(days=29))
+    spikes = [f for f in analysis.findings if f.code == "cost-spike"]
+    assert [f.cost_date for f in spikes] == [START + timedelta(days=20)]

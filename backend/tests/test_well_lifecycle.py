@@ -646,3 +646,28 @@ def test_migration_moves_final_review_to_the_well_ladder_and_grants_rollback(tmp
     with closing(sqlite3.connect(database)) as connection, connection:
         assert wells(connection)["W-REVIEW"] == ("final_review", "completed", "final_review", "completed")
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_stale_transition_revision_loses_the_race():
+    """Package F: two tabs race one scope; the stale expected_revision is a 409."""
+    with TestClient(app) as client:
+        headers = login(client)
+        well = make_well(client, headers)
+        well_id = well["id"]
+        assert move(client, headers, well_id, "configure").status_code == 200
+        current = client.get(f"/api/v1/rig-well/wells/{well_id}/configuration", headers=headers).json()
+        revision = current["lifecycle_revision"]
+
+        def start(expected):
+            return client.post(f"/api/v1/rig-well/wells/{well_id}/transition", headers=headers, json={
+                "action": "start", "scope": "drilling", "remarks": "Start drilling",
+                "expected_revision": expected,
+            })
+
+        # A wrong revision is refused before anything moves.
+        wrong = start(revision + 5)
+        assert wrong.status_code == 409 and "revision" in wrong.text.lower()
+        # The matching revision wins the race...
+        assert start(revision).status_code == 200
+        # ...and the loser's replayed revision is now stale.
+        assert start(revision).status_code == 409
