@@ -35,7 +35,7 @@ class IntelligenceForecast(BaseModel):
     recent_daily: float | None = None
     planned_daily: float | None = None
     remaining_days: float | None = None
-    remaining_tangibles: float = 0.0
+    remaining_tangibles: float | None = None
     estimate: float | None = None
     low: float | None = None
     high: float | None = None
@@ -191,6 +191,7 @@ class IntelligenceKpis(BaseModel):
     has_any_reconciliation: bool = False
     utilisation_percent: float | None = None
     forecast_amount: float | None = None
+    forecast_coverage: str = "none"  # complete | partial | none
     forecast_variance: float | None = None
     forecast_variance_percent: float | None = None
     amount_at_risk: float | None = None

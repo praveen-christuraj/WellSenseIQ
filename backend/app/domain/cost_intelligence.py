@@ -60,11 +60,21 @@ class DayCost:
     consumables: float = 0.0
     other_expenses: float = 0.0
     lump_sum_reconciliation: float = 0.0
+    lump_sum_tangibles: float = 0.0
 
     @property
     def operational(self) -> float:
-        """Recurring daily operational spend excluding lump-sum tangible bookings and lump-sum reconciliations."""
-        return max(0.0, self.actual - self.tangibles - self.lump_sum_reconciliation)
+        """Recurring daily spend (Package C §4.2): total actual minus net
+        tangible postings, other one-time adjustments (other expenses) and
+        non-tangible lump-sum reconciliation deltas — each classified once.
+        A tangible lump-sum delta is already inside ``tangibles``, so it is
+        not subtracted twice. Credits stay visible (no floor at zero)."""
+        return (
+            self.actual
+            - self.tangibles
+            - self.other_expenses
+            - (self.lump_sum_reconciliation - self.lump_sum_tangibles)
+        )
 
 
 @dataclass(frozen=True)
@@ -149,7 +159,7 @@ class Forecast:
     recent_daily: float = 0.0
     planned_daily: float | None = None
     remaining_days: float | None = None
-    remaining_tangibles: float = 0.0
+    remaining_tangibles: float | None = None
     estimate: float | None = None
     low: float | None = None
     high: float | None = None
@@ -348,6 +358,25 @@ def forecast(well: WellInput, values: list[float], skip: set[int]) -> Forecast:
     by remaining days.
     """
     result = Forecast()
+    # Package C §4.1.2: a completed scope is final actual cost only. No
+    # estimate, band, runway or remaining allowance is produced for it (or
+    # while under Final review, or before an Upcoming scope starts) — the
+    # fields stay null rather than a manufactured zero/spent figure.
+    if well.status in ("completed", "closed"):
+        result.reason = (
+            "This well scope is Completed: the recorded actual is the final cost, "
+            "so no forecast is projected for it."
+        )
+        return result
+    if well.status == "final_review":
+        result.reason = (
+            "Actual to date · under review: this well scope is in Final review, "
+            "so no new projection is made."
+        )
+        return result
+    if well.status == "upcoming":
+        result.reason = "Upcoming scope: only the authorized budget is shown until operations start."
+        return result
     usable = [value for index, value in enumerate(values) if index not in skip]
     if len(usable) < 3:
         result.reason = "At least three recorded operational cost days are needed for a forecast."
@@ -514,7 +543,12 @@ def analyse_well(well: WellInput, as_of: date | None = None) -> WellAnalysis:
     # --- Budget: position and forecast --------------------------------------
     outlook = forecast(well, operational_values, analysis_skip)
     spent = well.actual_amount
-    operational_spent = max(0.0, (spent or 0.0) - tangible_actual) if spent is not None else None
+    other_once_off = sum(
+        day.other_expenses + (day.lump_sum_reconciliation - day.lump_sum_tangibles) for day in days
+    )
+    operational_spent = (
+        max(0.0, (spent or 0.0) - tangible_actual - other_once_off) if spent is not None else None
+    )
     operational_afe = (
         well.afe_amount - tangible_afe
         if well.afe_amount and tangible_afe and well.afe_amount > tangible_afe
@@ -566,7 +600,10 @@ def analyse_well(well: WellInput, as_of: date | None = None) -> WellAnalysis:
                     ("Forecast overrun", money(outlook.variance or 0, cur)),
                 ],
             )
-        elif well.planned_days and well.actual_days is not None and well.actual_days > 0:
+        elif (
+            well.status not in ("completed", "closed", "final_review")
+            and well.planned_days and well.actual_days is not None and well.actual_days > 0
+        ):
             elapsed = well.actual_days / well.planned_days * 100
             # Evaluate burn-ahead on operational spend vs operational AFE when
             # tangible AFE is known so early/end-of-scope tangible booking does

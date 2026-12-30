@@ -219,3 +219,82 @@ def test_finding_read_states_are_personal_tenant_scoped_audited_and_reversible()
             assert db.query(AuditLog).filter(AuditLog.entity_type == "cost_intelligence_finding").count() == 3
         from app.services.database_browser import HIDDEN_TABLES
         assert "cost_intelligence_read_states" in HIDDEN_TABLES
+
+
+# ---------------------------------------------------------------------------
+# Package C (§4): lifecycle-aware forecasts and the recurring basis.
+# ---------------------------------------------------------------------------
+def _synthetic_well(*, booked_tangibles: float, groups_tangibles: float = 80.0):
+    """30 steady days at 20/day (600 incurred), 5 planned days remaining."""
+    days = [
+        ci.DayCost(cost_date=START + timedelta(days=i), actual=20.0) for i in range(30)
+    ]
+    if booked_tangibles:
+        # The booking lands on the last recorded day: 20 recurring + 80 tangibles.
+        days[-1] = ci.DayCost(
+            cost_date=START + timedelta(days=29), actual=20.0 + booked_tangibles,
+            tangibles=booked_tangibles,
+        )
+    spent = sum(day.actual for day in days)
+    return ci.WellInput(
+        well_id="w-syn", well_code="W-SYN", status="active", currency="USD",
+        afe_amount=10_000.0, actual_amount=spent, planned_days=float(len(days)) + 5,
+        actual_days=float(len(days)), sheet_count=len(days), days=tuple(days),
+        groups=(ci.GroupCost(label="Tangibles", planned=groups_tangibles, actual=booked_tangibles),),
+    )
+
+
+def test_synthetic_unbooked_tangible_allowance_is_added_once():
+    # Plan §4.2: incurred 600, rate 20/day, 5 days left, 80 unbooked tangibles -> 780.
+    outlook = ci.forecast(_synthetic_well(booked_tangibles=0.0), [20.0] * 30, set())
+    assert outlook.available
+    assert outlook.recent_daily == 20.0
+    assert outlook.remaining_tangibles == 80.0
+    assert outlook.estimate == 600 + 20 * 5 + 80
+
+
+def test_synthetic_booking_tangibles_does_not_change_the_estimate():
+    # Booking the 80: incurred 680, allowance 0, estimate still 780; and the
+    # booking day (100 total, 80 of it tangibles) is not an operational spike.
+    w = _synthetic_well(booked_tangibles=80.0)
+    analysis = ci.analyse_well(w, as_of=START + timedelta(days=29))
+    assert analysis.forecast.available
+    assert analysis.forecast.remaining_tangibles == 0.0
+    assert analysis.forecast.estimate == 780
+    spike_days = [f.cost_date for f in analysis.findings if f.code == "cost-spike"]
+    assert START + timedelta(days=29) not in spike_days
+
+
+def test_completed_scope_is_final_actual_never_a_forecast():
+    analysis = ci.analyse_well(well(STEADY, status="completed"), as_of=START + timedelta(days=29))
+    assert not analysis.forecast.available
+    assert analysis.forecast.estimate is None
+    assert analysis.forecast.low is None and analysis.forecast.high is None
+    assert analysis.forecast.remaining_tangibles is None
+    assert analysis.forecast.days_to_exhaustion is None
+    assert "forecast-overrun" not in codes(analysis)
+    assert "Completed" in analysis.forecast.reason
+
+
+def test_final_review_and_upcoming_scopes_are_not_projected():
+    steady_days = well(STEADY).days
+    values = [day.operational for day in steady_days]
+    for status, needle in (("final_review", "under review"), ("upcoming", "Upcoming")):
+        outlook = ci.forecast(well(STEADY, status=status), values, set())
+        assert not outlook.available and outlook.estimate is None
+        assert needle in outlook.reason
+
+
+def test_recurring_classification_splits_each_posting_once():
+    day = ci.DayCost(
+        cost_date=START, actual=520.0, tangibles=500.0,
+        lump_sum_reconciliation=100.0, lump_sum_tangibles=100.0,
+    )
+    # The tangible lump-sum delta is already inside tangibles: not subtracted twice.
+    assert day.operational == 20.0
+    credited = ci.DayCost(
+        cost_date=START, actual=470.0, tangibles=500.0, other_expenses=30.0,
+        lump_sum_reconciliation=50.0,
+    )
+    # Returns/credits stay visible instead of being floored to a suspicious zero day.
+    assert credited.operational == -110.0

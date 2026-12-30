@@ -1245,6 +1245,11 @@ class DailyCostDailyRow(BaseModel):
     raw_total: Decimal = Decimal("0")
     reconciliation_adjustment: Decimal = Decimal("0")
     lump_sum_adjustment: Decimal = Decimal("0")
+    # Lump-sum reconciliation delta included in this day's total above, split
+    # so run-rate math can classify each posting once (Package C §4.2): the
+    # tangibles part is already inside ``tangibles``; the rest is one-time.
+    lump_sum_reconciliation_adjustment: Decimal = Decimal("0")
+    lump_sum_tangibles_adjustment: Decimal = Decimal("0")
     upa: Decimal
     npt: Decimal
     cumulative: Decimal
@@ -1480,13 +1485,43 @@ class DailyCostLihSummary(BaseModel):
     days: list[DailyCostLihDay] = Field(default_factory=list)
 
 
+class DailyCostScopeForecast(BaseModel):
+    """One scope's forecast position (Package C §4.1): nullable forecast fields
+    stay null unless the scope is Active with a reliable recurring run rate."""
+
+    scope: str
+    status: str = ""
+    # final | under_review | budget_only | projected | insufficient_data | partial
+    calculation_state: str = "insufficient_data"
+    currency: str = ""
+    # Lifetime incurred actual on the forecast basis (respects the as-of date
+    # and draft inclusion, ignores the period start filter).
+    actual: Decimal = Decimal("0")
+    planned_total: Decimal = Decimal("0")
+    actual_variance: Decimal | None = None
+    forecast_final_cost: Decimal | None = None
+    forecast_variance: Decimal | None = None
+    forecast_over_budget: bool | None = None
+    # Recurring run rate (tangibles and one-time adjustments excluded).
+    run_rate: Decimal | None = None
+    recurring_total: Decimal = Decimal("0")
+    tangible_booked: Decimal = Decimal("0")
+    tangible_allowance_remaining: Decimal | None = None
+    planned_days: Decimal = Decimal("0")
+    elapsed_days: Decimal = Decimal("0")
+    remaining_planned_days: Decimal = Decimal("0")
+    basis: str = "recorded"
+    note: str = ""
+
+
 class DailyCostForecast(BaseModel):
     """Projected final cost of the well from the rate actually being spent.
 
-    The forecast is deliberately simple and transparent: cost per recorded day
-    multiplied by the planned days still ahead, added to what is spent. It is a
-    warning device, not a budget: when a well is spending faster than the plan
-    the number turns red before the AFE is exhausted.
+    Package C (§4): the estimate is incurred actual + recurring run rate x
+    remaining planned days + unbooked tangible allowance, computed per scope.
+    A Completed scope is final actual cost only — every forecast field is
+    null, never a manufactured zero. ``available`` remains for older
+    consumers; new code should switch on ``calculation_state``.
     """
 
     available: bool
@@ -1497,14 +1532,20 @@ class DailyCostForecast(BaseModel):
     recorded_days: int = 0
     planned_days: Decimal = Decimal("0")
     remaining_planned_days: Decimal = Decimal("0")
-    run_rate: Decimal = Decimal("0")
+    # Recurring daily rate; null when no projection is eligible.
+    run_rate: Decimal | None = None
     actual_to_date: Decimal = Decimal("0")
-    forecast_final_cost: Decimal = Decimal("0")
+    forecast_final_cost: Decimal | None = None
     planned_final_cost: Decimal = Decimal("0")
-    forecast_variance: Decimal = Decimal("0")
-    forecast_over_budget: bool = False
+    forecast_variance: Decimal | None = None
+    forecast_over_budget: bool | None = None
     days_to_budget: Decimal | None = None
     note: str = ""
+    # final | under_review | budget_only | projected | insufficient_data | partial
+    calculation_state: str = "insufficient_data"
+    coverage: str = "none"  # complete | partial | none
+    period_filtered: bool = False
+    scopes: list[DailyCostScopeForecast] = []
 
 
 class DailyCostOutOfScopeLine(BaseModel):

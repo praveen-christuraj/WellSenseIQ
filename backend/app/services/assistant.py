@@ -1281,6 +1281,12 @@ def _answer_cost_position(
                                      hint="over budget" if Decimal(totals.balance) < 0 else "within budget"))
         pct = f"{_money(totals.used_percent)}%" if totals.planned and Decimal(totals.planned) > 0 else "—"
         spent += f" of {currency} {_money(totals.planned)} ({pct} of AFE), leaving {currency} {_money(totals.balance)}"
+    if summary.forecast is not None and summary.forecast.calculation_state == "final":
+        facts.append(AssistantFact(
+            label="Final cost (actual)",
+            value=f"{currency} {_money(summary.totals.actual)}",
+            hint="Completed scope — final actual cost, no forecast",
+        ))
     if summary.forecast is not None and summary.forecast.available:
         facts.append(AssistantFact(
             label="Forecast final cost",
@@ -1403,11 +1409,33 @@ def _answer_forecast(db: Session, organization_id: str, question: str, permissio
     summary = _summary_for(db, organization_id, well)
     forecast = summary.forecast
     if forecast is None or not forecast.available:
+        # Package C: a completed scope is final actual cost, never a forecast.
+        state_messages = {
+            "final": (
+                f"{_well_label(well)} is Completed, so its final cost is the recorded actual "
+                f"({summary.totals.currency} {_money(summary.totals.actual)}). No forecast is "
+                "projected for a completed scope."
+            ),
+            "under_review": (
+                f"{_well_label(well)} is in Final review: actual to date is "
+                f"{summary.totals.currency} {_money(summary.totals.actual)} under review, with "
+                "no new projection."
+            ),
+            "budget_only": (
+                f"{_well_label(well)} is Upcoming, so only its authorized budget "
+                f"({summary.totals.currency} {_money(summary.totals.planned)}) is shown until operations start."
+            ),
+            "partial": (
+                f"{_well_label(well)} has an Active scope without a reliable run rate yet, so no "
+                "combined forecast is shown. Open the well cost analysis for each scope's basis."
+            ),
+        }
+        state = getattr(forecast, "calculation_state", "") if forecast is not None else ""
         return AssistantAnswer(
-            answer=(
+            answer=state_messages.get(state, (
                 f"{_well_label(well)} has no recorded cost yet, so there is no run rate to project. "
                 "Record the first daily sheet, then the forecast appears."
-            ),
+            )),
             intent="forecast",
             confidence="high",
             category="calculation",

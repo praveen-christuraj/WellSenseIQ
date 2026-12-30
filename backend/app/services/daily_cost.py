@@ -84,7 +84,7 @@ from app.schemas.daily_cost import (
     DailyCostReconciliationItem, DailyCostReconciliationSummary,
     DailyCostWellMudOverviewItem,
     DailyCostWellProgressUpdate, DailyCostWellSummary, DailyCostWellTotals,
-    DailyCostForecast, DailyCostOutOfScope, DailyCostOutOfScopeLine, DailyCostCriteriaRow,
+    DailyCostForecast, DailyCostScopeForecast, DailyCostOutOfScope, DailyCostOutOfScopeLine, DailyCostCriteriaRow,
     DailyCostAttributionAmount, DailyCostCommonAllocationIn, DailyCostWorksheetIn, DailyCostWorksheetOut,
 )
 from app.services import afe as afe_service
@@ -7443,6 +7443,7 @@ def well_cost_summary(
         raw_day_totals[entry.cost_date] += Decimal(entry.total_cost)
     day_recon_adj_map: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
     day_lump_sum_adj_map: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
+    day_lump_sum_tangibles_map: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
     if has_mud_reconciliation and mud_resolved is not None:
         for d_key, m_adj_val in mud_resolved.day_adjustment.items():
             day_recon_adj_map[d_key] += Decimal(m_adj_val)
@@ -7466,6 +7467,8 @@ def well_cost_summary(
         day_recon_adj_map[fact.cost_date] += d_std
         if fact.is_lump_sum:
             day_lump_sum_adj_map[fact.cost_date] += d_std
+            if str(fact.cost_group or "") == "Tangibles":
+                day_lump_sum_tangibles_map[fact.cost_date] += d_std
     _, summary_day_depths, _ = resolve_actual_depths(
         db,
         organization_id,
@@ -7507,7 +7510,9 @@ def well_cost_summary(
             cumulative_usd=cumulative_usd,
             raw_total=_money(raw_day_totals.get(day_date, Decimal("0"))),
             reconciliation_adjustment=_money(day_recon_adj_map.get(day_date, Decimal("0"))),
+            lump_sum_adjustment=_money(day_lump_sum_adj_map.get(day_date, Decimal("0"))),
             lump_sum_reconciliation_adjustment=_money(day_lump_sum_adj_map.get(day_date, Decimal("0"))),
+            lump_sum_tangibles_adjustment=_money(day_lump_sum_tangibles_map.get(day_date, Decimal("0"))),
             reconciled_total=total,
         ))
 
@@ -7928,6 +7933,14 @@ def well_cost_summary(
     days_to_budget = (
         Decimal(str(round(float(remaining / average), 1))) if average > 0 and remaining > 0 else None
     )
+    # A completed / under-review / upcoming well has no runway to project:
+    # burn-based remaining figures are suppressed with the forecast (§4.1.2).
+    _live_for_runway = [
+        n for n in ("drilling", "completion")
+        if not well.scope_is_deleted(n) and (selected_scope is None or n == selected_scope)
+    ]
+    if not any(well.scope_value(n, "status") == "active" for n in _live_for_runway):
+        days_to_budget = None
     adjusted_balance = _money(adjusted_planned - actual_total) if adjusted_planned is not None else None
     adjusted_used = (
         (actual_total / adjusted_planned * Decimal("100")).quantize(DECIMAL_QUANT, rounding=ROUND_HALF_UP)
@@ -8066,43 +8079,237 @@ def well_cost_summary(
     )
 
     # ---- forecast, out-of-scope spend and the criteria pivot ------------------
+    # Package C (§4.1/4.2): one lifecycle decision per scope via
+    # well_lifecycle.forecast_policy. The estimate for an Active scope is
+    # incurred actual + recurring run rate x remaining planned days + the
+    # unbooked tangible allowance (once, only while work remains). Recurring
+    # spend excludes net tangible postings and other one-time adjustments
+    # (other expenses and non-tangible lump-sum reconciliation deltas), each
+    # classified exactly once. Completed scopes are final actuals only:
+    # forecast fields stay null, never a manufactured zero. The basis is
+    # lifetime-to-as-of (the period start filter does not shrink it), so a
+    # filtered view can never revive forecasting for a completed scope.
     effective_planned = adjusted_planned if adjusted_planned is not None else planned_total
     effective_planned_days_total = (
         adjusted_planned_days if adjusted_planned_days is not None else Decimal(planned_days)
     )
-    run_rate = average if recorded_days else Decimal("0.00")
-    elapsed_for_forecast = spud_actual_days if spudded_rows else Decimal(recorded_days)
-    remaining_planned = max(effective_planned_days_total - elapsed_for_forecast, Decimal("0"))
-    forecast_final = _money(actual_total + run_rate * remaining_planned)
-    forecast_variance = _money(forecast_final - effective_planned)
-    forecast_note = (
-        f"Projected at {currency} {run_rate:,.3f} per "
-        f"{'elapsed day' if spudded_rows else 'recorded cost date'} over the "
-        f"{remaining_planned} planned day(s) still ahead."
-        if recorded_days else
-        "A forecast needs at least one recorded cost date."
+
+    def _scope_lifetime_entries(scope_name: str) -> list:
+        rows = [r for r in entries if afe_scope.get(r.afe_id) == scope_name]
+        if date_to is not None:
+            rows = [r for r in rows if r.cost_date <= date_to]
+        if not include_draft:
+            rows = [r for r in rows if r.status == "submitted"]
+        return rows
+
+    scope_fact_delta: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    scope_lump_tangibles: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    scope_lump_other: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    for fact in cost_recon.facts:
+        f_scope = afe_scope.get(fact.afe_id, "drilling")
+        d_std = _money(fact.delta_standard)
+        scope_fact_delta[f_scope] += d_std
+        if fact.is_lump_sum:
+            if str(fact.cost_group or "") == "Tangibles":
+                scope_lump_tangibles[f_scope] += d_std
+            else:
+                scope_lump_other[f_scope] += d_std
+    mud_adj_by_afe = (
+        mud_resolved.afe_adjustment
+        if (has_mud_reconciliation and mud_resolved is not None) else {}
     )
-    if not spudded_rows and recorded_days:
-        forecast_note += (
-            " No Well Spud Date & Time is recorded, so the run rate uses recorded cost dates; "
-            "entering the spud instant makes the projection exact."
+    progress_by_scope = {row.scope: row for row in progress_rows}
+
+    forecast_scopes: list[DailyCostScopeForecast] = []
+    scope_has_basis: list[bool] = []
+    live_scope_names = [
+        name for name in ("drilling", "completion")
+        if not well.scope_is_deleted(name) and (selected_scope is None or name == selected_scope)
+    ]
+    for scope_name in live_scope_names:
+        decision = well_lifecycle.forecast_policy(well, scope_name)
+        scope_entries = _scope_lifetime_entries(scope_name)
+        scope_afe_ids = {r.afe_id for r in scope_entries} | {
+            b.afe_id for b in baselines if afe_scope.get(b.afe_id) == scope_name
+        }
+        incurred = _money(sum((Decimal(r.total_cost) for r in scope_entries), Decimal("0")))
+        if has_mud_reconciliation and mud_resolved is not None:
+            if len(afe_options) == 1:
+                incurred += _money(mud_resolved.adjustment)
+            else:
+                incurred += _money(sum(
+                    (Decimal(mud_adj_by_afe.get(a, 0)) for a in scope_afe_ids), Decimal("0")
+                ))
+        incurred = _money(incurred + scope_fact_delta.get(scope_name, Decimal("0")))
+        tangible_booked = _money(
+            sum((Decimal(r.tangibles_total or 0) for r in scope_entries), Decimal("0"))
+            + scope_lump_tangibles.get(scope_name, Decimal("0"))
         )
+        other_one_time = _money(
+            sum((Decimal(r.other_expenses_total or 0) for r in scope_entries), Decimal("0"))
+            + scope_lump_other.get(scope_name, Decimal("0"))
+        )
+        recurring_total = _money(incurred - tangible_booked - other_one_time)
+        scope_baselines = [b for b in baselines if afe_scope.get(b.afe_id) == scope_name]
+        planned_tangibles = _money(
+            sum((Decimal(b.tangibles_total) for b in scope_baselines), Decimal("0"))
+        )
+        scope_effective_planned = _money(sum(
+            (adjusted_by_afe.get(b.afe_id, Decimal(b.total_amount)) for b in scope_baselines),
+            Decimal("0"),
+        ))
+        if scope_name in plan_map and scope_name in planned_days_by_scope:
+            eff_days = Decimal(plan_map[scope_name].planned_days_after)
+        else:
+            eff_days = planned_days_by_scope.get(scope_name, Decimal("0"))
+        progress_row = progress_by_scope.get(scope_name)
+        if progress_row is not None and progress_row.actual_days is not None:
+            elapsed_scope = Decimal(progress_row.actual_days)
+            basis_scope = "spud"
+        else:
+            elapsed_scope = Decimal(len({r.cost_date for r in scope_entries}))
+            basis_scope = "recorded"
+        remaining_scope = max(eff_days - elapsed_scope, Decimal("0"))
+        state = decision["state"]
+        estimate: Decimal | None = None
+        rate_scope: Decimal | None = None
+        allowance_scope: Decimal | None = None
+        if state == "projected":
+            if elapsed_scope > 0:
+                rate_scope = (recurring_total / elapsed_scope).quantize(
+                    DECIMAL_QUANT, rounding=ROUND_HALF_UP
+                )
+                allowance_scope = (
+                    max(planned_tangibles - tangible_booked, Decimal("0"))
+                    if remaining_scope > 0 else Decimal("0")
+                )
+                estimate = _money(incurred + rate_scope * remaining_scope + allowance_scope)
+            else:
+                state = "insufficient_data"
+        if state == "projected" and estimate is not None:
+            note_scope = (
+                f"Recurring {currency} {rate_scope:,.3f} per "
+                f"{'elapsed day' if basis_scope == 'spud' else 'recorded day'} over "
+                f"{_rate(remaining_scope)} planned day(s) still ahead"
+                + (f", plus {currency} {allowance_scope:,.3f} unbooked tangible allowance."
+                   if allowance_scope else ".")
+            )
+        elif state == "insufficient_data":
+            note_scope = decision["reason"] or (
+                "A forecast needs at least one recorded cost date on this scope."
+            )
+        else:
+            note_scope = decision["reason"]
+        scope_has_basis.append(bool(scope_baselines or scope_entries))
+        forecast_scopes.append(DailyCostScopeForecast(
+            scope=scope_name,
+            status=decision["status"],
+            calculation_state=("projected" if (decision["state"] == "projected" and estimate is not None) else state),
+            currency=currency,
+            actual=incurred,
+            planned_total=scope_effective_planned,
+            actual_variance=_money(incurred - scope_effective_planned) if scope_baselines else None,
+            forecast_final_cost=estimate,
+            forecast_variance=(_money(estimate - scope_effective_planned) if estimate is not None else None),
+            forecast_over_budget=(bool(estimate > scope_effective_planned) if estimate is not None else None),
+            run_rate=rate_scope,
+            recurring_total=recurring_total,
+            tangible_booked=tangible_booked,
+            tangible_allowance_remaining=allowance_scope,
+            planned_days=_rate(eff_days),
+            elapsed_days=_rate(elapsed_scope),
+            remaining_planned_days=_rate(remaining_scope),
+            basis=basis_scope,
+            note=note_scope,
+        ))
+
+    active_scope_rows = [r for r in forecast_scopes if r.status == "active"]
+    closed_actual = sum(
+        (r.actual for r in forecast_scopes if r.calculation_state in ("final", "under_review")),
+        Decimal("0"),
+    )
+    all_active_estimated = bool(active_scope_rows) and all(
+        r.forecast_final_cost is not None for r in active_scope_rows
+    )
+    combined_estimate: Decimal | None = None
+    if all_active_estimated:
+        combined_estimate = _money(
+            closed_actual + sum((r.forecast_final_cost for r in active_scope_rows), Decimal("0"))
+        )
+    # Scopes with no cost basis (never configured, no sheets) do not block a
+    # final/under-review reading of the scopes that do carry cost.
+    basis_rows = [
+        row for row, has in zip(forecast_scopes, scope_has_basis) if has
+    ]
+    if basis_rows and all(r.calculation_state == "final" for r in basis_rows):
+        top_state = "final"
+    elif active_scope_rows:
+        top_state = "projected" if all_active_estimated else "partial"
+    elif any(r.calculation_state == "under_review" for r in basis_rows):
+        top_state = "under_review"
+    elif any(r.calculation_state == "final" for r in basis_rows):
+        # Some cost-bearing scopes are closed while others lack a basis: partial.
+        top_state = "partial"
+    elif any(r.calculation_state == "budget_only" for r in forecast_scopes):
+        top_state = "budget_only"
+    else:
+        top_state = "insufficient_data"
+    coverage = "complete" if combined_estimate is not None else (
+        "partial" if active_scope_rows else "none"
+    )
+    active_elapsed = sum((r.elapsed_days for r in active_scope_rows), Decimal("0"))
+    active_recurring = sum((r.recurring_total for r in active_scope_rows), Decimal("0"))
+    combined_run_rate: Decimal | None = (
+        (active_recurring / active_elapsed).quantize(DECIMAL_QUANT, rounding=ROUND_HALF_UP)
+        if active_elapsed > 0 else None
+    )
+    if top_state == "projected" and combined_estimate is not None:
+        forecast_note = (
+            f"Projected at {currency} {combined_run_rate:,.3f} recurring spend per day "
+            f"over the planned days still ahead, plus unbooked tangible allowances. "
+            f"Tangibles and one-time adjustments are excluded from the run rate."
+            if combined_run_rate is not None else "Projected from the scopes below."
+        )
+        if not spudded_rows and recorded_days:
+            forecast_note += " No Well Spud Date & Time is recorded for every scope, so elapsed days use recorded cost dates."
+    elif top_state == "partial":
+        forecast_note = (
+            "Partial coverage: at least one Active scope has no reliable run rate yet, "
+            "so no combined forecast is shown. Each scope's basis is listed separately."
+        )
+    elif top_state == "final":
+        forecast_note = "Completed: the final cost is the recorded actual. No forecast is shown for a completed scope."
+    elif top_state == "under_review":
+        forecast_note = "Actual to date · under review. No new projection is made while a scope is in Final review."
+    elif top_state == "partial":
+        forecast_note = (
+            "Partial coverage: some scopes are closed while others have no projection basis yet. "
+            "Each scope's basis is listed separately; no combined forecast is shown."
+        )
+    elif top_state == "budget_only":
+        forecast_note = "Upcoming: only the authorized budget is shown until operations start."
+    else:
+        forecast_note = "A forecast needs at least one recorded cost date on an Active scope."
     forecast = DailyCostForecast(
-        available=bool(recorded_days),
+        available=combined_estimate is not None,
         currency=currency,
         basis="spud" if spudded_rows else "recorded",
         elapsed_days=spud_actual_days if spudded_rows else None,
         recorded_days=recorded_days,
         planned_days=_rate(effective_planned_days_total),
-        remaining_planned_days=_rate(remaining_planned),
-        run_rate=run_rate,
+        remaining_planned_days=_rate(sum((r.remaining_planned_days for r in active_scope_rows), Decimal("0"))),
+        run_rate=combined_run_rate,
         actual_to_date=_money(actual_total),
-        forecast_final_cost=forecast_final,
+        forecast_final_cost=combined_estimate,
         planned_final_cost=_money(effective_planned),
-        forecast_variance=forecast_variance,
-        forecast_over_budget=bool(forecast_final > effective_planned),
-        days_to_budget=days_to_budget,
+        forecast_variance=(_money(combined_estimate - effective_planned) if combined_estimate is not None else None),
+        forecast_over_budget=(bool(combined_estimate > effective_planned) if combined_estimate is not None else None),
+        days_to_budget=days_to_budget if top_state == "projected" else None,
         note=forecast_note,
+        calculation_state=top_state,
+        coverage=coverage,
+        period_filtered=bool(date_from is not None or date_to is not None),
+        scopes=forecast_scopes,
     )
 
     # Out of scope = actual with no AFE allowance behind it, plus other expenses,

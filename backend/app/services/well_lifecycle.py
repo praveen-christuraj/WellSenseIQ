@@ -636,6 +636,40 @@ def operation_policy(well: Well, scope: str, action: str) -> dict[str, Any]:
     return base
 
 
+def forecast_policy(well: Well, scope: str) -> dict[str, Any]:
+    """The single forecast-state decision for one scope (Package C §4.1.1).
+
+    Every surface (well cost summary, Cost Intelligence, assistant, exports)
+    asks here whether a scope may carry a projection instead of re-deriving
+    it from roll-up statuses. Completed scopes are final actuals only — no
+    projection, runway or remaining-allowance figure may be derived from
+    them, however early they finished.
+    """
+    status = well.scope_value(scope, "status")
+    name = _scope_name(scope)
+    state = {
+        "completed": "final",
+        "final_review": "under_review",
+        "upcoming": "budget_only",
+        "active": "projected",
+    }.get(status, "insufficient_data")
+    reasons = {
+        "final": f"The {name} scope of {well.well_code} is Completed: its final cost is the "
+                 "recorded actual. No forecast is shown for a completed scope.",
+        "under_review": f"Actual to date · under review — the {name} scope of {well.well_code} "
+                        "is in Final review, so no new projection is made.",
+        "budget_only": f"The {name} scope of {well.well_code} is Upcoming: only the authorized "
+                       "budget is shown until operations start.",
+        "projected": "",
+        "insufficient_data": f"The {name} scope of {well.well_code} has no usable cost record yet.",
+    }
+    return {
+        "scope": scope, "status": status, "state": state,
+        "allows_forecast": state == "projected",
+        "reason": reasons[state],
+    }
+
+
 def apply_transition(
     db: Session,
     well: Well,

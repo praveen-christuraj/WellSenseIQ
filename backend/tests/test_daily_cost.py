@@ -3126,3 +3126,81 @@ def test_mud_revision_after_afe_prices_new_consumption_and_rejects_stale_preview
             response = client.put(dest, headers=headers, json=data)
             assert response.status_code == 200, response.text
             assert [Decimal(r["amount"]) for r in response.json()["consumables"]] == [20, 24]
+
+
+def test_forecast_states_follow_the_scope_ladder_and_recurring_basis():
+    """Package C (§4): Active projects from recurring spend only; Final review
+    and Completed suppress every forecast figure (null, never zero)."""
+    with TestClient(app) as client:
+        headers = login(client)
+        setup = _setup_daily_sheet(client, headers)
+        entry_id = setup["entry"]["id"]
+        well_id = setup["well"]["id"]
+        rate = setup["baseline"]["service_rates"][0]
+        service_line = _service_line(setup, rate)
+        service_line["override_rate"] = "20"
+        service_line["override_reason"] = "Agreed reduced rate"
+        saved = client.put(f"/api/v1/daily-cost/entries/{entry_id}", headers=headers, json={
+            "remarks": "", "services": [service_line], "consumables": [], "tangibles": [],
+            "other_expenses": [_other_line(setup, quantity="1", unit_rate="500")],
+        })
+        assert saved.status_code == 200, saved.text
+
+        def summary(**params):
+            response = client.get(f"/api/v1/daily-cost/wells/{well_id}/cost-summary", headers=headers, params=params)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        # Active: incurred 520 (20 recurring + 500 one-time other expense),
+        # rate 20/day over 1 elapsed day, 9 planned days left, no tangible plan.
+        body = summary()
+        forecast = body["forecast"]
+        assert forecast["calculation_state"] == "projected"
+        assert forecast["coverage"] == "complete"
+        drilling = next(row for row in forecast["scopes"] if row["scope"] == "drilling")
+        assert Decimal(drilling["run_rate"]) == Decimal("20")
+        assert Decimal(drilling["recurring_total"]) == Decimal("20")
+        assert Decimal(drilling["actual"]) == Decimal("520")
+        assert Decimal(drilling["forecast_final_cost"]) == Decimal("700")  # 520 + 20*9
+        # A period filter never shrinks the lifetime forecast basis (§4.1.3).
+        filtered = summary(**{"from": "2026-10-11"})
+        assert filtered["forecast"]["period_filtered"] is True
+        filt_drilling = next(r for r in filtered["forecast"]["scopes"] if r["scope"] == "drilling")
+        assert Decimal(filt_drilling["actual"]) == Decimal("520")
+
+        def move(action):
+            return client.post(f"/api/v1/rig-well/wells/{well_id}/transition", headers=headers, json={
+                "action": action, "scope": "drilling", "remarks": f"Forecast check: {action}",
+            })
+
+        # Final review: actual to date under review, forecast suppressed.
+        assert move("final_review").status_code == 200
+        body = summary()
+        assert body["forecast"]["calculation_state"] == "under_review"
+        assert body["forecast"]["forecast_final_cost"] is None
+        assert body["forecast"]["run_rate"] is None
+        drilling = next(row for row in body["forecast"]["scopes"] if row["scope"] == "drilling")
+        assert drilling["calculation_state"] == "under_review"
+        assert drilling["forecast_final_cost"] is None
+        assert Decimal(drilling["actual"]) == Decimal("520")
+
+        # Completed: final actual only — no forecast, runway or allowance figures.
+        assert client.post(f"/api/v1/daily-cost/entries/{entry_id}/submit", headers=headers,
+                           json={"remarks": "Reviewed"}).status_code == 200
+        assert move("complete").status_code == 200
+        body = summary()
+        assert body["forecast"]["calculation_state"] == "final"
+        assert body["forecast"]["forecast_final_cost"] is None
+        assert body["forecast"]["forecast_variance"] is None
+        assert body["forecast"]["days_to_budget"] is None
+        assert body["totals"]["days_to_budget"] is None
+        drilling = next(row for row in body["forecast"]["scopes"] if row["scope"] == "drilling")
+        assert drilling["calculation_state"] == "final"
+        assert drilling["forecast_final_cost"] is None
+        assert drilling["tangible_allowance_remaining"] is None
+        assert Decimal(drilling["actual"]) == Decimal("520")
+        assert drilling["actual_variance"] is not None
+        # Upcoming completion scope reports budget only, with no forecast.
+        completion = next(row for row in body["forecast"]["scopes"] if row["scope"] == "completion")
+        assert completion["calculation_state"] == "budget_only"
+        assert completion["forecast_final_cost"] is None
