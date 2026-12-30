@@ -218,6 +218,13 @@ def create_definition(db: Session, organization_id: str, user: User, design: dic
     return record
 
 
+def audience_changed(record: ReportDefinition, design: dict) -> bool:
+    """Compare validated grants by principal and access level, independent of list order."""
+    current = {(g.grant_type, g.user_id or g.role_id, g.level) for g in record.grants}
+    proposed = {(g["grant_type"], g["user_id"] or g["role_id"], g["level"]) for g in design["grants"]}
+    return record.visibility != design["visibility"] or current != proposed
+
+
 def update_definition(db: Session, record: ReportDefinition, design: dict, user: User, note: str = "") -> ReportDefinition:
     if design["name"] != record.name:
         design = {**design, "name": unique_name(db, record.organization_id, design["name"], exclude_id=record.id)}
@@ -410,7 +417,7 @@ def lookups(db: Session, organization_id: str) -> dict:
 def record_run(db: Session, record: ReportDefinition) -> None:
     record.run_count = (record.run_count or 0) + 1
     record.last_run_at = datetime.now(timezone.utc)
-    db.commit()
+    # The caller commits the run, audit entry and any receipt together.
 
 
 def definition_error(error: Exception) -> ReportError:

@@ -6,14 +6,14 @@ transaction, so the workspace can always answer who did what and when.
 """
 import hashlib
 import secrets
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import and_, func, or_, select
 
 from app.api.deps import Current, Db, granted, owner, require, require_any
 from app.core.config import get_settings
-from app.core.time import wat_day_bounds_utc
+from app.core.time import WAT, wat_day_bounds_utc
 from app.core.request_security import client_ip, throttle
 from app.models import (
     Announcement, Organization, PasswordResetRequest, RefreshSession, Role, User,
@@ -672,10 +672,11 @@ def notification_filters(user: User, *, status_filter: str, severity: str, notif
     if search.strip():
         needle = f"%{search.strip().lower()}%"
         where.append(or_(func.lower(UserNotification.title).like(needle), func.lower(UserNotification.message).like(needle)))
-    if date_from:
-        where.append(UserNotification.created_at >= datetime.combine(date_from, time.min, tzinfo=timezone.utc))
-    if date_to:
-        where.append(UserNotification.created_at < datetime.combine(date_to, time.max, tzinfo=timezone.utc))
+    start, end = wat_day_bounds_utc(date_from, date_to)
+    if start:
+        where.append(UserNotification.created_at >= start)
+    if end:
+        where.append(UserNotification.created_at < end)
     return where
 
 
@@ -734,7 +735,7 @@ def notification_overview(db: Db, user: Current):
     sent = db.scalar(select(func.count(Announcement.id)).where(Announcement.organization_id == user.organization_id)) or 0
     oldest_days = 0
     if oldest:
-        oldest_days = max(0, (utcnow().date() - aware(oldest).date()).days)
+        oldest_days = max(0, (utcnow().astimezone(WAT).date() - aware(oldest).astimezone(WAT).date()).days)
     return NotificationOverview(total=total, unread=unread, by_severity=by_severity, by_type=by_type,
                                 announcements_sent=sent, oldest_unread_days=oldest_days)
 
@@ -925,7 +926,12 @@ def dismiss_notification(notification_id: str, db: Db, user: Current):
 # Task manager
 # ---------------------------------------------------------------------------
 
-def task_out(db: Db, row: WorkflowTask, viewer: User) -> TaskOut:
+def _task_day_start() -> datetime:
+    """Lagos midnight in UTC. WAT has no daylight-saving changes."""
+    return utcnow().astimezone(WAT).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+
+
+def task_out(db: Db, row: WorkflowTask, viewer: User, *, day_start: datetime | None = None) -> TaskOut:
     assignee = db.get(User, row.assignee_user_id) if row.assignee_user_id else None
     creator = db.get(User, row.created_by_user_id) if row.created_by_user_id else None
     due = aware(row.due_at)
@@ -938,7 +944,7 @@ def task_out(db: Db, row: WorkflowTask, viewer: User) -> TaskOut:
         due_at=row.due_at, related_entity_type=row.related_entity_type, related_entity_id=row.related_entity_id,
         related_entity_label=row.related_entity_label, action_path=row.action_path, completed_at=row.completed_at,
         created_at=row.created_at, updated_at=row.updated_at,
-        overdue=bool(due and due < utcnow() and row.status in ("open", "in_progress")),
+        overdue=bool(due and due < (day_start or _task_day_start()) and row.status in ("open", "in_progress")),
         is_mine=row.assignee_user_id == viewer.id,
         can_manage=can_manage_task(viewer, row),
     )
@@ -996,17 +1002,17 @@ def list_tasks(
         where.append(WorkflowTask.assignee_user_id.is_(None))
     elif assignee:
         where.append(WorkflowTask.assignee_user_id == assignee)
-    today = utcnow().date()
+    day_start = _task_day_start()
     if due == "overdue":
         where.append(WorkflowTask.due_at.is_not(None))
-        where.append(WorkflowTask.due_at < datetime.combine(today, time.min, tzinfo=timezone.utc))
+        where.append(WorkflowTask.due_at < day_start)
         where.append(WorkflowTask.status.in_(("open", "in_progress")))
     elif due == "today":
-        where.append(WorkflowTask.due_at >= datetime.combine(today, time.min, tzinfo=timezone.utc))
-        where.append(WorkflowTask.due_at < datetime.combine(today + timedelta(days=1), time.min, tzinfo=timezone.utc))
+        where.append(WorkflowTask.due_at >= day_start)
+        where.append(WorkflowTask.due_at < day_start + timedelta(days=1))
     elif due == "week":
-        where.append(WorkflowTask.due_at >= datetime.combine(today, time.min, tzinfo=timezone.utc))
-        where.append(WorkflowTask.due_at < datetime.combine(today + timedelta(days=7), time.min, tzinfo=timezone.utc))
+        where.append(WorkflowTask.due_at >= day_start)
+        where.append(WorkflowTask.due_at < day_start + timedelta(days=7))
     elif due == "none":
         where.append(WorkflowTask.due_at.is_(None))
     if search.strip():
@@ -1017,16 +1023,17 @@ def list_tasks(
             func.lower(WorkflowTask.task_number).like(needle),
             func.lower(WorkflowTask.related_entity_label).like(needle),
         ))
-    if date_from:
-        where.append(WorkflowTask.created_at >= datetime.combine(date_from, time.min, tzinfo=timezone.utc))
-    if date_to:
-        where.append(WorkflowTask.created_at < datetime.combine(date_to, time.max, tzinfo=timezone.utc))
+    start, end = wat_day_bounds_utc(date_from, date_to)
+    if start:
+        where.append(WorkflowTask.created_at >= start)
+    if end:
+        where.append(WorkflowTask.created_at < end)
     count = db.scalar(select(func.count()).select_from(select(WorkflowTask).where(*where).subquery())) or 0
     rows = db.scalars(select(WorkflowTask).where(*where).order_by(
         WorkflowTask.status.in_(("open", "in_progress")).desc(),
         WorkflowTask.created_at.desc(),
     ).offset((page - 1) * page_size).limit(page_size)).all()
-    return TaskPage(items=[task_out(db, row, user) for row in rows], total=count, page=page, page_size=page_size)
+    return TaskPage(items=[task_out(db, row, user, day_start=day_start) for row in rows], total=count, page=page, page_size=page_size)
 
 
 @router.get("/tasks/overview", response_model=TaskOverview, dependencies=[Depends(require("tasks:read"))])
@@ -1035,20 +1042,21 @@ def task_overview(db: Db, user: Current):
     base = select(WorkflowTask).where(*where).subquery()
     counts = {status: db.scalar(select(func.count()).select_from(base).where(base.c.status == status)) or 0
               for status in ("open", "in_progress", "completed", "cancelled")}
-    today = utcnow().date()
+    day_start = _task_day_start()
     due_today = db.scalar(select(func.count()).select_from(base).where(
-        base.c.due_at >= datetime.combine(today, time.min, tzinfo=timezone.utc),
-        base.c.due_at < datetime.combine(today + timedelta(days=1), time.min, tzinfo=timezone.utc),
+        base.c.due_at >= day_start,
+        base.c.due_at < day_start + timedelta(days=1),
         base.c.status.in_(("open", "in_progress")),
     )) or 0
     overdue = db.scalar(select(func.count()).select_from(base).where(
         base.c.due_at.is_not(None),
-        base.c.due_at < datetime.combine(today, time.min, tzinfo=timezone.utc),
+        base.c.due_at < day_start,
         base.c.status.in_(("open", "in_progress")),
     )) or 0
     completed_7d = db.scalar(select(func.count()).select_from(base).where(
         base.c.status == "completed",
-        base.c.completed_at >= utcnow() - timedelta(days=7),
+        base.c.completed_at >= day_start - timedelta(days=6),
+        base.c.completed_at < day_start + timedelta(days=1),
     )) or 0
     mine = db.scalar(select(func.count()).select_from(base).where(
         base.c.assignee_user_id == user.id, base.c.status.in_(("open", "in_progress")))) or 0

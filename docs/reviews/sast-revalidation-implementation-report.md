@@ -116,3 +116,27 @@ Five assistant checks, two Operations cases, two mud reconciliation cases, an in
 Focused SQLite API, amendment and preview cases, spreadsheet writer checks and browser-side security checks covered the changes. No production data, historical ledgers or deployment settings were changed.
 
 Six focused backend cases passed. The frontend production build and security checks passed. Vite retained the existing large chunk and browser externalization warnings. PostgreSQL concurrency checks and IT revalidation remain pending.
+
+## Stage 5 — Live reports, Lagos calendar days and timeline totals
+
+| IT note | Implementation and expected behavior |
+| --- | --- |
+| 14.1 | Saving a published design adds a version and immediately updates the live definition. Publication and audience remain in place during a content edit. The approved live-edit workflow still needs formal IT acceptance. |
+| 14.2 | A published report editor needs publication authority as well as edit access to change visibility, recipients or their access levels. The API compares validated user and role grants regardless of ordering. The designer locks access controls for other editors. Authorized changes add a sharing audit entry linked to the saved version and its grant history. |
+| 14.3 | The viewer sends the design version it opened when running and exporting. A changed design requires a reload. The API checks current access on each operation. Run results, audit entries and export filenames identify the version. A late PDF or XLSX acknowledgement retains the version used to prepare its rows. Live source data can change between queries. |
+| 14.4 | Published reports show a live-save confirmation, including when leaving with unsaved edits. New and unpublished reports retain the draft action. The include-drafts listing option is unchanged. |
+| 15.1 | Retained the existing bounded audit CSV snapshot and post-generation receipt sequencing. No new audit CSV retest claimed. |
+| 15.2 | Notification and task dates use Lagos midnight through the following midnight, excluding the upper boundary. Due today and overdue use WAT calendar days. An active task due earlier today becomes overdue tomorrow. Next seven days includes today and six following days. Completed in seven days includes today and six preceding days. The management audit card uses Lagos dates too. |
+| 22 follow-up | Bulk timeline replacement now audits the final number of saved items, including inserted rows. This additional observation is separate from the original IT notes. |
+
+### Deployment and acceptance
+
+Deploy the backend before refreshing the browser client. Version checks apply when clients supply the expected version. Older clients still receive server-side sharing enforcement but can run the latest design without detecting a stale view. Each query reads live business data under the checked design version. Previous audit entries remain unchanged.
+
+Confirm the live-save wording and audience controls with an editor and a publisher. Have IT record its decision for 14.1, 14.3 and 14.4. Verify concurrent publication, editing and exports on a disposable PostgreSQL 18 copy. Follow the earlier stage instructions for migration, archive inventory, historical grants, storage accounting and restore rehearsal before production rollout. The original workbook findings remain the historical baseline.
+
+### Local checks
+
+Seven focused backend cases passed on isolated SQLite databases. Four covered report access, live editing, stale versions, CSV, pagination and export acknowledgements. Two covered notification and task dates, including WAT midnight across year-end. One covered the timeline count before and after insertion. Task label checks agreed across Lagos, Tokyo and Los Angeles. No production database, historical data or deployment configuration was changed.
+
+The production frontend build passed. Vite retained its existing large bundle and browser externalization warnings.

@@ -10,7 +10,8 @@ import {
   ExpandMoreRounded, FunctionsRounded, PlayArrowRounded, PublishOutlined, SaveOutlined, VisibilityOutlined,
 } from '@mui/icons-material'
 import { api, body, ApiError } from '../lib/api'
-import { ErrorMessage, PageHeading, Tag, useUnsavedChangesGuard } from '../components/Common'
+import { ErrorMessage, PageHeading, PanelDialog, Tag, useUnsavedChangesGuard } from '../components/Common'
+import { useAuth } from '../context/AuthContext'
 import { Caution, RestoreCautions } from '../components/ui/Caution'
 import {
   aggregateLabel, BUCKETS, emptyColumn, emptyDesign, EMPTY_RUN, keyFromLabel, OPERATORS, reportTypeLabel,
@@ -93,6 +94,15 @@ export default function ReportDesigner() {
   const [publishing, setPublishing] = useState(false)
   const [notice, setNotice] = useState('')
 
+  const { can } = useAuth()
+  const [confirmLive, setConfirmLive] = useState(false)
+  const liveReport = record?.status === 'published'
+  const canPublish = record ? record.can_publish : can('report-builder:publish')
+  const audienceChanged = liveReport && (record.visibility !== design.visibility
+    || JSON.stringify(record.design.grants) !== JSON.stringify(design.grants))
+  const liveMessage = audienceChanged
+    ? 'Saving immediately changes who can access this published report. The new audience will see the updated design on the next run or export.'
+    : 'Saving immediately updates this published report for its current audience. Readers will see the changes on the next run or export.'
   const dirty = JSON.stringify(design) !== baseline
 
   const save = useCallback(async (publish = false): Promise<boolean> => {
@@ -106,21 +116,20 @@ export default function ReportDesigner() {
       if (!payload.columns.length) { setProblems(['Add at least one column on the Columns step.']); setStep(1); return false }
       const saved = isNew || !record
         ? await api<ReportDefinition>('/report-builder/definitions', { method: 'POST', body: body(payload), action: 'Saving the report' })
-        : await api<ReportDefinition>(`/report-builder/definitions/${record.id}`, { method: 'PUT', body: body(payload), action: 'Saving the report' })
+        : await api<ReportDefinition>(`/report-builder/definitions/${record.id}`, { method: 'PUT', body: body({ ...payload, expected_version: record.version }), action: 'Saving the report' })
       let final = saved
-      const shouldPublish = publish || record?.status === 'published'
-      if (shouldPublish && saved.status !== 'published' && saved.can_publish) {
+      if (publish && saved.status !== 'published' && saved.can_publish) {
         setPublishing(true)
         final = await api<ReportDefinition>(`/report-builder/definitions/${saved.id}/publish`, {
-          method: 'POST', body: body({ published: true }), action: 'Publishing the report',
+          method: 'POST', body: body({ published: true, expected_version: saved.version }), action: 'Publishing the report',
         })
       }
       setRecord(final)
       setDesign(final.design)
       setBaseline(JSON.stringify(final.design))
-      setNotice(publish
+      setNotice(final.status === 'published'
         ? `“${final.name}” is saved and published as version ${final.version}. It now appears in Custom Reports.`
-        : `“${final.name}” is saved as version ${final.version}${final.status === 'published' ? ' and stays published' : ' as a draft'}.`)
+        : `“${final.name}” is saved as draft version ${final.version}.`)
       if (isNew) navigate(`/reports/builder/${final.id}`, { replace: true })
       return true
     } catch (caught) {
@@ -134,7 +143,11 @@ export default function ReportDesigner() {
     }
   }, [design, isNew, navigate, record])
 
-  const guard = useUnsavedChangesGuard({ when: dirty, onSave: () => save(false) })
+  const guard = useUnsavedChangesGuard({
+    when: dirty, onSave: () => save(false),
+    title: liveReport ? 'Leave this published report?' : undefined,
+    message: liveReport ? liveMessage + ' Discard changes to leave the live version unchanged.' : undefined,
+  })
 
   const loadDetail = useCallback(async (table: string) => {
     if (!table) { setDetail(null); return }
@@ -167,6 +180,7 @@ export default function ReportDesigner() {
           setStep(previewRequested ? 5 : 0)
           await loadDetail(definition.design.source_table)
         } else if (catalogue.tables.length) {
+          setRecord(null)
           const first = catalogue.tables.find(item => item.table === 'wells') ?? catalogue.tables[0]
           const start = { ...emptyDesign(), source_table: first.table, name: '' }
           setDesign(start)
@@ -294,7 +308,7 @@ export default function ReportDesigner() {
       removeColumn={removeColumn} moveColumn={moveColumn}/>,
     <LayoutStep key="layout" design={design} update={update} setDesign={setDesign} numericColumns={numericColumns}/>,
     <FiltersStep key="filters" design={design} options={options} setDesign={setDesign}/>,
-    <SharingStep key="sharing" design={design} update={update} setDesign={setDesign} lookups={lookups}/>,
+    <SharingStep locked={liveReport && !canPublish} key="sharing" design={design} update={update} setDesign={setDesign} lookups={lookups}/>,
     <PreviewStep key="preview" design={design} run={run} previewing={previewing} onPreview={() => void preview()} record={record}/>,
   ][step]
 
@@ -308,9 +322,15 @@ export default function ReportDesigner() {
       action={<>
         <Button variant="outlined" startIcon={<ArrowBackRounded/>} onClick={() => navigate('/reports/builder')}>All reports</Button>
         <Button variant="outlined" startIcon={<VisibilityOutlined/>} onClick={() => void validate()}>Check design</Button>
-        <Button variant="outlined" startIcon={<SaveOutlined/>} disabled={saving} onClick={() => void save(false)}>{saving ? 'Saving...' : 'Save draft'}</Button>
-        <Button variant="contained" startIcon={<PublishOutlined/>} disabled={saving || publishing}
-          onClick={() => void save(true)}>{publishing ? 'Publishing...' : record?.status === 'published' ? 'Save & keep published' : 'Save & publish'}</Button>
+        {liveReport
+          ? <Button variant="contained" startIcon={<SaveOutlined/>} disabled={saving || !record.can_edit} onClick={() => setConfirmLive(true)}>
+              {saving ? 'Saving...' : 'Save live changes'}
+            </Button>
+          : <>
+            <Button variant="outlined" startIcon={<SaveOutlined/>} disabled={saving} onClick={() => void save(false)}>{saving ? 'Saving...' : 'Save draft'}</Button>
+            {canPublish && <Button variant="contained" startIcon={<PublishOutlined/>} disabled={saving || publishing}
+              onClick={() => void save(true)}>{publishing ? 'Publishing...' : 'Save & publish'}</Button>}
+          </>}
       </>}
     />
     <ErrorMessage message={error}/>
@@ -337,6 +357,14 @@ export default function ReportDesigner() {
         {step < 5 && <Button variant="contained" endIcon={<ArrowForwardRounded/>} onClick={() => setStep(value => Math.min(5, value + 1))}>Next: {STEPS[step + 1]}</Button>}
       </Box>
     </Box>
+    <PanelDialog open={confirmLive && liveReport} title="Save changes to the published report?" maxWidth="sm"
+      onClose={() => setConfirmLive(false)}
+      footer={<>
+        <Button color="inherit" onClick={() => setConfirmLive(false)}>Cancel</Button>
+        <Button variant="contained" onClick={() => { setConfirmLive(false); void save(false) }}>Save live changes</Button>
+      </>}>
+      <Typography>{liveMessage}</Typography>
+    </PanelDialog>
     {guard}
   </>
 }
@@ -883,7 +911,8 @@ function FiltersStep({ design, options, setDesign }: {
 // Step 5 — sharing
 // ---------------------------------------------------------------------------
 
-function SharingStep({ design, update, setDesign, lookups }: {
+function SharingStep({ design, update, setDesign, lookups, locked }: {
+  locked: boolean
   design: ReportDesign
   update: (patch: Partial<ReportDesign>) => void
   setDesign: React.Dispatch<React.SetStateAction<ReportDesign>>
@@ -900,11 +929,12 @@ function SharingStep({ design, update, setDesign, lookups }: {
       <Typography color="text.secondary" fontSize={12.5} sx={{ mb: 1.4 }}>
         A report only appears in Custom Reports once it is published, and only for the people this visibility or these grants allow.
       </Typography>
+      {locked && <Alert severity="info">Only a publisher can change access to this live report. You can still update its design.</Alert>}
       <Stack spacing={1}>
-        {(['private', 'shared', 'internal'] as const).map(option => <Paper key={option} variant="outlined" role="button" tabIndex={0}
-          onClick={() => update({ visibility: option })}
-          onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') update({ visibility: option }) }}
-          sx={{ p: 1.4, borderRadius: 1.5, cursor: 'pointer', borderColor: design.visibility === option ? 'primary.main' : 'divider', bgcolor: design.visibility === option ? 'action.selected' : 'transparent' }}>
+        {(['private', 'shared', 'internal'] as const).map(option => <Paper key={option} variant="outlined" role="button" aria-pressed={design.visibility === option} aria-disabled={locked} tabIndex={locked ? -1 : 0}
+          onClick={() => !locked && update({ visibility: option })}
+          onKeyDown={event => { if (!locked && (event.key === 'Enter' || event.key === ' ')) update({ visibility: option }) }}
+          sx={{ p: 1.4, borderRadius: 1.5, cursor: locked ? 'default' : 'pointer', borderColor: design.visibility === option ? 'primary.main' : 'divider', bgcolor: design.visibility === option ? 'action.selected' : 'transparent' }}>
           <Typography fontWeight={800} fontSize={12.8}>{visibilityLabel(option)}</Typography>
           <Typography color="text.secondary" fontSize={11.5}>
             {option === 'private' ? 'Only you, and whoever you grant below. Best while designing.'
@@ -923,7 +953,7 @@ function SharingStep({ design, update, setDesign, lookups }: {
       {design.grants.map((grant, index) => {
         const target = grant.grant_type === 'role' ? grant.role_id : grant.user_id
         return <Box key={index} sx={{ display: 'grid', gap: 1.2, gridTemplateColumns: { xs: '1fr', md: '1fr 2fr 1.2fr auto' }, alignItems: 'center', mb: 1.2 }}>
-          <TextField size="small" select label="Share with" value={grant.grant_type}
+          <TextField disabled={locked} size="small" select label="Share with" value={grant.grant_type}
             onChange={event => {
               const type = event.target.value as 'role' | 'user'
               setGrants(design.grants.map((item, position) => position === index
@@ -933,7 +963,7 @@ function SharingStep({ design, update, setDesign, lookups }: {
             <MenuItem value="role">A role</MenuItem>
             <MenuItem value="user">One person</MenuItem>
           </TextField>
-          <TextField size="small" select label={grant.grant_type === 'role' ? 'Role' : 'Person'} value={target}
+          <TextField disabled={locked} size="small" select label={grant.grant_type === 'role' ? 'Role' : 'Person'} value={target}
             onChange={event => setGrants(design.grants.map((item, position) => position === index
               ? (grant.grant_type === 'role' ? { ...item, role_id: event.target.value } : { ...item, user_id: event.target.value })
               : item))}>
@@ -941,15 +971,15 @@ function SharingStep({ design, update, setDesign, lookups }: {
               ? lookups.roles.map(role => <MenuItem key={role.id} value={role.id}>{role.name}{role.is_owner ? ' (owner)' : ''}</MenuItem>)
               : lookups.users.map(person => <MenuItem key={person.id} value={person.id}>{person.name} · {person.email}</MenuItem>)}
           </TextField>
-          <TextField size="small" select label="Access" value={grant.level}
+          <TextField disabled={locked} size="small" select label="Access" value={grant.level}
             onChange={event => setGrants(design.grants.map((item, position) => position === index ? { ...item, level: event.target.value as 'view' | 'edit' } : item))}>
             <MenuItem value="view">Can view and run</MenuItem>
             <MenuItem value="edit">Can edit the design</MenuItem>
           </TextField>
-          <IconButton aria-label="Remove grant" onClick={() => setGrants(design.grants.filter((_, position) => position !== index))}><DeleteOutlineRounded sx={{ fontSize: 17 }}/></IconButton>
+          <IconButton disabled={locked} aria-label="Remove grant" onClick={() => setGrants(design.grants.filter((_, position) => position !== index))}><DeleteOutlineRounded sx={{ fontSize: 17 }}/></IconButton>
         </Box>
       })}
-      <Button size="small" startIcon={<AddRounded/>} onClick={addGrant} disabled={lookups.roles.length === 0 && lookups.users.length === 0}>Add access</Button>
+      <Button size="small" startIcon={<AddRounded/>} onClick={addGrant} disabled={locked || (lookups.roles.length === 0 && lookups.users.length === 0)}>Add access</Button>
     </Box>
   </Stack>
 }

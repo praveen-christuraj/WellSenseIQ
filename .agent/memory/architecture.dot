@@ -2965,6 +2965,7 @@ digraph WellSenseIQ {
   "frontend/src/pages/ReportBuilder.tsx" -> "frontend/src/lib/reportBuilder.ts";
   "frontend/src/pages/ReportDesigner.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/pages/ReportDesigner.tsx" -> "frontend/src/components/ui/Caution.tsx";
+  "frontend/src/pages/ReportDesigner.tsx" -> "frontend/src/context/AuthContext.tsx";
   "frontend/src/pages/ReportDesigner.tsx" -> "frontend/src/lib/api.ts";
   "frontend/src/pages/ReportDesigner.tsx" -> "frontend/src/lib/reportBuilder.ts";
   "frontend/src/pages/Reports.tsx" -> "frontend/src/components/Common.tsx";

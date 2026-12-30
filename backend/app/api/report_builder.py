@@ -26,6 +26,7 @@ from app.api.deps import Current, Db, granted, owner as is_owner, require, requi
 from app.models import ExportEvent, ReportDefinition, ReportDefinitionVersion
 from app.schemas.report_builder import (
     ReportDefinitionIn,
+    ReportUpdateIn,
     ReportDefinitionList,
     ReportDefinitionOut,
     ReportExportAuditIn,
@@ -67,8 +68,21 @@ def _perform(error: engine.ReportError) -> HTTPException:
     return HTTPException(status_code=error.status_code, detail=error.detail)
 
 
-def _get_visible(db: Db, user: Current, definition_id: str) -> ReportDefinition:
-    record = db.get(ReportDefinition, definition_id)
+def _load_report(db: Db, user: Current, definition_id: str, lock: bool) -> ReportDefinition | None:
+    # Serialize saves, publication and run counters before loading grants and design children.
+    query = select(ReportDefinition).where(
+        ReportDefinition.id == definition_id, ReportDefinition.organization_id == user.organization_id,
+    )
+    return db.scalar(query.with_for_update() if lock else query)
+
+
+def _check_version(record: ReportDefinition, expected: int | None) -> None:
+    if expected is not None and record.version != expected:
+        raise HTTPException(409, "This report changed. Reload it and review the latest version before continuing.")
+
+
+def _get_visible(db: Db, user: Current, definition_id: str, *, lock: bool = False) -> ReportDefinition:
+    record = _load_report(db, user, definition_id, lock)
     if record is None or record.organization_id != user.organization_id or not store.can_view(record, user):
         raise HTTPException(404, "That report is not available to you. It may have been deleted or shared differently.")
     return record
@@ -121,11 +135,11 @@ def _audit(db: Db, user, action: str, record: ReportDefinition, summary: str, re
 
 
 def _design(payload: ReportDefinitionIn) -> dict:
-    return payload.model_dump()
+    return payload.model_dump(exclude={"expected_version"})
 
 
 def _run_payload(payload: ReportRunIn) -> dict:
-    return payload.model_dump()
+    return payload.model_dump(exclude={"expected_version"})
 
 
 # ---------------------------------------------------------------------------
@@ -289,16 +303,25 @@ def get_definition(definition_id: str, db: Db, user: Current) -> ReportDefinitio
 
 
 @router.put("/definitions/{definition_id}", response_model=ReportDefinitionOut, dependencies=[Depends(require("report-builder:update"))])
-def update_definition(definition_id: str, payload: ReportDefinitionIn, request: Request, db: Db, user: Current) -> ReportDefinitionOut:
-    record = _get_visible(db, user, definition_id)
+def update_definition(definition_id: str, payload: ReportUpdateIn, request: Request, db: Db, user: Current) -> ReportDefinitionOut:
+    record = _get_visible(db, user, definition_id, lock=True)
+    _check_version(record, payload.expected_version)
     if not store.can_edit(record, user):
         raise HTTPException(403, "You can see this report but not redesign it. Ask its owner for edit access.")
     try:
         design = engine.validate_definition(db, _design(payload), user.organization_id, _table_caps(user), user.id)
+        changed = store.audience_changed(record, design)
+        if record.status == "published" and changed and not store.can_publish(record, user):
+            raise HTTPException(403, "Changing a published report’s visibility or grants requires report-builder:publish.")
+        previous = record.visibility
         record = store.update_definition(db, record, design, user)
     except engine.ReportError as error:
         db.rollback()
         raise _perform(error) from error
+    if changed:
+        _audit(db, user, "report_sharing", record,
+               f"Changed {record.status} audience at version {record.version} "
+               f"({previous} to {record.visibility}, {len(record.grants)} grants)", request)
     _audit(db, user, "report_update", record, f"Saved report “{record.name}” as version {record.version}", request)
     db.commit()
     return _definition_out(db, record, user)
@@ -325,7 +348,8 @@ def duplicate_definition(definition_id: str, request: Request, db: Db, user: Cur
 
 @router.post("/definitions/{definition_id}/publish", response_model=ReportDefinitionOut, dependencies=[Depends(require("report-builder:publish"))])
 def publish(definition_id: str, payload: ReportPublishIn, request: Request, db: Db, user: Current) -> ReportDefinitionOut:
-    record = _get_visible(db, user, definition_id)
+    record = _get_visible(db, user, definition_id, lock=True)
+    _check_version(record, payload.expected_version)
     if not store.can_publish(record, user):
         raise HTTPException(403, "Publishing needs report-builder:publish.")
     try:
@@ -383,7 +407,8 @@ def version_detail(definition_id: str, version_id: str, db: Db, user: Current) -
 
 @router.post("/definitions/{definition_id}/run", response_model=ReportRunOut, dependencies=[Depends(require_any(*DESIGNER_ANY))])
 def run_definition(definition_id: str, payload: ReportRunIn, request: Request, db: Db, user: Current) -> ReportRunOut:
-    record = _get_visible(db, user, definition_id)
+    record = _get_visible(db, user, definition_id, lock=True)
+    _check_version(record, payload.expected_version)
     if not _can_run_design(record, user):
         raise HTTPException(403, "You can see this report but not run it.")
     if payload.all_rows and not is_owner(user) and not {"custom-reports:read", "custom-reports:export"} <= granted(user):
@@ -397,9 +422,9 @@ def run_definition(definition_id: str, payload: ReportRunIn, request: Request, d
     if payload.all_rows and result.get("stats", {}).get("truncated"):
         raise HTTPException(422, "This report exceeds the 50,000-row scan limit and would produce an incomplete export. Narrow the date range or filters before exporting.")
     store.record_run(db, record)
-    _audit(db, user, "report_export" if payload.all_rows else "report_run", record, f"Ran “{record.name}” ({result['total_rows']:,} rows)", request)
+    _audit(db, user, "report_export" if payload.all_rows else "report_run", record, f"Ran “{record.name}” version {record.version} ({result['total_rows']:,} rows)", request)
     db.commit()
-    return ReportRunOut(**result)
+    return ReportRunOut(**result, report_version=record.version)
 
 
 # ---------------------------------------------------------------------------
@@ -416,8 +441,8 @@ def my_reports(db: Db, user: Current) -> ReportDefinitionList:
     )
 
 
-def _get_runnable(db: Db, user: Current, definition_id: str) -> ReportDefinition:
-    record = db.get(ReportDefinition, definition_id)
+def _get_runnable(db: Db, user: Current, definition_id: str, *, lock: bool = False) -> ReportDefinition:
+    record = _load_report(db, user, definition_id, lock)
     if record is None or record.organization_id != user.organization_id or not store.can_run_published(record, user):
         raise HTTPException(404, "That report is not published for you. Ask its designer to share it.")
     return record
@@ -430,7 +455,8 @@ def get_my_report(definition_id: str, db: Db, user: Current) -> ReportDefinition
 
 @router.post("/my-reports/{definition_id}/run", response_model=ReportRunOut, dependencies=[Depends(require("custom-reports:read"))])
 def run_my_report(definition_id: str, payload: ReportRunIn, request: Request, db: Db, user: Current) -> ReportRunOut:
-    record = _get_runnable(db, user, definition_id)
+    record = _get_runnable(db, user, definition_id, lock=True)
+    _check_version(record, payload.expected_version)
     if payload.all_rows and not is_owner(user) and not {"custom-reports:read", "custom-reports:export"} <= granted(user):
         raise HTTPException(403, "Export permission is required to retrieve all report rows.")
     try:
@@ -442,9 +468,9 @@ def run_my_report(definition_id: str, payload: ReportRunIn, request: Request, db
     if payload.all_rows and result.get("stats", {}).get("truncated"):
         raise HTTPException(422, "This report exceeds the 50,000-row scan limit and would produce an incomplete export. Narrow the date range or filters before exporting.")
     store.record_run(db, record)
-    _audit(db, user, "report_export" if payload.all_rows else "report_run", record, f"Ran published report “{record.name}” ({result['total_rows']:,} rows)", request)
+    _audit(db, user, "report_export" if payload.all_rows else "report_run", record, f"Ran published report “{record.name}” version {record.version} ({result['total_rows']:,} rows)", request)
     db.commit()
-    return ReportRunOut(**result)
+    return ReportRunOut(**result, report_version=record.version)
 
 
 @router.get("/my-reports/{definition_id}/export.csv", dependencies=[Depends(require("custom-reports:read")), Depends(require("custom-reports:export"))])
@@ -457,11 +483,13 @@ def export_csv(
     date_to: str = Query(default="", max_length=10),
     search: str = Query(default="", max_length=120),
     filters: str = Query(default="{}", max_length=4000),
+    expected_version: int | None = Query(default=None, ge=1),
 ) -> Response:
     """Every matching row, server-generated, with the same rules as the screen."""
     import json
 
-    record = _get_runnable(db, user, definition_id)
+    record = _get_runnable(db, user, definition_id, lock=True)
+    _check_version(record, expected_version)
     try:
         answers = json.loads(filters or "{}")
         if not isinstance(answers, dict):
@@ -492,12 +520,12 @@ def export_csv(
     payload = engine.export_csv(design, result, record.name)
     db.add(ExportEvent(
         organization_id=user.organization_id, actor_user_id=user.id,
-        entity_type="report_builder", entity_id=record.id, entity_label=record.name,
+        entity_type="report_builder", entity_id=record.id, entity_label=f"{record.name} (version {record.version})",
         format="csv", row_count=result["total_rows"], stage="server_generated",
         completed_at=datetime.now(timezone.utc),
     ))
     store.record_run(db, record)
-    _audit(db, user, "report_export", record, f"Exported “{record.name}” as CSV ({result['total_rows']:,} rows)", request)
+    _audit(db, user, "report_export", record, f"Exported “{record.name}” version {record.version} as CSV ({result['total_rows']:,} rows)", request)
     db.commit()
     from app.core.time import format_wat, utcnow
 
@@ -506,14 +534,16 @@ def export_csv(
     return Response(
         content=payload,
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{safe.replace(" ", "-")}_{stamp}.csv"'},
+        headers={"X-Report-Version": str(record.version), "Content-Disposition": f'attachment; filename="{safe.replace(" ", "-")}_v{record.version}_{stamp}.csv"'},
     )
 
 
 @router.post("/export-receipts", dependencies=[Depends(require("custom-reports:read")), Depends(require("custom-reports:export"))])
 def start_export_receipt(payload: ReportExportStartIn, db: Db, user: Current) -> dict:
     """Issue the receipt and its authorized result together, from a single query."""
-    record = _get_runnable(db, user, payload.report_id)
+    record = _get_runnable(db, user, payload.report_id, lock=True)
+    _check_version(record, payload.expected_version)
+    _check_version(record, payload.query.expected_version)
     caps = _table_caps(user)
     try:
         design = engine.validate_definition(db, engine.definition_from_record(record), user.organization_id, caps, user.id)
@@ -523,22 +553,22 @@ def start_export_receipt(payload: ReportExportStartIn, db: Db, user: Current) ->
         raise _perform(error) from error
     if result.get("stats", {}).get("truncated") or result["total_rows"] > engine.EXPORT_CAP:
         raise HTTPException(422, "Incomplete export. Narrow the filters.")
-    output = ReportRunOut(**result)
+    output = ReportRunOut(**result, report_version=record.version)
     receipt = ExportEvent(
         # Distinguish server-counted results from legacy pending UUID receipts.
         id="r2-" + uuid4().hex,
         organization_id=user.organization_id, actor_user_id=user.id,
-        entity_type="report_builder", entity_id=record.id, entity_label=record.name,
+        entity_type="report_builder", entity_id=record.id, entity_label=f"{record.name} (version {record.version})",
         format=payload.format, row_count=len(output.rows), stage="requested",
     )
     db.add(receipt)
     store.record_run(db, record)
     db.flush()
     audit.record(db, organization_id=user.organization_id, actor=user, action="report_run",
-                 entity_type="report_builder", entity_id=record.id, entity_label=record.name,
-                 summary=f"Prepared {receipt.row_count:,} rows for {receipt.format.upper()} [{receipt.id}]")
+                 entity_type="report_builder", entity_id=record.id, entity_label=f"{record.name} (version {record.version})",
+                 summary=f"Prepared version {record.version}, {receipt.row_count:,} rows for {receipt.format.upper()} [{receipt.id}]")
     db.commit()
-    return {"receipt_id": receipt.id, "report_id": record.id, "report_name": receipt.entity_label, "result": output}
+    return {"receipt_id": receipt.id, "report_id": record.id, "report_name": record.name, "result": output}
 
 
 @router.post("/export-audit", status_code=204, dependencies=[Depends(require("custom-reports:read")), Depends(require("custom-reports:export"))])
@@ -564,7 +594,7 @@ def export_audit(payload: ReportExportAuditIn, request: Request, db: Db, user: C
         audit.record(
             db, organization_id=user.organization_id, actor=user, action="report_export",
             entity_type="report_builder", entity_id=receipt.entity_id, entity_label=receipt.entity_label,
-            summary=f"[{receipt.stage}] {receipt.format.upper()} ({receipt.row_count:,} source result rows) [{receipt.id}]",
+            summary=f"[{receipt.stage}] {receipt.format.upper()} ({receipt.row_count:,} source result rows) [{receipt.id}] {receipt.entity_label}",
             request=request,
         )
     db.commit()

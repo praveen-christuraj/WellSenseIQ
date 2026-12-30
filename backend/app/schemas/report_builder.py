@@ -131,7 +131,12 @@ class ReportDefinitionIn(_Strict):
     grants: list[ReportGrantIn] = Field(default_factory=list)
 
 
+class ReportUpdateIn(ReportDefinitionIn):
+    expected_version: int | None = Field(default=None, ge=1)
+
+
 class ReportRunIn(_Strict):
+    expected_version: int | None = Field(default=None, ge=1)
     date_from: str = Field(default="", max_length=10)
     date_to: str = Field(default="", max_length=10)
     filters: dict[str, str] = Field(default_factory=dict)
@@ -204,6 +209,7 @@ class ReportRunColumn(BaseModel):
 
 
 class ReportRunOut(BaseModel):
+    report_version: int | None = None  # Unsaved previews have no version.
     report_type: str
     columns: list[ReportRunColumn]
     rows: list[dict[str, Any]]
@@ -224,6 +230,7 @@ class ReportRunOut(BaseModel):
 
 
 class ReportPublishIn(_Strict):
+    expected_version: int | None = Field(default=None, ge=1)
     published: bool
 
 
@@ -233,6 +240,7 @@ class ReportFromStarterIn(_Strict):
 
 
 class ReportExportStartIn(_Strict):
+    expected_version: int | None = Field(default=None, ge=1)
     query: ReportRunIn
     report_id: str = Field(min_length=1, max_length=36)
     format: Literal["xlsx", "pdf"]

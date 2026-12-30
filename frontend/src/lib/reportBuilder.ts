@@ -119,6 +119,7 @@ export type ReportDefinitionList = { items: ReportDefinition[]; counts: Record<s
 export type ReportRunColumn = { key: string; label: string; data_type: DataType; align: string; decimals: number; width: number }
 
 export type ReportRun = {
+  report_version?: number | null
   report_type: string
   columns: ReportRunColumn[]
   rows: Record<string, string>[]

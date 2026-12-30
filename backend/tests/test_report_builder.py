@@ -805,3 +805,51 @@ def test_report_grants_do_not_authorize_related_module_or_full_download():
         response = client.post(root + "/export-receipts", headers=limited,
                                json={"report_id": key, "format": "pdf", "query": {}})
         assert response.status_code in (403, 422)
+
+
+def test_live_audience_requires_publish_and_exports_follow_viewed_version():
+    root = "/api/v1/report-builder"
+    with TestClient(app) as client:
+        author = login(client)
+        with SessionLocal() as db:
+            org = db.scalar(select(Organization).where(Organization.slug == "north"))
+            editor = _user(db, org.id, "editor@example.com", ["report-builder:update", "rig-well:read"])
+            viewer = db.scalar(select(User).where(User.email == "viewer@example.com"))
+            grants = [{"grant_type": "user", "user_id": editor.id, "level": "edit"},
+                      {"grant_type": "role", "role_id": viewer.roles[0].id, "level": "view"}]
+            db.commit()
+        editor_headers = login(client, "editor@example.com")
+        reader = login(client, "viewer@example.com")
+        content = design(visibility="shared", grants=grants)
+        draft = client.post(root + "/definitions", headers=author, json=content).json()
+        path = root + "/definitions/" + draft["id"]
+        live = root + "/my-reports/" + draft["id"]
+        version = client.post(path + "/publish", headers=author, json={"published": True}).json()["version"]
+        assert client.put(path, headers=editor_headers, json={**content, "expected_version": draft["version"]}).status_code == 409
+        for change in ({"visibility": "internal"}, {"grants": grants[:1]},
+                       {"grants": [grants[0], dict(grants[1], level="edit")]}):
+            assert client.put(path, headers=editor_headers, json=content | change).status_code == 403
+        edited = client.put(path, headers=editor_headers, json={
+            **content, "grants": grants[::-1], "description": "Live content", "expected_version": version,
+        })
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["status"] == "published" and edited.json()["version"] == version + 1
+        current = {"expected_version": version + 1}
+        assert client.post(live + "/run", headers=reader, json=current).json()["report_version"] == version + 1
+        csv = client.get(live + "/export.csv", headers=reader, params=current)
+        assert csv.headers["X-Report-Version"] == str(version + 1)
+        request = {**current, "report_id": draft["id"], "format": "pdf", "query": {}}
+        receipt = client.post(root + "/export-receipts", headers=reader, json=request).json()
+        assert receipt["result"]["report_version"] == version + 1
+        assert client.put(path, headers=author, json=content | {"visibility": "internal"}).is_success
+        assert client.post(live + "/run", headers=reader, json=current).status_code == 409
+        assert client.get(live + "/export.csv", headers=reader, params=current).status_code == 409
+        assert client.post(root + "/export-receipts", headers=reader, json=request).status_code == 409
+        assert client.post(root + "/export-audit", headers=reader, json={
+            "receipt_id": receipt["receipt_id"], "report_id": draft["id"], "format": "pdf",
+        }).status_code == 204
+        with SessionLocal() as db:
+            logs = db.query(AuditLog).filter_by(entity_id=draft["id"])
+            assert logs.filter_by(action="report_sharing").one().actor_user_id == db.scalar(
+                select(User.id).where(User.email == "designer@example.com"))
+            assert all(f"version {version + 1}" in row.summary for row in logs.filter_by(action="report_export"))

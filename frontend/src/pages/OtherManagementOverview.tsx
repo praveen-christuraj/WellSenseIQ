@@ -34,7 +34,7 @@ export default function OtherManagementOverview() {
   useEffect(() => {
     let active = true
     const weekAgo = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000)
-    const from = `${weekAgo.getFullYear()}-${String(weekAgo.getMonth() + 1).padStart(2, '0')}-${String(weekAgo.getDate()).padStart(2, '0')}`
+    const from = formatWatDate(weekAgo)
     const tasks: Promise<void>[] = []
     if (canAudit) {
       tasks.push(api<AuditPage>('/audit?page=1&page_size=20').then(page => { if (active) setAudit(page) }))

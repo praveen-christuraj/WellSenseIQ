@@ -23,6 +23,7 @@ from test_operations_timeline_hours import _items, _well, good  # noqa: E402
 
 from app.core.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models import AuditLog  # noqa: E402
 from app.models.rig_well import Well  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -568,6 +569,17 @@ def test_editing_a_draft_keeps_every_code_pointing_at_the_same_activity():
         assert after[2]["id"] == first[1]["id"]
         assert after[1]["sequence_no"] == 2
         assert after[1]["cum_planned_days"] == "1.250"
+        # Both a new programme and a later insertion count the full saved list.
+        with SessionLocal() as db:
+            entries = (
+                db.query(AuditLog)
+                .filter_by(entity_type="ops_plan", entity_id=plan["id"], action="update")
+                .order_by(AuditLog.created_at)
+                .all()
+            )
+            assert len(entries) == 2
+            assert entries[0].summary.startswith(f"Saved {len(first)} timeline items (")
+            assert entries[1].summary.startswith(f"Saved {len(after)} timeline items (")
 
 
 def test_removing_an_activity_that_has_hours_is_refused_and_names_the_report():

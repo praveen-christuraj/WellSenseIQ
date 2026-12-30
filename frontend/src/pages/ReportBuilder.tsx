@@ -76,7 +76,7 @@ export default function ReportBuilder() {
     setError('')
     try {
       const updated = await api<ReportDefinition>(`/report-builder/definitions/${record.id}/publish`, {
-        method: 'POST', body: body({ published: record.status !== 'published' }),
+        method: 'POST', body: body({ published: record.status !== 'published', expected_version: record.version }),
       })
       setNotice(`${updated.name} is now ${updated.status}.`)
       await load()

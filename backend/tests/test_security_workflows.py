@@ -612,3 +612,61 @@ def test_withdrawn_notifications_cannot_gain_read_receipts():
         assert {item["id"]: item["read_count"] for item in sent} == {
             recalled["announcement_id"]: 0, dismissed["announcement_id"]: 0, active["announcement_id"]: 1,
         }
+
+
+def test_wat_calendar_boundaries_across_audit_notifications_and_tasks(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app.api import security
+    from app.models import AuditLog
+
+    # Lagos midnight at the year boundary is still the previous UTC day.
+    start = datetime(2026, 12, 31, 23, tzinfo=timezone.utc)
+    day = timedelta(days=1)
+    tick = timedelta(microseconds=1)
+    with TestClient(app) as client:
+        headers = login(client)
+        monkeypatch.setattr(security, "utcnow", lambda: start + timedelta(minutes=30))
+        with SessionLocal() as db:
+            owner = db.scalar(select(User).join(Organization).where(Organization.slug == "north"))
+            org = owner.organization_id
+            for title, stamp in [
+                ("previous", start - tick), ("first", start), ("last", start + day - tick),
+                ("tomorrow", start + day), ("seventh", start + 7 * day - tick), ("eighth", start + 7 * day),
+            ]:
+                db.add(AuditLog(organization_id=org, action="create", entity_type="calendar",
+                                entity_label=title, created_at=stamp))
+                db.add(UserNotification(organization_id=org, recipient_user_id=owner.id, title=title,
+                                        message=title, created_at=stamp))
+                db.add(WorkflowTask(organization_id=org, task_number=title, title=title,
+                                    created_at=stamp, due_at=stamp))
+            for i, stamp in enumerate((start - 6 * day - tick, start - 6 * day, start)):
+                db.add(WorkflowTask(organization_id=org, task_number=f"closed-{i}", title="closed",
+                                    status="completed", created_at=start - 8 * day, completed_at=stamp,
+                                    due_at=start - day))
+            db.commit()
+
+        def get(path, **params):
+            response = client.get(f"/api/v1/{path}", headers=headers, params=params)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        interval = dict(date_from="2027-01-01", date_to="2027-01-01")
+        audit = get("audit", entity_type="calendar", **interval)
+        assert {row["entity_label"] for row in audit["items"]} == {"first", "last"}
+        for route in ("notifications", "tasks"):
+            assert {row["title"] for row in get(route, **interval)["items"]} == {"first", "last"}
+        assert get("notifications/overview")["oldest_unread_days"] == 1
+        today = get("tasks", due="today")
+        overdue = get("tasks", due="overdue")
+        assert {row["title"] for row in today["items"]} == {"first", "last"}
+        assert not any(row["overdue"] for row in today["items"])
+        assert [row["title"] for row in overdue["items"]] == ["previous"]
+        assert overdue["items"][0]["overdue"]
+        assert {row["title"] for row in get("tasks", due="week")["items"]} == {
+            "first", "last", "tomorrow", "seventh",
+        }
+        overview = get("tasks/overview")
+        assert overview["due_today"] == today["total"] == 2
+        assert overview["overdue"] == overdue["total"] == 1
+        assert overview["completed_7d"] == 2

@@ -21,6 +21,10 @@ const CAUTION_PAGE = 'custom-report'
 
 export default function CustomReportViewer() {
   const { reportId } = useParams()
+  return <ReportViewer key={reportId} reportId={reportId}/>
+}
+
+function ReportViewer({ reportId }: { reportId: string | undefined }) {
   const navigate = useNavigate()
   const { can } = useAuth()
   const canExport = can('custom-reports:export')
@@ -62,7 +66,7 @@ export default function CustomReportViewer() {
   useEffect(() => { void loadReport() }, [loadReport])
 
   const execute = useCallback(async (options: { page?: number; pageSize?: number } = {}) => {
-    if (!reportId) return null
+    if (!reportId || !report) return null
     setRunning(true)
     setError('')
     try {
@@ -70,6 +74,7 @@ export default function CustomReportViewer() {
         method: 'POST', action: `Running “${report?.name ?? 'the report'}”`,
         body: body({
           date_from: dateFrom, date_to: dateTo, filters: answers, search,
+          expected_version: report.version,
           page: options.page ?? page,
           page_size: options.pageSize ?? pageSize,
           all_rows: false,
@@ -83,7 +88,7 @@ export default function CustomReportViewer() {
     } finally {
       setRunning(false)
     }
-  }, [answers, dateFrom, dateTo, page, pageSize, report?.name, reportId, search])
+  }, [answers, dateFrom, dateTo, page, pageSize, report, reportId, search])
 
   useEffect(() => {
     if (!report) return
@@ -112,33 +117,35 @@ export default function CustomReportViewer() {
     }
   }
 
+  const exportReady = Boolean(report && run.report_version === report.version && !running && !exporting && !pendingReceipt)
   const exportAs = async (format: 'csv' | 'xlsx' | 'pdf') => {
-    if (!report) return
+    if (!report || !exportReady) return
     setNotice('')
     setExporting(format)
     setError('')
     try {
       if (format === 'csv') {
         const query = new URLSearchParams({
-          date_from: dateFrom, date_to: dateTo, search, filters: JSON.stringify(answers),
+          expected_version: String(report.version), date_from: dateFrom, date_to: dateTo, search, filters: JSON.stringify(answers),
         })
-        await downloadFile(`/report-builder/my-reports/${report.id}/export.csv?${query.toString()}`, `${report.name}.csv`)
-        setNotice(`Downloaded every matching row of “${report.name}” as CSV.`)
+        await downloadFile(`/report-builder/my-reports/${report.id}/export.csv?${query.toString()}`, `${report.name}_v${report.version}.csv`)
+        setNotice(`Generated CSV for “${report.name}” version ${report.version}.`)
       } else {
         const receipt = await api<{ receipt_id: string; report_name: string; result: ReportRun }>('/report-builder/export-receipts', {
           method: 'POST',
-          body: body({ report_id: report.id, format, query: { date_from: dateFrom, date_to: dateTo, filters: answers, search } }),
+          body: body({ report_id: report.id, expected_version: report.version, format, query: { date_from: dateFrom, date_to: dateTo, filters: answers, search } }),
         })
         const all = receipt.result
         if (all.stats?.truncated) {
           throw new Error(`This result was truncated after ${all.stats.scanned?.toLocaleString() ?? '50,000'} scanned rows. Narrow the filters before exporting.`)
         }
-        const file = receipt.report_name.replace(/[^A-Za-z0-9 _-]/g, '-')
+        const file = receipt.report_name.replace(/[^A-Za-z0-9 _-]/g, '-') + '_v' + all.report_version
         const exportColumns: ExportColumn<Record<string, string>>[] = all.columns.map(column => ({ header: column.label, value: row => row[column.key] ?? '' }))
-        const scanNote = `Exported ${all.rows.length.toLocaleString()} result rows; ${all.stats?.scanned?.toLocaleString() ?? all.rows.length.toLocaleString()} source rows scanned (${formatWatDateTime(new Date())} WAT).`
+        const scanNote = `Report version ${all.report_version}. Exported ${all.rows.length.toLocaleString()} result rows; ${all.stats?.scanned?.toLocaleString() ?? all.rows.length.toLocaleString()} source rows scanned (${formatWatDateTime(new Date())} WAT).`
         const exportedRows = [...all.rows, Object.fromEntries(all.columns.map((column, index) => [column.key, index === 0 ? scanNote : '']))]
         const outcome = { receipt_id: receipt.receipt_id, report_id: report.id, format }
         try {
+          if (all.report_version !== run.report_version) throw new Error('The report changed. Reload it before exporting.')
           if (format === 'xlsx') await exportXlsx(`${file}.xlsx`, exportedRows, exportColumns)
           else await exportPdf(`${file}.pdf`, receipt.report_name, exportedRows, exportColumns)
         } catch (exportError) {
@@ -249,9 +256,9 @@ export default function CustomReportViewer() {
         <Box display="flex" gap={.8} flexWrap="wrap">
           <Button size="small" variant="outlined" startIcon={<RefreshRounded/>} disabled={running} onClick={() => void execute({ page })}>Refresh</Button>
           {canExport && <>
-            <Button size="small" variant="outlined" startIcon={<TableChartRounded/>} disabled={Boolean(exporting || pendingReceipt)} onClick={() => void exportAs('csv')}>{exporting === 'csv' ? 'Preparing...' : 'CSV'}</Button>
-            <Button size="small" variant="outlined" startIcon={<GridOnRounded/>} disabled={Boolean(exporting || pendingReceipt)} onClick={() => void exportAs('xlsx')}>{exporting === 'xlsx' ? 'Preparing...' : 'Excel'}</Button>
-            <Button size="small" variant="outlined" startIcon={<PictureAsPdfRounded/>} disabled={Boolean(exporting || pendingReceipt)} onClick={() => void exportAs('pdf')}>{exporting === 'pdf' ? 'Preparing...' : 'PDF'}</Button>
+            <Button size="small" variant="outlined" startIcon={<TableChartRounded/>} disabled={!exportReady} onClick={() => void exportAs('csv')}>{exporting === 'csv' ? 'Preparing...' : 'CSV'}</Button>
+            <Button size="small" variant="outlined" startIcon={<GridOnRounded/>} disabled={!exportReady} onClick={() => void exportAs('xlsx')}>{exporting === 'xlsx' ? 'Preparing...' : 'Excel'}</Button>
+            <Button size="small" variant="outlined" startIcon={<PictureAsPdfRounded/>} disabled={!exportReady} onClick={() => void exportAs('pdf')}>{exporting === 'pdf' ? 'Preparing...' : 'PDF'}</Button>
           </>}
         </Box>
       </Box>
@@ -295,7 +302,7 @@ export default function CustomReportViewer() {
         <Box display="flex" gap={.8} alignItems="center">
           <Button size="small" variant="outlined" disabled={running || run.page <= 1} onClick={() => { const next = run.page - 1; setPage(next); void execute({ page: next }) }}>Previous</Button>
           <Button size="small" variant="outlined" disabled={running || run.page >= run.pages} onClick={() => { const next = run.page + 1; setPage(next); void execute({ page: next }) }}>Next</Button>
-          <Button size="small" startIcon={<DownloadRounded sx={{ fontSize: 16 }}/>} disabled={!canExport || Boolean(exporting)} onClick={() => void exportAs('csv')}>Download all</Button>
+          <Button size="small" startIcon={<DownloadRounded sx={{ fontSize: 16 }}/>} disabled={!canExport || !exportReady} onClick={() => void exportAs('csv')}>Download all</Button>
         </Box>
       </Box>
     </Paper>
@@ -304,7 +311,7 @@ export default function CustomReportViewer() {
       {run.notes.map(note => <Typography key={note} color="text.secondary" fontSize={11.5}>{note}</Typography>)}
     </Stack>}
     <Typography color="text.secondary" fontSize={11.5} sx={{ mt: 1.5 }}>
-      Generated {run.generated_at ? formatWatDateTime(run.generated_at) : '—'} · {design.source_table} · {report.design.columns.length} columns · version {report.version}
+      Generated {run.generated_at ? formatWatDateTime(run.generated_at) : '—'} · {design.source_table} · {report.design.columns.length} columns · version {run.report_version ?? '—'}
     </Typography>
     {run.rows.length === 0 && run.total_rows > 0 && <Typography color="text.secondary" fontSize={11.5}>
       Use “Download all” to export every matching row, not only this page.

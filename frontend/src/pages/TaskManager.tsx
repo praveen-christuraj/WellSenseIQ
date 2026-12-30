@@ -31,13 +31,18 @@ function StatCard({ label, value, hint, tone = 'info' }: { label: string; value:
   </Paper>
 }
 
-function dueLabel(value: string | null): { text: string; tone: Tone } {
+// Compare Lagos calendar dates even when the browser uses a different time zone.
+function dayOffset(value: string, today: string) {
+  return (Date.parse(formatWatDate(value)) - Date.parse(today)) / 86400000
+}
+
+function dueLabel({ due_at: value, status }: WorkflowTask): { text: string; tone: Tone } {
   if (!value) return { text: 'No due date', tone: 'neutral' }
-  const due = new Date(value)
-  const diff = Math.ceil((due.getTime() - Date.now()) / 86400000)
   const text = formatWatDate(value)
+  if (status !== 'open' && status !== 'in_progress') return { text, tone: 'neutral' }
+  const diff = dayOffset(value, watTodayIso())
   if (diff < 0) return { text: `Overdue · ${text}`, tone: 'error' }
-  if (diff === 0) return { text: `Due today · ${formatWatClock(due, true)}`, tone: 'warning' }
+  if (diff === 0) return { text: `Due today · ${formatWatClock(value, true)}`, tone: 'warning' }
   return { text, tone: diff <= 2 ? 'warning' : 'neutral' }
 }
 
@@ -105,13 +110,18 @@ export default function TaskManager() {
         setOverview(summary)
         setTypes(current => Array.from(new Set([...current, ...Object.keys(summary.by_type)])))
       } catch {
+        const today = watTodayIso()
         const active = data.items.filter(row => row.status === 'open' || row.status === 'in_progress')
         setOverview({
           open: data.items.filter(row => row.status === 'open').length,
           in_progress: data.items.filter(row => row.status === 'in_progress').length,
-          overdue: active.filter(row => row.overdue).length,
-          due_today: active.filter(row => row.due_at && new Date(row.due_at).toDateString() === new Date().toDateString()).length,
-          completed_7d: data.items.filter(row => row.status === 'completed' && row.completed_at && Date.now() - new Date(row.completed_at).getTime() <= 7 * 86400000).length,
+          overdue: active.filter(row => row.due_at && formatWatDate(row.due_at) < today).length,
+          due_today: active.filter(row => row.due_at && formatWatDate(row.due_at) === today).length,
+          completed_7d: data.items.filter(row => {
+            if (row.status !== 'completed' || !row.completed_at) return false
+            const diff = dayOffset(row.completed_at, today)
+            return diff >= -6 && diff <= 0
+          }).length,
           mine: active.filter(row => row.is_mine).length,
           unassigned: active.filter(row => !row.assignee_user_id).length,
           by_priority: {}, by_type: {},
@@ -333,7 +343,7 @@ export default function TaskManager() {
             {rows.length === 0 ? <TableRow><TableCell colSpan={8} align="center" sx={{ py: 6, color: 'text.secondary' }}>
               {activeFilters ? 'No task matches these filters.' : 'Nothing is waiting for you. New approvals and manual tasks appear here.'}
             </TableCell></TableRow> : rows.map(row => {
-              const dueInfo = dueLabel(row.due_at)
+              const dueInfo = dueLabel(row)
               return <TableRow key={row.id} hover>
                 <TableCell padding="checkbox">
                   <Checkbox size="small" checked={selected.includes(row.id)}
@@ -410,7 +420,7 @@ export default function TaskManager() {
         <Box display="flex" gap={.8} flexWrap="wrap">
           <Tag tone={STATUS_TONE[detail.status]}>{STATUS_LABEL[detail.status]}</Tag>
           <Tag tone={PRIORITY_TONE[detail.priority]}>{detail.priority}</Tag>
-          <Tag tone={dueLabel(detail.due_at).tone}>{dueLabel(detail.due_at).text}</Tag>
+          <Tag tone={dueLabel(detail).tone}>{dueLabel(detail).text}</Tag>
           <Tag>{detail.assignee_name}</Tag>
         </Box>
         {detail.description && <Typography fontSize={13} sx={{ lineHeight: 1.6 }}>{detail.description}</Typography>}
