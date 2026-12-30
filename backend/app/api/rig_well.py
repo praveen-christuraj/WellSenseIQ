@@ -97,6 +97,7 @@ from app.schemas.rig_well import (
     WellTransitionIn,
     WellCompletionPreview,
     WellCloseoutOut,
+    CloseoutSourceOut,
     WellLifecycleHistoryOut,
     WellLifecycleHistoryPage,
     WellUpdate,
@@ -3238,12 +3239,10 @@ def _completion_preview(db: Db, well: Well, scope: str, user: Current) -> WellCo
     if not any(move.action == "complete" and move.allowed for move in _transition_options(well, scope, user)):
         raise HTTPException(status_code=409, detail="Refresh the well and check its Final Review status.")
     blockers = [item["message"] for item in well_lifecycle.complete_blockers(db, well, scope)]
-    currencies = {row.standard_currency for row in well_lifecycle._scope_entries(db, well, scope)}
-    if len(currencies) > 1:
-        raise HTTPException(status_code=409, detail="Separate currency review is required before sign-off.")
+    review = well_lifecycle.tangible_closeout(db, well, scope)
+    review.pop("positions")
     return WellCompletionPreview(
-        **well_lifecycle.tangible_closeout(db, well, scope),
-        currency=next(iter(currencies), None) or "",
+        **review,
         lifecycle_revision=int(well.lifecycle_revision or 1),
         blockers=blockers, approver=user.full_name or "",
     )
@@ -3290,10 +3289,6 @@ def transition_well(
     # refresh so eligibility and the lifecycle revision are read from the
     # locked row — never from a stale identity-map copy.
     paths.lock_well(db, well)
-    if data.action == "complete" and data.reviewed_tangibles is not None:
-        current = _completion_preview(db, well, data.scope, user)
-        if any(getattr(current, key) != value for key, value in data.reviewed_tangibles.model_dump().items()):
-            raise HTTPException(status_code=409, detail="Tangible costs changed. Reopen the dialog to review them.")
     applied = well_lifecycle.apply_transition(
         db, well, data.scope, data.action, can,
         remarks=data.remarks,
@@ -3302,6 +3297,8 @@ def transition_well(
         request_id=str(request.headers.get("x-request-id", "") or "")[:80],
         expected_revision=data.expected_revision,
         acknowledge_tangible_difference=data.acknowledge_tangible_difference,
+        reviewed_tangibles=data.reviewed_tangibles.model_dump() if data.reviewed_tangibles else None,
+        reviewed_evidence=data.reviewed_evidence,
     )
     if data.scope == "drilling" and data.action == "configure":
         paths.freeze_original_plan(db, well, actor=user, reason=data.remarks)
@@ -3360,7 +3357,7 @@ def well_closeouts(
     scope: Literal["drilling", "completion"] | None = None,
 ) -> list[WellCloseoutOut]:
     """Immutable closeout revisions of a well (``rig-well:read``)."""
-    from app.models.rig_well import WellCloseout
+    from app.models.rig_well import WellCloseout, WellCloseoutSource
 
     well = _well_or_404(db, well_id, user.organization_id, include_deleted=True)
     stmt = select(WellCloseout).where(
@@ -3370,7 +3367,16 @@ def well_closeouts(
     if scope:
         stmt = stmt.where(WellCloseout.scope == scope)
     rows = list(db.scalars(stmt.order_by(WellCloseout.scope, WellCloseout.revision, WellCloseout.currency)))
-    return [WellCloseoutOut.model_validate(row) for row in rows]
+    records = {row.id: WellCloseoutOut.model_validate(row) for row in rows}
+    can = _can(user)
+    if records and can("afe:read") and can("daily-cost:read"):
+        evidence = select(WellCloseoutSource).where(
+            WellCloseoutSource.organization_id == user.organization_id,
+            WellCloseoutSource.closeout_id.in_(records),
+        ).order_by(WellCloseoutSource.afe_code, WellCloseoutSource.kind, WellCloseoutSource.source_id)
+        for item in db.scalars(evidence):
+            records[item.closeout_id].sources.append(CloseoutSourceOut.model_validate(item))
+    return list(records.values())
 
 
 @router.get("/wells/{well_id}/lifecycle-history/export",

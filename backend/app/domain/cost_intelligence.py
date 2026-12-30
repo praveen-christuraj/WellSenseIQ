@@ -61,6 +61,16 @@ class DayCost:
     other_expenses: float = 0.0
     lump_sum_reconciliation: float = 0.0
     lump_sum_tangibles: float = 0.0
+    one_time_expenses: float | None = None
+
+    @property
+    def exceptional(self) -> float:
+        other = self.other_expenses if self.one_time_expenses is None else self.one_time_expenses
+        return other + self.lump_sum_reconciliation - self.lump_sum_tangibles
+
+    @property
+    def posting_only(self) -> bool:
+        return bool(self.tangibles or self.exceptional) and abs(self.operational) < 1e-9
 
     @property
     def operational(self) -> float:
@@ -72,8 +82,7 @@ class DayCost:
         return (
             self.actual
             - self.tangibles
-            - self.other_expenses
-            - (self.lump_sum_reconciliation - self.lump_sum_tangibles)
+            - self.exceptional
         )
 
 
@@ -134,6 +143,9 @@ class WellInput:
     groups: tuple[GroupCost, ...] = ()
     sections: tuple[SectionCost, ...] = ()
     activities: tuple[ActivityCost, ...] = ()
+    allowance: float | None = None
+    filtered: bool = False
+    scope_outlook: "Forecast | None" = None
 
 
 @dataclass
@@ -341,7 +353,7 @@ def _tangible_budget_and_actual(well: WellInput) -> tuple[float | None, float]:
         else None
     )
     tangible_from_days = sum(day.tangibles for day in well.days)
-    tangible_actual = tangible_from_days if tangible_from_days > 0 else (
+    tangible_actual = tangible_from_days if any(day.tangibles for day in well.days) else (
         tangible_group.actual if tangible_group is not None else 0.0
     )
     return tangible_afe, tangible_actual
@@ -357,6 +369,10 @@ def forecast(well: WellInput, values: list[float], skip: set[int]) -> Forecast:
     portion of the tangible AFE allowance is added once rather than multiplied
     by remaining days.
     """
+    if well.filtered:
+        return Forecast(reason="Selected period actuals only. Clear the date range for a lifetime outlook.")
+    if well.scope_outlook is not None:
+        return well.scope_outlook
     result = Forecast()
     # Package C §4.1.2: a completed scope is final actual cost only. No
     # estimate, band, runway or remaining allowance is produced for it (or
@@ -399,6 +415,10 @@ def forecast(well: WellInput, values: list[float], skip: set[int]) -> Forecast:
             if tangible_afe and well.status not in ("completed", "closed")
             else 0.0
         )
+        if well.allowance is not None:
+            unbooked_tangibles = well.allowance
+        if well.planned_days is not None and well.actual_days is not None and well.actual_days >= well.planned_days:
+            unbooked_tangibles = 0.0
         left = well.afe_amount - spent - unbooked_tangibles
         result.days_to_exhaustion = max(left, 0.0) / burn
         if well.days:
@@ -417,6 +437,8 @@ def forecast(well: WellInput, values: list[float], skip: set[int]) -> Forecast:
         if tangible_afe and remaining > 0 and well.status not in ("completed", "closed")
         else 0.0
     )
+    if well.allowance is not None and remaining > 0:
+        remaining_tangibles = well.allowance
     result.remaining_tangibles = remaining_tangibles
     result.estimate = spent + burn * remaining + remaining_tangibles
     _, spread = robust_centre(recent)
@@ -429,6 +451,24 @@ def forecast(well: WellInput, values: list[float], skip: set[int]) -> Forecast:
     return result
 
 
+def combined_outlook(parts: list[Forecast], closed: float, budget: float | None) -> Forecast:
+    """Use each active scope's own rate and duration. Never project a closed scope."""
+    if not parts or any(not part.available or part.estimate is None for part in parts):
+        return Forecast(reason="Incomplete active scope coverage.")
+    estimate = closed + sum(part.estimate for part in parts)
+    remaining = sum(part.remaining_days or 0 for part in parts)
+    allowance = sum(part.remaining_tangibles or 0 for part in parts)
+    burn = sum(part.recent_daily * (part.remaining_days or 0) for part in parts)
+    return Forecast(
+        available=True, estimate=estimate, remaining_days=remaining,
+        recent_daily=burn / remaining if remaining else 0.0, remaining_tangibles=allowance,
+        low=closed + sum(part.low for part in parts) if all(p.low is not None for p in parts) else None,
+        high=closed + sum(part.high for part in parts) if all(p.high is not None for p in parts) else None,
+        variance=estimate - budget if budget is not None else None,
+        variance_percent=(estimate - budget) / budget * 100 if budget else None,
+    )
+
+
 def analyse_well(well: WellInput, as_of: date | None = None) -> WellAnalysis:
     days = tuple(sorted(well.days, key=lambda item: item.cost_date))
     well = WellInput(**{**well.__dict__, "days": days})
@@ -438,7 +478,7 @@ def analyse_well(well: WellInput, as_of: date | None = None) -> WellAnalysis:
     # on operational daily cost (services + consumables + other expenses).
     operational_values = [day.operational for day in days]
     tangible_only_index = {
-        index for index, day in enumerate(days) if day.tangibles > 0 and day.operational <= 0
+        index for index, day in enumerate(days) if day.posting_only
     }
     tangible_afe, tangible_actual = _tangible_budget_and_actual(well)
     cur = well.currency
@@ -544,7 +584,7 @@ def analyse_well(well: WellInput, as_of: date | None = None) -> WellAnalysis:
     outlook = forecast(well, operational_values, analysis_skip)
     spent = well.actual_amount
     other_once_off = sum(
-        day.other_expenses + (day.lump_sum_reconciliation - day.lump_sum_tangibles) for day in days
+        day.exceptional for day in days
     )
     operational_spent = (
         max(0.0, (spent or 0.0) - tangible_actual - other_once_off) if spent is not None else None

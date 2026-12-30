@@ -3249,3 +3249,74 @@ def test_completion_review_requires_explicit_tangible_acknowledgement():
         assert history.json()["items"][0]["action"] == "complete"
         export = client.get(f"{path}/lifecycle-history/export?scope=drilling", headers=headers)
         assert export.status_code == 200 and "'=Reviewed costs" in export.text
+
+
+def test_closeout_separates_currencies_sow_and_rejects_stale_sources():
+    from app.models import Afe
+    from app.models.rig_well import WellCloseoutSource
+    from app.models.sow_adjustment import AfeSowAdjustment
+
+    with TestClient(app) as client:
+        headers = login(client)
+        setup = _setup_daily_sheet(client, headers)
+        path = f"/api/v1/rig-well/wells/{setup['well']['id']}"
+        with SessionLocal.begin() as db:
+            first = db.get(DailyCostEntry, setup["entry"]["id"])
+            first.status = "submitted"
+            org, rig, well = first.organization_id, first.rig_id, first.well_id
+            second = Afe(organization_id=org, rig_id=rig, well_id=well, afe_code="AFE-ST-EUR",
+                         afe_name="Side track", afe_type="Drilling", configuration_scope="drilling",
+                         standard_currency="EUR", status="approval")
+            db.add(second)
+            db.flush()
+            base = DailyCostBaseline(
+                organization_id=org, well_id=well, afe_id=second.id, rate_baseline_id=first.rate_baseline_id,
+                afe_code_snapshot=second.afe_code, afe_name_snapshot=second.afe_name, standard_currency="EUR",
+                total_amount=200, tangibles_total=50, services_total=150,
+            )
+            db.add(base)
+            db.flush()
+            db.add(DailyCostEntry(
+                organization_id=org, rig_id=rig, well_id=well, rig_code_snapshot=first.rig_code_snapshot,
+                rig_name_snapshot=first.rig_name_snapshot, well_code_snapshot=first.well_code_snapshot,
+                well_name_snapshot=first.well_name_snapshot, afe_id=second.id, afe_code_snapshot=second.afe_code,
+                afe_name_snapshot=second.afe_name, afe_status_at_create="approval", rate_baseline_id=first.rate_baseline_id,
+                baseline_id=base.id, daily_cost_code="ST-EUR-01", cost_date=first.cost_date,
+                standard_currency="EUR", status="submitted",
+            ))
+            db.add(AfeSowAdjustment(
+                organization_id=org, well_id=well, rig_id=rig, afe_id=second.id, configuration_scope="drilling",
+                status="approved", approved_at=datetime.now(timezone.utc), revision_number=1,
+                reason="Additional equipment", standard_currency="EUR",
+                adjusted_total=230, adjusted_services_total=150, adjusted_tangibles_total=80,
+            ))
+            usd_plan = first.baseline.total_amount
+
+        def move(action, **extra):
+            return client.post(f"{path}/transition", headers=headers, json={
+                "action": action, "scope": "drilling", "remarks": "Currency allocation review", **extra,
+            })
+
+        assert move("final_review").status_code == 200
+        preview = client.get(f"{path}/completion-preview?scope=drilling", headers=headers)
+        assert preview.status_code == 200, preview.text
+        review = preview.json()
+        assert review["planned"] is None and review["booked"] is None
+        evidence = {r["currency"]: r["evidence"] for r in review["currencies"]}
+        assert set(evidence) == {"USD", "EUR"}
+        fields = dict(expected_revision=review["lifecycle_revision"], acknowledge_tangible_difference=True)
+        assert move("complete", **fields).status_code == 409
+        assert move("complete", **fields, reviewed_evidence={**evidence, "EUR": "stale"}).status_code == 409
+        signed = move("complete", **fields, reviewed_evidence=evidence)
+        assert signed.status_code == 200, signed.text
+        closeouts = {r["currency"]: r for r in client.get(f"{path}/closeouts", headers=headers).json()}
+        assert Decimal(closeouts["USD"]["afe_total"]) == usd_plan
+        assert Decimal(closeouts["EUR"]["afe_total"]) == 230
+        assert Decimal(closeouts["EUR"]["tangible_planned"]) == 80
+        assert {item["kind"] for item in closeouts["EUR"]["sources"]} == {"sheet", "baseline", "approved_sow"}
+        with SessionLocal() as db:
+            records = db.scalars(select(WellCloseoutSource).where(
+                WellCloseoutSource.closeout_id == closeouts["EUR"]["id"]
+            )).all()
+            assert {r.kind for r in records} == {"sheet", "baseline", "approved_sow"}
+            assert all(r.afe_code == "AFE-ST-EUR" for r in records)

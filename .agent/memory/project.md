@@ -1,9 +1,13 @@
 # Durable project memory
 
-## Well closeout interface (API 0.49.0)
+## Well closeout and funding (API 0.50.0, schema d61c2f87b014)
 
-- Use the loaded lifecycle revision for status changes. The completion dialog previews outstanding drafts and tangible figures for authorized approvers. Send the reviewed values with the acknowledgement so the locked transition can reject changed amounts. Multiple currencies need separate review before the dialog can approve them.
+- Use the loaded lifecycle revision for status changes. The completion dialog previews outstanding drafts and tangible figures for authorized approvers. Send the reviewed values with the acknowledgement so the locked transition can reject changed amounts. The dialog now reviews all currency groups together with separate AFE amounts and one evidence fingerprint per currency. Preserve existing closeouts. The new source table populates only on future sign-offs.
 - In Well Cost Analysis, show a combined projection only for complete coverage with a usable estimate and rate, outside date filters. Period actuals, provisional actuals and final actuals have distinct labels in the page and PDF. Scope history and audited CSV export are in Wells → Status → Status history.
+
+- Each AFE uses its locked plan or latest applicable approved SOW. Outstanding tangibles are floored separately for each AFE. Use the priced sheet lines, then signed technical mud and finalized commercial deltas once. Sheet amounts include worksheets. Worksheet and mud source records are explanatory, never additional costs. A SOW replaces the baseline, never add the two.
+- For recurring spend, keep miscellaneous expenses in the operating sample. LIH, hole problems, fishing, sidetrack, equipment damage, third-party claims and penalties are treated as exceptional bookings. Exclude purely exceptional posting dates from recurring samples while retaining them for elapsed-time accounting. Cost Intelligence retains its three-sample minimum and recent-day window.
+- Rehearse the additive migration before deployment. The downgrade refuses to discard evidence after sign-off. Existing mixed-currency daily summaries still require separate currency reporting. Never combine currency groups without the dashboard's documented FX basis.
 
 ## Completion earned progress (schema f8c31b6a029e)
 

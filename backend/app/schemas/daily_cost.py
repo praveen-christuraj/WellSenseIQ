@@ -1234,6 +1234,9 @@ class DailyCostAfePosition(BaseModel):
 
 
 class DailyCostDailyRow(BaseModel):
+    recurring: Decimal = Decimal("0")
+    one_time: Decimal = Decimal("0")
+    funding_labels: list[str] = Field(default_factory=list)
     """One well-day: the daily actuals and the running total against the AFE."""
 
     cost_date: date
@@ -1504,6 +1507,7 @@ class DailyCostScopeForecast(BaseModel):
     forecast_over_budget: bool | None = None
     # Recurring run rate (tangibles and one-time adjustments excluded).
     run_rate: Decimal | None = None
+    sample_days: Decimal = Decimal("0")
     recurring_total: Decimal = Decimal("0")
     tangible_booked: Decimal = Decimal("0")
     tangible_allowance_remaining: Decimal | None = None

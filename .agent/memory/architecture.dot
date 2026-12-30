@@ -192,6 +192,7 @@ digraph WellSenseIQ {
   "backend/app/services/casing_policy_report.py";
   "backend/app/services/catalogue.py";
   "backend/app/services/catalogue_specs.py";
+  "backend/app/services/closeout_cost.py";
   "backend/app/services/console.py";
   "backend/app/services/cost_intelligence.py";
   "backend/app/services/cost_intelligence_ai.py";
@@ -779,6 +780,7 @@ digraph WellSenseIQ {
   "backend/app/api/report_builder.py" -> "backend/app/services/report_catalog.py";
   "backend/app/api/report_builder.py" -> "backend/app/services/report_formula.py";
   "backend/app/api/rig_well.py" -> "backend/app/api/deps.py";
+  "backend/app/api/rig_well.py" -> "backend/app/core/spreadsheets.py";
   "backend/app/api/rig_well.py" -> "backend/app/core/units.py";
   "backend/app/api/rig_well.py" -> "backend/app/domain/activity_classification.py";
   "backend/app/api/rig_well.py" -> "backend/app/models/__init__.py";
@@ -1129,6 +1131,7 @@ digraph WellSenseIQ {
   "backend/app/services/business_dashboard.py" -> "backend/app/models/__init__.py";
   "backend/app/services/business_dashboard.py" -> "backend/app/schemas/business_dashboard.py";
   "backend/app/services/business_dashboard.py" -> "backend/app/services/__init__.py";
+  "backend/app/services/business_dashboard.py" -> "backend/app/services/closeout_cost.py";
   "backend/app/services/business_dashboard.py" -> "backend/app/services/daily_cost.py";
   "backend/app/services/business_dashboard.py" -> "backend/app/services/operational_time.py";
   "backend/app/services/cache.py" -> "backend/app/api/deps.py";
@@ -1152,6 +1155,12 @@ digraph WellSenseIQ {
   "backend/app/services/catalogue_specs.py" -> "backend/app/models/catalogue.py";
   "backend/app/services/catalogue_specs.py" -> "backend/app/schemas/catalogue.py";
   "backend/app/services/catalogue_specs.py" -> "backend/app/services/catalogue.py";
+  "backend/app/services/closeout_cost.py" -> "backend/app/models/__init__.py";
+  "backend/app/services/closeout_cost.py" -> "backend/app/models/drilling_path.py";
+  "backend/app/services/closeout_cost.py" -> "backend/app/models/mud_cost.py";
+  "backend/app/services/closeout_cost.py" -> "backend/app/models/rig_well.py";
+  "backend/app/services/closeout_cost.py" -> "backend/app/services/__init__.py";
+  "backend/app/services/closeout_cost.py" -> "backend/app/services/daily_cost.py";
   "backend/app/services/cost_intelligence.py" -> "backend/app/domain/__init__.py";
   "backend/app/services/cost_intelligence.py" -> "backend/app/models/__init__.py";
   "backend/app/services/cost_intelligence.py" -> "backend/app/schemas/cost_intelligence.py";
@@ -1568,7 +1577,6 @@ digraph WellSenseIQ {
   "backend/app/services/usage_reports.py" -> "backend/app/services/__init__.py";
   "backend/app/services/usage_reports.py" -> "backend/app/services/operational_time.py";
   "backend/app/services/well_lifecycle.py" -> "backend/app/models/__init__.py";
-  "backend/app/services/well_lifecycle.py" -> "backend/app/models/daily_cost.py";
   "backend/app/services/well_lifecycle.py" -> "backend/app/models/rig_well.py";
   "backend/app/services/well_lifecycle.py" -> "backend/app/services/__init__.py";
   "backend/app/services/workflow.py" -> "backend/app/models/__init__.py";
@@ -1787,6 +1795,7 @@ digraph WellSenseIQ {
   "frontend/src/components/WellLifecycle.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/components/WellLifecycle.tsx" -> "frontend/src/lib/api.ts";
   "frontend/src/components/WellLifecycle.tsx" -> "frontend/src/lib/rigWell.ts";
+  "frontend/src/components/WellLifecycle.tsx" -> "frontend/src/lib/time.ts";
   "frontend/src/components/WellPathsDialog.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/components/WellPathsDialog.tsx" -> "frontend/src/components/DataTable.tsx";
   "frontend/src/components/WellPathsDialog.tsx" -> "frontend/src/context/AuthContext.tsx";

@@ -8,6 +8,7 @@ need it are skipped. Nothing is written except the export audit entry.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha1
 
@@ -111,6 +112,7 @@ def _well_input(row, detail=None) -> domain.WellInput:
                 services=float(getattr(point, "services", 0) or 0),
                 consumables=float(getattr(point, "consumables", 0) or 0),
                 other_expenses=float(getattr(point, "other_expenses", 0) or 0),
+                one_time_expenses=_f(getattr(point, "one_time_expenses", None)),
                 lump_sum_reconciliation=float(getattr(point, "lump_sum_reconciliation_adjustment", 0) or 0),
                 lump_sum_tangibles=float(getattr(point, "lump_sum_tangibles_adjustment", 0) or 0),
             )
@@ -144,7 +146,11 @@ def _well_input(row, detail=None) -> domain.WellInput:
             for act in detail.activities
         )
         warning_sheets = sum(1 for sheet in detail.sheets if sheet.warning_count)
+    funding = [a for a in detail.afes if a.currency == row.currency] if detail else []
+    allowance = (sum(float(a.unbooked_tangibles) for a in funding)
+                 if funding and all(a.unbooked_tangibles is not None for a in funding) else None)
     return domain.WellInput(
+        allowance=allowance,
         well_id=row.well_id, well_code=row.well_code, well_name=row.well_name, status=row.status,
         currency=row.currency, afe_amount=_f(row.effective_afe_amount), actual_amount=_f(row.actual_amount),
         planned_days=_f(row.planned_days), actual_days=_f(row.actual_days),
@@ -242,6 +248,36 @@ def _as_of(rows, date_to: date | None) -> date:
     return min(date_to, today) if date_to else today
 
 
+def _analyse_row(db, user, row, detail, as_of, date_from, date_to, include_draft):
+    well = _well_input(row, detail)
+    if date_from or date_to:
+        well = replace(well, filtered=True)
+    elif detail is not None and row.status == "active" and len(row.scope_statuses) > 1:
+        parts = []
+        closed = 0.0
+        budget = 0.0 if well.afe_amount is not None else None
+        for scope, status in row.scope_statuses.items():
+            if status == "upcoming":
+                continue
+            scoped = source.well_detail(db, user.organization_id, user, row.well_id,
+                                        currency=row.currency, include_draft=include_draft, scope=scope)
+            item = _well_input(scoped.well, scoped)
+            if budget is not None:
+                budget = budget + item.afe_amount if item.afe_amount is not None else None
+            if status == "active":
+                parts.append(domain.analyse_well(item, as_of=as_of).forecast)
+            else:
+                closed += item.actual_amount or 0
+        if parts:
+            well = replace(well, scope_outlook=domain.combined_outlook(parts, closed, budget),
+                           afe_amount=budget)
+        else:
+            # The register can roll Completed + Upcoming up to Active.
+            state = "final_review" if "final_review" in row.scope_statuses.values() else "completed"
+            well = replace(well, status=state, afe_amount=budget)
+    return domain.analyse_well(well, as_of=as_of)
+
+
 def _analyse(db: Session, user: User, *, date_from, date_to, rig_id, well_id, well_status, currency, include_draft):
     payload = source.dashboard(
         db, user.organization_id, user, date_from=date_from, date_to=date_to, rig_id=rig_id, well_id=well_id,
@@ -260,7 +296,7 @@ def _analyse(db: Session, user: User, *, date_from, date_to, rig_id, well_id, we
                 currency=currency, include_draft=include_draft,
             )
         analysed = detail is not None or (row.sheets or 0) == 0
-        results.append((row, domain.analyse_well(_well_input(row, detail), as_of=as_of), analysed))
+        results.append((row, _analyse_row(db, user, row, detail, as_of, date_from, date_to, include_draft), analysed))
     return payload, as_of, results, len(with_cost) - len(chosen)
 
 
@@ -301,7 +337,6 @@ def overview(
         active_without_estimate = any(
             item.status == "active"
             and not (item.forecast.available and item.forecast.estimate is not None)
-            and item.analysed
             for item in wells
         )
         estimates = [
@@ -315,17 +350,18 @@ def overview(
         if estimates and not active_without_estimate:
             forecast_total = closed_actuals + sum(estimates)
             forecast_coverage = "complete"
-        elif estimates or closed_actuals:
+        elif active_without_estimate or estimates:
             forecast_coverage = "partial"
-        at_risk = sum(
-            max(
-                (item.forecast.estimate if item.forecast.available and item.forecast.estimate is not None else item.actual_amount or 0)
-                - (item.afe_amount or 0), 0,
+        if forecast_total is not None:
+            at_risk = sum(
+                max(item.forecast.estimate - item.afe_amount, 0)
+                for item in wells if item.afe_amount is not None and item.status == "active"
+                and item.forecast.available and item.forecast.estimate is not None
             )
-            for item in wells
-            if item.afe_amount and item.status not in ("completed", "closed", "final_review")
-        ) if budget and actuals else None
-    variance = forecast_total - afe_total if forecast_total is not None and afe_total else None
+    eligible = [item for item in wells if item.status != "upcoming"]
+    outlook_budget = (sum(item.afe_amount for item in eligible)
+                      if eligible and all(item.afe_amount is not None for item in eligible) else None)
+    variance = forecast_total - outlook_budget if forecast_total is not None and outlook_budget else None
     score = domain.portfolio_score([analysis for _, analysis, _ in results])
     kpis = IntelligenceKpis(
         wells=len(wells), analysed_wells=sum(1 for item in wells if item.analysed and item.recorded_days),
@@ -339,7 +375,7 @@ def overview(
         forecast_amount=_round(forecast_total),
         forecast_coverage=forecast_coverage,
         forecast_variance=_round(variance),
-        forecast_variance_percent=_round(variance / afe_total * 100, 1) if variance is not None and afe_total else None,
+        forecast_variance_percent=_round(variance / outlook_budget * 100, 1) if variance is not None and outlook_budget else None,
         amount_at_risk=_round(at_risk),
         critical=sum(1 for item in findings if item.severity == "critical"),
         warning=sum(1 for item in findings if item.severity == "warning"),
@@ -448,9 +484,9 @@ def _build_breakdown(well: domain.WellInput, analysis: domain.WellAnalysis) -> I
         for act in sorted(well.activities, key=lambda item: -item.amount)[:15]
     ]
     tangible_afe, tangible_actual = domain._tangible_budget_and_actual(well)
-    tangible_days = [day.cost_date for day in well.days if day.tangibles > 0]
-    operational_actual = max(0.0, total_actual - tangible_actual)
-    op_days = [day for day in well.days if day.operational > 0]
+    tangible_days = [day.cost_date for day in well.days if day.tangibles != 0]
+    operational_actual = sum(day.operational for day in well.days)
+    op_days = [day for day in well.days if not day.posting_only]
     op_daily_avg = (sum(day.operational for day in op_days) / len(op_days)) if op_days else None
     planned_op_daily = analysis.forecast.planned_daily
     cost_per_meter = (
@@ -505,7 +541,7 @@ def well_detail(
         include_draft=include_draft,
     )
     as_of = _as_of([detail.well], date_to)
-    analysis = domain.analyse_well(_well_input(detail.well, detail), as_of=as_of)
+    analysis = _analyse_row(db, user, detail.well, detail, as_of, date_from, date_to, include_draft)
     well, drift, outlook = analysis.well, analysis.drift, analysis.forecast
     spikes = set(analysis.spikes)
     planned_daily = well.afe_amount / well.planned_days if well.afe_amount and well.planned_days else None
@@ -532,7 +568,7 @@ def well_detail(
             services=round(day.services, 3),
             consumables=round(day.consumables, 3),
             other_expenses=round(day.other_expenses, 3),
-            tangible_booking_day=day.tangibles > 0,
+            tangible_booking_day=day.tangibles != 0,
             cumulative=round(running, 3),
             npt=round(day.npt, 3),
             baseline=round(drift.baseline, 3) if drift.available else None,
@@ -547,7 +583,7 @@ def well_detail(
         spread = ((outlook.high or 0) - (outlook.estimate or 0)) / (outlook.remaining_days ** 0.5) if outlook.remaining_days else 0
         spent = well.actual_amount if well.actual_amount is not None else running
         for step in range(0, steps + 1):
-            tangible_bump = outlook.remaining_tangibles if (step == steps and steps > 0) else 0.0
+            tangible_bump = outlook.remaining_tangibles if step == steps and outlook.remaining_days <= PROJECTION_DAYS else 0.0
             centre = spent + outlook.recent_daily * step + tangible_bump
             band = spread * (step ** 0.5)
             projection.append(IntelligenceProjection(

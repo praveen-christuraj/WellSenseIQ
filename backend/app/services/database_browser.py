@@ -45,7 +45,7 @@ HIDDEN_TABLES = frozenset({
     # Typed Backdated Records internals and lifecycle audit plumbing are only
     # reachable through their permission-controlled APIs, never the browser.
     "custom_dataset_cells", "custom_dataset_grants", "custom_dataset_schema_revisions",
-    "custom_dataset_field_revisions", "well_lifecycle_transitions", "well_closeouts",
+    "custom_dataset_field_revisions", "well_lifecycle_transitions", "well_closeouts", "well_closeout_sources",
 })
 # Columns that hold credentials, token material or lockout state: never shown.
 HIDDEN_COLUMN_PATTERN = re.compile(r"password|secret|token|hash", re.IGNORECASE)

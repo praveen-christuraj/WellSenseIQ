@@ -50,7 +50,7 @@ from sqlalchemy.orm import Session
 
 from app.services import casing_policies
 from app.models import Afe, CostReconciliation, DailyCostEntry, Well
-from app.models.daily_cost import DailyCostBaseline
+from app.services import closeout_cost
 from app.models.rig_well import WellCloseout, WellLifecycleTransition
 from app.models.rig_well import (
     WELL_CLOSED_STATUSES,
@@ -442,35 +442,14 @@ def _scope_entries(db: Session, well: Well, scope: str):
 
 
 def tangible_closeout(db: Session, well: Well, scope: str) -> dict[str, Any]:
-    """Planned vs booked tangibles of one scope for the sign-off check.
-
-    Planned is the locked baseline tangible total of the scope's AFEs; booked
-    is the submitted sheets' tangible total. A difference (including zero
-    booked against a positive plan) needs explicit acknowledgement — balances
-    are never auto-booked and actuals need not equal budget.
-    """
-    baseline_ids = {
-        row.baseline_id
-        for row in _scope_entries(db, well, scope)
-    }
-    planned: Decimal | None = None
-    if baseline_ids:
-        planned = Decimal(
-            str(db.scalar(
-                select(func.coalesce(func.sum(DailyCostBaseline.tangibles_total), 0))
-                .where(DailyCostBaseline.id.in_(baseline_ids))
-            ) or 0)
-        )
-    booked = Decimal("0")
-    for row in _scope_entries(db, well, scope):
-        if row.status == "submitted":
-            booked += Decimal(row.tangibles_total or 0)
-    remaining = (planned - booked) if planned is not None else None
-    required = bool(planned is not None and remaining != 0)
-    return {
-        "planned": planned, "booked": booked, "remaining": remaining,
-        "acknowledgement_required": required,
-    }
+    entries = [row for row in _scope_entries(db, well, scope) if row.status == "submitted"]
+    positions = closeout_cost.positions(db, well, scope, entries)
+    reviews = [p.review() for p in positions]
+    single = reviews[0] if len(reviews) == 1 else {}
+    return dict(positions=positions, currencies=reviews, currency=single.get("currency", ""),
+                planned=single.get("planned"), booked=single.get("booked"),
+                remaining=single.get("remaining"),
+                acknowledgement_required=any(r["acknowledgement_required"] for r in reviews))
 
 
 def _next_closeout_revision(db: Session, well: Well, scope: str) -> int:
@@ -489,46 +468,30 @@ def _write_closeout(
     tangible: dict[str, Any], acknowledged: bool,
     actor_user_id: str | None, actor_name: str,
 ) -> None:
-    """Snapshot submitted totals per currency as an immutable closeout revision."""
-    entries = [row for row in _scope_entries(db, well, scope) if row.status == "submitted"]
-    by_currency: dict[str, list] = {}
-    for row in entries:
-        by_currency.setdefault(row.standard_currency or "", []).append(row)
-    if not by_currency:
-        by_currency[""] = []
-    baseline_ids = {row.baseline_id for row in entries}
-    afe_total: Decimal | None = None
-    if baseline_ids:
-        afe_total = Decimal(str(db.scalar(
-            select(func.coalesce(func.sum(DailyCostBaseline.total_amount), 0))
-            .where(DailyCostBaseline.id.in_(baseline_ids))
-        ) or 0))
-    for currency, rows in sorted(by_currency.items()):
-        def total(field: str) -> Decimal:
-            return sum((Decimal(getattr(row, field) or 0) for row in rows), Decimal("0"))
-
-        db.add(WellCloseout(
+    for pos in tangible["positions"]:
+        review = pos.review()
+        snapshot = WellCloseout(
             id=str(uuid4()), organization_id=well.organization_id, well_id=well.id,
-            scope=scope, revision=revision, currency=currency,
-            afe_total=afe_total if currency == sorted(by_currency)[0] else None,
-            actual_total=total("total_cost"),
-            services_total=total("services_total"),
-            consumables_total=total("consumables_total"),
-            tangibles_total=total("tangibles_total"),
-            other_expenses_total=total("other_expenses_total"),
-            tangible_planned=tangible.get("planned"),
-            tangible_booked=tangible.get("booked"),
-            tangible_remaining=tangible.get("remaining"),
-            tangible_acknowledged=bool(acknowledged),
-            submitted_sheet_count=len(rows),
-            source_max_entry_updated_at=max((row.updated_at for row in rows), default=None),
-            source_revision_ref=f"submitted-sheets:{len(rows)}",
-            effective_afe_basis="locked AFE baseline total (SOW revisions not re-priced)",
-            evidence_status="recorded",
-            approver_user_id=actor_user_id, approver_name=actor_name,
-            transition_id=history_id,
-            created_at=datetime.now(timezone.utc),
-        ))
+            scope=scope, revision=revision, currency=pos.currency,
+            afe_total=review["budget"] if pos.plans else None, actual_total=review["actual"],
+            services_total=pos.groups["services"], consumables_total=pos.groups["consumables"],
+            tangibles_total=review["booked"], other_expenses_total=pos.groups["other_expenses"],
+            tangible_planned=review["planned"], tangible_booked=review["booked"],
+            tangible_remaining=review["remaining"],
+            tangible_acknowledged=acknowledged and review["acknowledgement_required"],
+            submitted_sheet_count=len(pos.sheets),
+            source_max_entry_updated_at=max((row.updated_at for row in pos.sheets), default=None),
+            source_revision_ref=review["evidence"],
+            effective_afe_basis="Locked AFE with latest approved currency-matched SOW per funding allocation",
+            evidence_status="allocated", approver_user_id=actor_user_id, approver_name=actor_name,
+            transition_id=history_id, created_at=datetime.now(timezone.utc),
+        )
+        db.add(snapshot)
+        db.flush()
+        for source in pos.sources:
+            source.organization_id = well.organization_id
+            source.closeout_id = snapshot.id
+            db.add(source)
 
 
 def _write_history(
@@ -683,6 +646,8 @@ def apply_transition(
     request_id: str = "",
     expected_revision: int | None = None,
     acknowledge_tangible_difference: bool = False,
+    reviewed_evidence: dict[str, str] | None = None,
+    reviewed_tangibles: dict | None = None,
 ) -> AppliedTransition:
     """Validate and perform one move. The caller audits and commits.
 
@@ -748,16 +713,13 @@ def apply_transition(
                 detail=f"The {name} scope of {well.well_code} cannot be Completed yet: {detail}.",
             )
         tangible = tangible_closeout(db, well, scope)
+        evidence = {item["currency"]: item["evidence"] for item in tangible["currencies"]}
+        if (reviewed_evidence is not None and reviewed_evidence != evidence) or (
+            reviewed_tangibles and any(tangible[k] != v for k, v in reviewed_tangibles.items())
+        ) or (len(evidence) > 1 and reviewed_evidence is None):
+            raise HTTPException(409, "Closeout sources changed or need currency review. Reopen the completion dialog.")
         if tangible["acknowledgement_required"] and not acknowledge_tangible_difference:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"Tangible closeout for the {name} scope of {well.well_code}: planned "
-                    f"{tangible['planned']}, booked {tangible['booked']}, remaining "
-                    f"{tangible['remaining']}. Confirm you have reviewed this difference "
-                    "(acknowledge_tangible_difference) to complete the scope."
-                ),
-            )
+            raise HTTPException(409, "Review the tangible difference for each AFE and confirm before completion.")
     status_before = well.scope_value(scope, "status")
     plan_before = well.scope_value(scope, "config_status")
     status_after = transition.to_status or status_before

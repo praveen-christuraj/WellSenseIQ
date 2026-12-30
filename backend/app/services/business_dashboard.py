@@ -260,6 +260,7 @@ def _line_subquery(
     column-wise shape. No JSON is read or written anywhere.
     """
     from app.services.daily_cost import LINE_MODELS
+    from app.services.closeout_cost import ONE_TIME_TYPES
 
     parts = []
     use_usd_amounts = currency.upper() == "USD"
@@ -280,6 +281,8 @@ def _line_subquery(
                 model.activity_name_snapshot.label("activity_name"),
                 model.classification.label("classification"),
                 amount_col.label("standard_amount"),
+                (case((model.expense_type.in_(ONE_TIME_TYPES), amount_col), else_=0)
+                 if group == "Other Expenses" else literal(Decimal("0"))).label("one_time"),
             )
             .select_from(model)
             .join(DailyCostEntry, model.entry_id == DailyCostEntry.id)
@@ -700,6 +703,7 @@ def dashboard(
     afe_mud_adj: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
     afe_cost_recon_adj: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
     daily_recon_adj: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
+    tangible_lumps = defaultdict(Decimal)
     daily_lump_sum_adj: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
     daily_raw_actual: dict[date, Decimal] = {}
     if caps.actuals and well_ids:
@@ -751,6 +755,7 @@ def dashboard(
             afe_bucket["last"] = max(filter(None, [afe_bucket["last"], row[4]]), default=None)
             afe_bucket["recorded_days"] += int(row[5] or 0)
             afe_bucket["sheets"] += int(row[6] or 0)
+            afe_bucket["tangibles"] = afe_bucket.get("tangibles", 0) + t_amt
             afe_bucket["total"] += tot_amt
             afe_bucket["upa"] += upa_amt
             afe_bucket["npt"] += npt_amt
@@ -819,7 +824,7 @@ def dashboard(
                 "active_days": int(active_days or 0),
                 "amount": Decimal(amount or 0),
             }
-        for cost_day, amount, npt, upa, tangibles_amt, services_amt, consumables_amt, other_amt in db.execute(
+        for cost_day, amount, npt, upa, tangibles_amt, services_amt, consumables_amt, other_amt, one_time in db.execute(
             select(
                 lines.c.cost_date,
                 func.sum(lines.c.standard_amount),
@@ -829,6 +834,7 @@ def dashboard(
                 func.sum(case((lines.c.cost_group == "Services", lines.c.standard_amount), else_=Decimal("0"))),
                 func.sum(case((lines.c.cost_group == "Consumables", lines.c.standard_amount), else_=Decimal("0"))),
                 func.sum(case((lines.c.cost_group == "Other Expenses", lines.c.standard_amount), else_=Decimal("0"))),
+                func.sum(lines.c.one_time),
             )
             .select_from(lines)
             .group_by(lines.c.cost_date)
@@ -844,7 +850,7 @@ def dashboard(
                 "operational": max(Decimal("0"), actual_val - tangibles_val),
                 "services": Decimal(services_amt or 0),
                 "consumables": Decimal(consumables_amt or 0),
-                "other_expenses": Decimal(other_amt or 0),
+                "other_expenses": Decimal(other_amt or 0), "one_time": Decimal(one_time or 0),
             }
         for group, amount in db.execute(
             select(lines.c.cost_group, func.sum(lines.c.standard_amount))
@@ -1009,6 +1015,8 @@ def dashboard(
             if fact.cost_group == "Services":
                 w_bucket["services"] += sel_delta
                 well_svc_recon_adj[wid] += sel_delta
+            elif fact.cost_group == "Tangibles":
+                w_bucket["tangibles"] += sel_delta
             else:
                 w_bucket["consumables"] += sel_delta
                 well_con_recon_adj[wid] += sel_delta
@@ -1025,6 +1033,8 @@ def dashboard(
                 },
             )
             a_bucket["total"] += sel_delta
+            if fact.cost_group == "Tangibles":
+                a_bucket["tangibles"] = a_bucket.get("tangibles", 0) + sel_delta
             if cls_name == "NPT":
                 a_bucket["npt"] += sel_delta
             elif cls_name == "UPA":
@@ -1054,6 +1064,10 @@ def dashboard(
             df["actual"] += sel_delta
             if fact.cost_group == "Services":
                 df["services"] += sel_delta
+            elif fact.cost_group == "Tangibles":
+                df["tangibles"] += sel_delta
+                if fact.is_lump_sum:
+                    tangible_lumps[fact.cost_date] += sel_delta
             else:
                 df["consumables"] += sel_delta
             if cls_name == "NPT":
@@ -1101,7 +1115,14 @@ def dashboard(
             _afe_actual_days(actual_bucket["first"], actual_bucket["last"], afe_progress)
             if actual_bucket else (None, None)
         )
+        source_plan = adjustment if adjusted is not None else out
+        def group_amount(name, plan=source_plan, revised=adjusted is not None, fx=afe_fx):
+            field = ("adjusted_" if revised else "") + name + "_total"
+            return Decimal(getattr(plan, field, 0) or 0) * fx
+
+        unbooked = max(Decimal("0"), group_amount("tangibles") - (actual_bucket or {}).get("tangibles", 0))
         afe_rows.append(DashboardAfeRow(
+            unbooked_tangibles=_money(unbooked) if caps.actuals and caps.budget and not pending else None,
             afe_id=afe.id,
             afe_code=afe.afe_code,
             afe_name=afe.afe_name,
@@ -1150,7 +1171,7 @@ def dashboard(
             npt_amount=_money(actual_bucket["npt"]) if actual_bucket else (_money(Decimal("0")) if caps.actuals else None),
             upa_amount=_money(actual_bucket["upa"]) if actual_bucket else (_money(Decimal("0")) if caps.actuals else None),
         ))
-        if code != selected or pending:
+        if row_currency != selected or pending:
             continue
         bucket = afe_totals[afe.well_id]
         bucket["count"] += 1
@@ -1162,12 +1183,8 @@ def dashboard(
         bucket["effective"] += Decimal(effective or 0)
         if actual is not None and effective is not None and actual > effective:
             bucket["over_budget"] = True
-        for group, value in (
-            ("Services", getattr(out, "services_total", 0)),
-            ("Consumables", getattr(out, "consumables_total", 0)),
-            ("Tangibles", getattr(out, "tangibles_total", 0)),
-        ):
-            planned_by_group[group] += Decimal(value or 0) * afe_fx
+        for group in ("Services", "Consumables", "Tangibles"):
+            planned_by_group[group] += group_amount(group.lower())
 
     # ---- standardized actual depths from daily cost register -------------------
     latest_section_depths: dict[tuple[str, str | None], Any] = {}
@@ -1211,6 +1228,8 @@ def dashboard(
                     reached.append(depths[section_id])
             actual_depth = _money(max(reached)) if reached else _money(Decimal("0"))
         well_progress = progress_days.get(well.id) or {}
+        if normalized_scope:
+            well_progress = (well_progress.get("scopes") or {}).get(normalized_scope, {})
         planned_depth = _money(plan["depth"]) if caps.plan else None
         progress = (
             _percent(actual_depth, planned_depth)
@@ -1229,7 +1248,8 @@ def dashboard(
             well_name=well.well_name,
             well_location=well.well_location,
             block=well.block,
-            status=well.tracking_status,
+            scope_statuses={s: well.scope_value(s, "status") for s in well.live_scopes},
+            status=well.scope_value(normalized_scope, "status") if normalized_scope else well.tracking_status,
             config_status=well.tracking_plan_status,
             depth_unit="m",
             configured_depth_unit=well.depth_unit,
@@ -1295,7 +1315,7 @@ def dashboard(
             last_cost_date=last_day,
             actual_days=(well_progress.get("actual_days") if caps.actuals else None),
             actual_days_basis=((well_progress.get("basis") or "") if caps.actuals else ""),
-            recorded_days=actual_bucket["recorded_days"] if actual_bucket else (0 if caps.actuals else None),
+            recorded_days=well_progress.get("recorded_days", 0) if caps.actuals else None,
             sheets=actual_bucket["sheets"] if actual_bucket else (0 if caps.actuals else None),
             draft_sheets=actual_bucket["draft_sheets"] if actual_bucket else (0 if caps.actuals else None),
             npt_days=well_classification.get((well.id, "NPT"), 0) if caps.actuals else None,
@@ -1486,7 +1506,10 @@ def dashboard(
                 npt=_money(bucket["npt"]) or Decimal("0.00"),
                 upa=_money(bucket["upa"]) or Decimal("0.00"),
                 tangibles=_money(bucket["tangibles"]) or Decimal("0.00"),
-                operational=_money(bucket["operational"]) or Decimal("0.00"),
+                one_time_expenses=bucket.get("one_time", Decimal("0")),
+                lump_sum_tangibles_adjustment=tangible_lumps[cost_day],
+                operational=_money(bucket["actual"] - bucket["tangibles"] - bucket.get("one_time", 0)
+                                   - daily_lump_sum_adj[cost_day] + tangible_lumps[cost_day]),
                 services=_money(bucket["services"]) or Decimal("0.00"),
                 consumables=_money(bucket["consumables"]) or Decimal("0.00"),
                 other_expenses=_money(bucket["other_expenses"]) or Decimal("0.00"),

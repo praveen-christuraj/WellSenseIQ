@@ -212,33 +212,43 @@ export default function DailyCostAnalysis() {
     const adjustedLine = summary.totals.adjusted_planned != null
       ? summary.daily.map((_row, index) => Number(summary.totals.adjusted_planned) * ((index + 1) / Math.max(1, summary.daily.length)))
       : null
-    const hasTangibles = summary.daily.some(row => Number(row.tangibles ?? 0) > 0)
+    const hasPostings = summary.daily.some(row => Number(row.tangibles) !== 0 || Number(row.one_time ?? 0) !== 0)
     return {
       animation: false,
       grid: { left: 14, right: 18, top: 26, bottom: 32, containLabel: true },
       legend: { top: 0, textStyle: { color: theme.palette.text.secondary }, itemWidth: 12, itemHeight: 8 },
       tooltip: {
         trigger: 'axis',
-        axisPointer: { type: 'cross', snap: true },
+        renderMode: 'richText',
+        axisPointer: { type: 'cross', snap: true, label: {
+          formatter: ({ axisDimension, value, seriesData }) => axisDimension === 'x'
+            ? [String(value), ...(summary.daily[seriesData?.[0]?.dataIndex ?? -1]?.funding_labels ?? [])].join(' · ')
+            : String(value),
+        } },
         valueFormatter: value => dailyMoney(Number(value), currency),
       },
       xAxis: { type: 'category', data: days, axisLabel: { color: theme.palette.text.secondary }, axisLine: { lineStyle: { color: theme.palette.divider } } },
       yAxis: { type: 'value', axisLabel: { color: theme.palette.text.secondary }, splitLine: { lineStyle: { color: theme.palette.divider } } },
       series: [
         {
-          name: 'Cumulative actual', type: 'line', smooth: true, symbol: 'circle', symbolSize: 5,
+          name: 'Cumulative actual', type: 'line', smooth: false, symbol: 'circle', symbolSize: 5,
           itemStyle: { color: palette.actual }, lineStyle: { width: 2.5, color: palette.actual },
           areaStyle: { color: `${palette.actual}20` },
           data: summary.daily.map(row => Number(row.cumulative)),
         },
-        ...(hasTangibles ? [
+        ...(hasPostings ? [
           {
             name: 'Daily operational', type: 'bar' as const, stack: 'daily', barMaxWidth: 16,
             itemStyle: { color: palette.series[0], opacity: .72 },
-            data: summary.daily.map(row => Math.max(0, Number(row.total) - Number(row.tangibles ?? 0))),
+            data: summary.daily.map(row => Number(row.recurring ?? (Number(row.total) - Number(row.tangibles ?? 0)))),
           },
           {
-            name: 'Tangibles (lump-sum)', type: 'bar' as const, stack: 'daily', barMaxWidth: 16,
+            name: 'Other one-time postings', type: 'bar' as const, stack: 'daily', barMaxWidth: 16,
+            itemStyle: { color: palette.series[5] },
+            data: summary.daily.map(row => Number(row.one_time ?? 0)),
+          },
+          {
+            name: 'Tangible postings', type: 'bar' as const, stack: 'daily', barMaxWidth: 16,
             itemStyle: { color: palette.series[4] ?? '#FBBF24', opacity: .88 },
             data: summary.daily.map(row => Number(row.tangibles ?? 0)),
           },
@@ -305,6 +315,9 @@ export default function DailyCostAnalysis() {
     { headerName: 'ACTUAL DEPTH (m)', field: 'actual_depth', minWidth: 145, valueFormatter: params => formatDepthMeters(params.data?.actual_depth, 'm') },
     { headerName: 'SERVICES', field: 'services', minWidth: 140, valueFormatter: params => dailyMoney(String(params.value ?? '0'), currency) },
     { headerName: 'CONSUMABLES', field: 'consumables', minWidth: 140, valueFormatter: params => dailyMoney(String(params.value ?? '0'), currency) },
+    { headerName: 'SCOPE / AFE', field: 'funding_labels', minWidth: 180, valueFormatter: params => params.value?.join(', ') ?? '' },
+    { headerName: 'RECURRING', field: 'recurring', minWidth: 135, valueFormatter: params => dailyMoney(params.value, currency) },
+    { headerName: 'ONE-TIME', field: 'one_time', minWidth: 135, valueFormatter: params => dailyMoney(params.value, currency) },
     { headerName: 'TANGIBLES', field: 'tangibles', minWidth: 135, valueFormatter: params => dailyMoney(String(params.value ?? '0'), currency) },
     {
       headerName: 'LIH COST', field: 'lih', minWidth: 145,

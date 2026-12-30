@@ -372,6 +372,19 @@ class WellLifecycleHistoryPage(BaseModel):
     pages: int
 
 
+class CloseoutSourceOut(BaseModel):
+    afe_id: str
+    afe_code: str
+    path_id: str | None
+    kind: str
+    source_id: str
+    revision_ref: str
+    amount: Decimal
+    tangibles: Decimal
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class WellCloseoutOut(BaseModel):
     """One immutable closeout revision total set for a scope/currency."""
 
@@ -392,6 +405,7 @@ class WellCloseoutOut(BaseModel):
     submitted_sheet_count: int = 0
     source_max_entry_updated_at: datetime | None = None
     source_revision_ref: str = ""
+    sources: list[CloseoutSourceOut] = Field(default_factory=list)
     effective_afe_basis: str = ""
     evidence_status: str = "recorded"
     approver_name: str = ""
@@ -552,7 +566,28 @@ class TangibleReview(BaseModel):
     currency: str
 
 
-class WellCompletionPreview(TangibleReview):
+class FundingReview(TangibleReview):
+    afe_id: str
+    afe_code: str
+    actual: Decimal
+    budget: Decimal
+    remaining: Decimal
+
+
+class CurrencyReview(TangibleReview):
+    actual: Decimal
+    budget: Decimal
+    remaining: Decimal | None
+    acknowledgement_required: bool
+    evidence: str
+    allocations: list[FundingReview]
+
+
+class WellCompletionPreview(BaseModel):
+    currency: str
+    booked: Decimal | None
+    planned: Decimal | None
+    currencies: list[CurrencyReview]
     remaining: Decimal | None
     acknowledgement_required: bool
     lifecycle_revision: int
@@ -562,6 +597,7 @@ class WellCompletionPreview(TangibleReview):
 
 class WellTransitionIn(BaseModel):
     reviewed_tangibles: TangibleReview | None = None
+    reviewed_evidence: dict[str, str] | None = None
     scope: Literal["drilling", "completion"] = "drilling"
     # Forward: `configure` (plan), `start`, `final_review`, `complete` (well).
     # Rollback, always one step: `draft` (plan), `defer`, `reactivate`, `reopen`.

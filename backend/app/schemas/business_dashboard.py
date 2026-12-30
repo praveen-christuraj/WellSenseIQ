@@ -10,7 +10,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class DashboardCapabilities(BaseModel):
@@ -115,6 +115,7 @@ class DashboardKpis(BaseModel):
 
 
 class DashboardWellRow(BaseModel):
+    scope_statuses: dict[str, str] = Field(default_factory=dict)
     well_id: str
     well_code: str
     well_name: str
@@ -178,6 +179,7 @@ class DashboardWellRow(BaseModel):
 
 
 class DashboardAfeRow(BaseModel):
+    unbooked_tangibles: Decimal | None = None
     afe_id: str
     afe_code: str
     afe_name: str
@@ -245,6 +247,8 @@ class DashboardRigRow(BaseModel):
 
 
 class DashboardDailyPoint(BaseModel):
+    lump_sum_tangibles_adjustment: Decimal = Decimal("0")
+    one_time_expenses: Decimal = Decimal("0")
     cost_date: date
     actual: Decimal
     raw_actual: Decimal | None = None

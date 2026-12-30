@@ -18,7 +18,13 @@ import {
 } from '../lib/rigWell'
 
 type CompletionPreview = {
-  planned: string | null; booked: string; remaining: string | null; currency: string
+  currencies: Array<{
+    currency: string; evidence: string; budget: string; actual: string
+    allocations: Array<{
+      afe_id: string; afe_code: string; planned: string; booked: string; remaining: string
+      budget: string; actual: string
+    }>
+  }>
   acknowledgement_required: boolean; lifecycle_revision: number; blockers: string[]; approver: string
 }
 
@@ -114,7 +120,7 @@ export function WellTransitionDialog({
           action: option.action, scope, remarks: remarks.trim(), expected_revision: expectedRevision,
           ...(completing && preview ? {
             acknowledge_tangible_difference: preview.acknowledgement_required && acknowledged,
-            reviewed_tangibles: { planned: preview.planned, booked: preview.booked, currency: preview.currency },
+            reviewed_evidence: Object.fromEntries(preview.currencies.map(row => [row.currency, row.evidence])),
           } : {}),
         }),
       })
@@ -164,12 +170,20 @@ export function WellTransitionDialog({
         {completing && !preview && !error && <Typography role="status">Checking cost sheets and reconciliations…</Typography>}
         {completing && preview && <>
           {preview.blockers.map(message => <Alert severity="warning" key={message}>{message}</Alert>)}
-          <Box>
-            <Typography variant="subtitle2">Tangible review · {preview.currency} · {preview.approver}</Typography>
-            <Typography variant="body2">
-              Planned {preview.planned ?? '—'} · Booked {preview.booked} · Planned less booked {preview.remaining ?? '—'}
-            </Typography>
-          </Box>
+          <Typography variant="subtitle2">Submitted costs · Approver {preview.approver}</Typography>
+          {preview.currencies.map(group => <Box key={group.currency}>
+            {group.allocations.length === 0
+              ? <Typography variant="body2">No submitted cost sheets.</Typography>
+              : <Typography fontWeight={700} variant="body2">
+                {group.currency} · Effective AFE {group.budget} · Reconciled actual {group.actual}
+              </Typography>}
+            {group.allocations.map(row => <Box key={row.afe_id} py={1} borderBottom={1} borderColor="divider">
+              <Typography variant="body2">{row.afe_code} · Budget {row.budget} · Actual {row.actual}</Typography>
+              <Typography variant="body2" color={Number(row.remaining) === 0 ? 'text.secondary' : 'warning.main'}>
+                Tangibles · Planned {row.planned} · Booked {row.booked} · Planned less booked {row.remaining}
+              </Typography>
+            </Box>)}
+          </Box>)}
           {preview.acknowledgement_required && <FormControlLabel
             control={<Checkbox checked={acknowledged} disabled={busy} onChange={event => setAcknowledged(event.target.checked)} />}
             label="I reviewed the difference between planned and booked tangibles. This approval leaves booked costs unchanged."

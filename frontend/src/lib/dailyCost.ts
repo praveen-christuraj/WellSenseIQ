@@ -708,6 +708,7 @@ export type DailyCostAfePosition = {
   adjusted_planned_total: string | null; adjusted_balance: string | null; has_adjustment: boolean
 }
 export type DailyCostDailyRow = {
+  recurring: string; one_time: string; funding_labels: string[]
   cost_date: string; services: string; consumables: string; tangibles: string; other_expenses: string
   total: string; upa: string; npt: string; cumulative: string; budget_balance: string; sheets: number
   /** LIH register cost for the day and the AFE balance after deducting it. */

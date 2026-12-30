@@ -548,3 +548,20 @@ class WellCloseout(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now, nullable=False
     )
+
+
+class WellCloseoutSource(Base):
+    """Immutable funding, sheet and signed adjustment evidence for one currency."""
+
+    __tablename__ = "well_closeout_sources"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    closeout_id: Mapped[str] = mapped_column(ForeignKey("well_closeouts.id", ondelete="RESTRICT"), index=True)
+    afe_id: Mapped[str] = mapped_column(String(36))
+    afe_code: Mapped[str] = mapped_column(String(50))
+    path_id: Mapped[str | None] = mapped_column(String(36))
+    kind: Mapped[str] = mapped_column(String(24))
+    source_id: Mapped[str] = mapped_column(String(36))
+    revision_ref: Mapped[str] = mapped_column(String(64))
+    amount: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES))
+    tangibles: Mapped[Decimal] = mapped_column(Numeric(28, DECIMAL_PLACES))

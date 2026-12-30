@@ -840,6 +840,14 @@ def test_mud_section_commercial_settlement_replaces_technical_once():
         summary = _json(client, "get", f"/api/v1/daily-cost/wells/{well_id}/cost-summary", headers)
         assert Decimal(summary["totals"]["comparison_consumables"]) == 80
         assert Decimal(summary["totals"]["raw_consumables"]) == 1000
+        from app.services.well_lifecycle import tangible_closeout
+        with SessionLocal() as db:
+            signed = tangible_closeout(db, db.get(Well, well_id), "drilling")
+            assert signed["currencies"][0]["actual"] == Decimal("80")
+            assert signed["positions"][0].groups["consumables"] == Decimal("80")
+            assert {s.kind for s in signed["positions"][0].sources} >= {
+                "baseline", "sheet", "mud_adjustment", "reconciliation",
+            }
 
 
 def test_split_mud_invoice_is_atomic_and_reopen_restores_one_section():
