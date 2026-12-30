@@ -4,7 +4,11 @@
     Plan status  draft -> configured -> completed
 
 Every forward move has exactly one rollback that lands on the previous status.
-Forward moves need ``rig-well:update``; rollbacks need ``rig-well:rollback``.
+Forward moves need ``rig-well:update`` plus the dedicated transition right
+(``rig-well:start`` / ``rig-well:final-review`` / ``rig-well:complete``);
+rollbacks need ``rig-well:rollback`` plus ``rig-well:reactivate`` /
+``rig-well:reopen`` where the ladder has a dedicated right. A daily-cost
+editor alone can never start, sign off or reopen a scope (Package B).
 """
 import os
 import sqlite3
@@ -35,6 +39,7 @@ PASSWORD = "correct-password-123"
 PERMISSIONS = [
     "rig-well:read", "rig-well:create", "rig-well:update", "rig-well:delete", "rig-well:restore",
     "rig-well:rollback", "rig-well:plan-adjust",
+    "rig-well:start", "rig-well:final-review", "rig-well:complete", "rig-well:reactivate", "rig-well:reopen",
     "master-data:read", "master-data:create",
     "afe:read", "afe:create",
     "audit:read",
@@ -43,6 +48,12 @@ PERMISSIONS = [
 ACCOUNTS = {
     "planner@example.com": ["rig-well:read", "rig-well:update"],
     "approver@example.com": ["rig-well:read", "rig-well:rollback"],
+    # Holds every base + dedicated transition right (the closeout operator).
+    "closer@example.com": [
+        "rig-well:read", "rig-well:update", "rig-well:rollback",
+        "rig-well:start", "rig-well:final-review", "rig-well:complete",
+        "rig-well:reactivate", "rig-well:reopen",
+    ],
     "viewer@example.com": ["rig-well:read"],
 }
 
@@ -248,11 +259,18 @@ def test_the_register_offers_exactly_the_moves_the_api_accepts():
             assert {name for name, option in options.items() if not option["allowed"]} == disabled
             # Every disabled move says what to do first, and every offered move works.
             assert all(option["reason"] for option in options.values() if not option["allowed"])
-            for option in options.values():
+            dedicated = {
+                "configure": "rig-well:update", "start": "rig-well:start",
+                "final_review": "rig-well:final-review", "complete": "rig-well:complete",
+                "draft": "rig-well:rollback", "defer": "rig-well:rollback",
+                "reactivate": "rig-well:reactivate", "reopen": "rig-well:reopen",
+            }
+            for name, option in options.items():
                 assert option["direction"] in ("forward", "rollback")
-                assert option["permission"] == (
+                assert option["permission"] == dedicated[name], name
+                assert option["base_permission"] == (
                     "rig-well:rollback" if option["direction"] == "rollback" else "rig-well:update"
-                )
+                ), name
         # The configuration dialog reads the same list.
         configuration = client.get(f"/api/v1/rig-well/wells/{well_id}/configuration", headers=headers).json()
         assert [option["action"] for option in configuration["transitions"]] == ["reopen"]
@@ -266,6 +284,7 @@ def test_forward_moves_need_update_and_rollbacks_need_the_rollback_permission():
         owner = login(client)
         planner = login(client, "planner@example.com")
         approver = login(client, "approver@example.com")
+        closer = login(client, "closer@example.com")
         viewer = login(client, "viewer@example.com")
         well_id = make_well(client, owner)["id"]
 
@@ -286,43 +305,57 @@ def test_forward_moves_need_update_and_rollbacks_need_the_rollback_permission():
         option = offered(configured.json())["draft"]
         assert option["allowed"] is False and option["permitted"] is False
         assert "rig-well:rollback" in option["reason"]
-        # A forward move that is theirs but blocked by state stays visible, with the reason.
-        assert offered(configured.json())["start"]["permitted"] is True
-        # The API refuses it too: the menu is a convenience, never the control.
+        # Package B: the planner holds update only, so Start is neither offered
+        # as permitted nor accepted — the dedicated right is named in both.
+        start_option = offered(configured.json())["start"]
+        assert start_option["permitted"] is False and start_option["allowed"] is False
+        assert "rig-well:start" in start_option["reason"]
+        denied = move(client, planner, well_id, "start")
+        assert denied.status_code == 403
+        assert "rig-well:start" in denied.json()["detail"]
+        # The API refuses an unheld rollback too: the menu is a convenience, never the control.
         denied = move(client, planner, well_id, "draft")
         assert denied.status_code == 403
         assert "rig-well:rollback" in denied.json()["detail"]
 
+        # The closer holds base + dedicated rights and walks the ladder forward.
         for action in ("start", "final_review", "complete"):
-            assert move(client, planner, well_id, action).status_code == 200
+            assert move(client, closer, well_id, action).status_code == 200
         for action in ("reopen", "reactivate", "defer", "draft"):
             # A rollback the planner may not make is refused whatever the state.
             assert move(client, planner, well_id, action).status_code == 403
+        # Rollback alone no longer reopens/reactivates: dedicated rights gate those.
+        denied = move(client, approver, well_id, "reopen")
+        assert denied.status_code == 403
+        assert "rig-well:reopen" in denied.json()["detail"]
 
-        # The approver walks every rollback, and is told when a forward move is not theirs.
+        # The closer walks every rollback, and is told when a forward move is not theirs.
         for action, expected in (
             ("reopen", ("final_review", "completed")),
             ("reactivate", ("active", "configured")),
             ("defer", ("upcoming", "configured")),
             ("draft", ("upcoming", "draft")),
         ):
-            response = move(client, approver, well_id, action)
+            response = move(client, closer, well_id, action)
             assert response.status_code == 200, response.text
             assert state(response.json()) == expected
-        approver_view = offered(response.json())
-        assert approver_view["configure"]["allowed"] is False and approver_view["configure"]["permitted"] is False
-        assert "rig-well:update" in approver_view["configure"]["reason"]
-        # Blocked by state *and* not theirs: the state reason is shown, but the register hides the move.
-        assert approver_view["start"]["allowed"] is False and approver_view["start"]["permitted"] is False
+        closer_view = offered(response.json())
+        # At (upcoming, draft) Configure is theirs and allowed again.
+        assert closer_view["configure"]["allowed"] is True and closer_view["configure"]["permitted"] is True
+        # Blocked by state but theirs: the move stays visible with its reason.
+        assert closer_view["start"]["allowed"] is False and closer_view["start"]["permitted"] is True
+        assert closer_view["start"]["reason"]
 
         with SessionLocal() as db:
             entries = db.query(AuditLog).filter(AuditLog.entity_type == "well", AuditLog.action == "rollback").all()
-        assert {entry.actor_email for entry in entries} == {"approver@example.com"}
+        assert {entry.actor_email for entry in entries} == {"closer@example.com"}
         assert len(entries) == 4
 
 
 def test_rollback_is_a_provisioned_capability_owners_always_hold():
     assert "rollback" in CAPABILITIES["rig-well"]
+    # Package B dedicated transition rights are provisioned capabilities too.
+    assert {"start", "final-review", "complete", "reactivate", "reopen"} <= set(CAPABILITIES["rig-well"])
     assert well_lifecycle.ROLLBACK_PERMISSION == "rig-well:rollback"
     assert {item.action for item in well_lifecycle.TRANSITIONS if item.direction == "rollback"} == {
         "draft", "defer", "reactivate", "reopen",

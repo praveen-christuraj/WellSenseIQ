@@ -42,10 +42,14 @@ HIDDEN_TABLES = frozenset({
     "workflow_task_events", "report_definition_columns", "report_definition_conditions",
     "report_definition_filters", "report_definition_runtime_filters", "report_definition_groupings",
     "report_definition_sorts", "report_definition_grants", "record_template_lines",
+    # Typed Backdated Records internals and lifecycle audit plumbing are only
+    # reachable through their permission-controlled APIs, never the browser.
+    "custom_dataset_cells", "custom_dataset_grants", "custom_dataset_schema_revisions",
+    "custom_dataset_field_revisions", "well_lifecycle_transitions", "well_closeouts",
 })
 # Columns that hold credentials, token material or lockout state: never shown.
 HIDDEN_COLUMN_PATTERN = re.compile(r"password|secret|token|hash", re.IGNORECASE)
-HIDDEN_COLUMNS = frozenset({"failed_logins", "locked_until", "token_version", "admin_locked_at", "file_path", "design_snapshot"})
+HIDDEN_COLUMNS = frozenset({"failed_logins", "locked_until", "token_version", "admin_locked_at", "file_path", "design_snapshot", "idempotency_key"})
 # The grid preview is capped so a very large table cannot exhaust memory in the browser.
 PREVIEW_ROW_LIMIT = 5000
 # Full CSV downloads are streamed to a temporary file; this cap protects the API host.

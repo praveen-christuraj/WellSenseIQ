@@ -1,0 +1,74 @@
+# Well cost closeout, lifecycle enforcement and typed Backdated Records — implementation checklist
+
+Authoritative scope: `docs/reviews/well-cost-lifecycle-and-backdated-records-plan.md`
+against base `21cfd89` (plan commit) on branch `arena/af8e1cbf-wellsenseiq`.
+Status values: `[ ]` pending · `[~]` in progress · `[x]` implemented · `[v]` verified with evidence.
+Unaudited claims are marked *pending*, never verified.
+
+## Package A — Baseline (write-path inventory, capability map, data profile tooling)
+
+- [x] Read plan, AGENTS.md, .agent/README.md, .agent/memory/project.md, .agent/memory/design-system.md, .agent/skills/ui-design.md, SAST revalidation report (2026-12-30).
+- [x] Inventory implicit-activation paths: `services/daily_cost.py:create_entry` (auto_start), `update_well_progress` spud (auto_start).
+- [x] Inventory forecast consumers: `well_cost_summary` (unconditional avg×remaining), `domain/cost_intelligence.forecast`, `services/cost_intelligence.overview` portfolio fallback, `services/cost_intelligence_ai`, `services/assistant._answer_forecast`, frontend `DailyCostAnalysis.tsx`, `CostIntelligence.tsx`.
+- [x] Inventory custom-data readers/writers: JSON `data` column, `column_expression` (report catalog), import preview/commit, export.
+- [x] Add read-only legacy profile/discrepancy tool `python -m app.custom_data_profile` (sizes, malformed, duplicate keys, float-precision flags).
+- [ ] Baseline focused tests recorded (see REPORT.md §Verification).
+
+## Package B — Lifecycle
+
+- [ ] One operation policy in `well_lifecycle.py` (actions: create_day, edit_existing, submit_existing, reopen_sheet, structural_change, reconcile, amend_progress) with stable reason codes.
+- [ ] Upcoming: create/copy/import new sheet denied; no auto-activation from cost entry or spud/progress.
+- [ ] Active: normal authorized operations.
+- [ ] Final Review: corrections to existing sheets only; reject redating/cloning/restoring/deleting/purging/new unplanned sections/worksheet creation that creates a new day/path/funding/scope.
+- [ ] Completed: every financial mutation frozen from API and services (save, date, submit, reopen, delete, restore, purge, import, worksheets, reconciliation, progress instants) until reopened.
+- [ ] Scope resolution: persisted AFE/well relationships only; missing/ambiguous references rejected (no drilling fallback, no silent pass on missing well).
+- [ ] Transition RBAC: `rig-well:start|final-review|complete|reactivate|reopen` in addition to existing update/rollback; provisioning + catalogue + migration; no silent grants to non-owners.
+- [ ] `expected_revision` optimistic concurrency on transitions (stale/duplicate → 409); well row locked with `SELECT … FOR UPDATE` before eligibility read.
+- [ ] Append-only `well_lifecycle_transitions` history (event id, org, well, scope, per-scope sequence, before/after well+plan status, action, actor id+snapshot, UTC time, reason, request id, closeout revision link).
+- [ ] Versioned immutable `well_closeouts` at sign-off (per scope/currency totals, tangible subtotal, source revision refs, approver); reopen preserves prior closeout; re-completion adds a revision.
+- [ ] Complete blockers: unresolved drafts/returned sheets/open revisions/pending reconciliations with counts + tangible closeout check with explicit acknowledgement.
+- [ ] Transition history API (paginated, filterable, permission-controlled) + audited export.
+- [ ] Legacy baseline: existing completed scopes locked immediately; history shows labelled observed baseline with unknown actor/time (synthesised once by migration, marked `legacy_baseline`).
+- [ ] Frontend: Wells/DataTable scope badges, last actor, history dialog, allowed-action reasons, 409 refresh without discarding work; Daily Cost register/sheet explanations.
+
+## Package C — Forecast & tangible/anomaly accounting
+
+- [ ] Shared eligibility decision (scope status, as-of, state, reason, components) in domain; states final/under_review/budget_only/projected/insufficient_data/partial.
+- [ ] Completed: no forecast/bands/runway/predicted-overrun anywhere (summary, intelligence, assistant/AI, exports); final incurred + actual variance only.
+- [ ] Final Review: provisional actuals, no projection. Upcoming: authorized budget only.
+- [ ] Nullable forecast amounts end-to-end (API schema → TypeScript → charts/AI/exports); no manufactured zero.
+- [ ] Mixed wells: per-scope basis; combined outlook = closed actuals once + eligible active estimates once; incomplete coverage omits total (no AFE/actual fallback under a forecast label).
+- [ ] Recurring basis: recurring = total − net tangibles − separately classified one-time adjustments (no double subtraction); tangibles stay in actuals on booking date; pure posting days excluded from operational samples without deleting dates.
+- [ ] Active estimate = incurred + recurring rate × remaining effective planned days + unbooked tangible allowance (once, floored at zero, only while work remains).
+- [ ] `DailyCostAnalysis.tsx`: out-of-scope/unplanned/budget independent of forecast panel; chart breakdown markers/legend/tooltip for tangible postings.
+- [ ] Cache keys bumped / lifecycle revision included where forecast responses are cached.
+
+## Package D — Typed Backdated Records foundation
+
+- [ ] Additive migration: typed cell table (text/NUMERIC(28,8)/DATE/TIMESTAMPTZ/BOOLEAN/option_id with storage-kind CHECK), select-option child table, schema-revision headers, row revision + record_date + business-key columns, dataset grants, reporting contract fields, import idempotency token.
+- [ ] Repository adapter shared by CRUD, import, matching, export, filter/sort and report source queries; legacy JSON retained read-only during rollout (reads fall back per-row until backfilled).
+- [ ] Exact Decimal parsing from original strings; overflow/scale rejected visibly; decimal strings returned to clients.
+- [ ] Business-key uniqueness enforced by DB partial unique index on normalized length-delimited key + service pre-check.
+- [ ] Dataset grants enforced in list/rows/search/lookup/preview/matching/imports/exports/report catalog.
+- [ ] Archive read-only; destructive schema changes blocked for report-referenced fields/datasets.
+- [ ] Backfill: resumable batched command with checkpoints + parity verification (`python -m app.custom_data_backfill`), float-precision flags surfaced not hidden.
+- [ ] Report Builder `column_expression` reads typed cells via scalar subquery.
+
+## Package E — Historical experience
+
+- [ ] Designer: unit/currency/semantics (integer/quantity/percentage/money), record-date column, composite key, permitted values, bounds, reference target, aggregation hint.
+- [ ] Grid: server filter/sort/pagination (20/50/100), paste multi-row preview with row errors, stale-row 409 resolution, provenance + history display.
+- [ ] Import: atomic commit, idempotency token replay, stale preview rejection, replace requires replace-permission + confirmed deletion count, per-version mappings retained.
+- [ ] Export: formula-safe, precision-safe; errors downloadable with file row/column/reason.
+- [ ] Power BI readiness: documented flat projection + bounded extract endpoint + data dictionary; no live connection/credentials.
+- [ ] Historical rows never write wells/rigs/blocks/costs (existing isolation preserved and regression-tested).
+
+## Package F — Release rehearsal & deliverables
+
+- [ ] Focused backend tests (lifecycle × scope × permission, races via locked rows, forecast examples §4.2, typed-cell round-trip, import modes/idempotency, grants).
+- [ ] Existing relevant suites green (well lifecycle, daily cost, custom data, cost intelligence, report builder).
+- [ ] Frontend `tsc -b` + production build; design-lint on touched files.
+- [ ] Migration upgrade → downgrade → upgrade on disposable SQLite; PostgreSQL 18 rehearsal recorded as pending if unavailable locally (do not claim).
+- [ ] REPORT.md: completion matrix, modified files, migration instructions, RBAC matrix, data dictionary, verification results, rollback, limitations.
+- [ ] `.agent/memory/project.md` updated; `make graph` regenerated.
+- [ ] Commits per work package on `arena/af8e1cbf-wellsenseiq`, pushed; PR opened; main untouched.

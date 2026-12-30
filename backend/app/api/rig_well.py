@@ -95,6 +95,9 @@ from app.schemas.rig_well import (
     WellSubActivityOut,
     WellSubActivityUpdate,
     WellTransitionIn,
+    WellCloseoutOut,
+    WellLifecycleHistoryOut,
+    WellLifecycleHistoryPage,
     WellUpdate,
 )
 from app.services import audit
@@ -532,14 +535,32 @@ def _scoped_sub_activity_counts(
     return {(str(well_id), str(scope)): int(value) for well_id, scope, value in rows}
 
 
+def _latest_transition_actors(db: Session, organization_id: str, well_id: str) -> dict[str, str]:
+    from app.models.rig_well import WellLifecycleTransition
+
+    actors: dict[str, str] = {}
+    for scope in ("drilling", "completion"):
+        name = db.scalar(
+            select(WellLifecycleTransition.actor_name).where(
+                WellLifecycleTransition.organization_id == organization_id,
+                WellLifecycleTransition.well_id == well_id,
+                WellLifecycleTransition.scope == scope,
+            ).order_by(WellLifecycleTransition.sequence.desc()).limit(1)
+        )
+        if name:
+            actors[scope] = name
+    return actors
+
+
 def _well_out_for(db: Session, user: Any, well: Well) -> WellOut:
     """Single-well output enriched with scoped sub-activity counts and effective plan adjustment."""
     organization_id = user.organization_id
+    actors = _latest_transition_actors(db, organization_id, well.id)
     scoped_counts = _scoped_sub_activity_counts(db, organization_id, [well.id])
     drilling_count = scoped_counts.get((well.id, "drilling"), 0)
     completion_count = scoped_counts.get((well.id, "completion"), 0)
     plan_map = _effective_plan_map(db, organization_id, [well.id])
-    return _well_out(
+    result = _well_out(
         well,
         drilling_count + completion_count,
         drilling_sub_activity_count=drilling_count,
@@ -547,6 +568,9 @@ def _well_out_for(db: Session, user: Any, well: Well) -> WellOut:
         plan_adjustment=plan_map.get(well.id),
         user=user,
     )
+    result.drilling_last_actor = actors.get("drilling", "")
+    result.completion_last_actor = actors.get("completion", "")
+    return result
 
 
 def _section_totals(sections: Any) -> tuple[Decimal | None, Decimal]:
@@ -626,6 +650,7 @@ def _well_out(
         adjusted_total_days=Decimal(plan_adjustment.planned_days_after) if plan_adjustment else None,
         has_plan_adjustment=plan_adjustment is not None,
         plan_revision=plan_adjustment.revision_number if plan_adjustment else None,
+        lifecycle_revision=int(well.lifecycle_revision or 1),
     )
 
 
@@ -702,6 +727,7 @@ def _well_configuration_out(
         total_days=total_days,
         sections=sections,
         transitions=_transition_options(well, scope, user),
+        lifecycle_revision=int(well.lifecycle_revision or 1),
     )
 
 
@@ -1875,6 +1901,19 @@ def _scope_retained_dependencies(
         dependencies.append(f"{lih_entries} LIH cost entry/entries")
     if plan_adjustments:
         dependencies.append(f"{plan_adjustments} well-plan adjustment(s)")
+    # A completed scope's closeout/history is its locked financial record:
+    # purging the scope must never be a way around the freeze.
+    from app.models.rig_well import WellCloseout
+
+    closeouts = int(db.scalar(
+        select(func.count(WellCloseout.id)).where(
+            WellCloseout.organization_id == organization_id,
+            WellCloseout.well_id == well.id,
+            WellCloseout.scope == scope,
+        )
+    ) or 0)
+    if closeouts:
+        dependencies.append(f"{closeouts} financial closeout revision(s)")
     return dependencies
 
 
@@ -1898,6 +1937,18 @@ def _purge_well_scope_data(
         db.delete(item)
     for section in list(well.sections_for_scope(scope)):
         db.delete(section)
+    # Owned lifecycle history goes with a purged scope (closeouts block the
+    # purge above, so locked financial history can never be deleted this way).
+    from app.models.rig_well import WellLifecycleTransition
+
+    for item in list(db.scalars(
+        select(WellLifecycleTransition).where(
+            WellLifecycleTransition.organization_id == organization_id,
+            WellLifecycleTransition.well_id == well.id,
+            WellLifecycleTransition.scope == scope,
+        )
+    )):
+        db.delete(item)
     db.flush()
     if scope == "drilling":
         # The purged drilling scope takes its wellbore history with it: paths,
@@ -2375,6 +2426,15 @@ def soft_delete_well(
                 status_code=404,
                 detail=f"{_scope_label(scope)} scope on well {well.well_code} is already deleted",
             )
+        if well.scope_value(scope, "status") in ("final_review", "completed"):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"The {_scope_label(scope)} scope of well {well.well_code} is "
+                    f"{well_lifecycle.state_label(well.scope_value(scope, 'status'))}; deleting it "
+                    "needs the scope returned to Active first."
+                ),
+            )
         dependencies = _scope_active_dependencies(db, user.organization_id, well, scope)
         if dependencies:
             raise HTTPException(
@@ -2460,6 +2520,15 @@ def restore_well(
     if scope is not None:
         if not well.scope_is_deleted(scope) or well.scope_is_purged(scope):
             raise HTTPException(status_code=409, detail="Only a deleted well scope can be restored")
+        if well.scope_value(scope, "status") in ("final_review", "completed"):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"The {_scope_label(scope)} scope of well {well.well_code} is "
+                    f"{well_lifecycle.state_label(well.scope_value(scope, 'status'))}; restoring it "
+                    "needs the scope returned to Active first."
+                ),
+            )
         _rig_or_404(db, well.rig_id, user.organization_id, include_deleted=False)
         other = _other_scope(scope)
         if well.is_deleted and not well.drilling_is_deleted and not well.completion_is_deleted:
@@ -2521,6 +2590,28 @@ def _prepare_whole_well_purge(db: Db, organization_id: str, wells: list[Well]) -
     # and all remaining checks in the caller's transaction so a 409 restores the batch.
     removed = purge_owned_snapshots(db, organization_id, well_ids=[well.id for well in wells])
     db.flush()
+    # Owned lifecycle history rows go with the well (the caller's audit log
+    # keeps the purge itself on record). Locked closeouts are NOT removed:
+    # they block the purge, so a closed scope can never be erased this way.
+    from app.models.rig_well import WellCloseout, WellLifecycleTransition
+
+    for well in wells:
+        has_closeouts = db.scalar(
+            select(func.count(WellCloseout.id)).where(
+                WellCloseout.organization_id == organization_id,
+                WellCloseout.well_id == well.id,
+            )
+        )
+        if has_closeouts:
+            continue
+        for row in list(db.scalars(
+            select(WellLifecycleTransition).where(
+                WellLifecycleTransition.organization_id == organization_id,
+                WellLifecycleTransition.well_id == well.id,
+            )
+        )):
+            db.delete(row)
+    db.flush()
     for well in wells:
         assert_purgeable(
             db, organization_id, well,
@@ -2549,6 +2640,16 @@ def permanently_delete_well(
     if scope is not None:
         if not well.scope_is_deleted(scope) or well.scope_is_purged(scope):
             raise HTTPException(status_code=409, detail="Move the well scope to Deleted Entries before permanent deletion")
+        if well.scope_value(scope, "status") in ("final_review", "completed"):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"The {_scope_label(scope)} scope of well {well.well_code} is "
+                    f"{well_lifecycle.state_label(well.scope_value(scope, 'status'))}; purging it "
+                    "needs the scope returned to Active and any closeout removed first "
+                    "(closeouts are never deleted — reopen the scope instead)."
+                ),
+            )
         dependencies = _scope_retained_dependencies(db, user.organization_id, well, scope)
         if dependencies:
             raise HTTPException(
@@ -2583,8 +2684,18 @@ def permanently_delete_well(
     afes = _count_children(db, Afe, user.organization_id, well_id=well.id)
     daily_sheets = _count_children(db, DailyCostEntry, user.organization_id, well_id=well.id)
     mud_entries = _count_children(db, MudCostEntry, user.organization_id, well_id=well.id)
-    if sub_activities or afes or daily_sheets or mud_entries:
+    from app.models.rig_well import WellCloseout
+
+    closeouts = int(db.scalar(
+        select(func.count(WellCloseout.id)).where(
+            WellCloseout.organization_id == user.organization_id,
+            WellCloseout.well_id == well.id,
+        )
+    ) or 0)
+    if sub_activities or afes or daily_sheets or mud_entries or closeouts:
         dependencies = []
+        if closeouts:
+            dependencies.append(f"{closeouts} financial closeout revision(s) (locked records — reopen the scope instead)")
         if sub_activities:
             dependencies.append(f"{sub_activities} sub activity record(s)")
         if afes:
@@ -3149,9 +3260,19 @@ def transition_well(
             ),
         )
     well = _well_or_404(db, well_id, user.organization_id, include_deleted=False)
-    if data.scope == "drilling":
-        paths.lock_well(db, well)
-    applied = well_lifecycle.apply_transition(db, well, data.scope, data.action, can)
+    # Serialize every scope's transitions on the tenant-scoped well row, then
+    # refresh so eligibility and the lifecycle revision are read from the
+    # locked row — never from a stale identity-map copy.
+    paths.lock_well(db, well)
+    applied = well_lifecycle.apply_transition(
+        db, well, data.scope, data.action, can,
+        remarks=data.remarks,
+        actor_user_id=getattr(user, "id", None),
+        actor_name=getattr(user, "full_name", "") or "",
+        request_id=str(request.headers.get("x-request-id", "") or "")[:80],
+        expected_revision=data.expected_revision,
+        acknowledge_tangible_difference=data.acknowledge_tangible_difference,
+    )
     if data.scope == "drilling" and data.action == "configure":
         paths.freeze_original_plan(db, well, actor=user, reason=data.remarks)
     _record_audit(
@@ -3165,6 +3286,103 @@ def transition_well(
     _commit(db)
     db.refresh(well)
     return _well_out_for(db, user, well)
+
+
+@router.get(
+    "/wells/{well_id}/lifecycle-history",
+    response_model=WellLifecycleHistoryPage,
+    dependencies=[Depends(require("rig-well:read"))],
+)
+def lifecycle_history(
+    well_id: str,
+    db: Db,
+    user: Current,
+    scope: Literal["drilling", "completion"] | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> WellLifecycleHistoryPage:
+    """Paginated, filterable transition history (``rig-well:read``)."""
+    from app.models.rig_well import WellLifecycleTransition
+
+    well = _well_or_404(db, well_id, user.organization_id, include_deleted=True)
+    stmt = select(WellLifecycleTransition).where(
+        WellLifecycleTransition.organization_id == user.organization_id,
+        WellLifecycleTransition.well_id == well.id,
+    )
+    if scope:
+        stmt = stmt.where(WellLifecycleTransition.scope == scope)
+    total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    rows = list(db.scalars(
+        stmt.order_by(WellLifecycleTransition.created_at.desc(), WellLifecycleTransition.sequence.desc())
+        .offset((page - 1) * page_size).limit(page_size)
+    ))
+    return WellLifecycleHistoryPage(
+        items=[WellLifecycleHistoryOut.model_validate(row) for row in rows],
+        total=total, page=page, page_size=page_size,
+        pages=max(1, -(-total // page_size)) if page_size else 1,
+    )
+
+
+@router.get("/wells/{well_id}/closeouts", response_model=list[WellCloseoutOut],
+           dependencies=[Depends(require("rig-well:read"))])
+def well_closeouts(
+    well_id: str, db: Db, user: Current,
+    scope: Literal["drilling", "completion"] | None = None,
+) -> list[WellCloseoutOut]:
+    """Immutable closeout revisions of a well (``rig-well:read``)."""
+    from app.models.rig_well import WellCloseout
+
+    well = _well_or_404(db, well_id, user.organization_id, include_deleted=True)
+    stmt = select(WellCloseout).where(
+        WellCloseout.organization_id == user.organization_id,
+        WellCloseout.well_id == well.id,
+    )
+    if scope:
+        stmt = stmt.where(WellCloseout.scope == scope)
+    rows = list(db.scalars(stmt.order_by(WellCloseout.scope, WellCloseout.revision, WellCloseout.currency)))
+    return [WellCloseoutOut.model_validate(row) for row in rows]
+
+
+@router.get("/wells/{well_id}/lifecycle-history/export",
+           dependencies=[Depends(require("rig-well:export"))])
+def lifecycle_history_export(
+    well_id: str, request: Request, db: Db, user: Current,
+    scope: Literal["drilling", "completion"] | None = None,
+) -> Response:
+    """Audited CSV export of the transition history (``rig-well:export``)."""
+    from app.models.rig_well import WellLifecycleTransition
+
+    well = _well_or_404(db, well_id, user.organization_id, include_deleted=True)
+    stmt = select(WellLifecycleTransition).where(
+        WellLifecycleTransition.organization_id == user.organization_id,
+        WellLifecycleTransition.well_id == well.id,
+    )
+    if scope:
+        stmt = stmt.where(WellLifecycleTransition.scope == scope)
+    rows = list(db.scalars(stmt.order_by(WellLifecycleTransition.scope, WellLifecycleTransition.sequence)))
+    _record_audit(
+        db, user=user, action="export", entity_type="well", record_id=well.id,
+        entity_label=well.well_code,
+        summary=f"Exported lifecycle history of {well.well_code} ({len(rows)} event(s))",
+        request=request,
+    )
+    _commit(db)
+    import csv
+    import io
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["scope", "sequence", "action", "direction", "event_kind", "status_before",
+                     "status_after", "plan_before", "plan_after", "actor", "reason", "closeout_revision", "created_at"])
+    for row in rows:
+        writer.writerow([row.scope, row.sequence, row.action, row.direction, row.event_kind,
+                         row.status_before, row.status_after, row.plan_before, row.plan_after,
+                         row.actor_name, row.reason, row.closeout_revision or "",
+                         row.created_at.isoformat() if row.created_at else ""])
+    return Response(
+        content=buffer.getvalue(), media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="lifecycle-history-{well.well_code}.csv"'},
+    )
 
 
 # ---------------------------------------------------------------------------

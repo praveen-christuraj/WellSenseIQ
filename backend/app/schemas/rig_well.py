@@ -252,6 +252,7 @@ class WellTransitionOption(BaseModel):
     to_status: WellStatus
     to_plan: PlanStatus
     permission: str
+    base_permission: str = ""
     # Whether the viewer holds ``permission``. A register hides a move the viewer
     # may never make, and shows a permitted-but-blocked one disabled with ``reason``.
     permitted: bool = True
@@ -329,6 +330,72 @@ class WellOut(BaseModel):
     adjusted_total_days: Decimal | None = None
     has_plan_adjustment: bool = False
     plan_revision: int | None = None
+    # Optimistic-concurrency revision for transitions (send it back as
+    # ``expected_revision``); bumped by every accepted status move.
+    lifecycle_revision: int = 1
+    # Last transition actor per scope ('' when unknown/legacy baseline).
+    drilling_last_actor: str = ""
+    completion_last_actor: str = ""
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class WellLifecycleHistoryOut(BaseModel):
+    """One append-only transition record (audit trail of the ladders)."""
+
+    id: str
+    well_id: str
+    scope: str
+    sequence: int
+    action: str
+    direction: str
+    event_kind: str
+    status_before: str
+    status_after: str
+    plan_before: str
+    plan_after: str
+    actor_user_id: str | None = None
+    actor_name: str = ""
+    reason: str = ""
+    request_id: str = ""
+    closeout_revision: int | None = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class WellLifecycleHistoryPage(BaseModel):
+    items: list[WellLifecycleHistoryOut]
+    total: int
+    page: int
+    page_size: int
+    pages: int
+
+
+class WellCloseoutOut(BaseModel):
+    """One immutable closeout revision total set for a scope/currency."""
+
+    id: str
+    scope: str
+    revision: int
+    currency: str = ""
+    afe_total: Decimal | None = None
+    actual_total: Decimal | None = None
+    services_total: Decimal | None = None
+    consumables_total: Decimal | None = None
+    tangibles_total: Decimal | None = None
+    other_expenses_total: Decimal | None = None
+    tangible_planned: Decimal | None = None
+    tangible_booked: Decimal | None = None
+    tangible_remaining: Decimal | None = None
+    tangible_acknowledged: bool = False
+    submitted_sheet_count: int = 0
+    source_max_entry_updated_at: datetime | None = None
+    source_revision_ref: str = ""
+    effective_afe_basis: str = ""
+    evidence_status: str = "recorded"
+    approver_name: str = ""
+    created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -476,6 +543,7 @@ class WellConfigurationOut(BaseModel):
     total_days: Decimal
     sections: list[ConfigurationSectionOut]
     transitions: list[WellTransitionOption] = Field(default_factory=list)
+    lifecycle_revision: int = 1
 
 
 class WellTransitionIn(BaseModel):
@@ -487,6 +555,10 @@ class WellTransitionIn(BaseModel):
         "configure", "draft", "start", "defer", "final_review", "reactivate", "complete", "reopen"
     ]
     remarks: str = Field(min_length=3, max_length=500)
+    # Optimistic concurrency: the revision the client loaded. Mismatch -> 409.
+    expected_revision: int | None = Field(default=None, ge=1)
+    # Required when the tangible plan/booked difference is not zero at Complete.
+    acknowledge_tangible_difference: bool = False
 
     model_config = ConfigDict(extra="forbid")
 

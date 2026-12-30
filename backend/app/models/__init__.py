@@ -20,7 +20,15 @@ from app.models.vendor_master import (
     Vendor,
 )
 from app.models.service_master import Service
-from app.models.rig_well import Block, Rig, Well, WellPhase, WellSection
+from app.models.rig_well import (
+    Block,
+    Rig,
+    Well,
+    WellCloseout,
+    WellLifecycleTransition,
+    WellPhase,
+    WellSection,
+)
 from app.models.drilling_path import (
     AfePathAssignment,
     DailyCostPathWorksheet,
@@ -81,10 +89,15 @@ from app.models.catalogue import (
 from app.models.costing_set import UserCostingSet, UserCostingSetItem
 from app.models.custom_data import (
     CustomDataset,
+    CustomDatasetCell,
     CustomDatasetColumn,
+    CustomDatasetFieldRevision,
+    CustomDatasetGrant,
     CustomDatasetImport,
     CustomDatasetLink,
+    CustomDatasetOption,
     CustomDatasetRow,
+    CustomDatasetSchemaRevision,
 )
 from app.models.record_template import (
     RecordTemplate,

@@ -39,7 +39,10 @@ a recorded spud) call ``auto_start``.
 """
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, Callable
+from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -47,6 +50,8 @@ from sqlalchemy.orm import Session
 
 from app.services import casing_policies
 from app.models import Afe, CostReconciliation, DailyCostEntry, Well
+from app.models.daily_cost import DailyCostBaseline
+from app.models.rig_well import WellCloseout, WellLifecycleTransition
 from app.models.rig_well import (
     WELL_CLOSED_STATUSES,
     WELL_OPEN_STATUSES,
@@ -56,6 +61,23 @@ from app.models.rig_well import (
 
 UPDATE_PERMISSION = "rig-well:update"
 ROLLBACK_PERMISSION = "rig-well:rollback"
+
+# Dedicated transition capabilities (Package B). A well-status move needs its
+# dedicated capability *in addition to* the existing update/rollback authority,
+# so a daily-cost editor alone can never start, sign off or reopen a scope.
+START_PERMISSION = "rig-well:start"
+FINAL_REVIEW_PERMISSION = "rig-well:final-review"
+COMPLETE_PERMISSION = "rig-well:complete"
+REACTIVATE_PERMISSION = "rig-well:reactivate"
+REOPEN_PERMISSION = "rig-well:reopen"
+
+ACTION_PERMISSIONS: dict[str, str] = {
+    "start": START_PERMISSION,
+    "final_review": FINAL_REVIEW_PERMISSION,
+    "complete": COMPLETE_PERMISSION,
+    "reactivate": REACTIVATE_PERMISSION,
+    "reopen": REOPEN_PERMISSION,
+}
 
 STATUS_LABELS: dict[str, str] = {
     "upcoming": "Upcoming",
@@ -297,6 +319,23 @@ def _defer_blockers(db: Session, well: Well, scope: str) -> list[str]:
     return blockers
 
 
+def required_permissions(action: str, direction: str, can: Callable[[str], bool]) -> bool:
+    """True when the caller holds both the base authority and the dedicated one."""
+    base = ROLLBACK_PERMISSION if direction == "rollback" else UPDATE_PERMISSION
+    if not can(base):
+        return False
+    dedicated = ACTION_PERMISSIONS.get(action)
+    return can(dedicated) if dedicated else True
+
+
+def missing_permission(action: str, direction: str, can: Callable[[str], bool]) -> str:
+    """The first required capability the caller lacks (for the refusal text)."""
+    base = ROLLBACK_PERMISSION if direction == "rollback" else UPDATE_PERMISSION
+    if not can(base):
+        return base
+    return ACTION_PERMISSIONS.get(action, base)
+
+
 def available_transitions(
     well: Well, scope: str, can: Callable[[str], bool] | None = None
 ) -> list[dict[str, Any]]:
@@ -320,9 +359,10 @@ def available_transitions(
         if transition.ladder == "plan" and plan not in transition.from_plans:
             continue
         reason = _state_reason(transition, well, scope)
-        permitted = True if can is None else bool(can(transition.permission))
+        permitted = True if can is None else required_permissions(transition.action, transition.direction, can)
         if not reason and not permitted:
-            reason = f"This move needs the {transition.permission} permission."
+            missing = missing_permission(transition.action, transition.direction, can) if can is not None else transition.permission
+            reason = f"This move needs the {missing} permission."
         offered.append({
             "action": transition.action,
             "label": transition.label.format(scope=name),
@@ -331,7 +371,8 @@ def available_transitions(
             "direction": transition.direction,
             "to_status": transition.to_status or status,
             "to_plan": transition.to_plan or plan,
-            "permission": transition.permission,
+            "permission": ACTION_PERMISSIONS.get(transition.action, transition.permission),
+            "base_permission": transition.permission,
             "permitted": permitted,
             "allowed": not reason and permitted,
             "reason": reason,
@@ -346,6 +387,9 @@ class AppliedTransition:
     status_after: str
     plan_before: str
     plan_after: str
+    history_id: str = ""
+    closeout_revision: int | None = None
+    lifecycle_revision: int = 0
 
     def summary(self, well: Well, scope: str, remarks: str) -> str:
         """The audit sentence: what moved, from where to where, and why."""
@@ -363,26 +407,277 @@ class AppliedTransition:
         return f"{verb} well {well.well_code} {name} scope: {change}.{reason}"
 
 
+def complete_blockers(db: Session, well: Well, scope: str) -> list[dict[str, Any]]:
+    """Unfinished cost work that blocks Completed, with counts (Package B §3.2.6)."""
+    blockers: list[dict[str, Any]] = []
+    drafts = _live_sheets(db, well, scope, status="draft")
+    if drafts:
+        blockers.append({
+            "code": "draft_sheets", "count": drafts,
+            "message": f"{drafts} daily cost sheet{'s' if drafts != 1 else ''} still in Draft "
+                       "(submit or delete them)",
+        })
+    draft_recons = _live_reconciliations(db, well, scope, status="draft")
+    if draft_recons:
+        blockers.append({
+            "code": "draft_reconciliations", "count": draft_recons,
+            "message": f"{draft_recons} cost reconciliation{'s' if draft_recons != 1 else ''} still in Draft "
+                       "(finalize or delete them)",
+        })
+    return blockers
+
+
+def _scope_entries(db: Session, well: Well, scope: str):
+    return db.scalars(
+        select(DailyCostEntry)
+        .join(Afe, DailyCostEntry.afe_id == Afe.id)
+        .where(
+            DailyCostEntry.organization_id == well.organization_id,
+            DailyCostEntry.well_id == well.id,
+            DailyCostEntry.is_deleted.is_(False),
+            Afe.organization_id == well.organization_id,
+            Afe.configuration_scope == scope,
+        )
+    ).unique().all()
+
+
+def tangible_closeout(db: Session, well: Well, scope: str) -> dict[str, Any]:
+    """Planned vs booked tangibles of one scope for the sign-off check.
+
+    Planned is the locked baseline tangible total of the scope's AFEs; booked
+    is the submitted sheets' tangible total. A difference (including zero
+    booked against a positive plan) needs explicit acknowledgement — balances
+    are never auto-booked and actuals need not equal budget.
+    """
+    baseline_ids = {
+        row.baseline_id
+        for row in _scope_entries(db, well, scope)
+    }
+    planned: Decimal | None = None
+    if baseline_ids:
+        planned = Decimal(
+            str(db.scalar(
+                select(func.coalesce(func.sum(DailyCostBaseline.tangibles_total), 0))
+                .where(DailyCostBaseline.id.in_(baseline_ids))
+            ) or 0)
+        )
+    booked = Decimal("0")
+    for row in _scope_entries(db, well, scope):
+        if row.status == "submitted":
+            booked += Decimal(row.tangibles_total or 0)
+    remaining = (planned - booked) if planned is not None else None
+    required = bool(planned is not None and remaining != 0)
+    return {
+        "planned": planned, "booked": booked, "remaining": remaining,
+        "acknowledgement_required": required,
+    }
+
+
+def _next_closeout_revision(db: Session, well: Well, scope: str) -> int:
+    current = db.scalar(
+        select(func.max(WellCloseout.revision)).where(
+            WellCloseout.organization_id == well.organization_id,
+            WellCloseout.well_id == well.id,
+            WellCloseout.scope == scope,
+        )
+    )
+    return int(current or 0) + 1
+
+
+def _write_closeout(
+    db: Session, well: Well, scope: str, *, revision: int, history_id: str,
+    tangible: dict[str, Any], acknowledged: bool,
+    actor_user_id: str | None, actor_name: str,
+) -> None:
+    """Snapshot submitted totals per currency as an immutable closeout revision."""
+    entries = [row for row in _scope_entries(db, well, scope) if row.status == "submitted"]
+    by_currency: dict[str, list] = {}
+    for row in entries:
+        by_currency.setdefault(row.standard_currency or "", []).append(row)
+    if not by_currency:
+        by_currency[""] = []
+    baseline_ids = {row.baseline_id for row in entries}
+    afe_total: Decimal | None = None
+    if baseline_ids:
+        afe_total = Decimal(str(db.scalar(
+            select(func.coalesce(func.sum(DailyCostBaseline.total_amount), 0))
+            .where(DailyCostBaseline.id.in_(baseline_ids))
+        ) or 0))
+    for currency, rows in sorted(by_currency.items()):
+        def total(field: str) -> Decimal:
+            return sum((Decimal(getattr(row, field) or 0) for row in rows), Decimal("0"))
+
+        db.add(WellCloseout(
+            id=str(uuid4()), organization_id=well.organization_id, well_id=well.id,
+            scope=scope, revision=revision, currency=currency,
+            afe_total=afe_total if currency == sorted(by_currency)[0] else None,
+            actual_total=total("total_cost"),
+            services_total=total("services_total"),
+            consumables_total=total("consumables_total"),
+            tangibles_total=total("tangibles_total"),
+            other_expenses_total=total("other_expenses_total"),
+            tangible_planned=tangible.get("planned"),
+            tangible_booked=tangible.get("booked"),
+            tangible_remaining=tangible.get("remaining"),
+            tangible_acknowledged=bool(acknowledged),
+            submitted_sheet_count=len(rows),
+            source_max_entry_updated_at=max((row.updated_at for row in rows), default=None),
+            source_revision_ref=f"submitted-sheets:{len(rows)}",
+            effective_afe_basis="locked AFE baseline total (SOW revisions not re-priced)",
+            evidence_status="recorded",
+            approver_user_id=actor_user_id, approver_name=actor_name,
+            transition_id=history_id,
+            created_at=datetime.now(timezone.utc),
+        ))
+
+
+def _write_history(
+    db: Session, well: Well, scope: str, transition: Transition, *,
+    status_before: str, status_after: str, plan_before: str, plan_after: str,
+    actor_user_id: str | None, actor_name: str, remarks: str, request_id: str,
+    closeout_revision: int | None,
+) -> str:
+    sequence = int(db.scalar(
+        select(func.max(WellLifecycleTransition.sequence)).where(
+            WellLifecycleTransition.organization_id == well.organization_id,
+            WellLifecycleTransition.well_id == well.id,
+            WellLifecycleTransition.scope == scope,
+        )
+    ) or 0) + 1
+    history_id = str(uuid4())
+    db.add(WellLifecycleTransition(
+        id=history_id, organization_id=well.organization_id, well_id=well.id, scope=scope,
+        sequence=sequence, action=transition.action, direction=transition.direction,
+        event_kind="transition",
+        status_before=status_before, status_after=status_after,
+        plan_before=plan_before, plan_after=plan_after,
+        actor_user_id=actor_user_id, actor_name=actor_name,
+        reason=(remarks or "").strip()[:500], request_id=request_id,
+        closeout_revision=closeout_revision, created_at=datetime.now(timezone.utc),
+    ))
+    # Flush now: the closeout written right after carries this id as its FK
+    # and unit-of-work ordering does not know the dependency without a
+    # relationship. Still one transaction — a later failure rolls both back.
+    db.flush()
+    return history_id
+
+
+# ---------------------------------------------------------------------------
+# Operation policy (Package B §3.1): one answer for every cost writer.
+# ---------------------------------------------------------------------------
+OPERATION_ACTIONS = (
+    "create_day", "edit_existing", "submit_existing", "reopen_sheet",
+    "structural_change", "reconcile", "amend_progress",
+)
+
+
+def operation_policy(well: Well, scope: str, action: str) -> dict[str, Any]:
+    """Whether ``action`` may proceed on this scope, with a stable reason code.
+
+    Every action also requires the caller's ordinary permission, workspace
+    access and document-level checks; this policy only answers the lifecycle
+    question. ``planning_blocker`` remains the wording for plan readiness.
+    """
+    status = well.scope_value(scope, "status")
+    plan = well.scope_value(scope, "config_status")
+    name = _scope_name(scope)
+    base = {
+        "action": action, "scope": scope, "status": status, "plan": plan,
+        "allowed": True, "reason_code": "", "reason": "",
+    }
+    if action not in OPERATION_ACTIONS:
+        return {**base, "allowed": False, "reason_code": "unknown_action",
+                "reason": f"Unknown cost operation '{action}'."}
+    if well.scope_is_deleted(scope):
+        return {**base, "allowed": False, "reason_code": "scope_deleted",
+                "reason": f"The {name} scope of {well.well_code} is deleted. Restore or add it "
+                          "in Rig & Well Management first."}
+    if status == "completed":
+        return {**base, "allowed": False, "reason_code": "completed_scope",
+                "reason": f"The {name} scope of {well.well_code} is Completed and its financial "
+                          "records are frozen. Reopen it to Final review in Rig & Well Management "
+                          "before changing costs."}
+    if status == "upcoming":
+        if action == "create_day":
+            return {**base, "allowed": False, "reason_code": "upcoming_scope",
+                    "reason": f"The {name} scope of {well.well_code} is Upcoming, so no new daily "
+                              "cost sheet can be created. Start the scope (mark Active) in Rig & "
+                              "Well Management when operations begin."}
+        if action in ("edit_existing", "submit_existing", "reopen_sheet", "structural_change", "reconcile"):
+            return {**base, "allowed": False, "reason_code": "upcoming_scope",
+                    "reason": f"The {name} scope of {well.well_code} is Upcoming; its cost records "
+                              "are read-only until the scope is Started."}
+        if action == "amend_progress":
+            return {**base, "allowed": False, "reason_code": "upcoming_scope",
+                    "reason": f"Start the {name} scope of {well.well_code} before recording its "
+                              "spud / progress milestones."}
+    if status == "active":
+        if action == "create_day" and plan != "configured":
+            return {**base, "allowed": False, "reason_code": "plan_not_configured",
+                    "reason": f"The {name} plan of {well.well_code} is {plan_label(plan)}. Mark it "
+                              "as Configured before creating a daily cost sheet."}
+        return base
+    # final_review: corrections to existing sheets only.
+    if action == "create_day":
+        return {**base, "allowed": False, "reason_code": "final_review",
+                "reason": f"The {name} scope of {well.well_code} is under Final review, so no new "
+                          "daily cost sheet can be created. Return it to Active to create another "
+                          "cost sheet."}
+    if action == "structural_change":
+        return {**base, "allowed": False, "reason_code": "final_review_structural",
+                "reason": f"The {name} scope of {well.well_code} is under Final review; structural "
+                          "changes (redating, cloning, deleting, restoring or new sections) need "
+                          "the scope returned to Active first. Corrections to existing sheets and "
+                          "lines remain allowed."}
+    if action == "amend_progress":
+        return {**base, "allowed": False, "reason_code": "final_review",
+                "reason": f"The {name} scope of {well.well_code} is under Final review; its spud / "
+                          "progress instants are locked. Return it to Active to amend them."}
+    return base
+
+
 def apply_transition(
     db: Session,
     well: Well,
     scope: str,
     action: str,
     can: Callable[[str], bool],
+    *,
+    remarks: str = "",
+    actor_user_id: str | None = None,
+    actor_name: str = "",
+    request_id: str = "",
+    expected_revision: int | None = None,
+    acknowledge_tangible_difference: bool = False,
 ) -> AppliedTransition:
-    """Validate and perform one move. The caller audits and commits."""
+    """Validate and perform one move. The caller audits and commits.
+
+    The caller must already hold the well row lock (see ``paths.lock_well``) so
+    eligibility is read from the locked, refreshed row. History and any
+    closeout revision are written in this transaction; nothing is committed
+    here, so a later failure rolls the whole move back.
+    """
     transition = TRANSITIONS_BY_ACTION.get(action)
     if transition is None:
         raise HTTPException(
             status_code=422,
             detail=f"Unknown status move '{action}'. Use one of: {', '.join(ACTIONS)}.",
         )
-    if not can(transition.permission):
+    if not required_permissions(action, transition.direction, can):
         # Naming the capability turns a dead end into a request the user can make
         # of their administrator, exactly like ``require`` does for a whole route.
         raise HTTPException(
             status_code=403,
-            detail=f"Permission denied. This action needs {transition.permission}.",
+            detail=f"Permission denied. This action needs {missing_permission(action, transition.direction, can)}.",
+        )
+    if expected_revision is not None and expected_revision != int(well.lifecycle_revision or 1):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"The {scope} scope of {well.well_code} has changed since you loaded it "
+                f"(lifecycle revision {well.lifecycle_revision}, you sent {expected_revision}). "
+                "Reload the well and try again."
+            ),
         )
     name = _scope_name(scope).lower()
     if well.scope_is_deleted(scope):
@@ -407,27 +702,26 @@ def apply_transition(
                     + ". Move those records to Deleted Entries (or clear the spud date) first."
                 ),
             )
+    tangible: dict[str, Any] | None = None
     if transition.action == "complete":
-        # Completed means the cost is final. A sheet still in Draft has not been
-        # submitted, so signing the scope off would freeze an unfinished record.
-        drafts = _live_sheets(db, well, scope, status="draft")
-        if drafts:
+        # Completed means the cost is final. Anything unfinished that affects
+        # the scope's cost blocks sign-off, with counts the operator can act on.
+        blockers = complete_blockers(db, well, scope)
+        if blockers:
+            detail = "; ".join(item["message"] for item in blockers)
             raise HTTPException(
                 status_code=409,
-                detail=(
-                    f"The {name} scope of {well.well_code} still has {drafts} daily cost "
-                    f"sheet{'s' if drafts != 1 else ''} in Draft. Submit or delete "
-                    f"{'them' if drafts != 1 else 'it'} before marking the scope Completed."
-                ),
+                detail=f"The {name} scope of {well.well_code} cannot be Completed yet: {detail}.",
             )
-        draft_recons = _live_reconciliations(db, well, scope, status="draft")
-        if draft_recons:
+        tangible = tangible_closeout(db, well, scope)
+        if tangible["acknowledgement_required"] and not acknowledge_tangible_difference:
             raise HTTPException(
                 status_code=409,
                 detail=(
-                    f"The {name} scope of {well.well_code} still has {draft_recons} cost "
-                    f"reconciliation{'s' if draft_recons != 1 else ''} in Draft. Finalize or delete "
-                    f"{'them' if draft_recons != 1 else 'it'} before marking the scope Completed."
+                    f"Tangible closeout for the {name} scope of {well.well_code}: planned "
+                    f"{tangible['planned']}, booked {tangible['booked']}, remaining "
+                    f"{tangible['remaining']}. Confirm you have reviewed this difference "
+                    "(acknowledge_tangible_difference) to complete the scope."
                 ),
             )
     status_before = well.scope_value(scope, "status")
@@ -436,7 +730,29 @@ def apply_transition(
     plan_after = consistent_plan(status_after, transition.to_plan or plan_before)
     well.set_scope_value(scope, "status", status_after)
     well.set_scope_value(scope, "config_status", plan_after)
-    return AppliedTransition(transition, status_before, status_after, plan_before, plan_after)
+    well.lifecycle_revision = int(well.lifecycle_revision or 1) + 1
+    closeout_revision: int | None = None
+    if transition.action == "complete":
+        closeout_revision = _next_closeout_revision(db, well, scope)
+    history_id = _write_history(
+        db, well, scope, transition,
+        status_before=status_before, status_after=status_after,
+        plan_before=plan_before, plan_after=plan_after,
+        actor_user_id=actor_user_id, actor_name=actor_name,
+        remarks=remarks, request_id=request_id, closeout_revision=closeout_revision,
+    )
+    if transition.action == "complete" and closeout_revision is not None:
+        _write_closeout(
+            db, well, scope, revision=closeout_revision, history_id=history_id,
+            tangible=tangible or tangible_closeout(db, well, scope),
+            acknowledged=acknowledge_tangible_difference,
+            actor_user_id=actor_user_id, actor_name=actor_name,
+        )
+    return AppliedTransition(
+        transition, status_before, status_after, plan_before, plan_after,
+        history_id=history_id, closeout_revision=closeout_revision,
+        lifecycle_revision=int(well.lifecycle_revision or 1),
+    )
 
 
 def policy_blocker(well: Well, scope: str) -> str:

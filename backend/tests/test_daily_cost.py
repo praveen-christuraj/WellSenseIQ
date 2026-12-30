@@ -157,6 +157,12 @@ def _setup_daily_sheet(client, headers, *, with_sub_activities=True, create_entr
         "action": "configure", "remarks": "Plan checked",
     })
     assert transition.status_code == 200, transition.text
+    # Package B: a scope must be Started deliberately before cost sheets;
+    # creating a sheet no longer auto-activates an Upcoming scope.
+    started = client.post(f"/api/v1/rig-well/wells/{well['id']}/transition", headers=headers, json={
+        "action": "start", "remarks": "Operations begun",
+    })
+    assert started.status_code == 200, started.text
 
     def make_sub(code, activity_id):
         return _post(client, "/api/v1/rig-well/sub-activities", headers, {
@@ -2409,7 +2415,8 @@ def test_daily_sheets_follow_the_well_status_ladder():
                 "well_id": setup["well"]["id"], "afe_id": setup["afe"]["id"], "cost_date": cost_date, "remarks": "",
             })
 
-        # The first daily sheet is what starts an Upcoming well.
+        # The shared setup Starts the scope deliberately (Package B: creating
+        # the first sheet no longer auto-starts an Upcoming scope).
         assert state() == ("active", "configured")
         # A well with daily cost cannot be rolled back to "never started".
         deferred = move("defer")
@@ -2421,8 +2428,10 @@ def test_daily_sheets_follow_the_well_status_ladder():
         assert state() == ("final_review", "completed")
         refused = new_sheet("2026-10-11")
         assert refused.status_code == 409 and "Final review" in refused.json()["detail"]
+        # Redating is structural: Final review refuses it (Package B §3.2.1);
+        # corrections to the existing sheet's lines remain allowed.
         redated = client.patch(f"{entry_url}/date", headers=headers, json={"cost_date": "2026-10-09"})
-        assert redated.status_code == 200, redated.text
+        assert redated.status_code == 409 and "Final review" in redated.json()["detail"]
 
         # A sheet left in Draft holds the sign-off back.
         blocked = move("complete")
@@ -2693,6 +2702,8 @@ def test_managed_worksheets_a09_a10_separate_st_award_and_completion_reconcile(m
         })
         assert completion_plan.status_code == 200, completion_plan.text
         _post(client, f"{well_url}/transition", headers, {"scope": "completion", "action": "configure", "remarks": "Completion ready"}, status=200)
+        # Package B: the completion scope is Started deliberately before its first sheet.
+        _post(client, f"{well_url}/transition", headers, {"scope": "completion", "action": "start", "remarks": "Completion begun"}, status=200)
         completion_sub = _post(client, "/api/v1/rig-well/sub-activities", headers, {
             "well_id": well_id, "scope": "completion", "sub_activity_code": "SA-C1", "sub_activity_name": "Completion cost",
             "activity_id": setup["activity_npt"]["id"], "responsible_party": "Operations", "description": "Completion incident",

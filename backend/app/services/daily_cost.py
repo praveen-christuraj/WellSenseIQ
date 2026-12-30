@@ -519,9 +519,11 @@ def _well_or_422(
     if well.rig is None or well.rig.organization_id != organization_id or well.rig.is_deleted:
         raise HTTPException(status_code=409, detail="Restore the well's rig before tracking daily costs")
     # One rule, shared with AFEs and SOW adjustments: a scope takes new costs
-    # only while it is upcoming or active on a configured plan. A scope in final
-    # review or completed is a state conflict (409); a plan that is not signed
-    # off yet is missing input (422).
+    # only while it is active on a configured plan (Package B §3.1: Upcoming
+    # scopes cannot create sheets and cost entry never auto-activates them).
+    # A scope in final review or completed is a state conflict (409); a plan
+    # that is not signed off yet is missing input (422).
+    _enforce_well_operation(well, scope, "create_day", purpose="starting a daily cost sheet")
     blocker = well_lifecycle.planning_blocker(well, scope, "starting a daily cost sheet")
     if blocker:
         closed = well.scope_is_deleted(scope) or well.scope_value(scope, "status") in WELL_CLOSED_STATUSES
@@ -529,30 +531,63 @@ def _well_or_422(
     return well
 
 
-def _require_scope_not_signed_off(db: Session, entry: DailyCostEntry, purpose: str) -> None:
-    """Freeze the sheets of a scope that has been signed off as Completed.
+def persisted_entry_scope(db: Session, entry: DailyCostEntry) -> str | None:
+    """The scope persisted on the entry's AFE (never a drilling fallback)."""
+    if entry.afe is not None and entry.afe.configuration_scope in ("drilling", "completion"):
+        return entry.afe.configuration_scope
+    if entry.afe_id:
+        scope = db.scalar(select(Afe.configuration_scope).where(Afe.id == entry.afe_id))
+        if scope in ("drilling", "completion"):
+            return scope
+    return None
 
-    Final review is when sheets are corrected and submitted, so they stay
-    editable there. Once the scope is Completed its cost is the record: changing
-    a sheet first needs the scope rolled back to Final review, which is audited
-    and needs ``rig-well:rollback``.
-    """
+
+def _enforce_operation(db: Session, entry: DailyCostEntry, purpose: str, action: str) -> None:
+    """Lifecycle operation policy for one entry's persisted scope (Package B §3.1)."""
     well = db.get(Well, entry.well_id)
     if well is None:
         return
-    scope = (
-        entry.afe.configuration_scope
-        if entry.afe is not None and entry.afe.configuration_scope in ("drilling", "completion")
-        else "drilling"
-    )
-    if not well.scope_is_deleted(scope) and well.scope_value(scope, "status") == "completed":
+    scope = persisted_entry_scope(db, entry)
+    if scope is None:
+        scope = entry.afe.configuration_scope if entry.afe is not None else "drilling"
+    _enforce_well_operation(well, scope, action, purpose=purpose)
+
+
+def _enforce_well_operation(well: Well, scope: str, action: str, *, purpose: str = "") -> dict:
+    decision = well_lifecycle.operation_policy(well, scope, action)
+    if not decision["allowed"]:
         raise HTTPException(
             status_code=409,
-            detail=(
-                f"The {scope} scope of {well.well_code} is Completed, so its daily cost sheets are locked. "
-                f"Return the scope to Final review in Rig & Well Management before {purpose}."
-            ),
+            detail=decision["reason"] + (f" ({purpose})" if purpose else ""),
         )
+    return decision
+
+
+def _require_scope_allowed(db: Session, entry: DailyCostEntry, purpose: str, action: str) -> None:
+    _enforce_operation(db, entry, purpose, action)
+
+
+def _require_scope_not_signed_off(db: Session, entry: DailyCostEntry, purpose: str) -> None:
+    """Package B operation gate for an existing sheet.
+
+    The persisted scope of the entry (its AFE) decides; a Completed scope is
+    fully frozen and Final review denies only structural work. The purpose
+    string names the action callers attempted, mapped to the nearest policy
+    verb so the stable reason codes stay meaningful.
+    """
+    if "date" in purpose:
+        action = "structural_change"
+    elif "delet" in purpose or "restor" in purpose:
+        action = "structural_change"
+    elif "reopen" in purpose:
+        action = "reopen_sheet"
+    elif "import" in purpose:
+        action = "edit_existing"
+    elif "worksheet" in purpose:
+        action = "edit_existing"
+    else:
+        action = "edit_existing"
+    _enforce_operation(db, entry, purpose, action)
 
 
 def _estimate_for_daily_cost(db: Session, organization_id: str, afe: Afe) -> AfeEstimateOut:
@@ -1546,19 +1581,9 @@ def create_entry(db: Session, organization_id: str, data: DailyCostEntryCreate, 
                     ),
                 )
             _reject_taken_day(db, organization_id, well, afe, data.cost_date)
-            # Costing a day is the moment operations start: an upcoming scope is
-            # promoted so the register, the dashboards and the budget plan against
-            # the same well without the operator remembering to press a button.
-            if well_lifecycle.auto_start(well, entry_scope):
-                audit.record(
-                    db, organization_id=organization_id, actor=user, action="update", entity_type="well",
-                    entity_label=well.well_code,
-                    summary=(
-                        f"Started well {well.well_code} {entry_scope} scope: the first daily cost sheet "
-                        f"moved it from upcoming to active"
-                    ),
-                    request=request,
-                )
+            # Package B §3.1: cost entry never activates a scope. ``_well_or_422``
+            # already enforced create_day against the persisted AFE scope
+            # (Upcoming / Final review / Completed are denied there).
             rate_baseline = _ensure_rate_baseline(db, organization_id, well, user)
             baseline = _ensure_afe_baseline(db, organization_id, well, afe, rate_baseline, user)
             entry_usd_fx = Decimal("1.000000")
@@ -5426,6 +5451,7 @@ def submit_entry(
         entry = _get_entry(db, entry_id, organization_id, deleted=False, lock=True, lock_well=True)
         if entry.status != "draft":
             raise HTTPException(status_code=409, detail="Only a Draft daily cost sheet can be submitted")
+        _require_scope_allowed(db, entry, "submitting a daily cost sheet", "submit_existing")
         # An amendment can carry forward a previously signed charge unchanged.
         # New/changed charges are validated on save, and a new date is checked separately.
         worksheets = _Worksheets(db, entry)
@@ -6865,6 +6891,11 @@ def update_well_progress(
             if well is None:
                 raise HTTPException(status_code=404, detail="Well not found in this workspace")
             _lock_row_id(db, Well, Well.id == well.id, Well.organization_id == organization_id)
+            db.refresh(well)
+            # Package B §3.1: spud / progress milestones are locked while the
+            # scope is Upcoming, Final review or Completed; recording them
+            # never activates the scope (Start is a dedicated permission).
+            _enforce_well_operation(well, data.scope, "amend_progress", purpose="editing spud / progress")
             attr_spud = f"{data.scope}_spud_at"
             attr_completed = f"{data.scope}_progress_completed_at"
             attr_label = f"{data.scope}_milestone_label"
@@ -6944,12 +6975,11 @@ def update_well_progress(
             setattr(well, attr_spud, new_spud)
             setattr(well, attr_completed, new_completed)
             setattr(well, attr_label, new_label)
-            # A recorded spud is the physical start of the scope, so an upcoming
-            # (planning) scope is flagged active here as well. The Well status
-            # register and the daily-cost register can never then disagree.
+            # Package B §3.1: recording a spud never activates a scope; the
+            # well-lifecycle operation policy above already denied spud edits
+            # on closed/Upcoming scopes. The scope is Started deliberately in
+            # Rig & Well Management with the dedicated permission.
             tracking_note = ""
-            if new_spud is not None and well_lifecycle.auto_start(well, data.scope):
-                tracking_note = f"; the {scope_label.lower()} scope is now flagged active (spudged)"
             db.flush()
 
             label = f"{well.well_code} · {scope_label.lower()} progress"

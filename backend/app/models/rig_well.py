@@ -31,6 +31,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -250,6 +251,13 @@ class Well(RigWellRecord):
         String(80), default="", server_default="", nullable=False
     )
 
+    # Optimistic-concurrency revision for lifecycle transitions. Incremented by
+    # every transition of either scope; a client sends the revision it saw and a
+    # stale tab is refused with 409 instead of silently moving the scope again.
+    lifecycle_revision: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1", nullable=False
+    )
+
     def sections_for_scope(self, scope: str) -> list["WellSection"]:
         return self.completion_sections if scope == "completion" else self.sections
 
@@ -415,3 +423,128 @@ class WellPhase(Base):
 
     section: Mapped[WellSection] = relationship(back_populates="phases", lazy="joined")
     phase: Mapped[Phase] = relationship(lazy="joined")
+
+
+class WellLifecycleTransition(Base):
+    """Append-only history of every well/plan status move of one scope.
+
+    One row per accepted transition, in the same transaction as the status
+    change, the audit entry and any closeout revision. Rows are never updated
+    or soft-deleted; ``event_kind='legacy_baseline'`` rows synthesised by the
+    migration record the observed state of scopes that were already closed
+    before history existed, with an unknown actor — no sign-off is invented.
+    The well FK is RESTRICT so history cannot cascade away with a parent; the
+    well purge path removes it explicitly as owned snapshots.
+    """
+
+    __tablename__ = "well_lifecycle_transitions"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id", "well_id", "scope", "sequence",
+            name="uq_well_lifecycle_transitions_sequence",
+        ),
+        CheckConstraint("scope IN ('drilling', 'completion')", name="ck_well_lifecycle_transitions_scope"),
+        CheckConstraint(
+            "direction IN ('forward', 'rollback', 'baseline')",
+            name="ck_well_lifecycle_transitions_direction",
+        ),
+        Index(
+            "ix_well_lifecycle_transitions_well_time",
+            "organization_id", "well_id", "scope", "created_at",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    well_id: Mapped[str] = mapped_column(
+        ForeignKey("wells.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    scope: Mapped[str] = mapped_column(String(20), nullable=False)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    action: Mapped[str] = mapped_column(String(30), nullable=False)
+    direction: Mapped[str] = mapped_column(String(10), nullable=False)
+    event_kind: Mapped[str] = mapped_column(
+        String(20), default="transition", server_default="transition", nullable=False
+    )
+    status_before: Mapped[str] = mapped_column(String(20), default="", server_default="", nullable=False)
+    status_after: Mapped[str] = mapped_column(String(20), nullable=False)
+    plan_before: Mapped[str] = mapped_column(String(20), default="", server_default="", nullable=False)
+    plan_after: Mapped[str] = mapped_column(String(20), nullable=False)
+    actor_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    actor_name: Mapped[str] = mapped_column(String(200), default="", server_default="", nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), default="", server_default="", nullable=False)
+    request_id: Mapped[str] = mapped_column(String(80), default="", server_default="", nullable=False)
+    closeout_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, nullable=False
+    )
+
+
+class WellCloseout(Base):
+    """Immutable versioned financial closeout totals of one scope at sign-off.
+
+    Written when a scope is Completed (and again, as a new revision, after a
+    reopen/re-complete cycle). Totals are snapshots of the submitted ledger at
+    that instant, grouped by the entries' standard currency, so they survive
+    later price or master edits. ``evidence_status='legacy_observed'`` marks
+    rows backfilled for scopes completed before closeouts existed: the totals
+    are observed from the surviving ledger and no approver is invented.
+    """
+
+    __tablename__ = "well_closeouts"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id", "well_id", "scope", "revision", "currency",
+            name="uq_well_closeouts_revision",
+        ),
+        CheckConstraint("scope IN ('drilling', 'completion')", name="ck_well_closeouts_scope"),
+        Index("ix_well_closeouts_well", "organization_id", "well_id", "scope"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    organization_id: Mapped[str] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    well_id: Mapped[str] = mapped_column(
+        ForeignKey("wells.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    scope: Mapped[str] = mapped_column(String(20), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    currency: Mapped[str] = mapped_column(String(10), default="", server_default="", nullable=False)
+    afe_total: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    actual_total: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    services_total: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    consumables_total: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    tangibles_total: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    other_expenses_total: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    tangible_planned: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    tangible_booked: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    tangible_remaining: Mapped[Decimal | None] = mapped_column(Numeric(28, DECIMAL_PLACES), nullable=True)
+    tangible_acknowledged: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    submitted_sheet_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    source_max_entry_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    source_revision_ref: Mapped[str] = mapped_column(
+        String(200), default="", server_default="", nullable=False
+    )
+    effective_afe_basis: Mapped[str] = mapped_column(
+        String(200), default="", server_default="", nullable=False
+    )
+    evidence_status: Mapped[str] = mapped_column(
+        String(20), default="recorded", server_default="recorded", nullable=False
+    )
+    approver_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    approver_name: Mapped[str] = mapped_column(String(200), default="", server_default="", nullable=False)
+    transition_id: Mapped[str | None] = mapped_column(
+        ForeignKey("well_lifecycle_transitions.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, nullable=False
+    )
