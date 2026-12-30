@@ -35,6 +35,9 @@ from app.schemas.custom_data import (
     MatchRunIn,
     OverviewOut,
     PreviewOut,
+    GrantOut,
+    GrantsOut,
+    GrantsPut,
     RowIn,
     RowOut,
     RowsPageOut,
@@ -118,6 +121,19 @@ def delete_dataset(dataset_id: str, request: Request, db: Db, user: Current) -> 
 def purge_dataset(dataset_id: str, request: Request, db: Db, user: Current) -> Response:
     svc.purge_dataset(db, user, dataset_id, request)
     return Response(status_code=204)
+
+
+@router.get("/datasets/{dataset_id}/grants", response_model=GrantsOut, dependencies=[Update])
+def get_grants(dataset_id: str, db: Db, user: Current) -> GrantsOut:
+    """Who a restricted dataset is shared with (write access required)."""
+    return svc.list_grants(db, user, dataset_id)
+
+
+@router.put("/datasets/{dataset_id}/grants", response_model=GrantsOut, dependencies=[Update])
+def put_grants(dataset_id: str, data: GrantsPut, request: Request, db: Db, user: Current) -> GrantsOut:
+    """Replace the sharing list. The service additionally requires the
+    ``custom-data:schema`` right (owners always hold it)."""
+    return svc.replace_grants(db, user, dataset_id, data.grants, request)
 
 
 @router.put("/datasets/{dataset_id}/schema", response_model=DatasetOut, dependencies=[Update])

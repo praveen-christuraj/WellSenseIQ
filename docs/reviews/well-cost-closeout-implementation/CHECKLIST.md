@@ -46,14 +46,14 @@ Unaudited claims are marked *pending*, never verified.
 
 ## Package D — Typed Backdated Records foundation
 
-- [ ] Additive migration: typed cell table (text/NUMERIC(28,8)/DATE/TIMESTAMPTZ/BOOLEAN/option_id with storage-kind CHECK), select-option child table, schema-revision headers, row revision + record_date + business-key columns, dataset grants, reporting contract fields, import idempotency token.
-- [ ] Repository adapter shared by CRUD, import, matching, export, filter/sort and report source queries; legacy JSON retained read-only during rollout (reads fall back per-row until backfilled).
-- [ ] Exact Decimal parsing from original strings; overflow/scale rejected visibly; decimal strings returned to clients.
-- [ ] Business-key uniqueness enforced by DB partial unique index on normalized length-delimited key + service pre-check.
-- [ ] Dataset grants enforced in list/rows/search/lookup/preview/matching/imports/exports/report catalog.
-- [ ] Archive read-only; destructive schema changes blocked for report-referenced fields/datasets.
-- [ ] Backfill: resumable batched command with checkpoints + parity verification (`python -m app.custom_data_backfill`), float-precision flags surfaced not hidden.
-- [ ] Report Builder `column_expression` reads typed cells via scalar subquery.
+- [x] Additive migration: typed cell table (text/NUMERIC(28,8)/DATE/TIMESTAMPTZ/BOOLEAN/option_id with storage-kind CHECK), select-option child table, schema-revision headers, row revision + record_date + business-key columns, dataset grants, reporting contract fields, import idempotency token. *(Package A migration `c8d3e5a71b42`; runtime wired in D.)*
+- [x] Repository adapter shared by CRUD, import, matching, export, filter/sort and report source queries; legacy JSON retained read-only during rollout (reads fall back per-row until backfilled). *(`_write_cells` dual-write; `_typed_row_values`/`_values_for_rows` cell-first reads; `_typed_expr` → `typed_column_expression`; `refresh_links_core` and exports share it.)*
+- [x] Exact Decimal parsing from original strings; overflow/scale rejected visibly; decimal strings returned to clients. *(Scale/overflow/bounds/integer-semantic rejections pinned by `test_exact_decimals_overflow_scale_and_bounds_rejected_visibly`.)*
+- [x] Business-key uniqueness enforced by DB partial unique index on normalized length-delimited key + service pre-check. *(Composite keys incl. case-folding and delete-frees-key: `test_composite_business_key_uniqueness`.)*
+- [x] Dataset grants enforced in list/rows/search/lookup/preview/matching/imports/exports/report catalog. *(New datasets default `restricted`; `test_restricted_dataset_grants_gate_every_surface` covers list/detail/query/export/catalog + read-vs-write import; schema right `custom-data:schema` gates grants/schema edits.)*
+- [x] Archive read-only; destructive schema changes blocked for report-referenced fields/datasets. *(Type change/removal/purge blocked when a saved report references the column/dataset — `_report_referenced_columns`.)*
+- [x] Backfill: resumable batched command with checkpoints + parity verification (`python -m app.custom_data_backfill`), float-precision flags surfaced not hidden. *(`test_backfill_converts_flags_and_verifies_parity`.)*
+- [x] Report Builder `column_expression` reads typed cells via scalar subquery. *(`test_report_sum_reads_typed_cells` + existing virtual-source suite.)*
 
 ## Package E — Historical experience
 

@@ -35,10 +35,14 @@ from app.models import CustomDataset, CustomDatasetImport, CustomDatasetRow
 from app.models.custom_data import MAX_ERROR_SNAPSHOT, MAX_ROWS_PER_DATASET, MAX_ROWS_PER_IMPORT
 from app.services import audit
 from app.services.custom_data import (
+    _business_key_for,
     _columns_of,
     _commit,
     _dataset_or_404,
+    _json_values,
     _require_editable,
+    _typed_row_values,
+    _write_cells,
     actor_name,
     coerce_value,
     refresh_links_core,
@@ -352,7 +356,7 @@ def commit(
     payload: Any,
     request: Any = None,
 ) -> dict:
-    dataset = _dataset_or_404(db, user, dataset_id)
+    dataset = _dataset_or_404(db, user, dataset_id, level="write")
     _require_editable(dataset)
     if payload.mode not in {"append", "update", "upsert", "replace"}:
         raise HTTPException(status_code=409, detail=f"{payload.mode!r} is not an import mode.")
@@ -414,22 +418,29 @@ def commit(
     skipped = len(rows) - len(valid)
     insert_errors = list(errors)
 
+    deleted_rows = 0
     if payload.mode == "replace":
+        deleted_rows = int(db.scalar(
+            select(func.count()).select_from(CustomDatasetRow).where(
+                CustomDatasetRow.dataset_id == dataset.id,
+                CustomDatasetRow.is_deleted.is_(False),
+            )
+        ) or 0)
         db.execute(delete(CustomDatasetRow).where(CustomDatasetRow.dataset_id == dataset.id))
         dataset.row_count = 0
 
-    existing_index: dict[tuple, str] = {}
+    existing_index: dict[str, str] = {}
     if payload.mode in {"update", "upsert", "append"}:
-        for row in db.execute(
-            select(CustomDatasetRow.id, CustomDatasetRow.data)
+        for row_id, business_key, legacy_data in db.execute(
+            select(CustomDatasetRow.id, CustomDatasetRow.business_key, CustomDatasetRow.data)
             .where(
                 CustomDatasetRow.dataset_id == dataset.id,
                 CustomDatasetRow.is_deleted.is_(False),
             ).execution_options(yield_per=1000)
         ).all():
-            signature = _key_signature(key_columns, dict(row[1] or {}))
+            signature = business_key or _business_key_for(dict(legacy_data or {}), columns)
             if signature is not None:
-                existing_index.setdefault(signature, row[0])
+                existing_index.setdefault(signature, row_id)
 
     next_no = int(db.scalar(
         select(func.max(CustomDatasetRow.row_no)).where(CustomDatasetRow.dataset_id == dataset.id)
@@ -437,7 +448,7 @@ def commit(
 
     for item in valid:
         clean = item["clean"]
-        signature = _key_signature(key_columns, clean) if key_columns else None
+        signature = _business_key_for(clean, columns) if key_columns else None
         target_id = existing_index.get(signature) if signature is not None else None
         try:
             if target_id is not None and payload.mode in {"update", "upsert"}:
@@ -445,9 +456,9 @@ def commit(
                 if row is None:  # pragma: no cover - index built from live rows
                     skipped += 1
                     continue
-                merged = dict(row.data or {})
+                merged = dict(_typed_row_values(db, [row], columns).get(row.id, {}))
                 merged.update(clean)
-                _, merge_errors = validate_values(columns, merged, partial=True, date_order=payload.date_order)
+                merged_clean, merge_errors = validate_values(columns, merged, partial=True, date_order=payload.date_order)
                 if merge_errors:
                     skipped += 1
                     insert_errors.append({
@@ -455,9 +466,12 @@ def commit(
                         "value": "", "problem": next(iter(merge_errors.values())),
                     })
                     continue
-                row.data = merged
+                row.data = _json_values(merged_clean)
+                row.revision = int(row.revision or 1) + 1
                 row.updated_by = actor_name(user)
                 row.import_batch_id = batch.id
+                db.flush()
+                _write_cells(db, dataset, row, merged_clean, columns, flush=False)
                 updated += 1
                 continue
             if target_id is not None and payload.mode == "append":
@@ -484,12 +498,16 @@ def commit(
                 organization_id=user.organization_id,
                 dataset_id=dataset.id,
                 row_no=next_no,
-                data=clean,
+                data=_json_values(clean),
                 import_batch_id=batch.id,
                 created_by=actor_name(user),
                 updated_by=actor_name(user),
             )
             db.add(row)
+            db.flush()
+            if key_columns:
+                row.source_file_row = item["row"]
+            _write_cells(db, dataset, row, clean, columns, flush=False)
             next_no += 1
             inserted += 1
         except HTTPException as error:  # pragma: no cover - defensive
@@ -501,6 +519,13 @@ def commit(
     batch.total_rows = len(rows)
     batch.imported_rows = imported
     batch.skipped_rows = skipped
+    batch.inserted_rows = inserted
+    batch.updated_rows = updated
+    batch.deleted_rows = deleted_rows
+    batch.conflict_rows = len({
+        e["row"] for e in insert_errors
+        if "already exists" in e["problem"] or "No existing row" in e["problem"] or "Duplicate" in e["problem"]
+    })
     batch.error_snapshot = {
         "errors": insert_errors[:MAX_ERROR_SNAPSHOT],
         "error_rows": len({e["row"] for e in insert_errors}),

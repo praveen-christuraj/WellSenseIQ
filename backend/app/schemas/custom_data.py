@@ -1,6 +1,7 @@
 """Contracts for Backdated Records: datasets, columns, rows, imports, links."""
 
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -9,6 +10,8 @@ DataType = Literal["text", "number", "date", "datetime", "boolean", "select"]
 LinkTarget = Literal["", "wells", "rigs", "blocks"]
 DatasetStatus = Literal["draft", "active", "archived"]
 ImportMode = Literal["append", "update", "upsert", "replace"]
+AccessMode = Literal["workspace", "restricted"]
+ColumnSemantic = Literal["", "integer", "quantity", "percentage", "money", "code"]
 
 
 def _trim(value: Any) -> Any:
@@ -39,6 +42,15 @@ class ColumnIn(_Strict):
     agg_hint: Literal["", "none", "sum", "avg", "min", "max", "count"] = ""
     link_target: LinkTarget = ""
     help_text: str = Field(default="", max_length=200)
+    # Typed-store semantics (Package D/E): declared unit/currency are carried
+    # through untouched; bounds and the record-date designation are enforced
+    # by the service on every write path.
+    unit: str = Field(default="", max_length=40)
+    currency: str = Field(default="", max_length=10)
+    semantic: ColumnSemantic = ""
+    min_value: Decimal | None = None
+    max_value: Decimal | None = None
+    is_record_date: bool = False
 
     @field_validator("key", "label", "options", "prefix", "suffix", "help_text", mode="before")
     @classmethod
@@ -63,6 +75,9 @@ class DatasetCreate(_Strict):
     description: str = Field(default="", max_length=1000)
     template: str = Field(default="", max_length=60)
     columns: list[ColumnIn] = Field(default_factory=list)
+    # None -> the service default: restricted to the creator and workspace
+    # administrators until shared through dataset grants (Package D §5.3).
+    access_mode: AccessMode | None = None
 
     @field_validator("name", "description", mode="before")
     @classmethod
@@ -74,6 +89,7 @@ class DatasetUpdate(_Strict):
     name: str | None = Field(default=None, min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=1000)
     status: DatasetStatus | None = None
+    access_mode: AccessMode | None = None
 
     @field_validator("name", "description", mode="before")
     @classmethod
@@ -108,6 +124,8 @@ class DatasetSummaryOut(_Strict):
     created_at: datetime
     updated_at: datetime
     last_import: ImportSummary | None = None
+    access_mode: AccessMode = "workspace"
+    reporting_status: str = "draft"
 
 
 class DatasetOut(DatasetSummaryOut):
@@ -173,6 +191,9 @@ class RowOut(_Strict):
     updated_by: str
     created_at: datetime
     updated_at: datetime
+    revision: int = 1
+    record_date: date | None = None
+    source_file_row: int | None = None
 
 
 class RowsPageOut(_Strict):
@@ -185,6 +206,8 @@ class RowsPageOut(_Strict):
 
 class RowIn(_Strict):
     values: dict[str, Any] = Field(default_factory=dict)
+    # Optimistic concurrency for grid edits (Package D): stale saves get 409.
+    expected_revision: int | None = Field(default=None, ge=1)
 
 
 # --------------------------------------------------------------------------
@@ -260,6 +283,33 @@ class CommitOut(_Strict):
 class ImportListOut(_Strict):
     items: list[ImportSummary]
     total: int
+
+
+# --------------------------------------------------------------------------
+# Dataset grants (restricted datasets)
+# --------------------------------------------------------------------------
+class GrantIn(_Strict):
+    user_id: str | None = Field(default=None, max_length=36)
+    role_id: str | None = Field(default=None, max_length=36)
+    level: Literal["read", "write"] = "read"
+
+
+class GrantsPut(_Strict):
+    grants: list[GrantIn] = Field(default_factory=list, max_length=500)
+
+
+class GrantOut(_Strict):
+    id: str
+    user_id: str | None = None
+    role_id: str | None = None
+    level: str
+    created_by: str = ""
+
+
+class GrantsOut(_Strict):
+    dataset_id: str
+    access_mode: AccessMode = "workspace"
+    grants: list[GrantOut] = Field(default_factory=list)
 
 
 # --------------------------------------------------------------------------
