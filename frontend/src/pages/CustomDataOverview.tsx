@@ -10,7 +10,7 @@ import {
 import { api, body } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
 import { PageHeading, Tag } from '../components/Common'
-import { listDatasets, getOverview, listTemplates, type DatasetSummary, type Overview, type StarterTemplate } from '../lib/customData'
+import { listDeleted, type DeletedDataset, listDatasets, getOverview, listTemplates, type DatasetSummary, type Overview, type StarterTemplate } from '../lib/customData'
 
 const STATUS_TONE = { draft: 'warning', active: 'success', archived: 'neutral' } as const
 
@@ -28,6 +28,9 @@ export default function CustomDataOverview() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [deleted, setDeleted] = useState<DeletedDataset[]>([])
+  const [showDeleted, setShowDeleted] = useState(false)
+  const [restoring, setRestoring] = useState(false)
   const [creating, setCreating] = useState(false)
 
   const load = useCallback(async () => {
@@ -35,6 +38,7 @@ export default function CustomDataOverview() {
     try {
       const [list, stats] = await Promise.all([listDatasets(), getOverview()])
       setDatasets(list); setOverview(stats)
+      setDeleted(await listDeleted())
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Backdated records could not be loaded')
     } finally {
@@ -142,7 +146,7 @@ export default function CustomDataOverview() {
                   onClick={() => navigate(`/backdated/datasets/${dataset.id}/design`)}>
                   Design
                 </Button>}
-                {can('custom-data:import') && <Button size="small" startIcon={<FileUploadOutlined sx={{ fontSize: 15 }}/>}
+                {dataset.status !== 'archived' && can('custom-data:import') && <Button size="small" startIcon={<FileUploadOutlined sx={{ fontSize: 15 }}/>}
                   onClick={() => navigate(`/backdated/datasets/${dataset.id}/import`)}>
                   Import
                 </Button>}
@@ -162,6 +166,28 @@ export default function CustomDataOverview() {
               </CardContent>
             </Card>)}
           </Box>}
+
+    {deleted.length > 0 && can('custom-data:restore') && <Box mt={2}>
+      <Button onClick={() => setShowDeleted(!showDeleted)}>
+        {showDeleted ? 'Hide' : 'Show'} deleted datasets ({deleted.length})
+      </Button>
+      {showDeleted && deleted.map(item => <Box key={item.id} display="flex" alignItems="center" gap={2}>
+        <Typography>{item.name} · {item.row_count} rows · deleted by {item.deleted_by}</Typography>
+        <Button size="small" disabled={restoring} onClick={async () => {
+          if (!window.confirm(`Restore ${item.name} with ${item.row_count} rows?`)) return
+          setRestoring(true); setError('')
+          try {
+            await api(`/custom-data/datasets/${item.id}/restore`, { method: 'POST' })
+            setNotice(`${item.name} restored. Review reporting publication before extracting.`)
+            await load()
+          } catch (caught) {
+            setError(caught instanceof Error ? caught.message : 'Restore failed')
+          } finally {
+            setRestoring(false)
+          }
+        }}>Restore dataset</Button>
+      </Box>)}
+    </Box>}
 
     <CreateDatasetDialog
       open={creating}

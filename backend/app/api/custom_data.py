@@ -41,6 +41,8 @@ from app.schemas.custom_data import (
     GrantOut,
     GrantsOut,
     GrantsPut,
+    PasteIn,
+    PublicationIn,
     RowIn,
     RowOut,
     RowsPageOut,
@@ -169,14 +171,14 @@ def update_row(dataset_id: str, row_id: str, data: RowIn, request: Request, db: 
 
 
 @router.delete("/datasets/{dataset_id}/rows/{row_id}", status_code=204, dependencies=[Delete])
-def delete_row(dataset_id: str, row_id: str, request: Request, db: Db, user: Current) -> Response:
-    svc.delete_row(db, user, dataset_id, row_id, request)
+def delete_row(dataset_id: str, row_id: str, request: Request, db: Db, user: Current, expected_revision: int) -> Response:
+    svc.delete_row(db, user, dataset_id, row_id, expected_revision, request)
     return Response(status_code=204)
 
 
 @router.post("/datasets/{dataset_id}/rows/{row_id}/restore", response_model=RowOut, dependencies=[Restore])
-def restore_row(dataset_id: str, row_id: str, request: Request, db: Db, user: Current) -> RowOut:
-    return svc.restore_row(db, user, dataset_id, row_id, request)
+def restore_row(dataset_id: str, row_id: str, request: Request, db: Db, user: Current, expected_revision: int) -> RowOut:
+    return svc.restore_row(db, user, dataset_id, row_id, expected_revision, request)
 
 
 # --------------------------------------------------------------------------#
@@ -323,6 +325,7 @@ def reporting_extract(
     db: Db,
     user: Current,
     since: str = "",
+    through: str = "",
     cursor: str = "",
     limit: int = 1000,
     include_deleted: bool = False,
@@ -331,7 +334,7 @@ def reporting_extract(
     next_cursor) until has_more is false; include_deleted=true yields
     tombstones for delete-aware refreshes. No live connection exists."""
     return svc.reporting_extract(
-        db, user, dataset_id, since=since, cursor=cursor,
+        db, user, dataset_id, since=since, through=through, cursor=cursor,
         limit=limit, include_deleted=include_deleted,
     )
 
@@ -351,3 +354,19 @@ def export_rows(
     except (json.JSONDecodeError, ValidationError) as error:
         raise HTTPException(status_code=409, detail=f"Export options are not valid: {error}") from error
     return svc.export_rows(db, user, dataset_id, query, fmt, request)
+
+
+@router.post("/datasets/{dataset_id}/rows/paste", response_model=CommitOut, dependencies=[Create])
+def paste_rows(dataset_id: str, data: PasteIn, request: Request, db: Db, user: Current):
+    return import_svc.paste_rows(db, user, dataset_id, data, request)
+
+
+@router.put("/datasets/{dataset_id}/reporting/publication", response_model=DatasetOut,
+            dependencies=[Depends(require("custom-data:publish-reporting")), Export])
+def publication(dataset_id: str, data: PublicationIn, request: Request, db: Db, user: Current):
+    return svc.set_publication(db, user, dataset_id, data, request)
+
+
+@router.post("/datasets/{dataset_id}/export/print", response_model=list[RowOut], dependencies=[Export])
+def printable_rows(dataset_id: str, query: RowsQuery, db: Db, user: Current, request: Request):
+    return svc.printable_rows(db, user, dataset_id, query, request)

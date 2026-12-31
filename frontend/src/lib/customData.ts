@@ -115,6 +115,7 @@ export type StarterTemplate = {
 }
 
 export type Row = {
+  replaced: boolean
   id: string
   row_no: number
   values: Record<string, unknown>
@@ -197,6 +198,7 @@ export type Filter = { column: string; operator: FilterOp; value: string; value2
 export type Sort = { column: string; direction: 'asc' | 'desc' }
 
 export type RowsQuery = {
+  deleted_only?: boolean
   page: number
   page_size: number
   search: string
@@ -302,10 +304,10 @@ export const LINK_TARGETS: { value: LinkTarget; label: string }[] = [
 ]
 
 export const MODES: { value: ImportMode; label: string; help: string }[] = [
-  { value: 'append', label: 'Append', help: 'Add every valid row. A row whose key already exists is skipped and reported.' },
-  { value: 'update', label: 'Update by key', help: 'Only change rows that already exist (matched by the key column(s)). New keys are skipped.' },
+  { value: 'append', label: 'Append', help: 'Add every valid row. Existing keys block the batch unless you choose to skip errors.' },
+  { value: 'update', label: 'Update by key', help: 'Only change rows that already exist (matched by the key column(s)). New keys block the batch unless you choose to skip errors.' },
   { value: 'upsert', label: 'Upsert', help: 'Update the rows that match by key, append the rest.' },
-  { value: 'replace', label: 'Replace', help: 'Clear this dataset, then load the file exactly as it stands.' },
+  { value: 'replace', label: 'Replace', help: 'Archive current rows and load the entire validated file.' },
 ]
 
 // ---------------------------------------------------------------- filters
@@ -404,7 +406,7 @@ export const getOverview = () => api<Overview>(`${BASE}/overview`)
 export const putDataset = (id: string, patch: { name?: string; description?: string; status?: DatasetStatus; access_mode?: AccessMode }) =>
   api<Dataset>(`${BASE}/datasets/${id}`, { method: 'PUT', body: body(patch) })
 
-export const putSchema = (id: string, payload: { columns: DraftColumn[] }) =>
+export const putSchema = (id: string, payload: { columns: DraftColumn[]; expected_schema_version: number; metadata: { name: string; description: string; access_mode: AccessMode } }) =>
   api<Dataset>(`${BASE}/datasets/${id}/schema`, { method: 'PUT', body: body(payload) })
 
 export const listDeleted = () => api<DeletedDataset[]>(`${BASE}/datasets/deleted`)
@@ -420,17 +422,9 @@ export function exportPath(datasetId: string, format: 'csv' | 'xlsx', query: Row
   return `${BASE}/datasets/${datasetId}/export/${format}?q=${encodeURIComponent(JSON.stringify(query))}`
 }
 
-/** Every row of the current view, paged — used for the client-side PDF export. */
-export async function fetchAllRows(datasetId: string, query: RowsQuery, cap = 5000): Promise<Row[]> {
-  const rows: Row[] = []
-  let page = 1
-  for (;;) {
-    const result = await queryRows(datasetId, { ...query, page, page_size: 1000 })
-    rows.push(...result.items)
-    if (rows.length >= result.total || page >= result.pages || rows.length >= cap) break
-    page += 1
-  }
-  return rows.slice(0, cap)
+/** Server-authorized, bounded printable view. */
+export function fetchAllRows(datasetId: string, query: RowsQuery): Promise<Row[]> {
+  return api<Row[]>(`${BASE}/datasets/${datasetId}/export/print`, { method: 'POST', body: body(query) })
 }
 
 export function previewImport(
@@ -506,11 +500,8 @@ export const runMatch = (datasetId: string, column: string) =>
     method: 'POST', body: body({ column }),
   })
 
-export const deleteRow = (datasetId: string, rowId: string) =>
-  api<void>(`${BASE}/datasets/${datasetId}/rows/${rowId}`, { method: 'DELETE' })
-
-export const restoreRow = (datasetId: string, rowId: string) =>
-  api<Row>(`${BASE}/datasets/${datasetId}/rows/${rowId}/restore`, { method: 'POST' })
+export const restoreRow = (datasetId: string, rowId: string, revision: number) =>
+  api<Row>(`${BASE}/datasets/${datasetId}/rows/${rowId}/restore?expected_revision=${revision}`, { method: 'POST' })
 
 /** Pickers for the manual link step — only what the caller may already read. */
 export async function searchEntities(target: Exclude<LinkTarget, ''>, term: string): Promise<{ id: string; label: string; sub: string }[]> {

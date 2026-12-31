@@ -68,7 +68,7 @@ export default function CustomDataGrid() {
   useEffect(() => { setGridTheme(themeQuartz.withParams(gridThemeParams(mode))) }, [mode])
 
   const query: RowsQuery = useMemo(() => ({
-    page, page_size: pageSize, search, filters, filter_logic: logic, sorts, include_deleted: includeDeleted,
+    page, page_size: pageSize, search, filters, filter_logic: logic, sorts, include_deleted: includeDeleted, deleted_only: includeDeleted,
   }), [page, pageSize, search, filters, logic, sorts, includeDeleted])
 
   const load = useCallback(async () => {
@@ -120,7 +120,7 @@ export default function CustomDataGrid() {
             ? (a, b) => String(a ?? '').localeCompare(String(b ?? ''))
             : undefined,
       }))
-    const linkCol: ColDef<Row> | null = can('custom-data:update') && linkColumns.length
+    const linkCol: ColDef<Row> | null = dataset?.status !== 'archived' && can('custom-data:update') && linkColumns.length
       ? {
           field: '__links' as never, headerName: 'MATCHED', width: 130, sortable: false, filter: false,
           cellRenderer: ({ data }: { data: Row }) => {
@@ -141,7 +141,7 @@ export default function CustomDataGrid() {
         : null,
     }
     return [...valueCols, ...(linkCol ? [linkCol] : []), actions]
-  }, [columns, hidden, can, linkColumns])
+  }, [columns, hidden, can, linkColumns, dataset?.status])
 
   // Server-side sorting: ag-grid's sort model IS the query's sort list.
   const onSortChanged = () => {
@@ -201,13 +201,15 @@ export default function CustomDataGrid() {
       subtitle={dataset.description || `${dataset.row_count.toLocaleString()} rows · ${dataset.column_count} columns · ${dataset.status}`}
       action={<Box display="flex" gap={.75} flexWrap="wrap">
         <Button size="small" startIcon={<ArrowBackRounded sx={{ fontSize: 16 }}/>} onClick={() => navigate('/backdated')}>Overview</Button>
+        {can('custom-data:restore') && <Button size="small"
+          onClick={() => navigate(`/backdated/datasets/${dataset.id}/deleted`)}>Deleted rows</Button>}
         {can('custom-data:update') && <Button size="small" variant="outlined" startIcon={<TuneRounded sx={{ fontSize: 16 }}/>}
           onClick={() => navigate(`/backdated/datasets/${dataset.id}/design`)}>Design</Button>}
-        {can('custom-data:import') && <Button size="small" variant="outlined" startIcon={<CloudUploadOutlined sx={{ fontSize: 16 }}/>}
+        {dataset.status !== 'archived' && can('custom-data:import') && <Button size="small" variant="outlined" startIcon={<CloudUploadOutlined sx={{ fontSize: 16 }}/>}
           onClick={() => navigate(`/backdated/datasets/${dataset.id}/import`)}>Import</Button>}
-        {can('custom-data:create') && <Button size="small" variant="outlined" startIcon={<ContentPasteRounded sx={{ fontSize: 16 }}/>}
+        {dataset.status !== 'archived' && can('custom-data:create') && <Button size="small" variant="outlined" startIcon={<ContentPasteRounded sx={{ fontSize: 16 }}/>}
           onClick={() => setPasteOpen(true)}>Paste rows</Button>}
-        {can('custom-data:create') && <Button size="small" variant="contained" startIcon={<AddRounded sx={{ fontSize: 16 }}/>}
+        {dataset.status !== 'archived' && can('custom-data:create') && <Button size="small" variant="contained" startIcon={<AddRounded sx={{ fontSize: 16 }}/>}
           onClick={() => setRail({ row: null, mode: 'new' })}>Add row</Button>}
       </Box>}
     />
@@ -226,11 +228,11 @@ export default function CustomDataGrid() {
         <Box flex={1}/>
         <Button size="small" startIcon={<ViewColumnOutlined sx={{ fontSize: 16 }}/>}
           onClick={event => setColumnsMenu(event.currentTarget)}>Columns</Button>
-        <Button size="small" startIcon={<DownloadRounded sx={{ fontSize: 16 }}/>} disabled={Boolean(exporting)}
+        <Button size="small" startIcon={<DownloadRounded sx={{ fontSize: 16 }}/>} disabled={!can('custom-data:export') || Boolean(exporting)}
           onClick={event => setExportMenu(event.currentTarget)}>
           {exporting ? <CircularProgress size={14}/> : 'Export'}
         </Button>
-        {firstLinkColumn && <Button size="small" startIcon={<LinkRounded sx={{ fontSize: 16 }}/>}
+        {dataset.status !== 'archived' && firstLinkColumn && <Button size="small" startIcon={<LinkRounded sx={{ fontSize: 16 }}/>}
           onClick={() => { setLinkColumnKey(firstLinkColumn.key); setEntitiesOpen(true) }}>
           Entities
         </Button>}
@@ -319,7 +321,7 @@ export default function CustomDataGrid() {
       row={rail.row}
       mode={rail.mode}
       onClose={() => setRail(null)}
-      onChanged={() => { void load() }}
+      onChanged={row => { setRail({ row, mode: 'view' }); void load() }}
       onDeleted={() => { void load() }}
     />}
 

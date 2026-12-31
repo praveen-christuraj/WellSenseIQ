@@ -288,13 +288,14 @@ def test_manual_rows_grid_and_soft_delete():
 
         # Edit, soft-delete (recycle bin), restore.
         updated = client.put(f"{BASE}/datasets/{dataset_id}/rows/{row_id}", headers=headers, json={
+            "expected_revision": created.json()["revision"],
             "values": {"well_name": "Alpha", "spud_date": "2016-03-14", "planned_days": "47",
                        "remarks": "revised"},
         })
         assert updated.status_code == 200, updated.text
         assert updated.json()["values"]["planned_days"] == 47
 
-        assert client.delete(f"{BASE}/datasets/{dataset_id}/rows/{row_id}", headers=headers).status_code == 204
+        assert client.delete(f"{BASE}/datasets/{dataset_id}/rows/{row_id}?expected_revision=2", headers=headers).status_code == 204
         after_delete = client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()
         assert after_delete["row_count"] == 1
         visible = client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=headers, json={}).json()
@@ -304,7 +305,7 @@ def test_manual_rows_grid_and_soft_delete():
         }).json()
         assert with_deleted["total"] == 2
 
-        restored = client.post(f"{BASE}/datasets/{dataset_id}/rows/{row_id}/restore", headers=headers)
+        restored = client.post(f"{BASE}/datasets/{dataset_id}/rows/{row_id}/restore?expected_revision=3", headers=headers)
         assert restored.status_code == 200, restored.text
         assert client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()["row_count"] == 2
 
@@ -325,8 +326,15 @@ def test_schema_is_frozen_once_the_dataset_holds_rows():
         dataset = make_dataset(client, headers, name="Schema Rules", columns=COLUMNS)
         dataset_id = dataset["id"]
 
+        stale = client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "expected_schema_version": dataset["schema_version"] + 1,
+            "metadata": {"name": "Uncommitted"}, "columns": COLUMNS,
+        })
+        assert stale.status_code == 409
+        assert client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()["name"] == dataset["name"]
         # A draft with no rows may change anything.
         renamed = client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "expected_schema_version": client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()["schema_version"],
             "columns": [
                 {"key": "well_name", "label": "Well Name", "data_type": "text", "required": True, "is_key": True},
                 {"key": "spud_date", "label": "Spud Date", "data_type": "date"},
@@ -337,6 +345,7 @@ def test_schema_is_frozen_once_the_dataset_holds_rows():
 
         # Put the full set back, then add a row.
         assert client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "expected_schema_version": client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()["schema_version"],
             "columns": COLUMNS,
         }).status_code == 200
         assert client.post(f"{BASE}/datasets/{dataset_id}/rows", headers=headers, json={
@@ -346,6 +355,7 @@ def test_schema_is_frozen_once_the_dataset_holds_rows():
         # With rows: keys and types are frozen, columns cannot be dropped,
         # but labels, order, visibility and new columns stay editable.
         frozen = client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "expected_schema_version": client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()["schema_version"],
             "columns": [
                 {"key": "well_name", "label": "Well", "data_type": "number", "required": True, "is_key": True},
                 {"key": "spud_date", "label": "Spud Date", "data_type": "date"},
@@ -357,11 +367,13 @@ def test_schema_is_frozen_once_the_dataset_holds_rows():
         assert "cannot change while the dataset holds rows" in frozen.json()["detail"]
 
         dropped = client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "expected_schema_version": client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()["schema_version"],
             "columns": COLUMNS[:3],
         })
         assert dropped.status_code == 409
 
         edited = client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "expected_schema_version": client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()["schema_version"],
             "columns": [
                 {"key": "remarks", "label": "Notes", "data_type": "text", "default_visible": False},
                 {"key": "well_name", "label": "Well", "data_type": "text", "required": True, "is_key": True},
@@ -376,6 +388,7 @@ def test_schema_is_frozen_once_the_dataset_holds_rows():
 
         # A number column cannot become a link column.
         bad_link = client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "expected_schema_version": client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()["schema_version"],
             "columns": [
                 {"key": "well_name", "label": "Well", "data_type": "text", "required": True, "is_key": True},
                 {"key": "spud_date", "label": "Spud Date", "data_type": "date"},
@@ -543,6 +556,7 @@ def test_import_rejects_unknown_modes_and_bad_files():
 
         # Update needs a key column: strip is_key first.
         assert client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "expected_schema_version": client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()["schema_version"],
             "columns": [
                 {"key": "well_name", "label": "Well", "data_type": "text", "required": True},
                 {"key": "spud_date", "label": "Spud Date", "data_type": "date"},
@@ -979,13 +993,14 @@ def test_composite_business_key_uniqueness():
         rows = client.post(f"{BASE}/datasets/{dataset_id}/rows/query", headers=headers, json={}).json()["items"]
         second = next(row for row in rows if row["values"]["line_id"] == "L2")
         clash = client.put(f"{BASE}/datasets/{dataset_id}/rows/{second['id']}", headers=headers, json={
+            "expected_revision": second["revision"],
             "values": {"well_code": "W1", "svc_date": "2016-03-14", "line_id": "L1", "qty": "2"},
         })
         assert clash.status_code == 409
 
         # Deleting frees the key (the DB index is partial over active rows).
         assert client.delete(
-            f"{BASE}/datasets/{dataset_id}/rows/{first.json()['id']}", headers=headers,
+            f"{BASE}/datasets/{dataset_id}/rows/{first.json()['id']}?expected_revision=1", headers=headers,
         ).status_code == 204
         assert add("L1").status_code == 201
 
@@ -1297,6 +1312,7 @@ def test_import_idempotency_replay_and_stale_preview_rejection():
         ]
         columns.append({"key": "extra", "label": "Extra", "data_type": "text"})
         saved = client.put(f"{BASE}/datasets/{dataset_id}/schema", headers=headers, json={
+            "expected_schema_version": client.get(f"{BASE}/datasets/{dataset_id}", headers=headers).json()["schema_version"],
             "columns": columns,
         })
         assert saved.status_code == 200, saved.text
@@ -1394,16 +1410,22 @@ def test_reporting_dictionary_extract_and_tombstones():
         assert fields["planned_days"]["semantic"] == "quantity"
         assert "row_id" in body["system_fields"]
 
+        assert client.get(f"{BASE}/datasets/{dataset_id}/reporting/extract", headers=owner).status_code == 409
+        publication = client.put(f"{BASE}/datasets/{dataset_id}/reporting/publication", headers=owner,
+                                 json={"publish": True, "expected_schema_version": body["schema_version"]})
+        assert publication.status_code == 200, publication.text
         # Bounded paging with the (since, cursor) high-water mark.
         seen: list[dict] = []
-        since, cursor = "", ""
+        since, cursor, through = "", "", ""
         for _ in range(5):
             page = client.get(
                 f"{BASE}/datasets/{dataset_id}/reporting/extract", headers=owner,
-                params={"since": since, "cursor": cursor, "limit": 2},
+                params={"since": since, "cursor": cursor, "through": through, "limit": 2},
             )
             assert page.status_code == 200, page.text
             payload = page.json()
+            assert not through or payload["through"] == through
+            through = payload["through"]
             seen.extend(payload["rows"])
             since, cursor = payload["next_since"] or "", payload["next_cursor"]
             if not payload["has_more"]:
@@ -1420,7 +1442,7 @@ def test_reporting_dictionary_extract_and_tombstones():
         ).status_code == 404
         row_id = w1["row_id"]
         assert client.delete(
-            f"{BASE}/datasets/{dataset_id}/rows/{row_id}", headers=owner,
+            f"{BASE}/datasets/{dataset_id}/rows/{row_id}?expected_revision={w1['revision']}", headers=owner,
         ).status_code == 204
         live = client.get(
             f"{BASE}/datasets/{dataset_id}/reporting/extract", headers=owner,
@@ -1432,6 +1454,11 @@ def test_reporting_dictionary_extract_and_tombstones():
         ).json()
         dead = [row for row in tomb["rows"] if row["is_deleted"]]
         assert len(dead) == 1 and dead[0]["row_id"] == row_id
+        path = f"{BASE}/datasets/{dataset_id}"
+        assert client.put(path, headers=owner, json={"status": "archived"}).is_success
+        assert client.get(f"{path}/reporting/extract", headers=owner).status_code == 409
+        assert client.put(path, headers=owner, json={"status": "active"}).is_success
+        assert client.get(f"{path}/reporting/extract", headers=owner).status_code == 409
 
 
 def test_row_history_reports_provenance_and_changes():
@@ -1448,6 +1475,7 @@ def test_row_history_reports_provenance_and_changes():
         assert created.status_code == 201, created.text
         row_id = created.json()["id"]
         updated = client.put(f"{BASE}/datasets/{dataset_id}/rows/{row_id}", headers=headers, json={
+            "expected_revision": created.json()["revision"],
             "values": {"well_name": "W1", "spud_date": "2016-03-15"},
         })
         assert updated.status_code == 200, updated.text
@@ -1528,7 +1556,7 @@ def test_replacement_is_atomic_stale_safe_and_recoverable(monkeypatch):
 
         upload(client, headers, dataset_id, file(["A", "1"], ["B", "2"]))
         old, deleted = grid()
-        assert client.delete(f"{path}/rows/{deleted['id']}", headers=headers).is_success
+        assert client.delete(f"{path}/rows/{deleted['id']}?expected_revision={deleted['revision']}", headers=headers).is_success
         bad = file(["C", "3"], ["D", "bad"])
         assert replace(bad, preview(bad)).status_code == 409
         assert grid()[0]["id"] == old["id"]
@@ -1539,7 +1567,7 @@ def test_replacement_is_atomic_stale_safe_and_recoverable(monkeypatch):
             patch.setattr(imports, "PREVIEW_SECONDS", -1)
             assert replace(content, review).status_code == 409
         assert client.put(f"{path}/rows/{old['id']}", headers=headers,
-                            json={"values": {"remarks": "edited"}}).is_success
+                            json={"expected_revision": old["revision"], "values": {"remarks": "edited"}}).is_success
         assert replace(content, review).status_code == 409
         review = preview(content)
         success = replace(content, review)
@@ -1558,7 +1586,53 @@ def test_replacement_is_atomic_stale_safe_and_recoverable(monkeypatch):
             assert db.get(CustomDatasetRow, deleted["id"]).is_deleted
         again = replace(content, preview(content)).json()
         assert client.put(f"{path}/rows/{grid()[0]['id']}", headers=headers,
-                            json={"values": {"remarks": "later"}}).is_success
+                            json={"expected_revision": grid()[0]["revision"], "values": {"remarks": "later"}}).is_success
         assert not any(item["recoverable"] for item in client.get(f"{path}/imports", headers=headers).json()["items"])
         assert client.post(f"{path}/imports/{again['import_id']}/restore", headers=headers).status_code == 409
         assert grid()[0]["values"]["remarks"] == "later"
+
+
+def test_paste_lifecycle_and_revision_guards():
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset = make_dataset(client, headers, columns=[{**COLUMNS[0], "link_target": "wells"}, *COLUMNS[1:]])
+        path = f"{BASE}/datasets/{dataset['id']}"
+        payload = {"expected_schema_version": dataset["schema_version"], "token": "clipboard-123456",
+                   "rows": [{"well_name": "A", "planned_days": "1.12345678"},
+                            {"well_name": "B", "planned_days": "bad"}]}
+
+        def paste():
+            return client.post(f"{path}/rows/paste", headers=headers, json=payload)
+
+        assert paste().status_code == 409
+        assert client.get(path, headers=headers).json()["row_count"] == 0
+        payload["rows"][1]["planned_days"] = "0"
+        result = paste()
+        assert result.status_code == 200, result.text
+        assert paste().json()["replayed"]
+        assert client.get(path, headers=headers).json()["row_count"] == 2
+        import io
+        from openpyxl import load_workbook
+
+        query = {"search": "A", "page_size": 1}
+        printed = client.post(f"{path}/export/print", headers=headers, json=query)
+        assert printed.status_code == 200 and len(printed.json()) == 1
+        assert printed.json()[0]["values"]["planned_days"] == 1.12345678
+        csv = client.get(f"{path}/export/csv", headers=headers, params={"q": json.dumps(query)})
+        assert "1.12345678" in csv.text and len(csv.text.splitlines()) == 2
+        excel = client.get(f"{path}/export/xlsx", headers=headers, params={"q": json.dumps(query)})
+        assert load_workbook(io.BytesIO(excel.content)).active["C2"].value == 1.12345678
+        row = client.post(f"{path}/rows/query", headers=headers, json={}).json()["items"][0]
+        url = f"{path}/rows/{row['id']}"
+        assert client.put(url, headers=headers, json={"values": {"remarks": "missing revision"}}).status_code == 409
+        assert client.delete(url, headers=headers, params={"expected_revision": 9}).status_code == 409
+        assert client.delete(url, headers=headers, params={"expected_revision": row["revision"]}).status_code == 204
+        deleted = client.post(f"{path}/rows/query", headers=headers, json={"deleted_only": True}).json()
+        assert deleted["total"] == 1 and deleted["items"][0]["id"] == row["id"]
+        assert client.post(f"{url}/restore?expected_revision=1", headers=headers).status_code == 409
+        assert client.put(path, headers=headers, json={"status": "archived"}).is_success
+        assert paste().status_code == 409
+        assert client.post(f"{path}/match", headers=headers, json={"column": "well_name"}).status_code == 409
+        assert client.put(path, headers=headers, json={"name": "changed", "status": "active"}).status_code == 409
+        assert client.put(path, headers=headers, json={"status": "active"}).is_success
+        assert client.put(path, headers=headers, json={"status": "draft"}).status_code == 409

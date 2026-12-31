@@ -63,10 +63,6 @@ class ColumnOut(ColumnIn):
     position: int
 
 
-class SchemaPut(_Strict):
-    columns: list[ColumnIn] = Field(min_length=1)
-
-
 # --------------------------------------------------------------------------
 # Datasets
 # --------------------------------------------------------------------------
@@ -95,6 +91,23 @@ class DatasetUpdate(_Strict):
     @classmethod
     def trim_text(cls, value: Any) -> Any:
         return _trim(value)
+
+
+class SchemaPut(_Strict):
+    expected_schema_version: int = Field(ge=1)
+    metadata: DatasetUpdate | None = None
+    columns: list[ColumnIn] = Field(min_length=1)
+
+
+class PasteIn(_Strict):
+    rows: list[dict[str, str]] = Field(min_length=1, max_length=500)
+    expected_schema_version: int = Field(ge=1)
+    token: str = Field(min_length=12, max_length=90, pattern=r"^[a-zA-Z0-9_-]+$")
+
+
+class PublicationIn(_Strict):
+    publish: bool
+    expected_schema_version: int = Field(ge=1)
 
 
 class ImportSummary(_Strict):
@@ -182,6 +195,7 @@ class SortIn(_Strict):
 
 
 class RowsQuery(_Strict):
+    deleted_only: bool = False
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=50, ge=1, le=1000)
     search: str = Field(default="", max_length=200)
@@ -192,6 +206,7 @@ class RowsQuery(_Strict):
 
 
 class RowOut(_Strict):
+    replaced: bool = False
     id: str
     row_no: int
     values: dict[str, Any]
@@ -371,6 +386,7 @@ class ReportingDictionaryOut(_Strict):
 
 
 class ReportingExtractOut(_Strict):
+    through: str
     dataset_id: str
     dataset_slug: str
     schema_version: int

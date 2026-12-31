@@ -117,7 +117,7 @@ export function DetailRail({ dataset, row, mode, onClose, onChanged, onDeleted }
     if (!row) return
     setBusy(true); setError('')
     try {
-      await api(`/custom-data/datasets/${dataset.id}/rows/${row.id}`, { method: 'DELETE' })
+      await api(`/custom-data/datasets/${dataset.id}/rows/${row.id}?expected_revision=${row.revision}`, { method: 'DELETE' })
       onDeleted()
       onClose()
     } catch (caught) {
@@ -131,7 +131,7 @@ export function DetailRail({ dataset, row, mode, onClose, onChanged, onDeleted }
     if (!row) return
     setBusy(true); setError('')
     try {
-      const restored = await api<Row>(`/custom-data/datasets/${dataset.id}/rows/${row.id}/restore`, { method: 'POST' })
+      const restored = await api<Row>(`/custom-data/datasets/${dataset.id}/rows/${row.id}/restore?expected_revision=${row.revision}`, { method: 'POST' })
       onChanged(restored)
       onClose()
     } catch (caught) {
@@ -223,11 +223,11 @@ export function DetailRail({ dataset, row, mode, onClose, onChanged, onDeleted }
             {mode === 'edit' && <Button disabled={busy} onClick={() => setEditing(false)}>Cancel</Button>}
           </>
         : <>
-            {can('custom-data:update') && <Button variant="outlined" startIcon={<EditOutlined/>}
+            {dataset.status !== 'archived' && !row?.is_deleted && can('custom-data:update') && <Button variant="outlined" startIcon={<EditOutlined/>}
               onClick={() => setEditing(true)}>Edit</Button>}
-            {row?.id && can('custom-data:delete') && !row.is_deleted && <Button color="error" startIcon={<DeleteOutlineRounded/>}
+            {dataset.status !== 'archived' && row?.id && !row.replaced && can('custom-data:delete') && !row.is_deleted && <Button color="error" startIcon={<DeleteOutlineRounded/>}
               disabled={busy} onClick={() => { void remove() }}>Delete</Button>}
-            {row?.id && can('custom-data:restore') && row.is_deleted && <Button startIcon={<RestoreRounded/>}
+            {dataset.status !== 'archived' && row?.id && !row.replaced && can('custom-data:restore') && row.is_deleted && <Button startIcon={<RestoreRounded/>}
               disabled={busy} onClick={() => { void restore() }}>Restore</Button>}
           </>}
     </Box>

@@ -2,19 +2,13 @@ import { useCallback, useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   Alert, Box, Button, Chip, CircularProgress, IconButton, Paper, Table, TableBody, TableCell, TableHead, TableRow,
-  Tooltip, Typography,
+  TablePagination, Tooltip, Typography,
 } from '@mui/material'
-import { ArrowBackRounded, DeleteForeverRounded, RestoreRounded } from '@mui/icons-material'
-import { api } from '../lib/api'
+import { ArrowBackRounded, RestoreRounded } from '@mui/icons-material'
 import { useAuth } from '../context/AuthContext'
 import { PageHeading } from '../components/Common'
 import { formatValue, getDataset, queryRows, restoreRow, type Column, type Row } from '../lib/customData'
 
-/**
- * Deleted entries (§5.5, figure 06): a protected place, visible only with
- * delete rights, where a row is recoverable — until someone purges it for
- * good. Deleting a row never removes a well, rig or block.
- */
 export default function CustomDataDeleted() {
   const { datasetId = '' } = useParams()
   const { can } = useAuth()
@@ -27,27 +21,32 @@ export default function CustomDataDeleted() {
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
 
+  const [page, setPage] = useState(0)
+  const [size, setSize] = useState(50)
+  const [total, setTotal] = useState(0)
+  const [archived, setArchived] = useState(false)
   const load = useCallback(async () => {
     setLoading(true); setError('')
     try {
       const [meta, deleted] = await Promise.all([
         getDataset(datasetId),
         queryRows(datasetId, {
-          page: 1, page_size: 100, search: '', filters: [], filter_logic: 'AND',
+          page: page + 1, page_size: size, deleted_only: true, search: '', filters: [], filter_logic: 'AND',
           sorts: [], include_deleted: true,
         }),
       ])
       setColumns(meta.columns)
       setDatasetName(meta.name)
-      // The API has no deleted-only mode: include_deleted returns both sides,
-      // so this page keeps only the ones carrying the tombstone.
-      setRows(deleted.items.filter(item => item.is_deleted))
+      setArchived(meta.status === 'archived')
+      setTotal(deleted.total)
+      setRows(deleted.items)
+      if (page && !deleted.items.length) setPage(page - 1)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Deleted entries could not be loaded')
     } finally {
       setLoading(false)
     }
-  }, [datasetId])
+  }, [datasetId, page, size])
 
   useEffect(() => { void load() }, [load])
 
@@ -56,7 +55,7 @@ export default function CustomDataDeleted() {
   const restore = async (row: Row) => {
     setBusy(row.id); setError('')
     try {
-      await restoreRow(datasetId, row.id)
+      await restoreRow(datasetId, row.id, row.revision)
       setNotice('Row restored — it is back in the grid.')
       void load()
     } catch (caught) {
@@ -66,28 +65,11 @@ export default function CustomDataDeleted() {
     }
   }
 
-  const purge = async (row: Row) => {
-    const preview = previewColumns.map(column => `${column.label}: ${formatValue(column, row.values[column.key])}`).join('\n')
-    const message = 'Purge this row permanently?\n\nThe row and its values are removed from the workspace for good. '
-      + 'No well, rig or block is touched by this action.'
-    if (!window.confirm(`${message}\n\n${preview}`)) return
-    setBusy(row.id); setError('')
-    try {
-      await api(`/custom-data/datasets/${datasetId}/rows/${row.id}/permanent`, { method: 'DELETE' })
-      setNotice('Row purged permanently.')
-      void load()
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'The row could not be purged')
-    } finally {
-      setBusy('')
-    }
-  }
-
   return <>
     <PageHeading
       eyebrow="Backdated records"
       title={`Deleted entries — ${datasetName}`}
-      subtitle="Rows removed from this dataset rest here. Restore brings them back with their values intact; purge removes them for good and asks for confirmation with the row's values shown."
+      subtitle="Rows removed from this dataset rest here. Recover replaced batches through Import history."
       action={<Button size="small" startIcon={<ArrowBackRounded sx={{ fontSize: 16 }}/>}
         onClick={() => navigate(`/backdated/datasets/${datasetId}`)}>Back to grid</Button>}
     />
@@ -95,13 +77,13 @@ export default function CustomDataDeleted() {
     {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
     {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
 
-    {!can('custom-data:delete') && <Alert severity="info" sx={{ mb: 2 }}>
-      You can see what was deleted, but restoring and purging need the delete permission.
+    {(archived || !can('custom-data:restore')) && <Alert severity="info" sx={{ mb: 2 }}>
+      Restoring requires an editable dataset and restore permission.
     </Alert>}
 
     <Paper sx={{ p: 1.5 }}>
       <Typography fontSize={12.5} fontWeight={700} mb={1}>
-        {rows.length === 0 ? 'NO DELETED ROWS' : `${rows.length} DELETED ROW${rows.length === 1 ? '' : 'S'} (newest first)`}
+        {rows.length === 0 ? 'NO DELETED ROWS' : `${rows.length} DELETED ROW${rows.length === 1 ? '' : 'S'} on this page`}
       </Typography>
       {loading
         ? <Box py={5} display="grid" sx={{ placeItems: 'center' }}><CircularProgress size={24}/></Box>
@@ -134,7 +116,7 @@ export default function CustomDataDeleted() {
                       </Typography>
                     </TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                      {can('custom-data:restore') && <Tooltip title="Restore this row">
+                      {!archived && !row.replaced && can('custom-data:restore') && <Tooltip title="Restore this row">
                         <span>
                           <IconButton size="small" disabled={busy === row.id}
                             onClick={() => { void restore(row) }}>
@@ -142,14 +124,7 @@ export default function CustomDataDeleted() {
                           </IconButton>
                         </span>
                       </Tooltip>}
-                      {can('custom-data:delete') && <Tooltip title="Purge permanently">
-                        <span>
-                          <IconButton size="small" color="error" disabled={busy === row.id}
-                            onClick={() => { void purge(row) }}>
-                            <DeleteForeverRounded sx={{ fontSize: 17 }}/>
-                          </IconButton>
-                        </span>
-                      </Tooltip>}
+                      {row.replaced && <Chip size="small" label="Replaced"/>}
                     </TableCell>
                   </TableRow>)}
                 </TableBody>
@@ -157,11 +132,14 @@ export default function CustomDataDeleted() {
             </Box>}
       <Box display="flex" gap={1} mt={1} alignItems="center" flexWrap="wrap">
         <Chip size="small" variant="outlined" label="restore keeps every value"/>
-        <Chip size="small" variant="outlined" color="warning" label="purge is final and confirmed"/>
+
         <Typography fontSize={11.5} color="text.secondary">
           Deleting never touches the well, rig or block a row was matched to.
         </Typography>
       </Box>
+      <TablePagination component="div" count={total} page={page} rowsPerPage={size}
+        rowsPerPageOptions={[20, 50, 100]} onPageChange={(_, next) => setPage(next)}
+        onRowsPerPageChange={event => { setSize(Number(event.target.value)); setPage(0) }}/>
     </Paper>
   </>
 }

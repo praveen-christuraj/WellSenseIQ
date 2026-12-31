@@ -1187,6 +1187,7 @@ digraph WellSenseIQ {
   "backend/app/services/custom_data_import.py" -> "backend/app/core/spreadsheets.py";
   "backend/app/services/custom_data_import.py" -> "backend/app/models/__init__.py";
   "backend/app/services/custom_data_import.py" -> "backend/app/models/custom_data.py";
+  "backend/app/services/custom_data_import.py" -> "backend/app/schemas/custom_data.py";
   "backend/app/services/custom_data_import.py" -> "backend/app/services/__init__.py";
   "backend/app/services/custom_data_import.py" -> "backend/app/services/custom_data.py";
   "backend/app/services/daily_cost.py" -> "backend/app/core/precision.py";
@@ -2609,7 +2610,6 @@ digraph WellSenseIQ {
   "frontend/src/pages/CostingSets.tsx" -> "frontend/src/lib/time.ts";
   "frontend/src/pages/CustomDataDeleted.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/pages/CustomDataDeleted.tsx" -> "frontend/src/context/AuthContext.tsx";
-  "frontend/src/pages/CustomDataDeleted.tsx" -> "frontend/src/lib/api.ts";
   "frontend/src/pages/CustomDataDeleted.tsx" -> "frontend/src/lib/customData.ts";
   "frontend/src/pages/CustomDataDesigner.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/pages/CustomDataDesigner.tsx" -> "frontend/src/components/custom-data/ColumnBuilder.tsx";

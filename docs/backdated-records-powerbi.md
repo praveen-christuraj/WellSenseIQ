@@ -7,6 +7,12 @@ secret** in this design: Power BI (or any HTTP client) refreshes by calling
 the extract endpoints with a normal signed-in user's token, so workspace
 isolation and dataset grants are enforced by the same checks as the grid.
 
+## Publication from API 0.52.0
+
+The dictionary remains available for review. Extraction requires an active dataset with its current schema published. Existing drafts require explicit approval before their first extract. Use **Backdated records → Design → Publish for reporting**. The API requires dataset write access, `custom-data:export` and `custom-data:publish-reporting`. The designer page also requires `custom-data:update`.
+
+Send `PUT /api/v1/custom-data/datasets/{dataset_id}/reporting/publication` with `{"publish":true,"expected_schema_version":2}` using the actual version from the dictionary. Send false to withdraw. Archiving, soft deletion and design saves withdraw publication. Restoring or reactivating does not republish. Treat HTTP 409 on an unpublished extract as a signal to suspend refresh and review the current contract. Existing grid exports and Report Builder retain their own access checks.
+
 ## The flat projection
 
 One projected row = one logical record (one dataset row). Columns are stable
@@ -42,7 +48,7 @@ the `custom-data:export` permission plus read access to the dataset
   dataset identity, schema version, reporting status, and per-field
   `key, label, data_type, semantic, unit, currency, required, nullable,
   is_key, is_record_date, link_target, agg_hint, decimals, position`.
-- `GET /datasets/{dataset_id}/reporting/extract?since=&cursor=&limit=&include_deleted=`
+- `GET /datasets/{dataset_id}/reporting/extract?since=&cursor=&through=&limit=&include_deleted=`
   — one bounded page of the projection (default 1,000 rows, hard cap 5,000).
 
 ## Incremental refresh protocol
@@ -51,9 +57,11 @@ Rows are ordered deterministically by `(updated_at, row_id)`. A refresh:
 
 1. Calls the extract with the previous page's `next_since` + `next_cursor`
    (both empty for a full refresh).
-2. Upserts returned rows by `row_id`.
+2. Upserts returned rows by `row_id`. Keep the first response’s UTC `through` value on subsequent requests in this refresh. URL-encode the timestamp, including any plus sign. Omit it on the first page of the next refresh. Use the same deletion option across all pages. Check the schema version on each page and restart if it changes.
 3. Repeats while `has_more` is true, then stores the last `next_since` /
    `next_cursor` pair as the high-water mark.
+
+The upper bound limits the refresh window. It does not preserve past row versions. An edit made after the cutoff can move a pending row into the next refresh. For a point-in-time reconciliation, pause writes or use a verified database snapshot.
 
 Backdated inserts are discoverable because `updated_at` is the change clock,
 not the business date: a 2016 spud imported today still surfaces, in order,

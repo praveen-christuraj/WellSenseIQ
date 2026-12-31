@@ -1042,3 +1042,7 @@ Do not reintroduce petrol/brass values (`#0F5C64`, `#5FB4BB`, `#D3AC6A`, `#A87B2
 ### Backdated Records recovery (API 0.51.0)
 
 Keep legacy conversion explicit and atomic per dataset. Preserve typed nulls and archived replacement rows. Replacement previews expire after 15 minutes. Undo requires unchanged dataset state and import, replace and restore permissions. See docs/reviews/well-cost-closeout-implementation/STAGE-3.md.
+
+### Backdated Records lifecycle and reporting (API 0.52.0)
+
+Deploy the frontend and backend together. Schema saves use expected_schema_version and can include metadata atomically. Updates, deletes and restores require expected_revision. Clipboard paste uses one atomic create-only batch of up to 500 rows. CSV and XLSX use bounded fetches and spooled output. Printable views reject results above 1,000 rows. Archiving or deleting a dataset and saving its design withdraw BI publication. See docs/backdated-records-powerbi.md for the publication and refresh contract.

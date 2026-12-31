@@ -49,6 +49,7 @@ from app.services.custom_data import (
     _json_values,
     _require_editable,
     _require_replace_right,
+    _sync_row_links,
     _typed_row_values,
     _write_cells,
     actor_name,
@@ -512,9 +513,9 @@ def _replayed_result(batch: CustomDatasetImport) -> dict:
     }
 
 
-def commit(db, user, dataset_id, filename, content, payload, request=None):
+def commit(db, user, dataset_id, filename, content, payload, request=None, *, clipboard=False):
     try:
-        return _commit_import(db, user, dataset_id, filename, content, payload, request)
+        return _commit_import(db, user, dataset_id, filename, content, payload, request, clipboard=clipboard)
     except IntegrityError as error:
         db.rollback()
         raise HTTPException(409, "Conflicting keys or import token. No changes saved.") from error
@@ -531,6 +532,7 @@ def _commit_import(
     content: bytes,
     payload: Any,
     request: Any = None,
+    *, clipboard: bool = False,
 ) -> dict:
     dataset = _dataset_or_404(db, user, dataset_id, level="write")
     _require_editable(dataset)
@@ -672,6 +674,7 @@ def _commit_import(
         select(func.max(CustomDatasetRow.row_no)).where(CustomDatasetRow.dataset_id == dataset.id)
     ) or 0) + 1
 
+    link_stats = {"matched": 0, "ambiguous": 0, "unmatched": 0}
     for item in valid:
         clean = item["clean"]
         signature = _business_key_for(clean, columns) if key_columns else None
@@ -739,6 +742,10 @@ def _commit_import(
         db.flush()
         row.source_file_row = item["row"]
         _write_cells(db, dataset, row, clean, columns, flush=False)
+        if clipboard:
+            # Create-only paste must never rematch existing records.
+            for key, count in _sync_row_links(db, user, dataset, columns, row).items():
+                link_stats[key] += count
         next_no += 1
         inserted += 1
     db.flush()
@@ -776,9 +783,8 @@ def _commit_import(
         dataset.status = "active"
 
     link_columns = [column for column in columns if column.link_target]
-    link_stats = refresh_links_core(db, user, dataset, link_columns) if link_columns else {
-        "matched": 0, "ambiguous": 0, "unmatched": 0,
-    }
+    if link_columns and not clipboard:
+        link_stats = refresh_links_core(db, user, dataset, link_columns)
     if payload.mode == "replace":
         db.flush()
         batch.recovery_state, live = _state(db, dataset)
@@ -894,3 +900,33 @@ def list_imports(db: Session, user: Any, dataset_id: str, limit: int = 50) -> di
         ],
         "total": total,
     }
+
+
+def paste_rows(db, user, dataset_id, data, request):
+    """Create-only clipboard batch. Reuse atomic append, keys, audit and replay checks."""
+    from app.schemas.custom_data import CommitIn
+
+    dataset = _dataset_or_404(db, user, dataset_id, level="write")
+    _require_editable(dataset)
+    keys = sorted(data.rows[0])
+    columns = _columns_of(db, dataset)
+    if not keys or set(keys) - {col.key for col in columns}:
+        raise HTTPException(409, "Paste must match the dataset columns.")
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(keys)
+    for index, row in enumerate(data.rows, 2):
+        if sorted(row) != keys or not any(v.strip() for v in row.values()):
+            raise HTTPException(409, f"Row {index} is empty or has different columns.")
+        if any(col.is_key and not row.get(col.key, "").strip() for col in columns):
+            raise HTTPException(409, f"Row {index} needs a complete business key.")
+        clean, errors = validate_values(columns, row)
+        if errors:
+            details = ", ".join(f"{key}: {message}" for key, message in errors.items())
+            raise HTTPException(409, f"Row {index}: {details}")
+        if any(col.is_key for col in columns) and not _business_key_for(clean, columns):
+            raise HTTPException(409, f"Row {index} has an incomplete or oversized business key.")
+        writer.writerow([row[key] for key in keys])
+    options = CommitIn(mapping={k: k for k in keys}, expected_schema_version=data.expected_schema_version,
+                       idempotency_key=f"paste-{data.token}")
+    return commit(db, user, dataset_id, "clipboard.csv", buf.getvalue().encode(), options, request, clipboard=True)

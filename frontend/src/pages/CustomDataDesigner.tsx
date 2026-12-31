@@ -87,20 +87,36 @@ export default function CustomDataDesigner() {
     }
     return dupes
   })()
-  const canSave = can('custom-data:update') && !busy && problems.length === 0 && duplicateKeys.size === 0
+  const canSave = dataset?.status !== 'archived' && can('custom-data:schema') && can('custom-data:update') && !busy && problems.length === 0 && duplicateKeys.size === 0
     && drafts.length > 0
 
   const save = async () => {
     if (!dataset) return
     setBusy(true); setError(''); setNotice('')
     try {
-      // Rename/metadata first — the API freezes key and type changes while rows exist.
-      await putDataset(dataset.id, { name: name.trim(), description: description.trim(), access_mode: accessMode })
-      await putSchema(dataset.id, toSchema(drafts))
+      await putSchema(dataset.id, { ...toSchema(drafts), expected_schema_version: dataset.schema_version,
+        metadata: { name: name.trim(), description: description.trim(), access_mode: accessMode } })
       setNotice('Design saved.')
       await load()
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The design could not be saved')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const changeState = async (action: 'active' | 'archived' | 'publish' | 'withdraw') => {
+    const label = { active: 'Reactivate', archived: 'Archive', publish: 'Publish for reporting', withdraw: 'Withdraw reporting access for' }[action]
+    if (!dataset || !window.confirm(`${label} ${dataset.name}? This reloads the saved design and discards unsaved edits.`)) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      if (action === 'active' || action === 'archived') await putDataset(dataset.id, { status: action })
+      else await api(`/custom-data/datasets/${dataset.id}/reporting/publication`, {
+        method: 'PUT', body: JSON.stringify({ publish: action === 'publish', expected_schema_version: dataset.schema_version }),
+      })
+      await load()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Status could not be changed')
     } finally {
       setBusy(false)
     }
@@ -141,7 +157,11 @@ export default function CustomDataDesigner() {
       action={<Box display="flex" gap={.75} flexWrap="wrap">
         <Button size="small" startIcon={<ArrowBackRounded sx={{ fontSize: 16 }}/>}
           onClick={() => navigate(`/backdated/datasets/${dataset.id}`)}>Back to grid</Button>
-        {can('custom-data:import') && <Button size="small" variant="outlined" startIcon={<CloudUploadOutlined sx={{ fontSize: 16 }}/>}
+        {can('custom-data:update') && <Button size="small" disabled={busy}
+          onClick={() => void changeState(dataset.status === 'archived' ? 'active' : 'archived')}>
+          {dataset.status === 'archived' ? 'Reactivate' : 'Archive'}
+        </Button>}
+        {dataset.status !== 'archived' && can('custom-data:import') && <Button size="small" variant="outlined" startIcon={<CloudUploadOutlined sx={{ fontSize: 16 }}/>}
           onClick={() => navigate(`/backdated/datasets/${dataset.id}/import`)}>Import</Button>}
         <Button size="small" variant="contained" disabled={!canSave} startIcon={<SaveOutlined sx={{ fontSize: 16 }}/>}
           onClick={() => { void save() }}>{busy ? 'Saving…' : 'Save design'}</Button>
@@ -150,6 +170,8 @@ export default function CustomDataDesigner() {
 
     {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
     {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
+    {dataset.status === 'archived' && <Alert severity="info" sx={{ mb: 2 }}>This archive is read-only. Reactivate it to make changes.</Alert>}
+    {dataset.reporting_status === 'published' && <Alert severity="warning" sx={{ mb: 2 }}>Saving the design or archiving this dataset withdraws reporting access until you publish again.</Alert>}
     {frozen && <Alert severity="info" sx={{ mb: 2 }}>
       This dataset holds <b>{dataset.row_count.toLocaleString()} rows</b> — keys and data types are frozen from here.
       New columns can still be added, and existing ones relabelled, reordered or hidden.
@@ -235,7 +257,7 @@ export default function CustomDataDesigner() {
                 onClick={() => setGrantDrafts(previous => [...previous, { kind: 'user', id: users[0]?.id ?? '', level: 'read' }])}>
                 Add user or role
               </Button>
-              <Button size="small" variant="contained" disabled={grantsBusy} onClick={() => { void saveGrants() }}>
+              <Button size="small" variant="contained" disabled={grantsBusy || dataset.status === 'archived' || !can('custom-data:schema')} onClick={() => { void saveGrants() }}>
                 {grantsBusy ? 'Saving…' : 'Save sharing'}
               </Button>
             </Box>
@@ -251,6 +273,10 @@ export default function CustomDataDesigner() {
               {dictionary.fields.length} fields. The flat extract serves stable machine keys by
               (updated_at, row id) pages — see docs/backdated-records-powerbi.md.
             </Typography>
+            {dataset.status === 'active' && can('custom-data:publish-reporting') &&
+              <Button size="small" disabled={busy} onClick={() => void changeState(dictionary.reporting_status === 'published' ? 'withdraw' : 'publish')}>
+                {dictionary.reporting_status === 'published' ? 'Withdraw publication' : 'Publish for reporting'}
+              </Button>}
             <Button size="small" variant="outlined" startIcon={<DownloadRounded sx={{ fontSize: 15 }}/>}
               onClick={() => {
                 const blob = new Blob([JSON.stringify(dictionary, null, 2)], { type: 'application/json' })

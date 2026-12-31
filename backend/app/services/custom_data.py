@@ -22,9 +22,12 @@ import io
 import re
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
+from tempfile import SpooledTemporaryFile
 from typing import Any
 
 from fastapi import HTTPException, Response
+from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 from sqlalchemy import (
     Boolean,
     Date,
@@ -73,6 +76,7 @@ from app.services import audit
 
 # Column keys that collide with the physical row table are refused outright.
 RESERVED_KEYS = frozenset({
+    "dataset_slug", "row_id", "schema_version", "record_date", "business_key", "revision",
     "id", "row_no", "data", "dataset_id", "organization_id", "is_deleted",
     "deleted_at", "created_by", "updated_by", "created_at", "updated_at",
     "import_batch_id", "well_id", "rig_id", "block_id",
@@ -886,6 +890,8 @@ def _write_columns(
     existing: dict[str, CustomDatasetColumn],
 ) -> None:
     """Write the column set. ``existing`` maps key → live column row."""
+    has_history = bool(db.scalar(select(CustomDatasetRow.id).where(
+        CustomDatasetRow.dataset_id == dataset.id).limit(1)))
     seen_keys: set[str] = set()
     seen_links: dict[str, str] = {}
     for position, item in enumerate(columns_in):
@@ -898,7 +904,7 @@ def _write_columns(
             )
         if key in seen_keys:
             raise HTTPException(status_code=409, detail=f"Column key {key!r} is used twice.")
-        if key in RESERVED_KEYS:
+        if key in RESERVED_KEYS and key not in existing:
             raise HTTPException(status_code=409, detail=f"Column key {key!r} is reserved by the platform.")
         seen_keys.add(key)
         data_type = str(data.get("data_type") or "")
@@ -942,7 +948,7 @@ def _write_columns(
             db.add(column)
         else:
             # Keys and types freeze once rows exist (§5.2).
-            if dataset.row_count > 0 and column.data_type != data_type:
+            if has_history and column.data_type != data_type:
                 raise HTTPException(
                     status_code=409,
                     detail=f"Column {key}: the type cannot change while the dataset holds rows. Add a new column instead.",
@@ -955,6 +961,15 @@ def _write_columns(
             column.label = str(data.get("label") or key)
             column.data_type = data_type
             column.updated_at = _now()
+        if has_history and (
+            bool(data.get("is_key")) != bool(column.is_key)
+            or bool(data.get("is_record_date")) != bool(column.is_record_date)
+            or (bool(data.get("required")) and not column.required)
+            or (key in existing and (link_target != column.link_target or
+                (data.get("unit") or "") != (column.unit or "") or
+                (data.get("currency") or "") != (column.currency or "")))
+        ):
+            raise HTTPException(409, f"Column {key}: this change requires migration of existing records.")
         column.position = position
         column.required = bool(data.get("required"))
         column.is_key = bool(data.get("is_key"))
@@ -988,7 +1003,7 @@ def _write_columns(
                 "removed while the report exists."
             ),
         )
-    if dataset.row_count > 0:
+    if has_history:
         removed = [key for key in existing if key not in seen_keys]
         if removed:
             raise HTTPException(
@@ -1002,6 +1017,7 @@ def _write_columns(
         if key not in seen_keys:
             db.delete(column)
     db.flush()
+    db.expire(dataset, ["columns"])
     for column in list(dataset.columns):
         _sync_options(db, column)
     # Sessions run with expire_on_commit=False, so the cached relationship
@@ -1019,6 +1035,8 @@ def _sync_options(db: Session, column: CustomDatasetColumn) -> None:
     if column.data_type != "select":
         return
     labels = [line.strip() for line in (column.options or "").splitlines() if line.strip()]
+    if len(labels) != len(set(labels)) or any(len(label) > 500 for label in labels):
+        raise HTTPException(409, f"{column.label} needs distinct options of at most 500 characters each.")
     existing = {
         option.value: option for option in db.scalars(
             select(CustomDatasetOption).where(CustomDatasetOption.column_id == column.id)
@@ -1109,9 +1127,16 @@ def put_schema(db: Session, user: Any, dataset_id: str, payload: Any, request: A
     _require_editable(dataset)
     if len(payload.columns) > MAX_COLUMNS:
         raise HTTPException(status_code=409, detail=f"A dataset can hold at most {MAX_COLUMNS} columns.")
+    if payload.expected_schema_version != dataset.schema_version:
+        raise HTTPException(409, "The schema changed. Reload the designer before saving.")
+    if payload.metadata and payload.metadata.status is not None:
+        raise HTTPException(409, "Change lifecycle separately.")
+    dataset.reporting_status = "draft"
     existing = {column.key: column for column in _columns_of(db, dataset)}
     _write_columns(db, user, dataset, payload.columns, existing=existing)
     _record_schema_revision(db, user, dataset)
+    if payload.metadata:
+        _apply_metadata(dataset, payload.metadata)
     dataset.updated_by = actor_name(user)
     audit.record(
         db, organization_id=user.organization_id, actor=user, action="update",
@@ -1123,10 +1148,7 @@ def put_schema(db: Session, user: Any, dataset_id: str, payload: Any, request: A
     return dataset_out(db, user, dataset.id)
 
 
-def update_dataset(db: Session, user: Any, dataset_id: str, payload: Any, request: Any = None) -> dict:
-    dataset = _dataset_or_404(db, user, dataset_id, level="write")
-    if payload.status is None:
-        _require_editable(dataset)
+def _apply_metadata(dataset, payload):
     if getattr(payload, "access_mode", None) is not None and payload.access_mode != dataset.access_mode:
         dataset.access_mode = payload.access_mode
     if payload.name is not None and payload.name != dataset.name:
@@ -1134,8 +1156,24 @@ def update_dataset(db: Session, user: Any, dataset_id: str, payload: Any, reques
         dataset.name_key = " ".join(payload.name.split()).lower()
     if payload.description is not None:
         dataset.description = payload.description
-    if payload.status is not None and payload.status != dataset.status:
+
+
+def update_dataset(db: Session, user: Any, dataset_id: str, payload: Any, request: Any = None) -> dict:
+    dataset = _dataset_or_404(db, user, dataset_id, level="write")
+    if payload.status is not None:
+        if any(v is not None for v in (payload.name, payload.description, payload.access_mode)):
+            raise HTTPException(409, "Change dataset status separately from metadata.")
+        if payload.status not in {"draft": {"active", "archived"}, "active": {"archived"},
+                                   "archived": {"active"}}[dataset.status]:
+            raise HTTPException(409, "Invalid dataset status transition. Reload the dataset.")
         dataset.status = payload.status
+        if payload.status == "archived":
+            dataset.reporting_status = "draft"
+    else:
+        _require_editable(dataset)
+        if payload.access_mode is not None and payload.access_mode != dataset.access_mode:
+            _require_schema_right(user)
+        _apply_metadata(dataset, payload)
     dataset.updated_by = actor_name(user)
     audit.record(
         db, organization_id=user.organization_id, actor=user, action="update",
@@ -1150,6 +1188,7 @@ def update_dataset(db: Session, user: Any, dataset_id: str, payload: Any, reques
 
 def delete_dataset(db: Session, user: Any, dataset_id: str, request: Any = None) -> None:
     dataset = _dataset_or_404(db, user, dataset_id, level="write")
+    dataset.reporting_status = "draft"
     dataset.is_deleted = True
     dataset.deleted_at = _now()
     dataset.deleted_by = actor_name(user)
@@ -1484,15 +1523,15 @@ def _search_clause(columns: list[CustomDatasetColumn], needle: str, *, sqlite: b
     return or_(*parts) if parts else None
 
 
-def query_rows(db: Session, user: Any, dataset_id: str, query: Any) -> dict:
-    dataset = _dataset_or_404(db, user, dataset_id)
-    columns = _columns_of(db, dataset)
+def _rows_statement(db, user, dataset, columns, query):
     by_key = {column.key: column for column in columns}
     clauses = [
         CustomDatasetRow.dataset_id == dataset.id,
         CustomDatasetRow.organization_id == user.organization_id,
     ]
-    if not query.include_deleted:
+    if query.deleted_only:
+        clauses.append(CustomDatasetRow.is_deleted.is_(True))
+    elif not query.include_deleted:
         clauses.append(CustomDatasetRow.is_deleted.is_(False))
     sqlite = db.get_bind().dialect.name == "sqlite"
     filter_clauses = []
@@ -1506,7 +1545,6 @@ def query_rows(db: Session, user: Any, dataset_id: str, query: Any) -> dict:
     if query.search.strip():
         clauses.append(_search_clause(columns, query.search.strip(), sqlite=sqlite))
     base = select(CustomDatasetRow).where(*clauses)
-    total = int(db.scalar(select(func.count()).select_from(base.subquery())) or 0)
     order = []
     for sort in query.sorts:
         column = by_key.get(sort.column)
@@ -1517,8 +1555,16 @@ def query_rows(db: Session, user: Any, dataset_id: str, query: Any) -> dict:
         expr = _typed_expr(column, sqlite=sqlite)
         order.append(expr.asc() if sort.direction == "asc" else expr.desc())
     order.append(CustomDatasetRow.row_no.asc())
+    return base.order_by(*order)
+
+
+def query_rows(db: Session, user: Any, dataset_id: str, query: Any) -> dict:
+    dataset = _dataset_or_404(db, user, dataset_id)
+    columns = _columns_of(db, dataset)
+    base = _rows_statement(db, user, dataset, columns, query)
+    total = int(db.scalar(select(func.count()).select_from(base.order_by(None).subquery())) or 0)
     rows = list(db.scalars(
-        base.order_by(*order).offset((query.page - 1) * query.page_size).limit(query.page_size)
+        base.offset((query.page - 1) * query.page_size).limit(query.page_size)
     ))
     values_map = _values_for_rows(db, rows, columns)
     return {
@@ -1543,6 +1589,7 @@ def _row_out(row: CustomDatasetRow, values: dict[str, Any] | None = None) -> dic
         "row_no": row.row_no,
         "values": dict(values) if values is not None else dict(row.data or {}),
         "links": links,
+        "replaced": bool(row.retired_by_import),
         "import_batch_id": row.import_batch_id,
         "is_deleted": bool(row.is_deleted),
         "created_by": row.created_by,
@@ -1657,7 +1704,7 @@ def update_row(db: Session, user: Any, dataset_id: str, row_id: str, payload: An
         raise HTTPException(409, "Restore this row before editing it.")
     # Optimistic concurrency: a stale grid edit is a 409, not a silent overwrite.
     expected = getattr(payload, "expected_revision", None)
-    if expected is not None and int(expected) != int(row.revision or 1):
+    if expected is None or int(expected) != int(row.revision or 1):
         raise HTTPException(
             status_code=409,
             detail=f"Row {row.row_no} changed since you loaded it (revision {row.revision}). Reload and retry.",
@@ -1688,10 +1735,12 @@ def update_row(db: Session, user: Any, dataset_id: str, row_id: str, payload: An
     return _row_out(row, values)
 
 
-def delete_row(db: Session, user: Any, dataset_id: str, row_id: str, request: Any = None) -> None:
+def delete_row(db: Session, user: Any, dataset_id: str, row_id: str, expected_revision: int, request: Any = None) -> None:
     dataset = _dataset_or_404(db, user, dataset_id, level="write")
     _require_editable(dataset)
     row = get_row_record(db, dataset, row_id)
+    if expected_revision != row.revision:
+        raise HTTPException(409, "Row revision changed. Reload before trying again.")
     if row.is_deleted:
         return
     row.revision += 1
@@ -1708,14 +1757,18 @@ def delete_row(db: Session, user: Any, dataset_id: str, row_id: str, request: An
     _commit(db)
 
 
-def restore_row(db: Session, user: Any, dataset_id: str, row_id: str, request: Any = None) -> dict:
+def restore_row(db: Session, user: Any, dataset_id: str, row_id: str, expected_revision: int, request: Any = None) -> dict:
     dataset = _dataset_or_404(db, user, dataset_id, level="write")
     _require_editable(dataset)
     row = get_row_record(db, dataset, row_id)
+    if expected_revision != row.revision:
+        raise HTTPException(409, "Row revision changed. Reload before trying again.")
     columns = _columns_of(db, dataset)
     if not row.is_deleted:
         values = _values_for_rows(db, [row], columns).get(row.id)
         return _row_out(row, values)
+    if dataset.row_count >= MAX_ROWS_PER_DATASET:
+        raise HTTPException(409, "Restoring would exceed the dataset row limit.")
     if row.retired_by_import:
         raise HTTPException(409, "Use Import history to restore a replaced dataset as a whole.")
     raw_values = _typed_row_values(db, [row], columns).get(row.id, {})
@@ -1849,13 +1902,15 @@ def _apply_link_to_rows(db: Session, dataset: CustomDataset, column: CustomDatas
             CustomDatasetRow.dataset_id == dataset.id,
             CustomDatasetRow.is_deleted.is_(False),
             expr == value,
+            getattr(CustomDatasetRow, fk_column).is_distinct_from(target_id),
         )
-        .values(**{fk_column: target_id})
+        .values(**{fk_column: target_id, "revision": CustomDatasetRow.revision + 1, "updated_at": _now()})
     )
 
 
-def _sync_row_links(db: Session, user: Any, dataset: CustomDataset, columns: list[CustomDatasetColumn], row: CustomDatasetRow) -> None:
-    """Resolve the link values of one row (manual add/edit path)."""
+def _sync_row_links(db: Session, user: Any, dataset: CustomDataset, columns: list[CustomDatasetColumn], row: CustomDatasetRow) -> dict[str, int]:
+    """Resolve only this row for manual entry or paste."""
+    stats = {"matched": 0, "ambiguous": 0, "unmatched": 0}
     for column in columns:
         if not column.link_target:
             continue
@@ -1875,7 +1930,9 @@ def _sync_row_links(db: Session, user: Any, dataset: CustomDataset, columns: lis
             target_id, status = _resolve_target(db, user.organization_id, column.link_target, value)
             link = _upsert_link(db, user, dataset, column, value, target_id, status)
         setattr(row, fk_column, link.target_id)
+        stats["matched" if link.target_id else "ambiguous" if link.match_status == "ambiguous" else "unmatched"] += 1
     db.flush()
+    return stats
 
 
 def refresh_links_core(db: Session, user: Any, dataset: CustomDataset, columns: list[CustomDatasetColumn]) -> dict:
@@ -1921,6 +1978,7 @@ def refresh_links_core(db: Session, user: Any, dataset: CustomDataset, columns: 
 def refresh_links(db: Session, user: Any, dataset_id: str, *, column_key: str = "") -> dict:
     """Re-run matching for every value of every link column (or one column)."""
     dataset = _dataset_or_404(db, user, dataset_id, level="write")
+    _require_editable(dataset)
     columns = [
         column for column in _columns_of(db, dataset)
         if column.link_target and (not column_key or column.key == column_key)
@@ -2039,52 +2097,78 @@ def entities(db: Session, user: Any, dataset_id: str, column_key: str) -> dict:
 # --------------------------------------------------------------------------
 # Export
 # --------------------------------------------------------------------------
-def export_rows(db: Session, user: Any, dataset_id: str, query: Any, fmt: str, request: Any = None) -> Response:
-    if fmt not in {"csv", "xlsx"}:
-        raise HTTPException(status_code=409, detail="Export format must be csv or xlsx.")
-    dataset = _dataset_or_404(db, user, dataset_id)
-    columns = _columns_of(db, dataset)
-    items = fetch_all_rows(db, user, dataset_id, query)
-    labels = [safe_csv_cell(column.label) for column in columns]
-    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", dataset.name)[:80] or "dataset"
-    if fmt == "csv":
-        buffer = io.StringIO()
-        buffer.write("\ufeff")
-        writer = csv.writer(buffer, lineterminator="\r\n")
-        writer.writerow(labels)
-        for item in items:
-            writer.writerow([
-                _export_cell(item["values"].get(column.key), column) for column in columns
-            ])
-        content = buffer.getvalue().encode("utf-8")
-        media = "text/csv; charset=utf-8"
-        filename = f"{safe_name}.csv"
-    else:
-        from openpyxl import Workbook
+def _export_dataset(db, user, dataset_id):
+    # Hold a shared dataset lock only while preparing the file. All grid writers
+    # take the corresponding exclusive lock before changing rows or metadata.
+    db.scalar(select(CustomDataset.id).where(
+        CustomDataset.organization_id == user.organization_id, CustomDataset.id == dataset_id,
+    ).with_for_update(read=True))
+    return _dataset_or_404(db, user, dataset_id)
 
-        workbook = Workbook(write_only=True)
-        sheet = workbook.create_sheet(title=safe_name[:31])
-        sheet.append(labels)
-        for item in items:
-            sheet.append([
-                _export_cell(item["values"].get(column.key), column) for column in columns
-            ])
-        stream = io.BytesIO()
-        workbook.save(stream)
-        content = stream.getvalue()
-        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        filename = f"{safe_name}.xlsx"
+
+def _audit_export(db, user, dataset, total, fmt, request):
     audit.record(
         db, organization_id=user.organization_id, actor=user, action="export",
         entity_type="custom_dataset", entity_id=dataset.id, entity_label=dataset.name,
-        summary=f"Exported {len(items)} rows of {dataset.name} as {fmt.upper()}",
+        summary=f"Exported {total} rows of {dataset.name} as {fmt.upper()}",
         request=request,
     )
     _commit(db)
-    return Response(
-        content=content,
-        media_type=media,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+
+
+def printable_rows(db, user, dataset_id, query, request):
+    dataset = _export_dataset(db, user, dataset_id)
+    result = query_rows(db, user, dataset_id, query.model_copy(update={"page": 1, "page_size": 1000}))
+    if result["total"] > 1000:
+        raise HTTPException(409, "PDF supports up to 1,000 rows. Narrow the filters or use CSV or XLSX.")
+    _audit_export(db, user, dataset, result["total"], "PDF source", request)
+    return result["items"]
+
+
+def export_rows(db: Session, user: Any, dataset_id: str, query: Any, fmt: str, request: Any = None) -> Response:
+    dataset = _export_dataset(db, user, dataset_id)
+    columns = _columns_of(db, dataset)
+    stmt = _rows_statement(db, user, dataset, columns, query)
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", dataset.name)[:80] or "dataset"
+    stream = SpooledTemporaryFile(max_size=4 * 1024 * 1024)
+    count = 0
+    try:
+        if fmt == "csv":
+            text = io.TextIOWrapper(stream, encoding="utf-8-sig", newline="")
+            append = csv.writer(text).writerow
+            media = "text/csv"
+        else:
+            from openpyxl import Workbook
+
+            workbook = Workbook(write_only=True)
+            append = workbook.create_sheet(title=safe_name[:31]).append
+            media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        append([safe_csv_cell(column.label) for column in columns])
+        for rows in db.scalars(stmt.execution_options(yield_per=250)).partitions(250):
+            values = _values_for_rows(db, rows, columns)
+            for row in rows:
+                append([_export_cell(values[row.id].get(col.key), col) for col in columns])
+            count += len(rows)
+        if fmt == "csv":
+            text.detach()
+        else:
+            workbook.save(stream)
+        stream.seek(0)
+        _audit_export(db, user, dataset, count, fmt, request)
+    except Exception:
+        stream.close()
+        raise
+
+    def chunks():
+        try:
+            while chunk := stream.read(65536):
+                yield chunk
+        finally:
+            stream.close()
+
+    return StreamingResponse(
+        chunks(), media_type=media, background=BackgroundTask(stream.close),
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}.{fmt}"'},
     )
 
 
@@ -2092,16 +2176,19 @@ def _export_cell(value: Any, column: CustomDatasetColumn) -> Any:
     if value is None:
         return ""
     if column.data_type == "boolean":
-        return "Yes" if value else "No"
+        parsed = _parse_boolean(value)
+        return "" if parsed is None else ("Yes" if parsed else "No")
     if column.data_type == "number":
-        if isinstance(value, Decimal):
-            as_float = float(value)
-            # Precision-safe: exact floats stay numeric cells; anything a
-            # float would mangle exports as its exact decimal text.
-            return as_float if Decimal(str(as_float)) == value else str(value)
-        if isinstance(value, (int, float)):
-            return round(float(value), column.decimals)
-        return safe_csv_cell(value)
+        # Excel preserves at most 15 significant digits. Never round to the
+        # display precision or turn long identifiers into approximate floats.
+        try:
+            number = Decimal(str(value))
+            if number.is_finite():
+                if len(number.as_tuple().digits) > 15 or abs(number) >= 10**15:
+                    return format(number, "f")
+                return value if isinstance(value, (int, float)) else format(number, "f")
+        except InvalidOperation:
+            pass
     return safe_csv_cell(value)
 
 
@@ -2131,6 +2218,7 @@ def list_grants(db: Session, user: Any, dataset_id: str) -> dict:
 def replace_grants(db: Session, user: Any, dataset_id: str, grants: list[Any], request: Any = None) -> dict:
     """Replace a restricted dataset's sharing list (schema right required)."""
     dataset = _dataset_or_404(db, user, dataset_id, level="write")
+    _require_editable(dataset)
     _require_schema_right(user)
     from app.models import Role, User
 
@@ -2237,6 +2325,24 @@ def row_history(db: Session, user: Any, dataset_id: str, row_id: str) -> dict:
 # silently truncated. No live connection or credential is involved; this is
 # an authenticated tenant-scoped API over the approved projection.
 # --------------------------------------------------------------------------
+def set_publication(db, user, dataset_id, payload, request):
+    dataset = _dataset_or_404(db, user, dataset_id, level="write")
+    if dataset.status != "active" or dataset.schema_version != payload.expected_schema_version:
+        raise HTTPException(409, "Publication requires the current schema of an active dataset.")
+    if payload.publish and any(c.key in RESERVED_KEYS for c in dataset.columns):
+        raise HTTPException(409, "A field collides with reporting metadata. Review the schema first.")
+    dataset.reporting_status = "published" if payload.publish else "draft"
+    if payload.publish:
+        dataset.reporting_published_at = _now()
+        dataset.reporting_published_schema_version = dataset.schema_version
+    dataset.updated_by = actor_name(user)
+    audit.record(db, organization_id=user.organization_id, actor=user, action="update",
+                 entity_type="custom_dataset", entity_id=dataset.id, entity_label=dataset.name,
+                 summary=f"Reporting {dataset.reporting_status} for schema {dataset.schema_version}", request=request)
+    _commit(db)
+    return dataset_out(db, user, dataset_id)
+
+
 def reporting_dictionary(db: Session, user: Any, dataset_id: str) -> dict:
     dataset = _dataset_or_404(db, user, dataset_id)
     columns = _columns_of(db, dataset)
@@ -2282,7 +2388,15 @@ def _parse_since(value: str) -> datetime:
         raise HTTPException(status_code=409, detail=f"since={value!r} is not an ISO timestamp.") from None
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
-    return moment
+    return moment.astimezone(timezone.utc)
+
+
+def _utc_stamp(value):
+    if not value:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
 
 
 def reporting_extract(
@@ -2291,12 +2405,18 @@ def reporting_extract(
     dataset_id: str,
     *,
     since: str = "",
+    through: str = "",
     cursor: str = "",
     limit: int = 1000,
     include_deleted: bool = False,
 ) -> dict:
     """Bounded flat extract for BI tools; see module notes above."""
-    dataset = _dataset_or_404(db, user, dataset_id)
+    dataset = _export_dataset(db, user, dataset_id)
+    if (dataset.status != "active" or dataset.reporting_status != "published"
+            or dataset.reporting_published_schema_version != dataset.schema_version):
+        raise HTTPException(409, "Publish the current schema of this active dataset before extracting.")
+    if cursor and not since.strip():
+        raise HTTPException(409, "A cursor requires the matching since timestamp.")
     columns = _columns_of(db, dataset)
     page_size = max(1, min(int(limit or 1000), 5000))
     stmt = select(CustomDatasetRow).where(
@@ -2306,6 +2426,10 @@ def reporting_extract(
     if not include_deleted:
         stmt = stmt.where(CustomDatasetRow.is_deleted.is_(False))
     since_moment = _parse_since(since) if since.strip() else None
+    upper = _parse_since(through) if through else _now()
+    if upper > _now() or (since_moment and since_moment > upper):
+        raise HTTPException(409, "The reporting time window is invalid.")
+    stmt = stmt.where(CustomDatasetRow.updated_at <= upper)
     if since_moment is not None:
         stmt = stmt.where(or_(
             CustomDatasetRow.updated_at > since_moment,
@@ -2331,8 +2455,8 @@ def reporting_extract(
             "rig_id": row.rig_id,
             "block_id": row.block_id,
             "revision": int(row.revision or 1),
-            "created_at": row.created_at.isoformat() if row.created_at else None,
-            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+            "created_at": _utc_stamp(row.created_at),
+            "updated_at": _utc_stamp(row.updated_at),
             "is_deleted": bool(row.is_deleted),
         }
         values = values_map.get(row.id, {})
@@ -2347,27 +2471,7 @@ def reporting_extract(
         "rows": flat_rows,
         "returned": len(flat_rows),
         "has_more": has_more,
-        "next_since": last.updated_at.isoformat() if last and last.updated_at else (since or None),
+        "next_since": _utc_stamp(last.updated_at) if last else (since or None),
+        "through": _utc_stamp(upper),
         "next_cursor": last.id if last else cursor,
     }
-
-
-def fetch_all_rows(db: Session, user: Any, dataset_id: str, query: Any) -> list[dict]:
-    """Every matching row, paged internally — used by the XLSX/CSV writers."""
-    result: list[dict] = []
-    page = 1
-    while True:
-        page_query = type(query)(
-            page=page,
-            page_size=1000,
-            search=query.search,
-            filters=query.filters,
-            filter_logic=query.filter_logic,
-            sorts=query.sorts,
-            include_deleted=query.include_deleted,
-        )
-        chunk = query_rows(db, user, dataset_id, page_query)
-        result.extend(chunk["items"])
-        if page >= chunk["pages"]:
-            return result
-        page += 1

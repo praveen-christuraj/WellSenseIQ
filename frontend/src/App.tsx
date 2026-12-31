@@ -235,7 +235,7 @@ export default function App() {
           <Route path="backdated/datasets/:datasetId/design" element={<Guard permission="custom-data:update"><CustomDataDesigner/></Guard>}/>
           <Route path="backdated/datasets/:datasetId/import" element={<Guard permission="custom-data:import"><CustomDataImportReview/></Guard>}/>
           <Route path="backdated/datasets/:datasetId/imports" element={<Guard permission="custom-data:import"><CustomDataImports/></Guard>}/>
-          <Route path="backdated/datasets/:datasetId/deleted" element={<Guard permission="custom-data:delete"><CustomDataDeleted/></Guard>}/>
+          <Route path="backdated/datasets/:datasetId/deleted" element={<Guard permission="custom-data:read"><CustomDataDeleted/></Guard>}/>
           <Route path="reports" element={<GuardAny permissions={['rig-well:read', 'afe:read', 'daily-cost:read', 'report-builder:read', 'custom-reports:read']}><Reports/></GuardAny>}/>
           <Route path="reports/builder" element={<GuardAny permissions={['report-builder:read', 'report-builder:create', 'report-builder:update']}><ReportBuilder/></GuardAny>}/>
           <Route path="reports/builder/:reportId" element={<GuardAny permissions={['report-builder:read', 'report-builder:create', 'report-builder:update']}><ReportDesigner/></GuardAny>}/>
