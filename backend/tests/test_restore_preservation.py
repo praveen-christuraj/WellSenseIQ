@@ -82,3 +82,47 @@ def test_current_archive_roundtrip(restore_case):
     assert restore(False)["applied"]["rows"] == 2
     db.commit()
     assert set(db.scalars(text("SELECT id FROM ops_plan_items"))) == {"p", "other"}
+
+
+def test_backdated_json_roundtrip_retains_structure_and_decimal_text(restore_case):
+    from app.models import BackupJob
+    from app.services import backup
+
+    db, _, _, _ = restore_case
+    db.execute(text("CREATE TABLE custom_dataset_rows (id TEXT PRIMARY KEY, organization_id TEXT, data JSON)"))
+    db.execute(text("CREATE TABLE custom_dataset_imports (id TEXT PRIMARY KEY, organization_id TEXT, mapping JSON, error_snapshot JSON)"))
+    source = '{"code":"00002","amount":123456789012345.12345678,"closed":false,"missing":null}'
+    db.execute(text("INSERT INTO custom_dataset_rows VALUES ('row','one',:source)"), {"source": source})
+    db.execute(text("INSERT INTO custom_dataset_imports VALUES ('batch','one',:mapping,NULL)"),
+               {"mapping": '["code","amount"]'})
+    db.commit()
+    job = BackupJob(scope="workspace", compression="gzip", file_path=str(backup.backup_root() / "register.jsonl.gz"))
+    backup.write_archive(db, job, backup.backup_plan(db, job.scope, "one"), "one")
+    db.commit()
+    db.execute(text("UPDATE custom_dataset_rows SET data='{}'"))
+    assert backup.restore_archive(db, job, "one", dry_run=True)["dry_run"]
+    assert db.scalar(text("SELECT data FROM custom_dataset_rows")) == "{}"
+    backup.restore_archive(db, job, "one", dry_run=False)
+    db.commit()
+    assert db.scalar(text("SELECT data FROM custom_dataset_rows")) == source
+    assert db.execute(text("SELECT mapping, error_snapshot FROM custom_dataset_imports")).one() == (
+        '["code","amount"]', None,
+    )
+
+
+def test_legacy_python_mapping_text_cannot_be_restored_as_a_json_string(restore_case):
+    from app.models import BackupJob
+    from app.services import backup
+
+    db, error, _, _ = restore_case
+    # Reproduce the scalar text written to old archives by str(dict).
+    db.execute(text("CREATE TABLE custom_dataset_rows (id TEXT PRIMARY KEY, organization_id TEXT, data JSON)"))
+    db.execute(text("INSERT INTO custom_dataset_rows VALUES ('row','one',:data)"), {"data": "{'flag': False}"})
+    db.commit()
+    job = BackupJob(scope="workspace", compression="gzip", file_path=str(backup.backup_root() / "invalid.jsonl.gz"))
+    backup.write_archive(db, job, backup.backup_plan(db, job.scope, "one"), "one")
+    db.execute(text("UPDATE custom_dataset_rows SET data='{}'"))
+    db.commit()
+    with pytest.raises(error, match="Invalid JSON in custom_dataset_rows.data"):
+        backup.restore_archive(db, job, "one", dry_run=True)
+    assert db.scalar(text("SELECT data FROM custom_dataset_rows")) == "{}"

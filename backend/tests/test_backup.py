@@ -464,7 +464,15 @@ def test_workspace_workflow_archive_round_trip():
         with SessionLocal() as db:
             assert _workflow_rows(db) == saved_rows  # includes South's unchanged task and event
             assert db.get(UserNotification, notice.id).title == "Personal notice"
-            assert db.connection().exec_driver_sql("PRAGMA foreign_key_check").all() == []
+            if db.get_bind().dialect.name == "sqlite":
+                assert db.connection().exec_driver_sql("PRAGMA foreign_key_check").all() == []
+            else:
+                # Assert the restored events still point at a task in their workspace.
+                orphan = select(WorkflowTaskEvent.id).where(~select(WorkflowTask.id).where(
+                    WorkflowTask.id == WorkflowTaskEvent.task_id,
+                    WorkflowTask.organization_id == WorkflowTaskEvent.organization_id,
+                ).exists())
+                assert db.scalar(orphan) is None
 
 
 @pytest.mark.parametrize("archive_kind", ["legacy_empty", "legacy_orphan_events", "current_empty"])

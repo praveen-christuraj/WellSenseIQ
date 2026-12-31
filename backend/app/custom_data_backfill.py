@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import json
 from datetime import date, datetime, timezone
+from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import Text, cast, select
 
 from app.core.database import SessionLocal
 from app.models.custom_data import CustomDataset, CustomDatasetRow
@@ -14,19 +16,23 @@ from app.services import custom_data as svc
 def _pages(db, dataset, size):
     last = None
     while True:
-        stmt = select(CustomDatasetRow).where(CustomDatasetRow.dataset_id == dataset.id)
+        # Read the database representation independently. A driver-decoded
+        # JSON float may already have lost digits before validation begins.
+        stmt = select(CustomDatasetRow, cast(CustomDatasetRow.data, Text).label("source_json")).where(
+            CustomDatasetRow.dataset_id == dataset.id
+        )
         if last is not None:
             stmt = stmt.where(CustomDatasetRow.id > last)
-        rows = list(db.scalars(stmt.order_by(CustomDatasetRow.id).limit(size)))
+        rows = [(row, json.loads(raw, parse_float=Decimal))
+                for row, raw in db.execute(stmt.order_by(CustomDatasetRow.id).limit(size))]
         if not rows:
             return
-        last = rows[-1].id
+        last = rows[-1][0].id
         yield rows
 
 
-def _legacy_clean(row, columns):
+def _legacy_clean(data, columns):
     """Refuse ambiguous or lossy conversions. Never include raw values in diagnostics."""
-    data = row.data
     if not isinstance(data, dict) or data.keys() - {col.key for col in columns}:
         raise ValueError("invalid JSON object or unknown column")
     clean = {}
@@ -61,14 +67,14 @@ def _verify_dataset(db, dataset, columns, batch_size=500, *, preflight=False):
     seen = set()
     keyed = any(col.is_key for col in columns)
     for rows in _pages(db, dataset, batch_size):
-        typed = svc._typed_row_values(db, [r for r in rows if r.cells_migrated], columns)
-        for row in rows:
+        typed = svc._typed_row_values(db, [r for r, _ in rows if r.cells_migrated], columns)
+        for row, data in rows:
             prefix = f"dataset={dataset.slug} row={row.id}"
             if row.organization_id != dataset.organization_id:
                 problems.append(f"{prefix}: organization mismatch")
                 continue
             try:
-                clean = _legacy_clean(row, columns)
+                clean = _legacy_clean(data, columns)
             except ValueError as error:
                 problems.append(f"{prefix}: {error}")
                 continue
@@ -103,9 +109,9 @@ def _backfill_dataset(db, dataset, columns, batch_size, flags):
         return 0
     converted = 0
     for rows in _pages(db, dataset, batch_size):
-        for row in rows:
+        for row, data in rows:
             if not row.cells_migrated:
-                svc._write_cells(db, dataset, row, _legacy_clean(row, columns), columns, flush=False)
+                svc._write_cells(db, dataset, row, _legacy_clean(data, columns), columns, flush=False)
                 converted += 1
         db.flush()
     problems = _verify_dataset(db, dataset, columns, batch_size)

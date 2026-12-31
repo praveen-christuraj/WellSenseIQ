@@ -1157,6 +1157,27 @@ def test_backfill_converts_flags_and_verifies_parity():
             problems = _verify_dataset(db, dataset_row, columns)
         assert problems and "planned_days" in problems[0]
 
+        if engine.dialect.name == "postgresql":
+            # The DB driver decodes this JSON number to a rounded float. The
+            # verifier must compare the original digits, even on migrated rows.
+            from sqlalchemy import text
+
+            with SessionLocal() as db:
+                dataset_row = db.get(CustomDataset, dataset_id)
+                columns = svc._columns_of(db, dataset_row)
+                db.execute(text("""
+                    UPDATE custom_dataset_rows
+                    SET data = jsonb_set(data, '{planned_days}', '123456789012345.12345678'::jsonb),
+                        cells_migrated = false
+                    WHERE dataset_id = :dataset
+                """), {"dataset": dataset_id})
+                db.commit()
+                assert _backfill_dataset(db, dataset_row, columns, 1, []) == 1
+                assert db.scalar(select(CustomDatasetCell.numeric_value).where(
+                    CustomDatasetCell.dataset_id == dataset_id, CustomDatasetCell.column_key == "planned_days"
+                )) == Decimal("123456789012345.12345678")
+                assert not _verify_dataset(db, dataset_row, columns)
+
 
 def test_import_writes_typed_cells_counts_and_record_dates():
     from datetime import date
@@ -1636,3 +1657,44 @@ def test_paste_lifecycle_and_revision_guards():
         assert client.put(path, headers=headers, json={"name": "changed", "status": "active"}).status_code == 409
         assert client.put(path, headers=headers, json={"status": "active"}).is_success
         assert client.put(path, headers=headers, json={"status": "draft"}).status_code == 409
+
+
+@pytest.mark.skipif(engine.dialect.name != "postgresql", reason="Requires row-level locking")
+def test_parallel_grid_updates_commit_exactly_one_revision():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from fastapi import HTTPException
+
+    from app.models import CustomDatasetRow
+    from app.schemas.custom_data import RowIn
+    from app.services.custom_data import update_row
+
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset = make_dataset(client, headers, columns=COLUMNS)
+        created = client.post(f"{BASE}/datasets/{dataset['id']}/rows", headers=headers, json={
+            "values": {"well_name": "Concurrent"},
+        })
+        assert created.status_code == 201
+        row = created.json()
+        _, actor_id = _org_and_user()
+        gate = Barrier(2)
+
+        def save(note):
+            with SessionLocal() as db:
+                user = db.get(User, actor_id)
+                edit = RowIn(expected_revision=row["revision"], values={"remarks": note})
+                gate.wait(timeout=15)
+                try:
+                    return update_row(db, user, dataset["id"], row["id"], edit)["revision"]
+                except HTTPException as error:
+                    assert error.status_code == 409 and "revision" in error.detail
+                    return 409
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert sorted(pool.map(save, ["first", "second"])) == [row["revision"] + 1, 409]
+        with SessionLocal() as db:
+            saved = db.get(CustomDatasetRow, row["id"])
+            assert saved.revision == row["revision"] + 1
+            assert saved.data["remarks"] in {"first", "second"}

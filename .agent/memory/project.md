@@ -1046,3 +1046,7 @@ Keep legacy conversion explicit and atomic per dataset. Preserve typed nulls and
 ### Backdated Records lifecycle and reporting (API 0.52.0)
 
 Deploy the frontend and backend together. Schema saves use expected_schema_version and can include metadata atomically. Updates, deletes and restores require expected_revision. Clipboard paste uses one atomic create-only batch of up to 500 rows. CSV and XLSX use bounded fetches and spooled output. Printable views reject results above 1,000 rows. Archiving or deleting a dataset and saving its design withdraw BI publication. See docs/backdated-records-powerbi.md for the publication and refresh contract.
+
+### Stage 5 PostgreSQL 18 rehearsal
+
+See docs/reviews/well-cost-closeout-implementation/STAGE-5.md. Preserve database JSON text through archive creation and restore, and read original decimal tokens for conversion parity. Older Python display strings in backups require source recovery. Use isolated PostgreSQL clusters or serialized schema rebuilds for test fixtures. Never point destructive fixtures at a shared database.

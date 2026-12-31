@@ -405,6 +405,16 @@ def validate_values(
     return clean, errors
 
 
+def _comparison_value(column, value, sqlite):
+    """Bind dates as actual dates on PostgreSQL. SQLite legacy dates use ISO text."""
+    if not sqlite and isinstance(value, str):
+        if column.data_type == "date":
+            return date.fromisoformat(value)
+        if column.data_type == "datetime":
+            return datetime.fromisoformat(value).replace(tzinfo=timezone.utc)
+    return value
+
+
 def _key_where(columns: list[CustomDatasetColumn], clean: dict[str, Any], *, sqlite: bool = False):
     key_columns = [column for column in columns if column.is_key]
     if not key_columns:
@@ -418,7 +428,7 @@ def _key_where(columns: list[CustomDatasetColumn], clean: dict[str, Any], *, sql
         if column.data_type in {"text", "select"}:
             clauses.append(func.lower(expr) == str(value).lower())
         else:
-            clauses.append(expr == value)
+            clauses.append(expr == _comparison_value(column, value, sqlite))
     return and_(*clauses)
 
 
@@ -1454,7 +1464,9 @@ def _filter_clause(column: CustomDatasetColumn, op: str, value: str, value2: str
                 status_code=409,
                 detail=f"Filter on {column.label}: {raw!r} — {problem.lower()}.",
             )
-        return coerced
+        if coerced is None:
+            raise HTTPException(409, f"Filter on {column.label} needs a value.")
+        return _comparison_value(column, coerced, sqlite)
 
     if op == "is_blank":
         return or_(expr.is_(None), expr == "") if text_types else expr.is_(None)
@@ -1483,6 +1495,11 @@ def _filter_clause(column: CustomDatasetColumn, op: str, value: str, value2: str
         else:
             clause = expr.in_(values)
         return clause if op == "in" else or_(expr.is_(None), ~clause)
+    if column.data_type == "boolean":
+        if op not in {"eq", "ne"}:
+            raise HTTPException(409, "Use equals or does not equal for boolean values.")
+        target = coerce(value)
+        return expr == target if op == "eq" else or_(expr.is_(None), expr != target)
     if op == "between":
         low, high = coerce(value), coerce(value2)
         return and_(expr >= low, expr <= high)

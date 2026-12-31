@@ -55,7 +55,7 @@ def _provision(db):
             db.execute(
                 sa.text("""
                     INSERT INTO role_permissions (role_id, permission_id)
-                    SELECT r.id, :pid FROM roles r WHERE r.organization_id=:org AND r.is_owner
+                    SELECT r.id, CAST(:pid AS VARCHAR(36)) FROM roles r WHERE r.organization_id=:org AND r.is_owner
                     AND NOT EXISTS (SELECT 1 FROM role_permissions rp
                                     WHERE rp.role_id=r.id AND rp.permission_id=:pid)
                 """),

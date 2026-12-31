@@ -51,7 +51,10 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import Boolean, Date, DateTime, Float, Integer, Numeric, String, Time, delete, func, select, text, update
+from sqlalchemy import (
+    JSON, Boolean, Date, DateTime, Float, Integer, Numeric, String, Text, Time,
+    bindparam, cast, delete, func, select, text, update,
+)
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -750,7 +753,12 @@ def write_archive(
             text.write(json.dumps({"type": "manifest", **metadata}, ensure_ascii=False, default=to_json_value) + "\n")
             for name in order:
                 plan_table = plan[name]
-                statement = select(*plan_table.columns)
+                # Preserve JSON numbers directly from the database. The archive
+                # framing accepts scalar strings, never Python repr(dict).
+                statement = select(*(
+                    cast(col, Text).label(col.name) if isinstance(col.type, JSON) else col
+                    for col in plan_table.columns
+                ))
                 if plan_table.scope is not None:
                     statement = statement.where(plan_table.scope(organization_id))
                 if plan_table.primary_key:
@@ -1291,6 +1299,10 @@ def _replace_workspace_rows(
                 columns = {column.name: column for column in plan_table.columns}
                 self_columns = {column.name for column in self_reference_columns(plan_table.table)}
                 rows = []
+                json_fields = {
+                    key: col for key, col in columns.items()
+                    if isinstance(col.type, JSON) and key in scanned["tables"][name]
+                }
                 for raw in record.get("rows") or []:
                     row = {}
                     if "organization_id" in columns and raw.get("organization_id") != organization_id:
@@ -1299,14 +1311,37 @@ def _replace_workspace_rows(
                         column = columns.get(key)
                         if column is None:
                             raise _invalid_archive()
-                        row[key] = None if key in self_columns else to_column_value(value, column)
+                        if key in json_fields:
+                            # Older archives may contain Python display strings.
+                            # Refuse them rather than silently changing column types.
+                            if value is not None:
+                                try:
+                                    parsed = json.loads(value, parse_float=Decimal, object_pairs_hook=_json_object,
+                                                        parse_constant=lambda _: (_ for _ in ()).throw(_invalid_archive()))
+                                except (ValueError, TypeError, RecursionError) as exc:
+                                    raise BackupError(422, f"Invalid JSON in {name}.{key}. Use a verified backup.") from exc
+                                if name == "custom_dataset_rows" and key == "data" and not isinstance(parsed, dict):
+                                    raise _invalid_archive()
+                            row[f"_archive_json_{key}"] = value
+                        else:
+                            row[key] = None if key in self_columns else to_column_value(value, column)
                     rows.append(row)
                     if self_columns:
                         deferred = {key: to_column_value(value, columns[key]) for key, value in raw.items() if key in self_columns and value is not None}
                         if deferred:
                             pending_self_references.append((plan_table, {key: row.get(key) for key in plan_table.primary_key}, deferred))
                 if rows:
-                    db.execute(plan_table.table.insert(), rows)
+                    insert = plan_table.table.insert()
+                    if json_fields:
+                        # Bind raw JSON as text. PostgreSQL parses it as JSONB
+                        # without a binary float round trip. SQLite stores text.
+                        expressions = {}
+                        for key, col in json_fields.items():
+                            param = bindparam(f"_archive_json_{key}", type_=Text())
+                            expressions[key] = (cast(param, col.type)
+                                                if db.get_bind().dialect.name == "postgresql" else param)
+                        insert = insert.values(expressions)
+                    db.execute(insert, rows)
                     inserted_rows += len(rows)
         # Apply the self-referencing values now that every row of the table exists.
         for plan_table, key_values, deferred in pending_self_references:
