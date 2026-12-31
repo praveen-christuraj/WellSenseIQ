@@ -20,6 +20,9 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import hmac
+import secrets
+import time
 import io
 import json
 import re
@@ -29,9 +32,11 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.spreadsheets import safe_csv_cell
 from app.models import CustomDataset, CustomDatasetImport, CustomDatasetRow
 from app.models.custom_data import MAX_ERROR_SNAPSHOT, MAX_ROWS_PER_DATASET, MAX_ROWS_PER_IMPORT
@@ -100,6 +105,8 @@ def _read_file(filename: str, content: bytes) -> tuple[list[str], list[dict]]:
         headers = _dedupe([str(header).strip() for header in raw_headers])
         rows = []
         for raw in reader:
+            if any(cell.strip() for cell in raw[len(headers):]):
+                raise HTTPException(422, "CSV row contains data beyond the header.")
             if not any(str(cell).strip() for cell in raw):
                 continue
             rows.append({
@@ -112,12 +119,18 @@ def _read_file(filename: str, content: bytes) -> tuple[list[str], list[dict]]:
         from openpyxl import load_workbook
 
         try:
-            workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True, keep_links=False)
+            workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=False, keep_links=False)
         except Exception as error:  # noqa: BLE001 - openpyxl raises many shapes
             raise HTTPException(status_code=409, detail="This workbook could not be read. Use a plain .xlsx file.") from error
         try:
             sheet = workbook.worksheets[0]
-            iterator = checked_rows(sheet.iter_rows(values_only=True), MAX_ROWS_PER_IMPORT + 1, 200)
+            def values_only():
+                for cells in sheet.iter_rows():
+                    if any(cell.data_type in {"f", "e"} for cell in cells):
+                        raise HTTPException(422, "Replace formulas and spreadsheet errors with reviewed values.")
+                    yield tuple(cell.value for cell in cells)
+
+            iterator = checked_rows(values_only(), MAX_ROWS_PER_IMPORT + 1, 200)
             try:
                 raw_headers = next(iterator)
             except StopIteration:
@@ -125,6 +138,8 @@ def _read_file(filename: str, content: bytes) -> tuple[list[str], list[dict]]:
             headers = _dedupe([str(header).strip() if header is not None else "" for header in raw_headers])
             rows = []
             for raw in iterator:
+                if any(cell not in (None, "") for cell in raw[len(headers):]):
+                    raise HTTPException(422, "Spreadsheet row contains data beyond the header.")
                 values = list(raw) + [""] * (len(headers) - len(raw))
                 if not any(cell not in (None, "") for cell in values[:len(headers)]):
                     continue
@@ -154,21 +169,14 @@ def _cell_text(value: Any) -> str:
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     if isinstance(value, datetime):
-        return value.strftime("%Y-%m-%d")
+        return value.isoformat(sep=" ") if value.time() != datetime.min.time() else value.date().isoformat()
     return str(value)
 
 
 def _dedupe(headers: list[str]) -> list[str]:
-    seen: dict[str, int] = {}
-    result = []
-    for index, header in enumerate(headers):
-        base = header or f"column_{index + 1}"
-        if base in seen:
-            seen[base] += 1
-            result.append(f"{base} ({seen[base]})")
-        else:
-            seen[base] = 1
-            result.append(base)
+    result = [header or f"column_{index + 1}" for index, header in enumerate(headers)]
+    if len(result) != len(set(result)):
+        raise HTTPException(422, "Use unique spreadsheet headers before mapping columns.")
     return result
 
 
@@ -295,6 +303,97 @@ def _key_signature(key_columns: list, clean: dict) -> tuple | None:
     return tuple(values)
 
 
+PREVIEW_SECONDS = 15 * 60
+
+
+def _state(db, dataset):
+    """Bind a review to the exact row versions, including deleted and linked records."""
+    row = CustomDatasetRow
+    digest = hashlib.sha256(f"{dataset.id}:{dataset.schema_version}".encode())
+    count = 0
+    query = select(row.id, row.revision, row.updated_at, row.is_deleted, row.retired_by_import,
+                   row.import_batch_id, row.well_id, row.rig_id, row.block_id).where(
+        row.organization_id == dataset.organization_id, row.dataset_id == dataset.id,
+    ).order_by(row.id).execution_options(yield_per=500)
+    for values in db.execute(query):
+        count += int(not values.is_deleted)
+        digest.update(json.dumps(list(values), default=str).encode())
+    return digest.hexdigest(), count
+
+
+def _replacement_token(user, dataset, digest, mapping, order, state, prefix=None):
+    prefix = prefix or f"{int(time.time())}.{secrets.token_hex(12)}"
+    message = json.dumps(["replace-v1", prefix, user.organization_id, user.id, dataset.id,
+                          state, digest, mapping, order], sort_keys=True).encode()
+    signature = hmac.new(get_settings().secret_key.encode(), message, hashlib.sha256).hexdigest()
+    return f"{prefix}.{signature}"
+
+
+def _check_review(db, user, dataset, payload, mapping, content, token):
+    state, count = _state(db, dataset)
+    if payload.expected_deletions != count:
+        raise HTTPException(409, f"Preview again and confirm the current count of {count} live rows.")
+    if not re.fullmatch(r"[0-9]{10}\.[a-f0-9]{24}\.[a-f0-9]{64}", token):
+        raise HTTPException(409, "Preview this replacement before confirming it.")
+    issued = int(token.split(".")[0])
+    if not 0 <= time.time() - issued <= PREVIEW_SECONDS:
+        raise HTTPException(409, "The replacement preview expired. Preview again.")
+    expected = _replacement_token(user, dataset, hashlib.sha256(content).hexdigest(),
+                                  mapping, payload.date_order, state, token.rsplit(".", 1)[0])
+    if payload.expected_schema_version is None or not hmac.compare_digest(token, expected):
+        raise HTTPException(409, "The dataset, file or mapping changed. Review a fresh preview.")
+    return datetime.fromtimestamp(issued + PREVIEW_SECONDS, timezone.utc)
+
+
+def _retire(db, dataset, user, batch_id):
+    stamp = datetime.now(timezone.utc)
+    row = CustomDatasetRow
+    result = db.execute(update(row).where(
+        row.organization_id == user.organization_id, row.dataset_id == dataset.id,
+        row.is_deleted.is_(False),
+    ).values(is_deleted=True, deleted_at=stamp, updated_at=stamp, updated_by=actor_name(user),
+             revision=row.revision + 1, retired_by_import=batch_id))
+    return result.rowcount
+
+
+def restore_replacement(db, user, dataset_id, batch_id, request=None):
+    dataset = _dataset_or_404(db, user, dataset_id, level="write")
+    _require_editable(dataset)
+    _require_replace_right(user)
+    batch = db.scalar(select(CustomDatasetImport).where(
+        CustomDatasetImport.organization_id == user.organization_id,
+        CustomDatasetImport.dataset_id == dataset.id, CustomDatasetImport.id == batch_id,
+    ).with_for_update())
+    if batch is None:
+        raise HTTPException(404, "Import not found.")
+    if batch.mode != "replace" or batch.status != "committed" or not batch.recovery_state:
+        raise HTTPException(409, "This batch has no available recovery point.")
+    state, count = _state(db, dataset)
+    if state != batch.recovery_state or count != batch.imported_rows:
+        raise HTTPException(409, "Rows or schema changed after replacement. Restore would overwrite later work.")
+    # Release live business keys before reviving the original stable row IDs.
+    _retire(db, dataset, user, batch.id)
+    row = CustomDatasetRow
+    restored = db.execute(update(row).where(
+        row.organization_id == user.organization_id, row.dataset_id == dataset.id,
+        row.retired_by_import == batch.id, row.is_deleted.is_(True),
+        row.import_batch_id.is_distinct_from(batch.id),
+    ).values(is_deleted=False, deleted_at=None, retired_by_import=None, updated_by=actor_name(user),
+             updated_at=datetime.now(timezone.utc), revision=row.revision + 1)).rowcount
+    if restored != batch.deleted_rows:
+        db.rollback()
+        raise HTTPException(409, "Recovery row count changed. Nothing was restored.")
+    dataset.row_count = restored
+    dataset.updated_by = actor_name(user)
+    batch.status = "rolled_back"
+    audit.record(db, organization_id=user.organization_id, actor=user, action="restore",
+                 entity_type="custom_dataset", entity_id=dataset.id, entity_label=dataset.name,
+                 summary=f"Restored {restored} original rows from replacement {batch.id}. Retired {count} new rows.",
+                 request=request)
+    _commit(db)
+    return {"restored_rows": restored, "retired_rows": count}
+
+
 def preview(
     db: Session,
     user: Any,
@@ -311,6 +410,7 @@ def preview(
     # An explicit mapping means the caller has reviewed the header table; an
     # empty one (the default) auto-maps, which is what a first look should do.
     mapping = mapping or auto_map(headers, columns)
+    mapping = {header: mapping.get(header, "") for header in headers}
     order = date_order or _guess_date_order(rows, headers)
     valid, errors, duplicates, _ = _validate_file(columns, rows, mapping, date_order=order, key_strict=True)
     last = db.scalar(
@@ -333,7 +433,10 @@ def preview(
         {"row": item["row"], "values": item["clean"]}
         for item in valid[:SAMPLE_ROWS]
     ]
+    state, count = _state(db, dataset)
+    token = _replacement_token(user, dataset, digest, mapping, order, state)
     return {
+        "replacement_token": token,
         "file_name": filename,
         "file_size": len(content),
         "file_sha256": digest,
@@ -348,7 +451,7 @@ def preview(
         "date_order": order,
         "same_file_warning": warning,
         "schema_version": dataset.schema_version,
-        "live_rows": int(dataset.row_count or 0),
+        "live_rows": count,
     }
 
 
@@ -381,6 +484,8 @@ def _payload_fingerprint(user: Any, dataset: CustomDataset, payload: Any, mappin
         hashlib.sha256(content).hexdigest(),
         json.dumps(mapping, sort_keys=True, default=str),
     ])
+    if payload.mode == "replace":
+        material += f"|{payload.expected_schema_version}|{payload.expected_deletions}"
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
@@ -407,7 +512,18 @@ def _replayed_result(batch: CustomDatasetImport) -> dict:
     }
 
 
-def commit(
+def commit(db, user, dataset_id, filename, content, payload, request=None):
+    try:
+        return _commit_import(db, user, dataset_id, filename, content, payload, request)
+    except IntegrityError as error:
+        db.rollback()
+        raise HTTPException(409, "Conflicting keys or import token. No changes saved.") from error
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _commit_import(
     db: Session,
     user: Any,
     dataset_id: str,
@@ -425,7 +541,7 @@ def commit(
         if not getattr(payload, "confirm_replace", False):
             raise HTTPException(
                 status_code=409,
-                detail="Replace deletes every live row first. Confirm the deletion explicitly before committing.",
+                detail="Confirm archival of all current rows before replacing them.",
             )
     columns = _columns_of(db, dataset)
     key_columns = [column for column in columns if column.is_key]
@@ -455,6 +571,8 @@ def commit(
             CustomDatasetImport.idempotency_key == idempotency_key,
         ))
         if prior is not None:
+            if prior.status == "rolled_back":
+                raise HTTPException(409, "This replacement was undone. Start a fresh preview.")
             if prior.payload_fingerprint != fingerprint:
                 raise HTTPException(
                     status_code=409,
@@ -476,7 +594,19 @@ def commit(
     valid, errors, _, _ = _validate_file(
         columns, rows, mapping, date_order=payload.date_order, key_strict=True
     )
-    if payload.error_policy == "block" and errors:
+    expires = None
+    if payload.mode == "replace":
+        if not valid:
+            raise HTTPException(409, "The replacement file has no valid rows. Nothing was changed.")
+        targets = [v for v in mapping.values() if v]
+        if not targets or len(set(targets)) != len(targets):
+            raise HTTPException(409, "Map at least one field and use each destination only once.")
+        if any(not any(v not in (None, "") for v in item["clean"].values()) or
+               (key_columns and not _business_key_for(item["clean"], columns)) for item in valid):
+            raise HTTPException(409, "Replacement contains an empty mapped record or incomplete business key.")
+        expires = _check_review(db, user, dataset, payload, mapping, content, idempotency_key)
+    atomic = payload.mode == "replace" or payload.error_policy == "block"
+    if atomic and errors:
         raise HTTPException(
             status_code=409,
             detail={
@@ -484,32 +614,6 @@ def commit(
                 "errors": errors[:50],
             },
         )
-    if payload.mode == "replace":
-        if not valid:
-            raise HTTPException(
-                status_code=409,
-                detail="The replacement file has no valid rows, so nothing was deleted. Fix the file and try again.",
-            )
-        live_rows = int(db.scalar(
-            select(func.count()).select_from(CustomDatasetRow).where(
-                CustomDatasetRow.dataset_id == dataset.id,
-                CustomDatasetRow.is_deleted.is_(False),
-            )
-        ) or 0)
-        expected_deletions = getattr(payload, "expected_deletions", None)
-        if expected_deletions is None:
-            raise HTTPException(
-                status_code=409,
-                detail=f"State how many live rows this replace deletes (currently {live_rows}) to proceed.",
-            )
-        if int(expected_deletions) != live_rows:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"The dataset now holds {live_rows} live rows, not {expected_deletions}. "
-                    "Preview the replacement again before deleting anything."
-                ),
-            )
     projected = dataset.row_count + (len(valid) if payload.mode in {"append", "upsert", "replace"} else 0)
     if payload.mode == "replace":
         projected = len(valid)
@@ -532,7 +636,7 @@ def commit(
         schema_version=dataset.schema_version,
         mapping={**mapping, "__date_order__": payload.date_order},
         idempotency_key=idempotency_key or None,
-        payload_fingerprint=fingerprint,
+        payload_fingerprint=fingerprint, preview_expires_at=expires,
         created_by=actor_name(user),
         committed_at=datetime.now(timezone.utc),
     )
@@ -546,13 +650,9 @@ def commit(
 
     deleted_rows = 0
     if payload.mode == "replace":
-        deleted_rows = int(db.scalar(
-            select(func.count()).select_from(CustomDatasetRow).where(
-                CustomDatasetRow.dataset_id == dataset.id,
-                CustomDatasetRow.is_deleted.is_(False),
-            )
-        ) or 0)
-        db.execute(delete(CustomDatasetRow).where(CustomDatasetRow.dataset_id == dataset.id))
+        deleted_rows = _retire(db, dataset, user, batch.id)
+        if deleted_rows != payload.expected_deletions:
+            raise HTTPException(409, "The dataset changed during replacement. Preview again.")
         dataset.row_count = 0
 
     existing_index: dict[str, str] = {}
@@ -576,78 +676,75 @@ def commit(
         clean = item["clean"]
         signature = _business_key_for(clean, columns) if key_columns else None
         target_id = existing_index.get(signature) if signature is not None else None
-        try:
-            if target_id is not None and payload.mode in {"update", "upsert"}:
-                row = db.get(CustomDatasetRow, target_id)
-                if row is None:  # pragma: no cover - index built from live rows
-                    skipped += 1
-                    continue
-                existing_values = dict(_typed_row_values(db, [row], columns).get(row.id, {}))
-                merged = dict(existing_values)
-                merged.update(clean)
-                merged_clean, merge_errors = validate_values(columns, merged, partial=True, date_order=payload.date_order)
-                if not merge_errors and all(
-                    _canonical(column, merged_clean.get(column.key)) == _canonical(column, existing_values.get(column.key))
-                    for column in columns
-                ):
-                    unchanged += 1
-                    continue
-                if merge_errors:
-                    skipped += 1
-                    insert_errors.append({
-                        "row": item["row"], "column": next(iter(merge_errors)), "label": "",
-                        "value": "", "problem": next(iter(merge_errors.values())),
-                    })
-                    continue
-                row.data = _json_values(merged_clean)
-                row.revision = int(row.revision or 1) + 1
-                row.updated_by = actor_name(user)
-                row.import_batch_id = batch.id
-                db.flush()
-                _write_cells(db, dataset, row, merged_clean, columns, flush=False)
-                updated += 1
+        if target_id is not None and payload.mode in {"update", "upsert"}:
+            row = db.get(CustomDatasetRow, target_id)
+            if row is None:  # pragma: no cover - index built from live rows
+                skipped += 1
                 continue
-            if target_id is not None and payload.mode == "append":
+            existing_values = dict(_typed_row_values(db, [row], columns).get(row.id, {}))
+            merged = dict(existing_values)
+            merged.update(clean)
+            merged_clean, merge_errors = validate_values(columns, merged, partial=True, date_order=payload.date_order)
+            if not merge_errors and all(
+                _canonical(column, merged_clean.get(column.key)) == _canonical(column, existing_values.get(column.key))
+                for column in columns
+            ):
+                unchanged += 1
+                continue
+            if merge_errors:
                 skipped += 1
                 insert_errors.append({
-                    "row": item["row"],
-                    "column": key_columns[0].key if key_columns else "",
-                    "label": " / ".join(column.label for column in key_columns),
-                    "value": " / ".join(str(clean.get(column.key, "")) for column in key_columns)[:80],
-                    "problem": "A row with this key already exists — use Update by key",
+                    "row": item["row"], "column": next(iter(merge_errors)), "label": "",
+                    "value": "", "problem": next(iter(merge_errors.values())),
                 })
                 continue
-            if payload.mode == "update":
-                skipped += 1
-                insert_errors.append({
-                    "row": item["row"],
-                    "column": key_columns[0].key if key_columns else "",
-                    "label": " / ".join(column.label for column in key_columns),
-                    "value": " / ".join(str(clean.get(column.key, "")) for column in key_columns)[:80],
-                    "problem": "No existing row matches this key",
-                })
-                continue
-            row = CustomDatasetRow(
-                organization_id=user.organization_id,
-                dataset_id=dataset.id,
-                row_no=next_no,
-                data=_json_values(clean),
-                import_batch_id=batch.id,
-                created_by=actor_name(user),
-                updated_by=actor_name(user),
-            )
-            db.add(row)
+            row.data = _json_values(merged_clean)
+            row.revision = int(row.revision or 1) + 1
+            row.updated_by = actor_name(user)
+            row.import_batch_id = batch.id
             db.flush()
-            if key_columns:
-                row.source_file_row = item["row"]
-            _write_cells(db, dataset, row, clean, columns, flush=False)
-            next_no += 1
-            inserted += 1
-        except HTTPException as error:  # pragma: no cover - defensive
+            _write_cells(db, dataset, row, merged_clean, columns, flush=False)
+            updated += 1
+            continue
+        if target_id is not None and payload.mode == "append":
             skipped += 1
-            insert_errors.append({"row": item["row"], "column": "", "label": "", "value": "", "problem": str(error.detail)})
+            insert_errors.append({
+                "row": item["row"],
+                "column": key_columns[0].key if key_columns else "",
+                "label": " / ".join(column.label for column in key_columns),
+                "value": " / ".join(str(clean.get(column.key, "")) for column in key_columns)[:80],
+                "problem": "A row with this key already exists — use Update by key",
+            })
+            continue
+        if payload.mode == "update":
+            skipped += 1
+            insert_errors.append({
+                "row": item["row"],
+                "column": key_columns[0].key if key_columns else "",
+                "label": " / ".join(column.label for column in key_columns),
+                "value": " / ".join(str(clean.get(column.key, "")) for column in key_columns)[:80],
+                "problem": "No existing row matches this key",
+            })
+            continue
+        row = CustomDatasetRow(
+            organization_id=user.organization_id,
+            dataset_id=dataset.id,
+            row_no=next_no,
+            data=_json_values(clean),
+            import_batch_id=batch.id,
+            created_by=actor_name(user),
+            updated_by=actor_name(user),
+        )
+        db.add(row)
+        db.flush()
+        row.source_file_row = item["row"]
+        _write_cells(db, dataset, row, clean, columns, flush=False)
+        next_no += 1
+        inserted += 1
     db.flush()
 
+    if atomic and (skipped or insert_errors):
+        raise HTTPException(409, "One or more rows conflicted or failed validation. No changes saved.")
     imported = inserted + updated
     batch.total_rows = len(rows)
     batch.imported_rows = imported
@@ -682,6 +779,11 @@ def commit(
     link_stats = refresh_links_core(db, user, dataset, link_columns) if link_columns else {
         "matched": 0, "ambiguous": 0, "unmatched": 0,
     }
+    if payload.mode == "replace":
+        db.flush()
+        batch.recovery_state, live = _state(db, dataset)
+        if live != len(rows):
+            raise HTTPException(409, "The replacement row count did not reconcile. No changes saved.")
     batch.unmatched_rows = int(link_stats.get("unmatched", 0))
     if isinstance(batch.error_snapshot, dict):
         batch.error_snapshot = {**batch.error_snapshot, "links_matched": int(link_stats["matched"])}
@@ -758,10 +860,16 @@ def list_imports(db: Session, user: Any, dataset_id: str, limit: int = 50) -> di
         .order_by(CustomDatasetImport.created_at.desc())
         .limit(min(limit, 200))
     ).all()
+    current = None
+    if not dataset.is_deleted and dataset.status != "archived" and any(
+        item.recovery_state and item.status == "committed" for item in items
+    ):
+        current = _state(db, dataset)
     return {
         "items": [
             {
                 "id": item.id,
+                "recoverable": item.status == "committed" and current == (item.recovery_state, item.imported_rows),
                 "mode": item.mode,
                 "file_name": item.file_name,
                 "status": item.status,

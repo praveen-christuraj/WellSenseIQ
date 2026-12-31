@@ -169,6 +169,14 @@ def upload(client, headers, dataset_id, content: bytes, *, filename="history.csv
            confirm_replace=False, expected_deletions=None):
     path = f"{BASE}/datasets/{dataset_id}/imports/{'commit' if commit else 'preview'}"
     data = {"date_order": date_order}
+    if commit and mode == "replace" and not idempotency_key:
+        review = upload(client, headers, dataset_id, content, filename=filename,
+                        mapping=mapping, date_order=date_order, commit=False)
+        if review.status_code == 200:
+            idempotency_key = review.json()["replacement_token"]
+            expected_schema_version = review.json()["schema_version"]
+    if not commit:
+        data["mapping"] = json.dumps(mapping or {})
     if commit:
         data.update({
             "mapping": json.dumps(mapping or {}),
@@ -1101,6 +1109,11 @@ def test_backfill_converts_flags_and_verifies_parity():
         with SessionLocal() as db:
             dataset_row = db.get(CustomDataset, dataset_id)
             columns = svc._columns_of(db, dataset_row)
+            assert _backfill_dataset(db, dataset_row, columns, 1, flags) == 0
+            row = db.scalar(select(CustomDatasetRow).where(CustomDatasetRow.dataset_id == dataset_id))
+            assert not row.cells_migrated and row.data["planned_days"] == 0.30000000000000004
+            row.data = {**row.data, "planned_days": 0.3}
+            db.commit()
             assert _backfill_dataset(db, dataset_row, columns, 500, flags) == 1
             # Resumable: a second run converts nothing.
             assert _backfill_dataset(db, dataset_row, columns, 500, flags) == 0
@@ -1492,3 +1505,60 @@ def test_historical_rows_never_write_master_data():
             assert ghost is None
             ghost_rig = db.scalar(select(Rig).where(Rig.rig_name == "Brand New Rig"))
             assert ghost_rig is None
+
+
+def test_replacement_is_atomic_stale_safe_and_recoverable(monkeypatch):
+    from app.services import custom_data_import as imports
+    from app.models import CustomDatasetRow
+
+    with TestClient(app) as client:
+        headers = login(client)
+        dataset_id = make_dataset(client, headers, columns=COLUMNS)["id"]
+        path = f"{BASE}/datasets/{dataset_id}"
+        def grid():
+            return client.post(f"{path}/rows/query", headers=headers, json={}).json()["items"]
+        def file(*rows):
+            return csv_bytes(["Well", "Planned Days"], rows)
+        def preview(content):
+            return upload(client, headers, dataset_id, content, commit=False).json()
+        def replace(content, review):
+            return upload(client, headers, dataset_id, content, mode="replace", confirm_replace=True,
+                          expected_deletions=review["live_rows"], expected_schema_version=review["schema_version"],
+                          idempotency_key=review["replacement_token"])
+
+        upload(client, headers, dataset_id, file(["A", "1"], ["B", "2"]))
+        old, deleted = grid()
+        assert client.delete(f"{path}/rows/{deleted['id']}", headers=headers).is_success
+        bad = file(["C", "3"], ["D", "bad"])
+        assert replace(bad, preview(bad)).status_code == 409
+        assert grid()[0]["id"] == old["id"]
+        content = file(["C", "4"])
+        review = preview(content)
+        assert replace(file(["C", "5"]), review).status_code == 409
+        with monkeypatch.context() as patch:
+            patch.setattr(imports, "PREVIEW_SECONDS", -1)
+            assert replace(content, review).status_code == 409
+        assert client.put(f"{path}/rows/{old['id']}", headers=headers,
+                            json={"values": {"remarks": "edited"}}).is_success
+        assert replace(content, review).status_code == 409
+        review = preview(content)
+        success = replace(content, review)
+        assert success.status_code == 200, success.text
+        assert replace(content, review).json()["replayed"]
+        assert grid()[0]["values"]["well_name"] == "C"
+        restore = f"{path}/imports/{success.json()['import_id']}/restore"
+        assert client.get(f"{path}/imports", headers=headers).json()["items"][0]["recoverable"]
+        result = client.post(restore, headers=headers)
+        assert result.status_code == 200, result.text
+        assert client.post(restore, headers=headers).status_code == 409
+        assert replace(content, review).status_code == 409
+        assert len(grid()) == 1 and grid()[0]["id"] == old["id"]
+        assert grid()[0]["values"]["remarks"] == "edited"
+        with SessionLocal() as db:
+            assert db.get(CustomDatasetRow, deleted["id"]).is_deleted
+        again = replace(content, preview(content)).json()
+        assert client.put(f"{path}/rows/{grid()[0]['id']}", headers=headers,
+                            json={"values": {"remarks": "later"}}).is_success
+        assert not any(item["recoverable"] for item in client.get(f"{path}/imports", headers=headers).json()["items"])
+        assert client.post(f"{path}/imports/{again['import_id']}/restore", headers=headers).status_code == 409
+        assert grid()[0]["values"]["remarks"] == "later"

@@ -46,6 +46,7 @@ export type Column = {
 }
 
 export type ImportSummary = {
+  recoverable?: boolean
   id: string
   mode: string
   file_name: string
@@ -231,6 +232,7 @@ export type ImportPreview = {
   same_file_warning: string
   schema_version: number
   live_rows: number
+  replacement_token: string
 }
 
 export type ImportCommitResult = {

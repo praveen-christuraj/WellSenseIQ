@@ -1038,3 +1038,7 @@ Do not reintroduce petrol/brass values (`#0F5C64`, `#5FB4BB`, `#D3AC6A`, `#A87B2
 - **F audit.** Drilling-paths writers now refuse closed/deleted drilling scopes: `transition_path`, rig-assignment create/close, `ensure_default_paths` creation, and `mapping_apply` skips closed wells (exception in candidates, confidence n/a). Configure save already blocked closed scopes. Report: `docs/reviews/well-cost-closeout-implementation/REPORT.md` (+ `sample-extract.json`).
 - **Migration.** Sole head `c8d3e5a71b42` on `b53a78f42e1d`; additive only, downgrade to b53a removes new schema only (rehearsed upgrade→downgrade→upgrade on disposable SQLite). Duplicate legacy business keys nulled (both copies, profiler-flagged, never merged). Pre-existing failure (not ours): full downgrade past `d7e3a91c4f60` refuses in SAST migration.
 - **Pending.** PostgreSQL 18 rehearsal (locks/plans/NUMERIC) — sandbox has no PG; do not claim. `custom-data:publish-reporting` seeded but publication workflow deferred. Live Power BI deferred by design.
+
+### Backdated Records recovery (API 0.51.0)
+
+Keep legacy conversion explicit and atomic per dataset. Preserve typed nulls and archived replacement rows. Replacement previews expire after 15 minutes. Undo requires unchanged dataset state and import, replace and restore permissions. See docs/reviews/well-cost-closeout-implementation/STAGE-3.md.

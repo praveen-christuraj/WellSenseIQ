@@ -1,21 +1,17 @@
 """Well lifecycle history/closeout RBAC and typed Backdated Records cells.
 
 Additive only: existing datasets, rows, JSON values, IDs, links, imports and
-report references are preserved. New typed cells are backfilled from the
-legacy JSON store in bounded batches; the legacy column stays as a read
-fallback during rollout. Existing completed scopes stay locked immediately
+report references are preserved. Legacy JSON remains readable until an explicit
+verified conversion with app.custom_data_backfill. Existing completed scopes stay locked immediately
 and gain a labelled ``legacy_baseline`` history row plus an observed closeout
 (no actor or sign-off is invented). New permissions are seeded and granted to
 owner roles only — no silent grants to editors.
 
-Downgrade removes the new tables/columns/permissions and leaves every legacy
-row and value untouched. Typed cells written after upgrade cannot round-trip
+Downgrade is blocked once typed rows exist. Typed cells written after upgrade cannot round-trip
 into the legacy JSON shapes beyond float precision, so the documented
 rollback prefers keeping this schema (see the implementation report).
 """
-import json
-from datetime import date, datetime, timezone
-from decimal import Decimal, InvalidOperation
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import sqlalchemy as sa
@@ -37,7 +33,6 @@ CUSTOM_DATA_PERMISSIONS = {
     "custom-data:replace": "Replace all rows of a Backdated Records dataset",
     "custom-data:publish-reporting": "Publish a Backdated Records reporting contract",
 }
-BATCH = 500
 
 
 def _provision(db):
@@ -68,155 +63,20 @@ def _provision(db):
             )
 
 
-def _cell_values(column_type, raw):
-    """Return the typed-cell kwargs for one legacy JSON value (migration-local)."""
-    if raw is None:
-        return None
-    try:
-        if column_type == "number":
-            if isinstance(raw, bool):
-                return None
-            value = raw if isinstance(raw, Decimal) else Decimal(str(raw).strip().replace(",", ""))
-            return {"numeric_value": value.quantize(Decimal("0.00000001"))}
-        if column_type == "date":
-            parsed = raw if isinstance(raw, date) else date.fromisoformat(str(raw)[:10])
-            return {"date_value": parsed}
-        if column_type == "datetime":
-            if isinstance(raw, datetime):
-                parsed = raw
-            else:
-                parsed = datetime.fromisoformat(str(raw).strip().replace(" ", "T"))
-            if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
-            return {"datetime_value": parsed}
-        if column_type == "boolean":
-            return {"boolean_value": bool(raw)}
-    except (InvalidOperation, ValueError, TypeError):
-        return None
-    text_value = str(raw)
-    if len(text_value) > 2000:
-        text_value = text_value[:2000]
-    return {"text_value": text_value}
-
-
-def _business_key(columns, data):
-    parts = []
-    for column in columns:
-        if not column["is_key"]:
-            continue
-        value = data.get(column["key"])
-        if value in (None, ""):
-            return None
-        kind = column["data_type"]
-        if kind in ("text", "select"):
-            rendered = " ".join(str(value).split()).lower()
-        elif kind == "number":
-            rendered = format(Decimal(str(value)).normalize(), "f") if not isinstance(value, bool) else str(value)
-        else:
-            rendered = str(value)
-        parts.append(f"{len(rendered)}:{rendered}")
-    key = "|".join(parts)
-    return key if parts and len(key) <= 512 else None
-
-
-CELLS = sa.table(
-    "custom_dataset_cells",
-    sa.column("id"), sa.column("organization_id"), sa.column("dataset_id"),
-    sa.column("row_id"), sa.column("column_id"), sa.column("column_key"),
-    sa.column("text_value", sa.String(2000)), sa.column("numeric_value", sa.Numeric(28, 8)),
-    sa.column("date_value", sa.Date()), sa.column("datetime_value", sa.DateTime(timezone=True)),
-    sa.column("boolean_value", sa.Boolean()), sa.column("option_id"),
-)
-ROWS_T = sa.table(
-    "custom_dataset_rows",
-    sa.column("id"), sa.column("cells_migrated", sa.Boolean()),
-    sa.column("business_key"), sa.column("record_date", sa.Date()), sa.column("schema_version"),
-)
-
-
-def _backfill_cells(db):
-    columns_by_dataset = {}
-    for row in db.execute(sa.text(
-        "SELECT id, dataset_id, organization_id, key, data_type, is_key FROM custom_dataset_columns ORDER BY dataset_id, position"
-    )).mappings():
-        columns_by_dataset.setdefault(row["dataset_id"], []).append(dict(row))
-
-    offset = 0
-    while True:
-        rows = list(db.execute(sa.text(
-            "SELECT id, organization_id, dataset_id, data, is_deleted, schema_version"
-            " FROM custom_dataset_rows ORDER BY id LIMIT :limit OFFSET :offset"
-        ), {"limit": BATCH, "offset": offset}).mappings())
-        if not rows:
-            break
-        offset += len(rows)
-        for row in rows:
-            data = row["data"] or {}
-            if isinstance(data, str):
-                try:
-                    data = json.loads(data)
-                except ValueError:
-                    data = {}
-            if not isinstance(data, dict):
-                data = {}
-            columns = columns_by_dataset.get(row["dataset_id"], [])
-            by_key = {column["key"]: column for column in columns}
-            record_date = None
-            record_column = next((c for c in columns if c.get("is_record_date")), None)
-            for key, value in data.items():
-                column = by_key.get(key)
-                if column is None or value in (None, ""):
-                    continue
-                # An intentional empty string on a text column is a real value.
-                if value == "" and column["data_type"] not in ("text", "select"):
-                    continue
-                typed = _cell_values(column["data_type"], value)
-                if typed is None:
-                    continue
-                db.execute(CELLS.insert().values(
-                    id=str(uuid4()), organization_id=row["organization_id"], dataset_id=row["dataset_id"],
-                    row_id=row["id"], column_id=column["id"], column_key=key,
-                    text_value=typed.get("text_value"), numeric_value=typed.get("numeric_value"),
-                    date_value=typed.get("date_value"), datetime_value=typed.get("datetime_value"),
-                    boolean_value=typed.get("boolean_value"), option_id=None,
-                ))
-                if record_column is not None and column["id"] == record_column["id"]:
-                    dv = typed.get("date_value")
-                    if dv is not None:
-                        record_date = dv
-                    elif typed.get("datetime_value") is not None:
-                        record_date = typed["datetime_value"].date()
-            # Select options were backfilled into their own table; link cells.
-            for key, value in data.items():
-                column = by_key.get(key)
-                if column is None or column["data_type"] != "select" or value in (None, ""):
-                    continue
-                option_id = db.scalar(sa.text(
-                    "SELECT id FROM custom_dataset_options WHERE column_id=:c AND value=:v"
-                ), {"c": column["id"], "v": str(value)})
-                if option_id:
-                    db.execute(sa.text(
-                        "UPDATE custom_dataset_cells SET option_id=:oid WHERE row_id=:r AND column_id=:c"
-                    ), {"oid": option_id, "r": row["id"], "c": column["id"]})
-            key = _business_key(columns, data)
-            db.execute(ROWS_T.update().where(ROWS_T.c.id == row["id"]).values(
-                cells_migrated=True, business_key=key, record_date=record_date,
-                schema_version=row["schema_version"] or 1,
-            ))
-
-
 def _backfill_options(db):
     for column in db.execute(sa.text(
         "SELECT id, organization_id, dataset_id, options FROM custom_dataset_columns"
     )).mappings():
         values = [line.strip() for line in str(column["options"] or "").splitlines() if line.strip()]
-        for position, value in enumerate(values):
+        for position, value in enumerate(dict.fromkeys(values)):
+            if len(value) > 500:
+                raise RuntimeError(f"Option too long in column {column['id']}. Resolve before migration.")
             db.execute(sa.text("""
                 INSERT INTO custom_dataset_options
                     (id, organization_id, dataset_id, column_id, value, label, position, is_retired, created_at, updated_at)
                 VALUES (:id, :org, :dataset, :column, :value, :value, :pos, false, :now, :now)
             """), {"id": str(uuid4()), "org": column["organization_id"], "dataset": column["dataset_id"],
-                   "column": column["id"], "value": value[:500], "pos": position,
+                   "column": column["id"], "value": value, "pos": position,
                    "now": datetime.now(timezone.utc)})
 
 
@@ -508,9 +368,9 @@ def upgrade():
     op.create_index("ix_custom_dataset_field_revisions_revision", "custom_dataset_field_revisions",
                     ["revision_id", "position"])
 
-    # Business-key uniqueness for active rows (created after backfill values exist).
+    # Business-key uniqueness for active rows. Conversion runs separately.
     _backfill_options(bind)
-    _backfill_cells(bind)
+    # Rows stay on the legacy reader until the explicit, verified dataset pilot.
     # Legacy duplicate keys are flagged, never merged: rows sharing a key keep
     # a NULL business_key (the profile tool reports them) and the service-level
     # key check still refuses new duplicates.
@@ -538,6 +398,8 @@ def upgrade():
 
 def downgrade():
     bind = op.get_bind()
+    if bind.scalar(sa.text("SELECT 1 FROM custom_dataset_rows WHERE cells_migrated = true LIMIT 1")):
+        raise RuntimeError("Downgrade would discard typed rows. Keep the schema and restore a verified backup.")
     for key in {**RIG_WELL_PERMISSIONS, **CUSTOM_DATA_PERMISSIONS}:
         pid_list = bind.execute(
             sa.text("SELECT id FROM permissions WHERE key=:key"), {"key": key}

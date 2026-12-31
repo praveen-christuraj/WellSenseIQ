@@ -37,7 +37,7 @@ export default function CustomDataImportReview() {
   const [mapping, setMapping] = useState<Record<string, string>>({})
   const [dateOrder, setDateOrder] = useState('dmy')
   const [mode, setMode] = useState<ImportMode>('append')
-  const [errorPolicy, setErrorPolicy] = useState<'skip' | 'block'>('skip')
+  const [errorPolicy, setErrorPolicy] = useState<'skip' | 'block'>('block')
   const [result, setResult] = useState<ImportCommitResult | null>(null)
   const [idempotencyKey, setIdempotencyKey] = useState('')
   const [confirmReplace, setConfirmReplace] = useState(false)
@@ -92,7 +92,7 @@ export default function CustomDataImportReview() {
     if (!file) return
     const nextMapping = override?.mapping ?? mapping
     const nextDateOrder = override?.dateOrder ?? dateOrder
-    setBusy('preview'); setError('')
+    setBusy('preview'); setError(''); setConfirmReplace(false)
     setIdempotencyKey(newToken())
     try {
       const next = await previewImport(datasetId, file, { mapping: nextMapping, dateOrder: nextDateOrder })
@@ -112,7 +112,7 @@ export default function CustomDataImportReview() {
       // contract detail so the written snapshot belongs to exactly what was mapped.
       const outcome = await commitImport(datasetId, file, {
         mapping, date_order: dateOrder, mode, error_policy: errorPolicy,
-        idempotency_key: idempotencyKey,
+        idempotency_key: mode === 'replace' ? preview.replacement_token : idempotencyKey,
         expected_schema_version: preview.schema_version,
         confirm_replace: mode === 'replace' ? confirmReplace : false,
         expected_deletions: mode === 'replace' ? preview.live_rows : null,
@@ -207,9 +207,11 @@ export default function CustomDataImportReview() {
         {preview && <Chip color="success" size="small" label={`${preview.valid_rows} valid`}/>}
         {preview && preview.error_rows > 0 && <Chip color="warning" size="small" label={`${preview.error_rows} problems`}/>}
         <Box flex={1}/>
+        {preview && <Button disabled={Boolean(busy)} onClick={() => void repreview()}>Refresh preview</Button>}
         {preview && <Button variant="contained"
-          disabled={busy === 'commit' || !can('custom-data:import')
-            || (mode === 'replace' && (!confirmReplace || !can('custom-data:replace')))}
+          disabled={Boolean(busy) || !can('custom-data:import') || !preview.valid_rows
+            || (errorPolicy === 'block' && preview.error_rows > 0)
+            || (mode === 'replace' && (!preview.replacement_token || !confirmReplace || !can('custom-data:replace')))}
           onClick={() => { void commit() }}>
           {busy === 'commit' ? 'Importing…' : `Commit — ${preview.valid_rows} row${preview.valid_rows === 1 ? '' : 's'}`}
         </Button>}
@@ -239,10 +241,10 @@ export default function CustomDataImportReview() {
             action={<FormControlLabel
               control={<Checkbox size="small" checked={confirmReplace}
                 onChange={event => setConfirmReplace(event.target.checked)}/>}
-              label={<Typography fontSize={12.5}>Delete the current rows and load this file instead</Typography>}
+              label={<Typography fontSize={12.5}>I confirm replacement of the current rows</Typography>}
             />}>
-            Replace deletes all <b>{preview.live_rows.toLocaleString()} live row{preview.live_rows === 1 ? '' : 's'}</b> in{' '}
-            {dataset?.name ?? 'this dataset'} first, then loads the file. Rows with problems are skipped, as below.
+            Replace archives all <b>{preview.live_rows.toLocaleString()} live row{preview.live_rows === 1 ? '' : 's'}</b> in{' '}
+            {dataset?.name ?? 'this dataset'} and loads the file in one transaction. Any invalid row blocks replacement. Preview expires after 15 minutes. Use Import history to undo before further edits.
           </Alert>}
     </Paper>}
 
@@ -280,7 +282,7 @@ export default function CustomDataImportReview() {
         hasRows={hasRows}
         onMapping={next => { setMapping(next); void repreview({ mapping: next }) }}
         onDateOrder={next => { setDateOrder(next); void repreview({ dateOrder: next }) }}
-        onMode={next => { setMode(next); setIdempotencyKey(newToken()); setConfirmReplace(false) }}
+        onMode={next => { setMode(next); if (next === 'replace') setErrorPolicy('block'); setIdempotencyKey(newToken()); setConfirmReplace(false) }}
         onErrorPolicy={next => setErrorPolicy(next)}
       />
     </Paper>}

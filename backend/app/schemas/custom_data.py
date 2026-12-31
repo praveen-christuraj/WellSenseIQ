@@ -98,6 +98,7 @@ class DatasetUpdate(_Strict):
 
 
 class ImportSummary(_Strict):
+    recoverable: bool = False
     id: str
     mode: str
     file_name: str
@@ -257,7 +258,7 @@ class SetTargetIn(_Strict):
 class CommitIn(_Strict):
     mapping: dict[str, str] = Field(default_factory=dict)  # file header -> column key ("" = ignore)
     mode: ImportMode = "append"
-    error_policy: Literal["skip", "block"] = "skip"
+    error_policy: Literal["skip", "block"] = "block"
     date_order: Literal["dmy", "mdy", "iso"] = "dmy"
     # Package E import guards: a client-generated single-use token makes
     # retries replay the original result; the preview's schema version makes
@@ -287,6 +288,7 @@ class PreviewOut(_Strict):
     # count that moved) since preview is rejected instead of silently applied.
     schema_version: int = 1
     live_rows: int = 0
+    replacement_token: str = ""
 
 
 class CommitOut(_Strict):

@@ -1,5 +1,7 @@
 # Well cost closeout, lifecycle enforcement and typed Backdated Records — implementation checklist
 
+> For current conversion and import recovery instructions, use [Stage 3](STAGE-3.md). The original steps below are historical.
+
 Authoritative scope: `docs/reviews/well-cost-lifecycle-and-backdated-records-plan.md`
 against base `21cfd89` (plan commit) on branch `arena/af8e1cbf-wellsenseiq`.
 Status values: `[ ]` pending · `[~]` in progress · `[x]` implemented · `[v]` verified with evidence.

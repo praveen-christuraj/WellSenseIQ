@@ -78,7 +78,7 @@ export function ImportMapping({ preview, columns, mapping, dateOrder, mode, erro
         onChange={event => onDateOrder(event.target.value)}>
         {DATE_ORDERS.map(order => <MenuItem key={order.value} value={order.value}>{order.label}</MenuItem>)}
       </TextField>
-      <TextField select size="small" label="Rows with problems" value={errorPolicy} sx={{ minWidth: 280 }}
+      <TextField select size="small" label="Rows with problems" disabled={mode === 'replace'} value={errorPolicy} sx={{ minWidth: 280 }}
         onChange={event => onErrorPolicy(event.target.value as 'skip' | 'block')}>
         <MenuItem value="skip">Import valid rows, report the skipped ones</MenuItem>
         <MenuItem value="block">Block until the file is fixed</MenuItem>
@@ -101,7 +101,7 @@ export function ImportMapping({ preview, columns, mapping, dateOrder, mode, erro
         {!hasKey
           ? 'Update by key and Upsert need a key column — mark one in the designer first.'
           : MODES.find(item => item.value === mode)?.help}
-        {mode === 'replace' && hasRows ? ' This removes the current rows first — it needs the replace permission and an explicit confirmation.' : ''}
+        {mode === 'replace' && hasRows ? ' This archives the current rows for recovery — it needs the replace permission and an explicit confirmation.' : ''}
       </Typography>
     </Box>
 

@@ -1,5 +1,7 @@
 # Well cost lifecycle & typed Backdated Records — implementation report
 
+> For current conversion and import recovery instructions, use [Stage 3](STAGE-3.md). The original steps below are historical.
+
 Branch `arena/af8e1cbf-wellsenseiq` (base `21cfd89` on `main`, untouched).
 Plan: `docs/reviews/well-cost-lifecycle-and-backdated-records-plan.md`.
 Checklist: `./CHECKLIST.md` (every item checked with evidence pointers).

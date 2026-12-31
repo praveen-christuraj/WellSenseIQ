@@ -230,10 +230,10 @@ def preview_import(
     content = _read_upload(file)
     try:
         parsed = json.loads(mapping) if mapping.strip() else None
-    except json.JSONDecodeError:
-        parsed = None
-    if parsed is not None and not isinstance(parsed, dict):
-        parsed = None
+    except json.JSONDecodeError as error:
+        raise HTTPException(422, "Invalid header mapping.") from error
+    if mapping.strip() and (not isinstance(parsed, dict) or any(not isinstance(v, str) for v in parsed.values())):
+        raise HTTPException(422, "Expected a mapping of headers to column keys.")
     return import_svc.preview(db, user, dataset_id, file.filename or "", content, date_order, parsed)
 
 
@@ -250,7 +250,7 @@ def commit_import(
     file: UploadFile = File(...),
     mapping: str = Form(default="{}"),
     mode: str = Form(default="append"),
-    error_policy: str = Form(default="skip"),
+    error_policy: str = Form(default="block"),
     date_order: str = Form(default="dmy"),
     idempotency_key: str = Form(default=""),
     expected_schema_version: int | None = Form(default=None),
@@ -277,6 +277,11 @@ def commit_import(
 @router.get("/datasets/{dataset_id}/imports", response_model=ImportListOut, dependencies=[Read])
 def list_imports(dataset_id: str, db: Db, user: Current) -> ImportListOut:
     return import_svc.list_imports(db, user, dataset_id)
+
+
+@router.post("/datasets/{dataset_id}/imports/{batch_id}/restore", dependencies=[Import, Restore])
+def restore_replacement(dataset_id: str, batch_id: str, db: Db, user: Current, request: Request):
+    return import_svc.restore_replacement(db, user, dataset_id, batch_id, request)
 
 
 @router.get("/datasets/{dataset_id}/imports/{batch_id}/errors.csv", dependencies=[Export])

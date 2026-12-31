@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
-  Alert, Box, Button, Chip, CircularProgress, IconButton, Paper, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography,
+  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography,
 } from '@mui/material'
 import {
   ArrowBackRounded, CloudUploadOutlined, DeleteOutlineRounded, DownloadRounded, RefreshRounded,
 } from '@mui/icons-material'
-import { downloadFile } from '../lib/api'
+import { api, downloadFile } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
 import { PageHeading } from '../components/Common'
 import { getDataset, listImports, type ImportMode, type ImportSummary } from '../lib/customData'
 
 const STATUS_TONE: Record<string, 'default' | 'info' | 'warning' | 'error' | 'success'> = {
-  committed: 'success', partial: 'warning', blocked: 'error', failed: 'error', preview: 'default',
+  rolled_back: 'info', committed: 'success', partial: 'warning', blocked: 'error', failed: 'error', preview: 'default',
 }
 
 /**
@@ -28,6 +28,8 @@ export default function CustomDataImports() {
   const [datasetName, setDatasetName] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
+  const [target, setTarget] = useState<ImportSummary | null>(null)
+  const [restoring, setRestoring] = useState(false)
   const [downloading, setDownloading] = useState('')
 
   const load = useCallback(async () => {
@@ -47,10 +49,35 @@ export default function CustomDataImports() {
 
   useEffect(() => { void load() }, [load])
 
+  const restore = async () => {
+    if (!target || restoring) return
+    setRestoring(true)
+    try {
+      await api(`/custom-data/datasets/${datasetId}/imports/${target.id}/restore`, { method: 'POST' })
+      await load()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Recovery failed')
+    } finally {
+      setTarget(null)
+      setRestoring(false)
+    }
+  }
+
   const errorsLink = (batch: ImportSummary) =>
     `/custom-data/datasets/${datasetId}/imports/${batch.id}/errors.csv`
 
   return <>
+    <Dialog open={Boolean(target)} onClose={() => { if (!restoring) setTarget(null) }}>
+      <DialogTitle>Undo replacement of {datasetName}?</DialogTitle>
+      <DialogContent>
+        This restores {target?.deleted_rows} previous rows and archives {target?.imported_rows} rows from {target?.file_name}.
+        If the records or schema have changed since this import, recovery will stop without overwriting those changes.
+      </DialogContent>
+      <DialogActions>
+        <Button disabled={restoring} onClick={() => setTarget(null)}>Cancel</Button>
+        <Button disabled={restoring} variant="contained" onClick={() => void restore()}>Restore previous rows</Button>
+      </DialogActions>
+    </Dialog>
     <PageHeading
       eyebrow="Backdated records"
       title={`Import history — ${datasetName}`}
@@ -117,6 +144,8 @@ export default function CustomDataImports() {
                       </Typography>
                     </TableCell>
                     <TableCell align="right">
+                      {batch.recoverable && can('custom-data:replace') && can('custom-data:restore') && can('custom-data:import') &&
+                        <Button size="small" onClick={() => setTarget(batch)}>Undo replacement</Button>}
                       {batch.skipped_rows > 0 && <Tooltip title="Download the problem rows (CSV)">
                         <span>
                           <IconButton size="small" disabled={downloading === batch.id}

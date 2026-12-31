@@ -32,6 +32,7 @@ from sqlalchemy import (
     Numeric,
     String,
     and_,
+    case,
     cast,
     delete,
     func,
@@ -267,7 +268,7 @@ def _parse_date(raw: Any, date_order: str = "dmy") -> str | None:
         return None
     # ISO first: it is unambiguous and the format the grid edits with.
     try:
-        return date.fromisoformat(text[:10]).isoformat()
+        return date.fromisoformat(text).isoformat()
     except ValueError:
         pass
     formats = _DATE_FORMATS if date_order == "dmy" else (
@@ -354,6 +355,8 @@ def coerce_value(column: CustomDatasetColumn, raw: Any, *, date_order: str = "dm
         if column.data_type == "boolean":
             return _parse_boolean(raw), None
         text = str(raw).strip()
+        if len(text) > 2000:
+            return None, "Text exceeds the 2,000 character limit"
         if column.data_type == "select":
             options = [line.strip() for line in column.options.splitlines() if line.strip()]
             if options and text not in options:
@@ -428,7 +431,7 @@ def _key_where(columns: list[CustomDatasetColumn], clean: dict[str, Any], *, sql
 def _json_values(clean: dict[str, Any]) -> dict[str, Any]:
     """The legacy JSON mirror of a validated value dict."""
     return {
-        key: float(value) if isinstance(value, Decimal) else value
+        key: _api_number(value) if isinstance(value, Decimal) else value
         for key, value in clean.items()
     }
 
@@ -503,8 +506,10 @@ def _cell_kwargs(column: CustomDatasetColumn, value: Any) -> dict[str, Any]:
             moment = moment.replace(tzinfo=timezone.utc)
         return {"datetime_value": moment}
     if data_type == "boolean":
-        return {"boolean_value": bool(value)}
-    return {"text_value": str(value)[:2000]}
+        return {"boolean_value": _parse_boolean(value)}
+    if len(str(value)) > 2000:
+        raise HTTPException(409, "Text exceeds the 2,000 character limit.")
+    return {"text_value": str(value)}
 
 
 def _write_cells(
@@ -637,7 +642,7 @@ def typed_column_expression(
     data_col: Any,
     sqlite: bool = False,
 ):
-    """Typed-cell scalar subquery coalesced with the legacy JSON expression.
+    """Use the migration marker so a typed null never resurrects stale JSON.
 
     Migrated rows read their exact typed value; rows the backfill has not
     reached yet read through the JSON cast exactly as before.
@@ -662,7 +667,7 @@ def typed_column_expression(
             .scalar_subquery()
         )
         typed = func.coalesce(label, typed)
-    return func.coalesce(typed, legacy)
+    return case((row_id_col.table.c.cells_migrated, typed), else_=legacy)
 
 
 # --------------------------------------------------------------------------
@@ -763,7 +768,14 @@ def _accessible_ids(db: Session, user: Any, datasets: list[CustomDataset]) -> se
 def _dataset_or_404(
     db: Session, user: Any, dataset_id: str, *, include_deleted: bool = False, level: str = "read"
 ) -> CustomDataset:
-    dataset = db.get(CustomDataset, dataset_id)
+    # All row/schema writers acquire the same tenant-scoped lock before reading
+    # the schema, row revisions or replacement state.
+    if level == "write":
+        dataset = db.scalar(select(CustomDataset).where(
+            CustomDataset.id == dataset_id, CustomDataset.organization_id == user.organization_id,
+        ).with_for_update().execution_options(populate_existing=True))
+    else:
+        dataset = db.get(CustomDataset, dataset_id)
     if (
         dataset is None
         or dataset.organization_id != user.organization_id
@@ -1563,11 +1575,15 @@ def _next_row_no(db: Session, dataset: CustomDataset) -> int:
 def _assert_key_free(db: Session, dataset: CustomDataset, columns: list[CustomDatasetColumn], clean: dict, exclude_row_id: str | None = None) -> None:
     business_key = _business_key_for(clean, columns)
     if business_key is not None:
+        match = CustomDatasetRow.business_key == business_key
+        legacy = _key_where(columns, clean, sqlite=db.get_bind().dialect.name == "sqlite")
+        if legacy is not None:
+            match = or_(match, and_(CustomDatasetRow.cells_migrated.is_(False), legacy))
         stmt = select(func.count()).select_from(CustomDatasetRow).where(
             CustomDatasetRow.dataset_id == dataset.id,
             CustomDatasetRow.organization_id == dataset.organization_id,
             CustomDatasetRow.is_deleted.is_(False),
-            CustomDatasetRow.business_key == business_key,
+            match,
         )
         if exclude_row_id:
             stmt = stmt.where(CustomDatasetRow.id != exclude_row_id)
@@ -1637,6 +1653,8 @@ def update_row(db: Session, user: Any, dataset_id: str, row_id: str, payload: An
     _require_editable(dataset)
     row = get_row_record(db, dataset, row_id)
     columns = _columns_of(db, dataset)
+    if row.is_deleted:
+        raise HTTPException(409, "Restore this row before editing it.")
     # Optimistic concurrency: a stale grid edit is a 409, not a silent overwrite.
     expected = getattr(payload, "expected_revision", None)
     if expected is not None and int(expected) != int(row.revision or 1):
@@ -1674,6 +1692,9 @@ def delete_row(db: Session, user: Any, dataset_id: str, row_id: str, request: An
     dataset = _dataset_or_404(db, user, dataset_id, level="write")
     _require_editable(dataset)
     row = get_row_record(db, dataset, row_id)
+    if row.is_deleted:
+        return
+    row.revision += 1
     row.is_deleted = True
     row.deleted_at = _now()
     row.updated_by = actor_name(user)
@@ -1695,6 +1716,8 @@ def restore_row(db: Session, user: Any, dataset_id: str, row_id: str, request: A
     if not row.is_deleted:
         values = _values_for_rows(db, [row], columns).get(row.id)
         return _row_out(row, values)
+    if row.retired_by_import:
+        raise HTTPException(409, "Use Import history to restore a replaced dataset as a whole.")
     raw_values = _typed_row_values(db, [row], columns).get(row.id, {})
     _assert_key_free(db, dataset, columns, raw_values, exclude_row_id=row.id)
     row.is_deleted = False

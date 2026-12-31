@@ -256,6 +256,7 @@ class CustomDatasetImport(Base):
     # Idempotent commit: one token per actor+tenant+dataset+payload fingerprint.
     idempotency_key: Mapped[str | None] = mapped_column(String(120), nullable=True)
     payload_fingerprint: Mapped[str] = mapped_column(String(64), default="", server_default="", nullable=False)
+    recovery_state: Mapped[str | None] = mapped_column(String(64), nullable=True)
     preview_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Serialised audit snapshots — the one place a JSON blob is legitimate,
     # with precedent in report_definition_versions: never queried as data.
@@ -314,6 +315,7 @@ class CustomDatasetRow(Base):
     )
     # Typed-store migration state (Package D): once cells_migrated is set the
     # typed cells are authoritative and `data` is a legacy read fallback only.
+    retired_by_import: Mapped[str | None] = mapped_column(String(36), nullable=True)
     cells_migrated: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
     schema_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
