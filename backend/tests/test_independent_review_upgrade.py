@@ -63,3 +63,38 @@ def test_historical_decision_evidence():
             records = list(inventory(session))
         assert any(r.get("role_id") == "preparer" and r["multiple_stages"] for r in records)
         assert records[-1]["currently_granted"] and not records[-1]["currently_eligible"]
+
+
+def test_postgres_owner_grants_on_populated_workspaces():
+    """Exercise psycopg parameter typing before the independent review upgrade."""
+    import os
+
+    import pytest
+
+    url = os.getenv("TEST_DATABASE_URL")
+    if not url or sa.engine.make_url(url).get_backend_name() != "postgresql":
+        pytest.skip("Requires a PostgreSQL test database")
+
+    revision = Path(__file__).parents[1] / "alembic/versions/b53a78f42e1d_independent_review.py"
+    provision = run_path(str(revision))["_provision"]
+    engine = sa.create_engine(url, poolclass=sa.pool.NullPool)
+    with engine.begin() as db:
+        sql = db.exec_driver_sql
+        sql("SET LOCAL search_path TO pg_temp")
+        sql("CREATE TEMP TABLE organizations(id varchar(36)) ON COMMIT DROP")
+        sql("CREATE TEMP TABLE roles(id varchar(36), organization_id varchar(36), is_owner boolean) ON COMMIT DROP")
+        sql("CREATE TEMP TABLE permissions(id varchar(36), organization_id varchar(36), key text, "
+            "description text, created_at timestamptz) ON COMMIT DROP")
+        sql("CREATE TEMP TABLE role_permissions(role_id varchar(36), permission_id varchar(36), "
+            "PRIMARY KEY(role_id, permission_id)) ON COMMIT DROP")
+        sql("INSERT INTO organizations VALUES ('one'), ('two')")
+        sql("INSERT INTO roles VALUES ('a','one',true), ('b','two',true), ('editor','one',false)")
+        sql("INSERT INTO permissions VALUES ('existing','two','invoice-processing:adjustment-decide','',now())")
+        sql("INSERT INTO role_permissions VALUES ('b','existing')")
+        provision(db)
+        provision(db)
+        assert sql("SELECT count(*) FROM permissions").scalar_one() == 2
+        assert sql("SELECT rp.role_id, p.organization_id FROM role_permissions rp "
+                   "JOIN permissions p ON p.id=rp.permission_id ORDER BY rp.role_id").all() == [
+            ("a", "one"), ("b", "two"),
+        ]
