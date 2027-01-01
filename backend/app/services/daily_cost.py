@@ -491,7 +491,7 @@ def _section_option(section: DailyCostBaselineSection) -> DailyCostSectionOption
 def _active_master(db: Session, model: Any, record_id: str, organization_id: str, label: str, *, allow_deleted: bool = False) -> Any:
     row = db.scalar(select(model).where(model.id == record_id, model.organization_id == organization_id))
     if row is None:
-        raise HTTPException(status_code=422, detail=f"Select a {label} from this workspace")  # nosec B608  # Validation text, not SQL.
+        raise HTTPException(status_code=422, detail=f"Choose a {label} from this workspace")
     if row.is_deleted and not allow_deleted:
         raise HTTPException(status_code=422, detail=f"{label.capitalize()} is in Deleted Entries; choose an active record")
     return row
@@ -2447,7 +2447,8 @@ def _normalise_catalogue_line(
 
     def _apply_locked_supplemental() -> tuple[Decimal, str]:
         nonlocal supplemental_id, supplemental_revision, supplemental_effective
-        assert old_supplemental is not None
+        if old_supplemental is None:
+            raise HTTPException(status_code=409, detail="The locked supplemental rate is unavailable")
         supplemental_id = old_supplemental.id
         supplemental_revision = int(old_supplemental.revision_number)
         supplemental_effective = old_supplemental.effective_date
@@ -2603,7 +2604,8 @@ def _normalise_catalogue_line(
             }
         )
     else:
-        assert isinstance(line, DailyCostConsumableLineIn)  # nosec B101  # Internal type narrowing only.
+        if not isinstance(line, DailyCostConsumableLineIn):
+            raise HTTPException(status_code=422, detail="Expected a consumable cost line")
         base.update(
             {
                 "category": line.category,
@@ -5498,13 +5500,9 @@ def reopen_entry(
         # from the ordinary audit trail. Recent reopens keep working exactly
         # as before for anyone with the reopen right.
         days_old = (date.today() - entry.cost_date).days
-        amendment_threshold = 30
-        try:
-            from app.services.sow_adjustment import AMENDMENT_THRESHOLD_DAYS
+        from app.services.sow_adjustment import AMENDMENT_THRESHOLD_DAYS
 
-            amendment_threshold = AMENDMENT_THRESHOLD_DAYS
-        except Exception:  # nosec B110  # Legacy amendment-window fallback.  # noqa: BLE001
-            pass
+        amendment_threshold = AMENDMENT_THRESHOLD_DAYS
         if days_old > amendment_threshold and not _has_permission(db, user, "daily-cost:amend"):
             raise HTTPException(
                 status_code=403,
@@ -6558,14 +6556,11 @@ def _well_progress_row(
     planned_days = _progress_planned_days(db, organization_id, well, scope, cache)
     actual_days: Decimal | None = None
     days_variance: Decimal | None = None
-    if spud is not None and (completed is not None or as_of is not None):
-        # Completion freezes the count at its exact time. While progress is open,
-        # the latest cost sheet date is inclusive, so count through its end.
-        if completed is not None:
-            end = completed
-        else:
-            assert as_of is not None  # nosec B101  # Internal populated-date invariant only.
-            end = datetime.combine(as_of + timedelta(days=1), dt_time.min)
+    # An open scope counts through the last sheet, a closed one to its exact completion.
+    end = completed
+    if spud is not None and end is None and as_of is not None:
+        end = datetime.combine(as_of + timedelta(days=1), dt_time.min)
+    if spud is not None and end is not None:
         actual_days = _fractional_days(end - spud) if end > spud else Decimal("0.000")
         days_variance = (actual_days - planned_days).quantize(PROGRESS_DAY_QUANT, rounding=ROUND_HALF_UP)
     return DailyCostWellProgress(

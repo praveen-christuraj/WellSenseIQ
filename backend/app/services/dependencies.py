@@ -124,10 +124,8 @@ def dependency_counts(db: Session, record: Any, organization_id: str) -> dict[st
             continue
         for column in table.columns:
             for foreign_key in column.foreign_keys:
-                try:
-                    target_column = foreign_key.column
-                except Exception:  # nosec B112  # Unresolved optional FK is not a resolved dependency.
-                    continue
+                # An incomplete dependency scan must never authorize permanent deletion.
+                target_column = foreign_key.column
                 if target_column.table is not target_table:
                     continue
                 on_delete = (foreign_key.ondelete or "").upper()

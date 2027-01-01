@@ -1,0 +1,12 @@
+# Reviewed historical samples only. New commits remain in scope.
+# Study source citation comment
+2777f03719851340b0a948c87c07e37475a4a443:backend/app/domain/operations/study_knowledge.py:generic-api-key:89
+# Former CSV template sample, not an account setting
+14ac2acdfa8e4adae02261041e2eb017e9d3ddc7:frontend/src/pages/Users.tsx:generic-api-key:64
+275b1045058f2494939983d27f5f6f3f1ca9cb0b:frontend/src/pages/Users.tsx:generic-api-key:63
+af110993844cbd53e77a91c50f2b46ebcbb0d90b:frontend/src/pages/Users.tsx:generic-api-key:63
+f13134339eb4dee568f73c0e17b439719e7357d3:frontend/src/pages/Users.tsx:generic-api-key:62
+# Synthetic account fixtures and test helper parameter
+0ad51602d6a4ee48ed9edd464d6d4b1ffc8cfc44:backend/tests/test_rbac.py:generic-api-key:71
+d0801b62f55b5e65829ec42774c7e22f27e5f056:backend/tests/test_database_browser.py:generic-api-key:58
+f13134339eb4dee568f73c0e17b439719e7357d3:backend/tests/test_audit.py:generic-api-key:49

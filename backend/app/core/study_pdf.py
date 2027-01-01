@@ -1,9 +1,13 @@
 """Resource-bounded parser for long study PDFs, separate from daily reports."""
 from __future__ import annotations
 
-from io import BytesIO
-from app.core.pdf_safety import check_objects, worker_slot
+import logging
 import multiprocessing
+from io import BytesIO
+
+from app.core.pdf_safety import check_objects, worker_slot
+
+logger = logging.getLogger(__name__)
 
 MAX_STUDY_PDF_BYTES = 40 * 1024 * 1024
 MAX_STUDY_PAGES = 1000
@@ -22,7 +26,7 @@ def _worker(content: bytes, sender) -> None:
             resource.setrlimit(resource.RLIMIT_AS, (MEMORY_BYTES, MEMORY_BYTES))
             resource.setrlimit(resource.RLIMIT_CPU, (TIMEOUT_SECONDS, TIMEOUT_SECONDS + 1))
         except (ImportError, OSError, ValueError):
-            pass
+            logger.warning("Study PDF worker could not apply OS resource limits")
         from pypdf import PdfReader
         reader = PdfReader(BytesIO(content), strict=False)
         check_objects(reader)
@@ -54,8 +58,8 @@ def _worker(content: bytes, sender) -> None:
     except BaseException as exc:
         try:
             sender.send((False, f"The study PDF could not be safely parsed ({type(exc).__name__})."))
-        except Exception:
-            pass
+        except (OSError, ValueError):
+            logger.debug("Study PDF result channel closed before error delivery")
     finally:
         sender.close()
 

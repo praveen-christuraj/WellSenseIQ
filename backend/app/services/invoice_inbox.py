@@ -1290,7 +1290,8 @@ def create_idvs_from_invoice(
         raise HTTPException(422, "Cannot create IDVS: " + "; ".join(blockers))
 
     loc_id = data.location_id or row.location_id
-    assert loc_id and row.vendor_id and row.invoice_date
+    if not (loc_id and row.vendor_id and row.invoice_date):
+        raise HTTPException(status_code=422, detail="Location, vendor and invoice date are required for IDVS")
     if data.location_id and not row.location_id:
         row.location_id = data.location_id
 

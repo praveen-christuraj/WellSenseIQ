@@ -883,7 +883,8 @@ def initiate_sidetrack(
     except ValueError as error:
         raise HTTPException(status_code=422, detail="decision_at must be an ISO date-time") from error
     decision_at = as_utc(decision_at)
-    assert decision_at is not None
+    if decision_at is None:
+        raise HTTPException(status_code=422, detail="A sidetrack decision time is required")
     if decision_at > _now():
         raise HTTPException(
             status_code=422,
@@ -913,7 +914,8 @@ def initiate_sidetrack(
             detail="kickoff_md must be referenced to MD (measured depth); TVD cannot place a kick-off",
         )
     kickoff_md = depth_to_meters(kickoff_input, unit, quant=None)
-    assert kickoff_md is not None
+    if kickoff_md is None:
+        raise HTTPException(status_code=422, detail="Kick-off measured depth is required")
     if kickoff_md < 0:
         raise HTTPException(status_code=422, detail="kickoff_md must not be negative")
 
@@ -2116,7 +2118,8 @@ def annual_wb_counts(db: Session, organization_id: str, year: int) -> dict[str, 
     from app.services.drilling_meterage import activity_overlaps, activity_window, credited_new_hole
 
     year_start, year_end = wat_day_bounds_utc(date(year, 1, 1), date(year, 12, 31))
-    assert year_start is not None and year_end is not None
+    if year_start is None or year_end is None:
+        raise HTTPException(status_code=422, detail="A complete reporting year is required")
 
     def in_year(instant: datetime | None) -> bool:
         return instant is not None and year_start <= instant < year_end

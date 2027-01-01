@@ -1,4 +1,5 @@
 import os
+import secrets
 import tempfile
 
 # Set the database before importing app modules (engine is constructed at import).
@@ -70,7 +71,7 @@ def test_crud_assignments_permissions_and_tenant_isolation():
         assert p.status_code == 201, p.text
         pid = p.json()["id"]
         assert client.put(f"/api/v1/roles/{role_id}/permissions", headers=north, json={"ids": [pid]}).status_code == 200
-        user = client.post("/api/v1/users", headers=north, json={"email": "analyst@example.com", "full_name": "Cost Analyst", "password": "analyst-secret-123", "role_ids": [role_id]})
+        user = client.post("/api/v1/users", headers=north, json={"email": "analyst@example.com", "full_name": "Cost Analyst", "password": "Aa7!" + secrets.token_hex(12), "role_ids": [role_id]})
         assert user.status_code == 201, user.text
         user_id = user.json()["id"]
         assert client.get("/api/v1/users", headers=south).json() and len(client.get("/api/v1/users", headers=south).json()) == 1

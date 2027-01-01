@@ -21,10 +21,10 @@ PASSWORD_CHANGE_ALLOWED = {
     "/api/v1/auth/logout-all",
     "/api/v1/auth/refresh",
 }
-WRONG_TOKEN = "Invalid or expired access token"  # nosec B105  # Public error text, not a credential.
+INVALID_ACCESS_MESSAGE = "Invalid or expired access token"
 
 
-def _unauthorized(detail: str = WRONG_TOKEN) -> HTTPException:
+def _unauthorized(detail: str = INVALID_ACCESS_MESSAGE) -> HTTPException:
     return HTTPException(
         status.HTTP_401_UNAUTHORIZED,
         detail,

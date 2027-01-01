@@ -1,5 +1,6 @@
 """Exercise the actual custom data writers without loading a database."""
 
+import asyncio
 import csv
 from datetime import date
 from io import BytesIO, StringIO
@@ -11,8 +12,15 @@ from openpyxl import load_workbook
 from app.services import custom_data, custom_data_import
 
 
-def csv_rows(response):
-    return list(csv.reader(StringIO(response.body.decode("utf-8-sig"))))
+def csv_rows(body):
+    return list(csv.reader(StringIO(body.decode("utf-8-sig"))))
+
+
+async def read_stream(response):
+    try:
+        return b"".join([chunk async for chunk in response.body_iterator])
+    finally:
+        await response.background()
 
 
 def test_custom_data_exports_protect_headers_and_values():
@@ -24,21 +32,24 @@ def test_custom_data_exports_protect_headers_and_values():
         SimpleNamespace(key="date", label="Date", data_type="date"),
     ]
     values = {"text": '  +Δ,"line"\nnext', "number": -3.25, "date": date(2026, 12, 28)}
+    db = Mock()
+    db.scalars.return_value.partitions.return_value = [[SimpleNamespace(id="row")]]
     with (
-        patch.object(custom_data, "_dataset_or_404", return_value=dataset),
+        patch.object(custom_data, "_export_dataset", return_value=dataset),
         patch.object(custom_data, "_columns_of", return_value=columns),
-        patch.object(custom_data, "fetch_all_rows", return_value=[{"values": values}]),
-        patch.object(custom_data.audit, "record"),
-        patch.object(custom_data, "_commit"),
+        patch.object(custom_data, "_rows_statement"),
+        patch.object(custom_data, "_values_for_rows", return_value={"row": values}),
+        patch.object(custom_data, "_audit_export") as audit_export,
     ):
-        csv_file = custom_data.export_rows(None, user, dataset.id, None, "csv")
-        xlsx_file = custom_data.export_rows(None, user, dataset.id, None, "xlsx")
+        csv_file = asyncio.run(read_stream(custom_data.export_rows(db, user, dataset.id, None, "csv")))
+        xlsx_file = asyncio.run(read_stream(custom_data.export_rows(db, user, dataset.id, None, "xlsx")))
+        assert [call.args[3:5] for call in audit_export.call_args_list] == [(1, "csv"), (1, "xlsx")]
 
     assert csv_rows(csv_file) == [
         ["'=header", "Amount", "Date"],
         ["'" + values["text"], "-3.25", "2026-12-28"],
     ]
-    sheet = load_workbook(BytesIO(xlsx_file.body)).active
+    sheet = load_workbook(BytesIO(xlsx_file)).active
     assert sheet["A1"].value == "'=header"
     assert sheet["A2"].value == "'" + values["text"]
     assert sheet["A1"].data_type == sheet["A2"].data_type == "s"
@@ -58,4 +69,4 @@ def test_import_error_csv_protects_diagnostics_and_keeps_row_number():
     )
     with patch.object(custom_data_import, "_dataset_or_404", return_value=dataset):
         response = custom_data_import.export_errors_csv(db, user, dataset.id, "batch")
-    assert csv_rows(response)[1] == ["7", "'-column", "'@label", "'=value", "'\t+problem"]
+    assert csv_rows(response.body)[1] == ["7", "'-column", "'@label", "'=value", "'\t+problem"]

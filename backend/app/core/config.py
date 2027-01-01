@@ -21,15 +21,15 @@ use them directly, but their values are masked by ``repr``/``str`` and by
 """
 from functools import lru_cache
 import re
+import secrets
 from urllib.parse import SplitResult, parse_qs, urlsplit
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-DEV_SECRET = "development-only-change-this-secret-before-deploying"  # nosec B105  # Rejected outside local development.
 ENVIRONMENTS = ("development", "test", "staging", "production")
 PLACEHOLDER_SECRETS = {
-    DEV_SECRET,
+    "development-only-change-this-secret-before-deploying",
     "replace-with-a-random-key-of-at-least-32-characters",
     "replace-with-a-long-cryptographically-random-secret",
     "changeme",
@@ -201,7 +201,7 @@ class Settings(BaseSettings):
     environment: str = "development"
 
     database_url: str = "sqlite:///./wellcosting.db"
-    secret_key: str = DEV_SECRET
+    secret_key: str = ""
     access_token_minutes: int = 15
     refresh_token_days: int = 7
     password_reset_minutes: int = 30
@@ -622,9 +622,13 @@ class Settings(BaseSettings):
             insecure = [origin for origin in origins if not origin.startswith("https://")]
             if insecure:
                 raise ValueError("production CORS_ORIGINS must use https: " + ", ".join(insecure))
-        elif not self.database_url.startswith("sqlite"):
-            if self.secret_key.startswith("development-only") or len(self.secret_key) < 32:
-                raise ValueError("Set a unique SECRET_KEY of at least 32 characters before using PostgreSQL")
+        elif self.environment == "staging" or not self.database_url.startswith("sqlite"):
+            if (self.secret_key in PLACEHOLDER_SECRETS or self.secret_key.startswith("development-only")
+                    or len(self.secret_key) < 32):
+                raise ValueError("Set a unique SECRET_KEY of at least 32 characters for staging or PostgreSQL")
+        elif not self.secret_key or self.secret_key in PLACEHOLDER_SECRETS:
+            # Unconfigured local SQLite sessions expire when the process restarts.
+            self.secret_key = secrets.token_urlsafe(48)
 
         if self.environment in {"staging", "production"} and self.database_url.startswith("postgresql"):
             sslmodes = parse_qs(urlsplit(self.database_url).query, keep_blank_values=True).get("sslmode", [])

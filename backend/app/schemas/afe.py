@@ -25,9 +25,12 @@ ChargingBasis = Literal["Day Rate", "Per Service Rate", "Per Section Rate"]
 ConsumableCategory = Literal["Mud Chemicals", "Cement Additives", "Fuel", "Drill Bits"]
 QuantityUnit = Literal["days", "hours"]
 
-assert set(CHARGE_CATEGORIES) == set(ChargeCategory.__args__)  # nosec B101  # Import-time Literal invariant.
-assert set(CHARGING_BASES) == set(ChargingBasis.__args__)  # nosec B101  # Import-time Literal invariant.
-assert set(CONSUMABLE_CATEGORIES) == set(ConsumableCategory.__args__)  # nosec B101  # Import-time Literal invariant.
+if set(CHARGE_CATEGORIES) != set(ChargeCategory.__args__):
+    raise RuntimeError("AFE schema ChargeCategory differs from the costing rules")
+if set(CHARGING_BASES) != set(ChargingBasis.__args__):
+    raise RuntimeError("AFE schema ChargingBasis differs from the costing rules")
+if set(CONSUMABLE_CATEGORIES) != set(ConsumableCategory.__args__):
+    raise RuntimeError("AFE schema ConsumableCategory differs from the costing rules")
 
 MAX_LINES = 500
 

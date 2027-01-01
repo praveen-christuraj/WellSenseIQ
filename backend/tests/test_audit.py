@@ -3,6 +3,7 @@ import codecs
 import csv
 import io
 import os
+import secrets
 import tempfile
 from datetime import datetime, timedelta, timezone
 
@@ -104,7 +105,7 @@ def test_mutations_write_column_wise_audit_entries():
         headers = login(client)
         role = client.post("/api/v1/roles", headers=headers, json={"name": "Analyst", "description": "Cost analyst"}).json()
         client.patch(f"/api/v1/roles/{role['id']}", headers=headers, json={"description": "Updated description"})
-        client.post("/api/v1/users", headers=headers, json={"email": "analyst@example.com", "full_name": "Cost Analyst", "password": "analyst-secret-123"})
+        client.post("/api/v1/users", headers=headers, json={"email": "analyst@example.com", "full_name": "Cost Analyst", "password": "Aa7!" + secrets.token_hex(12)})
         entries = actions()
         kinds = [(e.action, e.entity_type) for e in entries]
         assert ("login", "auth") in kinds

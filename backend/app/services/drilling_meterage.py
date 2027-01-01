@@ -135,7 +135,8 @@ def record_interval(
         to_md = depth_to_meters(to_input, to_unit, quant=DEPTH_STORE_QUANT)
     except Exception as error:  # noqa: BLE001
         raise HTTPException(status_code=422, detail=f"Invalid depth: {error}") from error
-    assert from_md is not None and to_md is not None
+    if from_md is None or to_md is None:
+        raise HTTPException(status_code=422, detail="Both measured depths are required")
     if from_md < 0 or to_md < 0:
         raise HTTPException(status_code=422, detail="Measured depth must not be negative")
     if to_md < from_md or (work_kind == "new_hole" and to_md == from_md):
@@ -257,13 +258,7 @@ def set_interval_verification(
         raise HTTPException(status_code=422, detail="state must be verified or rejected")
     if len((reason or "").strip()) < 3:
         raise HTTPException(status_code=422, detail="A reason is required")
-    interval = db.scalar(
-        select(WellDrilledInterval).where(
-            WellDrilledInterval.id == interval_id,
-            WellDrilledInterval.organization_id == organization_id,
-            WellDrilledInterval.well_id == well.id,
-        )
-    )
+    interval = _lock_interval(db, organization_id, well.id, interval_id)
     if interval is None:
         raise HTTPException(status_code=404, detail="Drilled interval not found")
     if interval.verification_state != "pending":
@@ -277,12 +272,10 @@ def set_interval_verification(
 
     predecessor: WellDrilledInterval | None = None
     if interval.supersedes_id:
-        # Lock the predecessor first so concurrent competing approvals
-        # serialize on the same row, then re-read its state inside the lock.
-        _lock_interval(db, interval.supersedes_id)
-        predecessor = db.get(WellDrilledInterval, interval.supersedes_id)
-        if predecessor is not None and state == "verified":
-            if predecessor.verification_state != "verified" or predecessor.superseded_at is not None:
+        predecessor = _lock_interval(db, organization_id, well.id, interval.supersedes_id)
+        if state == "verified":
+            if (predecessor is None or predecessor.verification_state != "verified"
+                    or predecessor.superseded_at is not None):
                 raise HTTPException(
                     status_code=409,
                     detail=(
@@ -321,19 +314,20 @@ def set_interval_verification(
     return interval
 
 
-def _lock_interval(db: Session, interval_id: str) -> None:
-    """Take a row lock where the dialect supports it (PostgreSQL)."""
-    with_row_lock = getattr(db, "execute", None)
-    if with_row_lock is None:
-        return
-    try:
-        db.execute(
-            select(WellDrilledInterval.id)
-            .where(WellDrilledInterval.id == interval_id)
-            .with_for_update()
-        ).scalar()
-    except Exception:  # noqa: BLE001 - SQLite ignores FOR UPDATE silently; never fail the save
-        pass
+def _lock_interval(
+    db: Session, organization_id: str, well_id: str, interval_id: str,
+) -> WellDrilledInterval | None:
+    """Refresh cached state under the row lock. Propagate database errors."""
+    return db.scalar(
+        select(WellDrilledInterval)
+        .where(
+            WellDrilledInterval.id == interval_id,
+            WellDrilledInterval.organization_id == organization_id,
+            WellDrilledInterval.well_id == well_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
 
 
 def correct_interval(
@@ -674,7 +668,8 @@ def _recovery_ranges_by_revision(
                 continue
             start = depth_to_meters(row.from_depth, unit, quant=None)
             end = depth_to_meters(row.to_depth, unit, quant=None)
-            assert start is not None and end is not None
+            if start is None or end is None:
+                raise HTTPException(status_code=409, detail="Published section depths are incomplete")
             ranges.setdefault(row.path_id, []).append((start, end, row.work_kind))
         snapshots.append(ranges)
     return snapshots
@@ -865,7 +860,8 @@ def activity_window(row: WellDrilledInterval) -> tuple[datetime, datetime]:
     # A valid advance without a duration records a single measured event. It
     # does not imply ongoing drilling in every following reporting period.
     start = _as_utc(row.effective_from)
-    assert start is not None
+    if start is None:
+        raise HTTPException(status_code=409, detail="Drilled interval has no effective start")
     return start, _as_utc(row.effective_to) or start
 
 

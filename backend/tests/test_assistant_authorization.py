@@ -20,7 +20,7 @@ def summary(code="A", currency="USD", actual=100):
         has_mud_reconciliation=False, has_cost_reconciliation=False, total_reconciliation_adjustment=D(0),
         adjusted_planned=None, adjusted_balance=None,
     )
-    forecast = Obj(currency=currency, forecast_final_cost=D(600), planned_final_cost=D(8000),
+    forecast = Obj(calculation_state="projected", currency=currency, forecast_final_cost=D(600), planned_final_cost=D(8000),
                    forecast_over_budget=False, forecast_variance=D(-7400), run_rate=D(50),
                    remaining_planned_days=D(10), basis="recorded", available=True, note="budget-only note")
     line = Obj(cost_group="Services", item_name="Service", planned=D(8000), is_planned=True,
@@ -60,7 +60,7 @@ def test_guide_tools_filter_model_inputs(monkeypatch):
     from app.services import daily_cost, cost_intelligence
     from app.services.ai import tools
     record = summary()
-    monkeypatch.setattr(tools, "_resolve_or_ambiguous", lambda *_: (record.well, None))
+    monkeypatch.setattr(tools, "_resolve_or_ambiguous", lambda *_: record.well)
     monkeypatch.setattr(daily_cost, "well_cost_summary", lambda *a, **kw: record)
     detail = Obj(well=Obj(well_id="A", well_code="A", currency="USD", status="active",
                           actual_amount=100, actual_days=2, afe_amount=8000, utilisation_percent=1.25,

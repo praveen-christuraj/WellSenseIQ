@@ -16,7 +16,7 @@ from app.core.database import Base, SessionLocal, engine
 from app.core.migrations import alembic_config
 from app.core.security import hash_password
 from app.main import app
-from app.models import AuditLog, Organization, Permission, Role, User
+from app.models import AuditLog, ExportEvent, Organization, Permission, Role, User
 from app.services import provisioning
 from app.services.database_browser import (
     HIDDEN_TABLES,
@@ -63,7 +63,7 @@ def login(client, email="owner@example.com", organization="north", password=PASS
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
 
-def grant(email, keys, organization_slug="north"):
+def grant(email, keys, *, organization_slug):
     """Give ``email`` a fresh role carrying exactly ``keys`` (a non-owner role)."""
     with SessionLocal() as db:
         org = db.scalar(select(Organization).where(Organization.slug == organization_slug))
@@ -190,7 +190,7 @@ def test_requires_authentication_and_the_read_permission():
 
 def test_read_only_grant_cannot_download_or_export():
     add_user("reader@example.com")
-    grant("reader@example.com", BROWSE)
+    grant("reader@example.com", BROWSE, organization_slug="north")
     with TestClient(app) as client:
         headers = login(client, email="reader@example.com")
         assert client.get("/api/v1/database-browser/tables/users/rows", headers=headers).status_code == 200
@@ -248,7 +248,15 @@ def test_export_audit_records_grid_structure_and_catalogue_exports():
             assert response.status_code == 204, response.text
             entry, = [entry for entry in audit_actions() if entry.id not in before]
             assert (entry.action, entry.entity_label, entry.actor_email) == ("export", label, "owner@example.com")
-            assert entry.summary == f"[client_generated, client-reported count] {description}"
+            assert entry.summary == f"[client_generated, client-reported count] {description} [{entry.id}]"
+            with SessionLocal() as db:
+                receipt = db.get(ExportEvent, entry.id)
+                assert receipt is not None
+                assert receipt.organization_id == entry.organization_id
+                assert receipt.actor_user_id == entry.actor_user_id
+                assert receipt.stage == "client_generated"
+                assert receipt.row_count == payload["record_count"]
+                assert receipt.format == payload["format"]
 
 
 def test_export_audit_rejects_bad_input_and_unknown_tables():

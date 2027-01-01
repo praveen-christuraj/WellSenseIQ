@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 import re
 import time
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Literal, TypeVar
 
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -41,6 +41,15 @@ MAX_LOOKUP_ROWS = 50
 
 class ToolArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+_Args = TypeVar("_Args", bound=ToolArguments)
+
+
+def _require_args(args: ToolArguments, expected: type[_Args]) -> _Args:
+    if not isinstance(args, expected):
+        raise TypeError("Tool arguments do not match the registered handler")
+    return args
 
 
 class InvoiceSearchArgs(ToolArguments):
@@ -350,8 +359,7 @@ def _as_of() -> datetime:
 def _invoice_search(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
     from app.services import invoice_processing
 
-    data = args
-    assert isinstance(data, InvoiceSearchArgs)
+    data = _require_args(args, InvoiceSearchArgs)
     rows = invoice_processing.list_invoices(
         context.db,
         context.organization_id,
@@ -423,8 +431,7 @@ def _invoice_search(context: ToolContext, args: ToolArguments) -> dict[str, Any]
 def _invoice_detail(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
     from app.services import invoice_processing
 
-    data = args
-    assert isinstance(data, InvoiceDetailArgs)
+    data = _require_args(args, InvoiceDetailArgs)
     invoice_id = data.record_id
     if not invoice_id:
         lookup = invoice_processing.list_invoices(
@@ -542,8 +549,7 @@ def _invoice_detail(context: ToolContext, args: ToolArguments) -> dict[str, Any]
 def _invoice_aging(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
     from app.services import invoice_processing
 
-    data = args
-    assert isinstance(data, InvoiceAgingArgs)
+    data = _require_args(args, InvoiceAgingArgs)
     result = invoice_processing.invoice_aging_summary(
         context.db,
         context.organization_id,
@@ -583,8 +589,7 @@ def _invoice_aging(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
 def _invoice_queue(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
     from app.services import invoice_processing
 
-    data = args
-    assert isinstance(data, InvoiceQueueArgs)
+    data = _require_args(args, InvoiceQueueArgs)
     rows = invoice_processing.approval_queue(
         context.db, context.organization_id, context.user, data.scope, limit=51,
     )
@@ -635,8 +640,7 @@ def _invoice_workflow(_context: ToolContext, _args: ToolArguments) -> dict[str, 
 
 
 def _well_lookup(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
-    data = args
-    assert isinstance(data, WellLookupArgs)
+    data = _require_args(args, WellLookupArgs)
     query = _literal_pattern(data.query)
     rows = list(context.db.scalars(
         select(Well).where(
@@ -671,30 +675,28 @@ def _well_lookup(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
     }
 
 
-def _resolve_or_ambiguous(context: ToolContext, well_id: str, query: str) -> tuple[Well | None, dict[str, Any] | None]:
+def _resolve_or_ambiguous(context: ToolContext, well_id: str, query: str) -> Well | dict[str, Any]:
     well, choices = _resolve_well(context, well_id=well_id, query=query)
     if well is not None:
-        return well, None
+        return well
     if choices:
-        return None, {
+        return {
             "status": "ambiguous",
             "records": choices,
             "count": len(choices),
             "message": "More than one workspace well matches. Ask the user to select its exact well code.",
             "as_of": _as_of().isoformat(),
         }
-    return None, {"status": "no_results", "records": [], "count": 0, "as_of": _as_of().isoformat()}
+    return {"status": "no_results", "records": [], "count": 0, "as_of": _as_of().isoformat()}
 
 
 def _operations_summary(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
     from app.services.operations.summary import well_operation_summary
 
-    data = args
-    assert isinstance(data, WellSummaryArgs)
-    well, unresolved = _resolve_or_ambiguous(context, data.well_id, data.query)
-    if unresolved:
-        return unresolved
-    assert well is not None
+    data = _require_args(args, WellSummaryArgs)
+    well = _resolve_or_ambiguous(context, data.well_id, data.query)
+    if isinstance(well, dict):
+        return well
     rig = context.db.scalar(select(Rig).where(
         Rig.id == well.rig_id,
         Rig.organization_id == context.organization_id,
@@ -771,12 +773,10 @@ def _operations_summary(context: ToolContext, args: ToolArguments) -> dict[str, 
 def _report_search(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
     from app.services.operations import reports as report_service
 
-    data = args
-    assert isinstance(data, OpsReportSearchArgs)
-    well, unresolved = _resolve_or_ambiguous(context, data.well_id, data.query)
-    if unresolved:
-        return unresolved
-    assert well is not None
+    data = _require_args(args, OpsReportSearchArgs)
+    well = _resolve_or_ambiguous(context, data.well_id, data.query)
+    if isinstance(well, dict):
+        return well
     end = wat_today()
     start = end - timedelta(days=data.days - 1)
     rows = report_service.list_reports(
@@ -832,8 +832,7 @@ def _report_search(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
 def _report_detail(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
     from app.services.operations import reports as report_service
 
-    data = args
-    assert isinstance(data, OpsReportDetailArgs)
+    data = _require_args(args, OpsReportDetailArgs)
     try:
         row = report_service.get_report(
             context.db,
@@ -923,12 +922,10 @@ def _report_detail(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
 def _ops_analytics(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
     from app.services.operations import analytics
 
-    data = args
-    assert isinstance(data, OpsAnalyticsArgs)
-    well, unresolved = _resolve_or_ambiguous(context, data.well_id, data.query)
-    if unresolved:
-        return unresolved
-    assert well is not None
+    data = _require_args(args, OpsAnalyticsArgs)
+    well = _resolve_or_ambiguous(context, data.well_id, data.query)
+    if isinstance(well, dict):
+        return well
     end = wat_today()
     start = end - timedelta(days=data.days - 1)
     result = analytics.dashboard(
@@ -976,12 +973,10 @@ def _ops_analytics(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
 def _ops_plans(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
     from app.services.operations.plans import list_plans
 
-    data = args
-    assert isinstance(data, OpsPlanArgs)
-    well, unresolved = _resolve_or_ambiguous(context, data.well_id, data.query)
-    if unresolved:
-        return unresolved
-    assert well is not None
+    data = _require_args(args, OpsPlanArgs)
+    well = _resolve_or_ambiguous(context, data.well_id, data.query)
+    if isinstance(well, dict):
+        return well
     plans = list_plans(
         context.db,
         context.organization_id,
@@ -1033,12 +1028,10 @@ def _ops_plans(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
 def _ops_documents(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
     from app.services.operations.documents import list_documents
 
-    data = args
-    assert isinstance(data, OpsDocumentArgs)
-    well, unresolved = _resolve_or_ambiguous(context, data.well_id, data.query)
-    if unresolved:
-        return unresolved
-    assert well is not None
+    data = _require_args(args, OpsDocumentArgs)
+    well = _resolve_or_ambiguous(context, data.well_id, data.query)
+    if isinstance(well, dict):
+        return well
     end = wat_today()
     start = end - timedelta(days=data.days - 1)
     documents = list_documents(
@@ -1086,8 +1079,7 @@ def _ops_documents(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
 def _afe_search(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
     from app.services import afe as afe_service
 
-    data = args
-    assert isinstance(data, AfeSearchArgs)
+    data = _require_args(args, AfeSearchArgs)
     rows, truncated = afe_service.search_afes(
         context.db,
         context.organization_id,
@@ -1126,12 +1118,10 @@ def _afe_search(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
 def _daily_cost_summary(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
     from app.services.daily_cost import well_cost_summary
 
-    data = args
-    assert isinstance(data, WellCostArgs)
-    well, unresolved = _resolve_or_ambiguous(context, data.well_id, data.query)
-    if unresolved:
-        return unresolved
-    assert well is not None
+    data = _require_args(args, WellCostArgs)
+    well = _resolve_or_ambiguous(context, data.well_id, data.query)
+    if isinstance(well, dict):
+        return well
     end = wat_today()
     start = end - timedelta(days=data.days - 1)
     result = well_cost_summary(
@@ -1186,12 +1176,10 @@ def _daily_cost_summary(context: ToolContext, args: ToolArguments) -> dict[str, 
 def _cost_intelligence(context: ToolContext, args: ToolArguments) -> dict[str, Any]:
     from app.services import cost_intelligence as ci_service
 
-    data = args
-    assert isinstance(data, CostIntelligenceArgs)
-    well, unresolved = _resolve_or_ambiguous(context, data.well_id, data.query)
-    if unresolved:
-        return unresolved
-    assert well is not None
+    data = _require_args(args, CostIntelligenceArgs)
+    well = _resolve_or_ambiguous(context, data.well_id, data.query)
+    if isinstance(well, dict):
+        return well
     end = wat_today()
     start = end - timedelta(days=data.days - 1)
     detail = ci_service.well_detail(

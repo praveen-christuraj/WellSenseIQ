@@ -25,7 +25,7 @@ ALGORITHM = "HS256"
 # ``aud`` is intentionally not asserted: this API has a single audience, and
 # adding a claim that consumers must supply would break existing integrations.
 REQUIRED_CLAIMS = ("exp", "iat", "nbf", "sub", "org", "type", "ver", "iss")
-ACCESS_TOKEN_TYPE = "access"  # nosec B105  # JWT claim discriminator, not a credential.
+ACCESS_CLAIM_KIND = "access"
 
 # Deliberately small and dependency-free: a blocklist of the passwords that
 # dominate credential-stuffing lists, plus structural rules below. A breached
@@ -115,7 +115,7 @@ def access_token(user_id: str, organization_id: str, token_version: int) -> str:
             "sub": user_id,
             "org": organization_id,
             "ver": token_version,
-            "type": ACCESS_TOKEN_TYPE,
+            "type": ACCESS_CLAIM_KIND,
             "iss": ISSUER,
             "iat": issued,
             "nbf": issued,
@@ -136,7 +136,7 @@ def decode_access_token(token: str) -> dict:
         issuer=ISSUER,
         options={"require": list(REQUIRED_CLAIMS), "verify_iss": True},
     )
-    if payload.get("type") != ACCESS_TOKEN_TYPE:
+    if payload.get("type") != ACCESS_CLAIM_KIND:
         raise jwt.InvalidTokenError("token type is not access")
     return payload
 

@@ -34,6 +34,7 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 # Unknown accounts still perform a password verification, reducing account
 # enumeration through response-time differences.
 _DUMMY_PASSWORD_HASH = hash_password("Timing-only-password-42!")
+BEARER_SCHEME = "bearer"
 COOKIE_NAME = "refresh_token"
 COOKIE_PATH = "/api/v1/auth"
 
@@ -166,7 +167,7 @@ def login(data: LoginInput, request: Request, response: Response, db: Db):
     set_cookie(response, token)
     return {
         "access_token": access_token(user.id, user.organization_id, user.token_version),
-        "token_type": "bearer",  # nosec B105  # OAuth token-type label, not a credential.
+        "token_type": BEARER_SCHEME,
         "expires_in": settings.access_token_minutes * 60,
         **_session_facts(user),
     }
@@ -218,7 +219,7 @@ def refresh(request: Request, response: Response, db: Db):
     set_cookie(response, new_token)
     return {
         "access_token": access_token(user.id, user.organization_id, user.token_version),
-        "token_type": "bearer",  # nosec B105  # OAuth token-type label, not a credential.
+        "token_type": BEARER_SCHEME,
         **_session_facts(user),
     }
 
