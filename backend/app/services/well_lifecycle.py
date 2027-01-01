@@ -33,9 +33,8 @@ editing. Both always need a reason, and both are written to the audit trail with
 the status before and after.
 
 Nothing outside this module decides whether a move is legal. The API asks
-``available_transitions`` what to offer and ``apply_transition`` to perform it,
-and the modules that start a scope as a side effect (the first daily cost sheet,
-a recorded spud) call ``auto_start``.
+``available_transitions`` what to offer and ``apply_transition`` to perform it.
+The scope must be started explicitly before booking costs or recording a spud.
 """
 
 from dataclasses import dataclass
@@ -756,23 +755,6 @@ def policy_blocker(well: Well, scope: str) -> str:
     if casing_policies.is_set(well, scope):
         return ""
     return casing_policies.missing_message(well.well_code, scope)
-
-
-def auto_start(well: Well, scope: str) -> bool:
-    """Promote an upcoming scope to active because operations demonstrably began.
-
-    The first daily cost sheet and a recorded spud both prove the scope is
-    running, so the register follows without the operator pressing Start. A scope
-    that is already active — or already closed — is left exactly as it is.
-    A scope with no policy is not started: the save is refused with the reason (D3).
-    """
-    if well.scope_value(scope, "status") != "upcoming":
-        return False
-    blocker = policy_blocker(well, scope)
-    if blocker:
-        raise HTTPException(status_code=409, detail=blocker)
-    well.set_scope_value(scope, "status", "active")
-    return True
 
 
 def reset_scope(well: Well, scope: str) -> None:

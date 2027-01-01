@@ -115,6 +115,26 @@ def test_overview_seeds_the_constant_memory():
         assert all(row["body"] for row in rows)
 
 
+def test_first_well_guidance_requires_explicit_start_for_new_and_existing_workspaces():
+    entry = next(item for item in service.SYSTEM_MEMORY if item["memory_key"] == "workflow-first-well")
+    row = service.AssistantMemory(**entry, is_system=True)
+    expected = service._guide_steps(row)
+    assert "authorized user start" in expected[-3]
+    assert "Active scope" in expected[-2]
+    row.steps = "\n".join([
+        *expected[:-5],
+        "Mark the plan Configured so the well shows as Upcoming and accepts work.",
+        "AFE: create the AFE for the well, build the estimate, save it, then submit and approve it.",
+        "Daily Cost: create the first sheet — the first sheet automatically starts the well.",
+        expected[-1],
+    ])
+    original = row.steps
+    assert service._answer_from_memory(row).steps == expected
+    assert row.steps == original
+    row.is_system = False
+    assert service._guide_steps(row) == original.splitlines()
+
+
 def test_knowledge_answers_quote_memory_and_give_a_route():
     with TestClient(app) as client:
         headers = login(client)

@@ -74,6 +74,13 @@ TRANSCRIPT_LIMIT = 40
 # ---------------------------------------------------------------------------
 # The constant memory. Seeded once per workspace; never overwritten.
 # ---------------------------------------------------------------------------
+_START_SCOPE_STEPS = (
+    "Mark the plan Configured so the well is ready for budgeting.\n"
+    "AFE: create the AFE for the well, build the estimate, save it, then submit and approve it.\n"
+    "Rig & Well: verify the scope policy and have an authorized user start the configured scope.\n"
+    "Daily Cost: create the first sheet for the Active scope.\n"
+)
+
 SYSTEM_MEMORY: tuple[dict[str, Any], ...] = (
     {
         "memory_key": "workflow-first-well",
@@ -94,10 +101,8 @@ SYSTEM_MEMORY: tuple[dict[str, Any], ...] = (
             "Master Data: add the workspace default currency, hole sections, phases, activities and vendors.\n"
             "Rig & Well: create the rig and block, then the well.\n"
             "Well configuration: add each drilling (and completion) hole section with its phases and planned days.\n"
-            "Mark the plan Configured so the well shows as Upcoming and accepts work.\n"
-            "AFE: create the AFE for the well, build the estimate, save it, then submit and approve it.\n"
-            "Daily Cost: create the first sheet — the first sheet automatically starts the well.\n"
-            "Enter the Well Spud Date & Time so actual days count from the real start instant."
+            + _START_SCOPE_STEPS
+            + "Enter the Well Spud Date & Time so actual days count from the real start instant."
         ),
     },
     {
@@ -648,6 +653,19 @@ def seed_memory(db: Session, organization_id: str) -> int:
     return added
 
 
+def _guide_steps(row: AssistantMemory) -> list[str]:
+    """Correct previously seeded guidance at read time without rewriting workspace memory."""
+    steps = row.steps
+    if row.is_system and row.memory_key == "workflow-first-well":
+        steps = steps.replace(
+            "Mark the plan Configured so the well shows as Upcoming and accepts work.\n"
+            "AFE: create the AFE for the well, build the estimate, save it, then submit and approve it.\n"
+            "Daily Cost: create the first sheet — the first sheet automatically starts the well.\n",
+            _START_SCOPE_STEPS,
+        )
+    return [line for line in steps.splitlines() if line.strip()]
+
+
 def memory_out(row: AssistantMemory) -> AssistantMemoryOut:
     return AssistantMemoryOut(
         id=row.id,
@@ -656,7 +674,7 @@ def memory_out(row: AssistantMemory) -> AssistantMemoryOut:
         category=row.category,  # type: ignore[arg-type]
         keywords=row.keywords,
         body=row.body,
-        steps=[line for line in row.steps.splitlines() if line.strip()],
+        steps=_guide_steps(row),
         route=row.route,
         permission=row.permission,
         is_system=row.is_system,
@@ -1070,7 +1088,7 @@ def _knowledge_score(
 
 
 def _answer_from_memory(row: AssistantMemory, reason: str = "") -> AssistantAnswer:
-    steps = [line for line in row.steps.splitlines() if line.strip()]
+    steps = _guide_steps(row)
     return AssistantAnswer(
         answer=row.body,
         intent="knowledge",
@@ -1211,7 +1229,7 @@ def _answer_actual_days(
         return AssistantAnswer(
             answer=(
                 "No well has recorded daily cost yet, so there are no actual days to report. Actual days "
-                "start from the Well Spud Date & Time; create the first daily sheet and enter the spud "
+                "start from the Well Spud Date & Time. Start the scope in Rig & Well, then create the first daily sheet and enter the spud "
                 "instant."
             ),
             intent="actual_days",

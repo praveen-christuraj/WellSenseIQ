@@ -13,7 +13,7 @@ from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
 from app.main import app
 from app.models import Organization, Permission, Role, User
-from well_fixture_helpers import assign_scope_policy
+from well_fixture_helpers import assign_scope_policy, start_scope
 
 
 PERMISSIONS = [
@@ -245,6 +245,7 @@ def test_daily_cost_creation_uses_the_completion_plan_selected_by_the_afe():
             "AFE-COMP-001", "completion",
         )
 
+        start_scope(client, headers, well_id, scope="completion")
         created = client.post(
             "/api/v1/daily-cost/entries",
             headers=headers,
@@ -347,6 +348,7 @@ def test_sub_activities_and_well_deletion_are_strictly_scope_specific():
 
         # 3. Create Drilling AFE + Daily Cost sheet referencing the Drilling sub-activity.
         drl_afe = _create_afe_with_estimate(client, headers, seed["rig"]["id"], well_id, seed["service"]["id"], "AFE-DRL-001", "drilling")
+        start_scope(client, headers, well_id, scope="drilling")
         entry = client.post(
             "/api/v1/daily-cost/entries",
             headers=headers,

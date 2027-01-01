@@ -17,7 +17,7 @@ from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
 from app.main import app
 from app.models import Organization, Permission, Role, User
-from well_fixture_helpers import assign_scope_policy
+from well_fixture_helpers import assign_scope_policy, start_scope
 
 
 PERMISSIONS = [
@@ -486,6 +486,7 @@ def test_late_reopen_is_logged_as_an_amendment():
     client = TestClient(app)
     headers = login(client)
     setup = _setup(client, headers)
+    start_scope(client, headers, setup["well"]["id"], scope="drilling")
     old_date = (date.today() - timedelta(days=45)).isoformat()
     entry_id = _make_entry(client, headers, setup, old_date)
 
@@ -505,6 +506,7 @@ def test_recent_reopen_needs_no_amendment_right():
     client = TestClient(app)
     headers = login(client)
     setup = _setup(client, headers)
+    start_scope(client, headers, setup["well"]["id"], scope="drilling")
 
     # A cost controller who may reopen sheets but holds no amendment right.
     with SessionLocal() as db:

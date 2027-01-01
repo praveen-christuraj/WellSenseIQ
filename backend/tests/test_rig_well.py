@@ -702,7 +702,7 @@ def test_blocks_support_import_update_and_audited_export():
 
 
 def test_upcoming_wells_are_planned_started_and_can_return_to_planning():
-    """Upcoming → active is the spud moment, per scope, and is reversible while clean."""
+    """Starting a scope is explicit and reversible until work is recorded."""
     with TestClient(app) as client:
         headers = login(client)
         rig = create_rig(client, headers)
@@ -759,9 +759,24 @@ def test_upcoming_wells_are_planned_started_and_can_return_to_planning():
         assert lifecycle["upcoming_wells"] == 0
         assert lifecycle["active_wells"] == 1
 
-        # A recorded spud on the other scope starts it from the daily-cost
-        # register too, so the two registers can never disagree.
+        # Active drilling cannot authorize completion progress.
         assign_scope_policy(client, headers, well["id"], scope="completion")
+        configured = client.put(
+            f"/api/v1/rig-well/wells/{well['id']}/configuration", headers=headers,
+            json={"scope": "completion", "depth_unit": "m", "sections": [{
+                "hole_section_id": hole["id"], "from_depth": "0", "to_depth": "1200", "remarks": "",
+                "phases": [{"phase_id": phase["id"], "days": "5", "remarks": ""}],
+            }]},
+        )
+        assert configured.status_code == 200, configured.text
+        assert transition("configure", "completion").status_code == 200
+        blocked = client.put(
+            f"/api/v1/daily-cost/wells/{well['id']}/progress", headers=headers,
+            json={"scope": "completion", "spud_at": "2026-03-02T08:00"},
+        )
+        assert blocked.status_code == 409, blocked.text
+        assert "Start the Completion scope" in blocked.json()["detail"]
+        assert transition("start", "completion").status_code == 200
         progress = client.put(
             f"/api/v1/daily-cost/wells/{well['id']}/progress", headers=headers,
             json={"scope": "completion", "spud_at": "2026-03-02T08:00"},

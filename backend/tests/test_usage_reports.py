@@ -15,7 +15,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import AuditLog, Organization, Permission, Role, User  # noqa: E402
-from well_fixture_helpers import assign_scope_policy  # noqa: E402
+from well_fixture_helpers import assign_scope_policy, start_scope  # noqa: E402
 
 PERMISSIONS = [
     *(f"daily-cost:{action}" for action in (
@@ -110,6 +110,7 @@ def _make_well(client, headers, *, rig_code, block_code, well_code, sections, ac
             "activity_id": activity["id"], "responsible_party": "Operations",
             "description": "Work step",
         }))
+    start_scope(client, headers, well["id"], scope="drilling")
     return {"rig": rig, "block": block, "well": well, "subs": subs}
 
 

@@ -1,5 +1,6 @@
 import os
 import tempfile
+from datetime import timedelta
 from decimal import Decimal
 
 # Set the database before importing app modules (the engine is constructed at import).
@@ -16,6 +17,7 @@ from sqlalchemy import select
 from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
 from app.main import app
+from app.services import catalogue
 from app.models import AuditLog, Organization, Permission, Role, User
 
 
@@ -204,7 +206,12 @@ def test_rates_change_only_through_revisions_with_reason_and_history():
         assert client.post(f"{url}/revise", headers=headers, json=revise).status_code == 422  # reason missing
         assert client.post(f"{url}/revise", headers=headers, json={**revise, "reason": "x"}).status_code == 422
         assert client.post(f"{url}/revise", headers=headers, json={**revise, "effective_date": "2025-12-01", "reason": "Vendor re-quote"}).status_code == 422
-        assert client.post(f"{url}/revise", headers=headers, json={**revise, "effective_date": "2027-01-01", "reason": "Future"}).status_code == 422
+        future_date = (catalogue.today() + timedelta(days=1)).isoformat()
+        future = client.post(f"{url}/revise", headers=headers, json={
+            **revise, "effective_date": future_date, "reason": "Future",
+        })
+        assert future.status_code == 422, future.text
+        assert "cannot be in the future" in future.text
         unchanged = {"unit_rate": "1250", "cost_uplift": "120", "currency": "USD", "po_number": "PO-4500123", "effective_date": "2026-03-01", "reason": "No change"}
         assert client.post(f"{url}/revise", headers=headers, json=unchanged).status_code == 422
 

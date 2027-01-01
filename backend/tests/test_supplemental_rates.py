@@ -39,7 +39,7 @@ from app.core.time import WAT, as_utc
 from app.main import app
 from app.models import Organization, Permission, Role, User
 from app.models.drilling_path import WellDrillingPath
-from well_fixture_helpers import assign_effective_path_policy, assign_scope_policy, set_wellbore_rollout
+from well_fixture_helpers import assign_effective_path_policy, assign_scope_policy, set_wellbore_rollout, start_scope
 
 PERMISSIONS = [
     *(f"rig-well:{action}" for action in (
@@ -167,7 +167,7 @@ def _setup(client, headers):
         "well_name": "Supplemental Well", "well_location": "Field A",
         "objective": "Appraisal", "remarks": "",
     })
-    # D3: a scope needs its casing policy before the first sheet auto-starts it.
+    # D3: a scope needs its casing policy before an authorized user starts it.
     casing = assign_scope_policy(client, headers, well["id"], scope="drilling")
 
     # PH-only plan: one master on one path (section 4.5 — no MH placeholder).
@@ -293,6 +293,7 @@ def test_a36_a41_new_master_item_prices_from_its_history_and_is_never_restated()
     with TestClient(app) as client:
         headers = login(client)
         setup = _setup(client, headers)
+        start_scope(client, headers, setup["well"]["id"], scope="drilling")
 
         # The daily sheet locks its baseline FIRST — the item below does not
         # exist in any catalogue rate or budget line of that lock.
@@ -370,6 +371,7 @@ def test_a37_cement_additive_created_after_the_lock_prices_from_master():
     with TestClient(app) as client:
         headers = login(client)
         setup = _setup(client, headers)
+        start_scope(client, headers, setup["well"]["id"], scope="drilling")
         cost_date = _approve_coverage(client, headers, setup, [setup["config"]["sections"][0]["path_id"]])
         entry = _create_entry(client, headers, setup, cost_date.isoformat())
 

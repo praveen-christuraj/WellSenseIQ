@@ -72,3 +72,16 @@ def set_wellbore_rollout(
     assert saved["organization_id"] == before["organization_id"]
     assert saved["enhanced_reporting"] is True
     assert saved["enhanced_writes"] is management
+
+
+def start_scope(client: TestClient, headers: dict[str, str], well_id: str, *, scope: Scope) -> dict:
+    """Start a configured scope through the same permission gate as the register."""
+    response = client.post(f"/api/v1/rig-well/wells/{well_id}/transition", headers=headers, json={
+        "scope": scope, "action": "start", "remarks": "Operations commenced",
+    })
+    assert response.status_code == 200, response.text
+    well = response.json()
+    prefix = "completion_" if scope == "completion" else ""
+    assert well[f"{prefix}status"] == "active"
+    assert well[f"{prefix}config_status"] == "configured"
+    return well

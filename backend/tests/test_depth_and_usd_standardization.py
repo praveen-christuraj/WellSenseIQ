@@ -21,6 +21,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
+from well_fixture_helpers import start_scope
 from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
 from app.core.units import FEET_PER_METER, depth_to_meters, legacy_depth_to_meters
@@ -276,7 +277,7 @@ def test_mixed_ft_and_m_wells_last_entered_depth_and_usd_conversion_end_to_end()
         ).json()["id"]
 
         # A scope needs its casing policy before it can become Active (D3), and
-        # the first daily cost sheet auto-starts the drilling scope — so both
+        # we explicitly start drilling before booking daily costs. Both
         # wells take the same standard Drilling policy here.
         casing_policy = client.post(
             "/api/v1/master-data/casing-policies",
@@ -291,6 +292,7 @@ def test_mixed_ft_and_m_wells_last_entered_depth_and_usd_conversion_end_to_end()
                 json={"drilling_casing_policy_id": casing_policy.json()["id"]},
             )
             assert assigned.status_code == 200, assigned.text
+            start_scope(client, headers, policy_well["id"], scope="drilling")
 
         # Create & save AFE on WELL-FT leaving standard_currency="" -> defaults automatically to USD!
         afe_ft = client.post(

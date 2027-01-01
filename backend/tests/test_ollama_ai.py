@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from test_business_dashboard import _post, _setup, fresh_database, login  # noqa: F401 - autouse fixture
-from well_fixture_helpers import assign_scope_policy
+from well_fixture_helpers import assign_scope_policy, start_scope
 
 from app.core.config import Settings, get_settings
 from app.core.database import SessionLocal
@@ -222,6 +222,7 @@ def _add_second_well(client: TestClient, headers: dict[str, str], setup: dict[st
         "consumables": [], "tangibles": [], "standard_currency": "", "exchange_rates": [],
     }).status_code == 200
 
+    start_scope(client, headers, well["id"], scope="drilling")
     entry_ids: list[str] = []
     for idx, rate_val in enumerate(daily_rates):
         day_str = (start + timedelta(days=idx)).isoformat()
