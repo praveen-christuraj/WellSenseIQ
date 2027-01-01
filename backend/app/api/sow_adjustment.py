@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.deps import Current, Db, require
 from app.schemas.sow_adjustment import (
+    PlanImpact,
     AfeSowAdjustmentCreate,
     AfeSowAdjustmentOut,
     AfeSowAdjustmentPreviewOut,
@@ -24,6 +25,7 @@ from app.schemas.sow_adjustment import (
     WellPlanAdjustmentUpdate,
 )
 from app.services import sow_adjustment as service
+from app.services.plan_sow_impact import assess
 
 router = APIRouter(tags=["SOW Adjustments"])
 
@@ -189,3 +191,14 @@ def well_adjusted_summary(
 )
 def list_amendments(entry_id: str, db: Db, user: Current) -> list[DailyCostAmendmentOut]:
     return service.list_amendments(db, user.organization_id, entry_id)
+
+
+@router.get(
+    "/rig-well/wells/{well_id}/plan-financial-impact",
+    dependencies=[Depends(require("rig-well:read")), Depends(require("afe:read"))],
+)
+def plan_financial_impact(
+    well_id: str, db: Db, user: Current, scope: Literal["drilling", "completion"],
+    plan_id: str | None = None, afe_id: str | None = None,
+) -> PlanImpact | None:
+    return assess(db, user.organization_id, well_id, scope, plan_id, afe_id)

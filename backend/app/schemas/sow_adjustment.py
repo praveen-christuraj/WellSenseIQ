@@ -376,3 +376,38 @@ class WellAdjustedSummary(BaseModel):
     plan_revision: int | None = None
     # Per-AFE effective cost adjustments keyed by AFE id.
     afe_adjustments: dict[str, AfeSowAdjustmentOut] = Field(default_factory=dict)
+
+
+class PhaseImpact(BaseModel):
+    section: str
+    phase: str
+    change: str
+    previous_days: Decimal
+    proposed_days: Decimal
+    coverage: list[str]
+
+
+class ServiceImpact(BaseModel):
+    service: str
+    currency: str
+    previous_amount: Decimal
+    proposed_amount: Decimal
+    delta: Decimal
+    review: list[str]
+
+
+class AfePlanImpact(BaseModel):
+    afe_code: str
+    sow_revision: int | None
+    currency: str
+    delta: Decimal | None
+    services: list[ServiceImpact]
+
+
+class PlanImpact(BaseModel):
+    revision: int
+    previous_revision: int | None
+    status: str
+    phases: list[PhaseImpact]
+    afes: list[AfePlanImpact]
+    warnings: list[str]

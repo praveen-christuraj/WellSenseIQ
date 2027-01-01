@@ -1,3 +1,4 @@
+import { PlanFinancialImpact } from '../PlanFinancialImpact'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AddRounded, DeleteOutlineRounded, EditOutlined } from '@mui/icons-material'
 import {
@@ -431,6 +432,8 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
         {loading
           ? <Box py={4} display="grid" sx={{ placeItems: 'center' }}><CircularProgress size={26}/></Box>
           : <>
+            {open && afe.status === 'approval' && can('afe:read') && can('rig-well:read') &&
+              <PlanFinancialImpact key={afe.id} wellId={afe.well_id} scope={afe.configuration_scope} afeId={afe.id}/>}
             {!estimateReady && <Alert severity="warning">Save the estimate with all conversion rates before recording an adjustment — the original totals must be convertible.</Alert>}
             {canAdjust && estimateReady && <Box sx={{ p: 1.8, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
               <Typography fontWeight={800} fontSize={14} mb={.3}>{editingId ? 'Edit draft revision' : 'New adjustment draft'}</Typography>

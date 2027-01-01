@@ -247,6 +247,7 @@ digraph WellSenseIQ {
   "backend/app/services/operations/well_path.py";
   "backend/app/services/operations/workbooks.py";
   "backend/app/services/password_policy.py";
+  "backend/app/services/plan_sow_impact.py";
   "backend/app/services/provisioning.py";
   "backend/app/services/record_template.py";
   "backend/app/services/report_catalog.py";
@@ -294,6 +295,7 @@ digraph WellSenseIQ {
   "frontend/src/components/OrderLineItemsDialog.tsx";
   "frontend/src/components/PasswordChangeGate.tsx";
   "frontend/src/components/PlanAdjustmentDialog.tsx";
+  "frontend/src/components/PlanFinancialImpact.tsx";
   "frontend/src/components/ServiceFormDialog.tsx";
   "frontend/src/components/VendorFormDialog.tsx";
   "frontend/src/components/VendorPoKpis.tsx";
@@ -809,6 +811,7 @@ digraph WellSenseIQ {
   "backend/app/api/sow_adjustment.py" -> "backend/app/api/deps.py";
   "backend/app/api/sow_adjustment.py" -> "backend/app/schemas/sow_adjustment.py";
   "backend/app/api/sow_adjustment.py" -> "backend/app/services/__init__.py";
+  "backend/app/api/sow_adjustment.py" -> "backend/app/services/plan_sow_impact.py";
   "backend/app/api/usage_reports.py" -> "backend/app/api/deps.py";
   "backend/app/api/usage_reports.py" -> "backend/app/schemas/usage_reports.py";
   "backend/app/api/usage_reports.py" -> "backend/app/services/__init__.py";
@@ -1526,6 +1529,11 @@ digraph WellSenseIQ {
   "backend/app/services/password_policy.py" -> "backend/app/core/security.py";
   "backend/app/services/password_policy.py" -> "backend/app/core/time.py";
   "backend/app/services/password_policy.py" -> "backend/app/models/__init__.py";
+  "backend/app/services/plan_sow_impact.py" -> "backend/app/domain/__init__.py";
+  "backend/app/services/plan_sow_impact.py" -> "backend/app/models/afe.py";
+  "backend/app/services/plan_sow_impact.py" -> "backend/app/models/sow_adjustment.py";
+  "backend/app/services/plan_sow_impact.py" -> "backend/app/schemas/sow_adjustment.py";
+  "backend/app/services/plan_sow_impact.py" -> "backend/app/services/__init__.py";
   "backend/app/services/provisioning.py" -> "backend/app/core/database.py";
   "backend/app/services/provisioning.py" -> "backend/app/core/security.py";
   "backend/app/services/provisioning.py" -> "backend/app/core/time.py";
@@ -1768,6 +1776,7 @@ digraph WellSenseIQ {
   "frontend/src/components/PasswordChangeGate.tsx" -> "frontend/src/lib/api.ts";
   "frontend/src/components/PasswordChangeGate.tsx" -> "frontend/src/lib/appInfo.ts";
   "frontend/src/components/PlanAdjustmentDialog.tsx" -> "frontend/src/components/Common.tsx";
+  "frontend/src/components/PlanAdjustmentDialog.tsx" -> "frontend/src/components/PlanFinancialImpact.tsx";
   "frontend/src/components/PlanAdjustmentDialog.tsx" -> "frontend/src/context/AuthContext.tsx";
   "frontend/src/components/PlanAdjustmentDialog.tsx" -> "frontend/src/lib/api.ts";
   "frontend/src/components/PlanAdjustmentDialog.tsx" -> "frontend/src/lib/drillingPaths.ts";
@@ -1775,6 +1784,9 @@ digraph WellSenseIQ {
   "frontend/src/components/PlanAdjustmentDialog.tsx" -> "frontend/src/lib/sowAdjustment.ts";
   "frontend/src/components/PlanAdjustmentDialog.tsx" -> "frontend/src/lib/time.ts";
   "frontend/src/components/PlanAdjustmentDialog.tsx" -> "frontend/src/lib/useWellboreRollout.ts";
+  "frontend/src/components/PlanFinancialImpact.tsx" -> "frontend/src/lib/afe.ts";
+  "frontend/src/components/PlanFinancialImpact.tsx" -> "frontend/src/lib/api.ts";
+  "frontend/src/components/PlanFinancialImpact.tsx" -> "frontend/src/lib/rigWell.ts";
   "frontend/src/components/ServiceFormDialog.tsx" -> "frontend/src/components/Common.tsx";
   "frontend/src/components/ServiceFormDialog.tsx" -> "frontend/src/lib/serviceGroups.ts";
   "frontend/src/components/ServiceFormDialog.tsx" -> "frontend/src/lib/serviceMaster.ts";
@@ -1896,6 +1908,7 @@ digraph WellSenseIQ {
   "frontend/src/components/afe/ServiceLineDialog.tsx" -> "frontend/src/lib/afe.ts";
   "frontend/src/components/afe/ServiceLineDialog.tsx" -> "frontend/src/lib/masterData.ts";
   "frontend/src/components/afe/SowAdjustmentDialog.tsx" -> "frontend/src/components/Common.tsx";
+  "frontend/src/components/afe/SowAdjustmentDialog.tsx" -> "frontend/src/components/PlanFinancialImpact.tsx";
   "frontend/src/components/afe/SowAdjustmentDialog.tsx" -> "frontend/src/components/afe/ConsumableLineDialog.tsx";
   "frontend/src/components/afe/SowAdjustmentDialog.tsx" -> "frontend/src/components/afe/ServiceLineDialog.tsx";
   "frontend/src/components/afe/SowAdjustmentDialog.tsx" -> "frontend/src/components/afe/TangibleLineDialog.tsx";

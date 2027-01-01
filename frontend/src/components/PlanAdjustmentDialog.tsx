@@ -1,3 +1,4 @@
+import { PlanFinancialImpact } from './PlanFinancialImpact'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AddRounded, ArrowDownwardRounded, ArrowUpwardRounded, DeleteOutlineRounded } from '@mui/icons-material'
 import { Alert, Box, Button, Card, CardContent, CircularProgress, Divider, FormControlLabel, MenuItem, Paper, Switch, TextField, Typography } from '@mui/material'
@@ -719,6 +720,9 @@ export function PlanAdjustmentDialog({ open, well, initialScope, intent, onClose
                     </Box>
                   })}
                 </Box>}
+                {can('afe:read') && adjustment.status !== 'void' &&
+                  !scoped.some(row => row.status === 'approved' && row.revision_number > adjustment.revision_number) &&
+                  <PlanFinancialImpact key={adjustment.updated_at} wellId={well.id} scope={scope} planId={adjustment.id}/>}
                 {adjustment.status !== 'draft' && <Typography fontSize={12} color="text.secondary" mt={.4}>
                   {adjustment.status === 'approved' ? 'Approved' : 'Voided'} by {adjustment.approved_by || 'workspace user'}
                   {adjustment.approved_at ? ` on ${formatWatDateTime(adjustment.approved_at)}` : ''}

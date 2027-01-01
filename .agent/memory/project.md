@@ -1050,3 +1050,7 @@ Deploy the frontend and backend together. Schema saves use expected_schema_versi
 ### Stage 5 PostgreSQL 18 rehearsal
 
 See docs/reviews/well-cost-closeout-implementation/STAGE-5.md. Preserve database JSON text through archive creation and restore, and read original decimal tokens for conversion parity. Older Python display strings in backups require source recovery. Use isolated PostgreSQL clusters or serialized schema rebuilds for test fixtures. Never point destructive fixtures at a shared database.
+
+## Plan and SOW integration — PA-01 through PA-06
+
+The financial impact panel compares a saved draft or latest approved engineering revision against the preceding approved plan (initially the captured configured grid). Both sides use the same current approved SOW rate card or original approved AFE. This read-only difference estimates the engineering change. It does not establish a remaining adjustment, approve coverage or change financial authority. Keep explicit quantities intact and flag uncovered work. Repeated or replaced section occurrences require mapping review before pricing. Both rig-well:read and afe:read are required.

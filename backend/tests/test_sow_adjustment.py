@@ -76,7 +76,7 @@ def _post(client, path, headers, payload, status=201):
     return response.json()
 
 
-def _setup(client, headers):
+def _setup(client, headers, *, automatic=False, logging_days=0):
     assert client.post("/api/v1/master-data/currencies", headers=headers, json={
         "code": "USD", "name": "US Dollar", "symbol": "$",
     }).status_code == 201
@@ -85,6 +85,10 @@ def _setup(client, headers):
     }).status_code == 201
     hole = _post(client, "/api/v1/master-data/hole-sections", headers, {"code": "17-1/2", "name": "Surface hole"})
     phase = _post(client, "/api/v1/master-data/phases", headers, {"code": "DRILL", "name": "Drilling"})
+    phases = [{"phase_id": phase["id"], "days": "10", "remarks": ""}]
+    if logging_days:
+        logging = _post(client, "/api/v1/master-data/phases", headers, {"code": "LOG", "name": "Logging"})
+        phases.append({"phase_id": logging["id"], "days": str(logging_days), "remarks": ""})
     activity = _post(client, "/api/v1/master-data/activities", headers, {"code": "DRL", "name": "Drilling"})
     vendor = _post(client, "/api/v1/master-data/vendors", headers, {
         "vendor_code": "VEND-01", "vendor_name": "Acme Services", "category": "Drilling", "status": "active",
@@ -106,7 +110,7 @@ def _setup(client, headers):
         "depth_unit": "m",
         "sections": [{
             "hole_section_id": hole["id"], "from_depth": "0", "to_depth": "1000", "remarks": "",
-            "phases": [{"phase_id": phase["id"], "days": "10", "remarks": ""}],
+            "phases": phases,
         }],
     })
     assert config.status_code == 200, config.text
@@ -128,13 +132,16 @@ def _setup(client, headers):
             "client_key": "service-day", "service_id": service["id"], "charging_basis": "Day Rate",
             "hole_section_id": None, "phase_id": None, "currency": "USD", "service_amount": "0",
             "remarks": "", "rates": [{"category": "Operation", "unit_rate": "100"}],
-            "charges": [{"category": "Operation", "quantity": "10", "quantity_unit": "days"}],
+            "scope_rates": [{"hole_section_id": hole["id"], "phase_id": p["phase_id"],
+                             "category": "Operation", "unit_rate": str(100 + i * 100)}
+                            for i, p in enumerate(phases)] if logging_days else [],
+            "charges": [] if automatic else [{"category": "Operation", "quantity": "10", "quantity_unit": "days"}],
             "section_rates": [],
         }],
         "consumables": [], "tangibles": [], "standard_currency": "", "exchange_rates": [],
     })
     assert estimate.status_code == 200, estimate.text
-    return {"hole": hole, "phase": phase, "activity": activity, "service": service, "rig": rig, "well": well, "afe": afe}
+    return {"phases": phases, "hole": hole, "phase": phase, "activity": activity, "service": service, "rig": rig, "well": well, "afe": afe}
 
 
 def _approve_afe(client, headers, afe_id):
@@ -540,3 +547,82 @@ def test_recent_reopen_needs_no_amendment_right():
     )
     assert denied.status_code == 403, denied.text
     assert "amendment" in denied.json()["detail"].lower()
+
+
+@pytest.mark.parametrize("case,days,delta", [
+    ("PA-01", 8, -200), ("PA-02", 12, 200), ("PA-03", 8, 200),
+    ("PA-04", 10, 300), ("PA-05", 10, -400), ("PA-06", 10, 300),
+])
+def test_plan_financial_impact(case, days, delta):
+    with TestClient(app) as client:
+        headers = login(client)
+        setup = _setup(client, headers, automatic=True, logging_days=2 if case in ("PA-03", "PA-05") else 0)
+        afe_id = setup["afe"]["id"]
+        _approve_afe(client, headers, afe_id)
+        path = f"/api/v1/rig-well/wells/{setup['well']['id']}"
+        phases = [dict(setup["phases"][0], days=str(days))]
+        sections = [{"hole_section_id": setup["hole"]["id"], "from_depth": "0", "to_depth": "1000",
+                     "phases": phases}]
+        if case == "PA-03":
+            phases.append(dict(setup["phases"][1], days="4"))
+        if case == "PA-04":
+            added = _post(client, "/api/v1/master-data/phases", headers, {"code": "LOG", "name": "Logging"})
+            phases.append({"phase_id": added["id"], "days": "3"})
+        if case == "PA-06":
+            hole = _post(client, "/api/v1/master-data/hole-sections", headers, {"code": "8", "name": "Production"})
+            sections.append({"hole_section_id": hole["id"], "from_depth": "1000", "to_depth": "1500",
+                             "phases": [dict(phases[0], days="3")]})
+        draft = _post(client, path + "/plan-adjustments", headers, {
+            "reason": "Revised operations", "sow_summary": "Review phase costs", "sections": sections,
+        })
+        url = path + "/plan-financial-impact?scope=drilling"
+        assert client.get(url, headers=headers).json() is None
+        preview = client.get(url + "&plan_id=" + draft["id"], headers=headers)
+        assert preview.status_code == 200, preview.text
+        impact = preview.json()
+        assert Decimal(impact["afes"][0]["delta"]) == delta, impact
+        assert Decimal(impact["afes"][0]["services"][0]["delta"]) == delta
+        assert all(row["coverage"] for row in impact["phases"])
+        if case == "PA-03":
+            assert len(impact["phases"]) == 2 and Decimal(draft["delta_days"]) == 0
+        if case in ("PA-04", "PA-05", "PA-06"):
+            assert impact["phases"][0]["change"] == {
+                "PA-04": "Phase added", "PA-05": "Phase removed", "PA-06": "Section added",
+            }[case]
+            assert impact["afes"][0]["services"][0]["review"]
+        _post(client, f"/api/v1/rig-well/plan-adjustments/{draft['id']}/approve",
+              headers, {"remarks": "Plan checked"}, status=200)
+        approved = client.get(url + "&afe_id=" + afe_id, headers=headers).json()
+        assert approved["afes"] == impact["afes"]
+        assert client.get(f"/api/v1/afe/afes/{afe_id}/sow-adjustments", headers=headers).json() == []
+        assert client.get(url, headers=login(client, "south")).status_code == 404
+
+
+def test_impact_uses_approved_sow_rates_and_flags_uncovered_new_section():
+    with TestClient(app) as client:
+        headers = login(client)
+        setup = _setup(client, headers, automatic=True)
+        afe_id = setup["afe"]["id"]
+        _approve_afe(client, headers, afe_id)
+        line = dict(_service_line(setup["service"]["id"]), charges=[], hole_section_id=setup["hole"]["id"])
+        sow = _post(client, f"/api/v1/afe/afes/{afe_id}/sow-adjustments", headers,
+                    _adjustment_payload(setup, services=[line]))
+        _post(client, f"/api/v1/afe/sow-adjustments/{sow['id']}/approve", headers,
+              {"remarks": "Updated scoped rate"}, status=200)
+        hole = _post(client, "/api/v1/master-data/hole-sections", headers, {"code": "8", "name": "Production"})
+        path = f"/api/v1/rig-well/wells/{setup['well']['id']}"
+        plan = _post(client, path + "/plan-adjustments", headers, {
+            "reason": "Change production plan", "sow_summary": "Review coverage", "sections": [
+                {"hole_section_id": setup["hole"]["id"], "from_depth": "0", "to_depth": "1000",
+                 "phases": [dict(setup["phases"][0], days="8")]},
+                {"hole_section_id": hole["id"], "from_depth": "1000", "to_depth": "1300",
+                 "phases": [dict(setup["phases"][0], days="3")]},
+            ],
+        })
+        preview = client.get(path + "/plan-financial-impact?scope=drilling&plan_id=" + plan["id"], headers=headers)
+        assert preview.status_code == 200, preview.text
+        data = preview.json()
+        assert data["afes"][0]["sow_revision"] == 1
+        assert Decimal(data["afes"][0]["delta"]) == -400
+        assert data["phases"][0]["coverage"]
+        assert data["phases"][1]["coverage"] == []
