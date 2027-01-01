@@ -5,13 +5,26 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app
-RUN groupadd --system app && useradd --system --gid app --home-dir /app --shell /usr/sbin/nologin app \
+# Apply Debian security fixes while retaining the pinned Bookworm runtime.
+RUN --mount=type=secret,id=proxy_ca,mode=0444 \
+    set -eu; \
+    if [ -f /run/secrets/proxy_ca ]; then \
+        echo 'Acquire::https::CaInfo "/run/secrets/proxy_ca";' > /etc/apt/apt.conf.d/99build-ca; \
+    fi; \
+    sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+    apt-get update --error-on=any; \
+    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends; \
+    rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99build-ca; \
+    groupadd --system app && useradd --system --gid app --home-dir /app --shell /usr/sbin/nologin app \
     && mkdir -p /app/backups && chown app:app /app/backups
 COPY requirements.txt ./
 # Optional corporate CA is mounted for this step only, never copied into layers.
 RUN --mount=type=secret,id=proxy_ca \
     if [ -f /run/secrets/proxy_ca ]; then export PIP_CERT=/run/secrets/proxy_ca; fi; \
-    pip install --require-hashes -r requirements.txt
+    pip install --require-hashes -r requirements.txt \
+    && pip check \
+    && python -m pip uninstall -y pip \
+    && rm -rf /usr/local/lib/python*/ensurepip
 
 # Root-owned application code remains read-only to the runtime account.
 USER app

@@ -11,9 +11,13 @@ RUN --mount=type=secret,id=proxy_ca,uid=1000,gid=1000,mode=0400 \
 COPY --chown=node:node --chmod=0755 . ./
 RUN npm run build
 
-FROM nginx:1.31-alpine3.24@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae AS runtime
+FROM nginx:1.31-alpine3.24@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8 AS runtime
 # High port and writable temporary files allow a non-root, read-only runtime.
-RUN sed -i '/^user[[:space:]]/d; s@^pid[[:space:]].*;@pid /tmp/nginx.pid;@' /etc/nginx/nginx.conf
+RUN --mount=type=secret,id=proxy_ca \
+    set -eu; \
+    if [ -f /run/secrets/proxy_ca ]; then export SSL_CERT_FILE=/run/secrets/proxy_ca; fi; \
+    apk upgrade --no-cache; \
+    sed -i '/^user[[:space:]]/d; s@^pid[[:space:]].*;@pid /tmp/nginx.pid;@' /etc/nginx/nginx.conf
 COPY --chmod=0644 proxy_params_wcp.conf /etc/nginx/proxy_params_wcp.conf
 COPY --chmod=0644 nginx.conf /etc/nginx/conf.d/default.conf
 # The API upstream is a separate include so the load-balanced stack can replace
