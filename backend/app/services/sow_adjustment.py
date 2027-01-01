@@ -610,7 +610,9 @@ def _late_mh_after_rows(
         }))
     if not additions:
         raise HTTPException(status_code=422, detail="Specify at least one new Main Hole section.")
-    carried = _before_plan_rows(well, revision.configuration_scope, revision.organization_id, revision.id)
+    # A late MH is additive to the signed grid, including any approved PH day changes.
+    carried = _before_plan_rows(well, revision.configuration_scope, revision.organization_id, revision.id,
+                                source=before)
     for section in carried:
         section.plan_side = "after"
         for phase in section.phases:
@@ -624,7 +626,9 @@ def _late_mh_after_rows(
     return [*carried, *extra]
 
 
-def _materialize_main_hole(db: Session, well: Well, revision: WellPlanAdjustment, user: User) -> WellDrillingPath:
+def _materialize_main_hole(
+    db: Session, well: Well, revision: WellPlanAdjustment, user: User, previous: WellPlanAdjustment | None,
+) -> WellDrillingPath:
     """Publish a typed additive MH projection without modifying existing rows."""
     from app.core.time import as_utc
     from app.services.drilling_paths import _next_wb_number, paths_for_well, require_enhanced_writes
@@ -637,14 +641,29 @@ def _materialize_main_hole(db: Session, well: Well, revision: WellPlanAdjustment
         raise HTTPException(status_code=409, detail="A late Main Hole requires an active Pilot Hole.")
 
     before = [s for s in revision.sections if s.plan_side == "before"]
-    current = well.sections_for_scope("drilling")
+    current = sorted(well.sections_for_scope("drilling"), key=lambda s: s.sort_order)
     proposal_time = as_utc(revision.created_at)
-    if (len(before) != len(current) or any(
-        _plan_geometry(old) != _plan_geometry(live) or old.path_id != live.path_id
-        or old.section_instance_id != live.instance_id or old.work_kind != live.drilling_kind
-        or as_utc(live.updated_at) > proposal_time
-        for old, live in zip(before, current)
-    )):
+
+    def signature(section):
+        return (section.path_id, section.section_instance_id, section.work_kind, _plan_geometry(section))
+
+    # Separate the signed engineering baseline from the physical configuration.
+    # An approved duration change must not require rewriting the original PH.
+    signed = ([s for s in previous.sections if s.plan_side == "after"] if previous else
+              _before_plan_rows(well, "drilling", org, revision.id))
+    carried = [s for s in revision.sections if s.plan_side == "after" and not s.pair_key.startswith("new-mh-s")]
+    expected = [signature(s) for s in signed]
+    live = {s.instance_id: s for s in current}
+    if ([signature(s) for s in before] != expected or [signature(s) for s in carried] != expected
+            or len(before) != len(current) or len(live) != len(current)
+            or {s.section_instance_id for s in before} != set(live)
+            or any(not s.section_instance_id or s.path_id != live[s.section_instance_id].path_id
+                   or s.hole_section_id != live[s.section_instance_id].hole_section_id
+                   or s.work_kind != live[s.section_instance_id].drilling_kind
+                   or s.from_depth != live[s.section_instance_id].from_depth
+                   or s.to_depth != live[s.section_instance_id].to_depth for s in before)
+            or any(as_utc(s.updated_at) > proposal_time or any(
+                as_utc(phase.updated_at) > proposal_time for phase in s.phases) for s in current)):
         raise HTTPException(status_code=409, detail="The configured drilling plan changed after this proposal. Void it and re-propose against the current plan.", headers={"X-Error-Code": "PLAN_SUPERSEDED"})
     additions = [s for s in revision.sections if s.plan_side == "after" and s.pair_key.startswith("new-mh-s")]
     if not additions or any(s.organization_id != org or s.path_id or s.section_instance_id for s in additions):
@@ -954,6 +973,29 @@ def list_well_plan_adjustments(
     return [_plan_out(db, row, well, signed_unit=signed_units.get(row.id)) for row in rows]
 
 
+def original_drilling_grids(db: Session, organization_id: str, well_ids: Sequence[str], cutoff: datetime):
+    """Before the first signed plan, exclude later MH/ST rows published into configuration.
+
+    Call only for wells with no approved drilling revision at the requested cutoff.
+    """
+    if not well_ids:
+        return {}
+    first = select(func.min(WellPlanAdjustment.revision_number).label("revision"),
+                   WellPlanAdjustment.well_id.label("well_id")).where(
+        WellPlanAdjustment.organization_id == organization_id,
+        WellPlanAdjustment.well_id.in_(well_ids),
+        WellPlanAdjustment.configuration_scope == "drilling",
+        WellPlanAdjustment.status == "approved",
+        WellPlanAdjustment.approved_at > cutoff,
+    ).group_by(WellPlanAdjustment.well_id).subquery()
+    rows = db.scalars(select(WellPlanAdjustment).join(first, (
+        (WellPlanAdjustment.well_id == first.c.well_id)
+        & (WellPlanAdjustment.revision_number == first.c.revision)
+    )).where(WellPlanAdjustment.organization_id == organization_id,
+             WellPlanAdjustment.configuration_scope == "drilling"))
+    return {r.well_id: [s for s in r.sections if s.plan_side == "before"] for r in rows}
+
+
 def effective_well_plan_adjustment(
     db: Session, organization_id: str, well_id: str, scope: str
 ) -> WellPlanAdjustment | None:
@@ -1178,7 +1220,7 @@ def _set_well_plan_status(
         if current is not None and current.revision_number > row.revision_number:
             raise HTTPException(status_code=409, detail="A newer approved plan supersedes this proposal.", headers={"X-Error-Code": "PLAN_SUPERSEDED"})
         if row.adds_path_type == "MH":
-            mh = _materialize_main_hole(db, well, row, user)
+            mh = _materialize_main_hole(db, well, row, user, current)
             activation_note = f" Main Hole {mh.path_code} and its sections authorized by this revision."
         approved_at = _now()
         if not row.adds_path_type and _publish_recovery_plan(db, well, row, user, approved_at, current):
@@ -1209,6 +1251,14 @@ def _set_well_plan_status(
             AfeSowAdjustment.status == "approved",
         )):
             raise HTTPException(409, "An approved SOW uses this plan. Prepare a successor revision.")
+        if row.status == "approved" and db.scalar(select(WellPlanAdjustment.id).where(
+            WellPlanAdjustment.organization_id == organization_id,
+            WellPlanAdjustment.well_id == well.id,
+            WellPlanAdjustment.configuration_scope == row.configuration_scope,
+            WellPlanAdjustment.status == "approved",
+            WellPlanAdjustment.base_plan_revision == row.revision_number,
+        )):
+            raise HTTPException(409, "A later approved plan depends on this revision. Prepare a successor revision.")
         row.status = "void"
         action, summary = "void", f"Voided plan adjustment {label}" + (f": {remarks.strip()}" if remarks.strip() else "")
     _record_audit(

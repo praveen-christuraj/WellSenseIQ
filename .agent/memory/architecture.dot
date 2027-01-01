@@ -1137,6 +1137,7 @@ digraph WellSenseIQ {
   "backend/app/services/business_dashboard.py" -> "backend/app/services/closeout_cost.py";
   "backend/app/services/business_dashboard.py" -> "backend/app/services/daily_cost.py";
   "backend/app/services/business_dashboard.py" -> "backend/app/services/operational_time.py";
+  "backend/app/services/business_dashboard.py" -> "backend/app/services/sow_adjustment.py";
   "backend/app/services/cache.py" -> "backend/app/api/deps.py";
   "backend/app/services/cache.py" -> "backend/app/core/config.py";
   "backend/app/services/casing_policies.py" -> "backend/app/models/__init__.py";

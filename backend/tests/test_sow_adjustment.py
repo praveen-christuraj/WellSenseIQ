@@ -744,7 +744,18 @@ def test_pa09_fractional_plan_reprices_only_automatic_days_at_approved_rate():
         assert Decimal(service["proposed_amount"]) == Decimal("1592.466")
 
 
-def test_batch3_plan_continuity_pending_and_effective_budget():
+def test_batch3_plan_continuity_pending_and_effective_budget(monkeypatch):
+    from datetime import datetime, timezone
+    from app.core import time as app_time
+    from app.services import afe as afe_service, sow_adjustment
+
+    # 23:15 UTC is already the following cost day in WAT.
+    instant = datetime(2026, 10, 10, 23, 15, tzinfo=timezone.utc)
+    monkeypatch.setattr(app_time, "utcnow", lambda: instant)
+    monkeypatch.setattr(sow_adjustment, "_now", lambda: instant)
+    monkeypatch.setattr(afe_service, "_now", lambda: instant)
+    cost_day = app_time.wat_today()
+    assert cost_day == date(2026, 10, 11)
     with TestClient(app) as client:
         headers = login(client)
         setup = _setup(client, headers, automatic=True)
@@ -791,7 +802,7 @@ def test_batch3_plan_continuity_pending_and_effective_budget():
         payload.update(apply_plan_revision=2, observed_plan_revision=2)
         revised = _post(client, sow, headers, payload)
         day = _post(client, "/api/v1/daily-cost/entries", headers, {
-            "well_id": well_id, "afe_id": afe_id, "cost_date": date.today().isoformat(), "remarks": "",
+            "well_id": well_id, "afe_id": afe_id, "cost_date": cost_day.isoformat(), "remarks": "",
         })
         rates_only = client.patch(f"/api/v1/afe/sow-adjustments/{revised['id']}", headers=headers,
                                   json={"exchange_rates": []})
@@ -816,6 +827,10 @@ def test_batch3_plan_continuity_pending_and_effective_budget():
         comparison = client.get(f"/api/v1/daily-cost/entries/{day['entry']['id']}", headers=headers).json()["comparison"]
         assert Decimal(comparison["planned_total"]) == 1000
         assert Decimal(comparison["balance"]) == 900
+        register = client.get(f"/api/v1/daily-cost/wells/{well_id}/cost-report", headers=headers)
+        assert register.status_code == 200, register.text
+        assert [item["entry"]["cost_date"] for item in register.json()] == [cost_day.isoformat()]
+        assert Decimal(register.json()[0]["comparison"]["balance"]) == 900
         funded = client.get(summary_url, headers=headers).json()
         assert not any(w["code"] == "plan-financial-review" for w in funded["warnings"])
         assert Decimal(funded["totals"]["balance"]) == 900
@@ -832,7 +847,7 @@ def test_batch3_plan_continuity_pending_and_effective_budget():
         assert Decimal(current["effective_afe_amount"]) == 900
         assert Decimal(current["planned_days"]) == 9
         prior = client.get(dashboard, headers=headers,
-                           params={"to": (date.today() - timedelta(days=2)).isoformat()}).json()["kpis"]
+                           params={"to": (cost_day - timedelta(days=1)).isoformat()}).json()["kpis"]
         assert Decimal(prior["effective_afe_amount"]) == 1000
         assert Decimal(prior["planned_days"]) == 10
         assert prior["sow_adjusted_amount"] is None

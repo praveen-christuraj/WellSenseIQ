@@ -1510,3 +1510,66 @@ def test_mapping_apply_preserves_closed_scopes():
         applied = client.post("/api/v1/rig-well/mapping/apply", headers=headers)
         assert applied.status_code == 200, applied.text
         assert _paths(client, headers, well["id"])["paths"] == []
+
+
+def test_batch6_late_mh_preserves_signed_ph_days_and_dates():
+    from app.models import Well
+    from app.services import daily_cost, business_dashboard
+
+    with TestClient(app) as client:
+        headers = login(client)
+        approver = login(client, email="approver@example.com")
+        master = _master_data(client, headers)
+        well, config = _configured_ph_well(client, headers, master)
+        well_id = well["id"]
+        route = f"/api/v1/rig-well/wells/{well_id}/plan-adjustments"
+        decisions = "/api/v1/rig-well/plan-adjustments"
+        pilot = []
+        for i, (name, start, end) in enumerate([("hole_a", 0, 1000), ("hole_b", 1000, 3000)]):
+            row = _section(master, name, start, end, days="4")
+            row.update(pair_key=f"s{i}", path_id=config["sections"][i]["path_id"],
+                       section_instance_id=config["sections"][i]["instance_id"])
+            pilot.append(row)
+        first = _post(client, route, headers, {"reason": "Reduce PH duration", "sections": pilot})
+        signed = _post(client, f"{decisions}/{first['id']}/approve", approver, {}, status=200)
+        assert Decimal(signed["planned_days_before"]) == 10
+        assert Decimal(signed["planned_days_after"]) == 8
+
+        addition = dict(_section(master, "hole_b", 1000, 3600, days="3"), work_kind="new_hole")
+        draft = _post(client, route, headers, {
+            "reason": "Add MH during PH", "base_plan_revision": 1,
+            "adds_path_type": "MH", "sections": [addition],
+        })
+        assert Decimal(draft["planned_days_before"]) == 8
+        assert Decimal(draft["planned_days_after"]) == 11
+        assert Decimal(draft["delta_days"]) == 3
+        url = f"{decisions}/{draft['id']}"
+        edited = client.patch(url, headers=headers, json={"sections": [addition]})
+        assert edited.status_code == 200, edited.text
+        assert Decimal(edited.json()["planned_days_after"]) == 11
+        approved = _post(client, url + "/approve", approver, {}, status=200)
+        assert [Decimal(r["total_days"]) for r in approved["sections_after"]] == [4, 4, 3]
+        assert [r["section_instance_id"] for r in approved["sections_after"][:2]] == [
+            r["instance_id"] for r in config["sections"]]
+        assert Decimal(_meterage(client, headers, well_id)["original_planned_new_m"]) == 3000
+        _post(client, f"{decisions}/{first['id']}/void", approver, {"remarks": "Dependent plan"}, status=409)
+        with SessionLocal() as db:
+            stored = db.get(Well, well_id)
+            org = stored.organization_id
+            cache = {}
+            earlier = date.today() - timedelta(days=2)
+            assert daily_cost._progress_planned_days(db, org, stored, "drilling", cache) == 11
+            assert daily_cost._progress_planned_days(db, org, stored, "drilling", cache, as_of=earlier) == 10
+            for cutoff, expected, count in [(None, 11, 3), (datetime.combine(earlier, datetime.min.time(), timezone.utc), 10, 2)]:
+                revisions = business_dashboard._plan_map(db, org, [well_id], cutoff=cutoff)
+                grids = business_dashboard._report_grids(db, org, [well_id], revisions, cutoff)
+                totals = business_dashboard._plan_for_well(stored, revisions, grids)
+                assert totals["drilling_days"] == expected and totals["section_count"] == count
+        for params, expected, depth in [({}, 11, 3600), ({"to": earlier.isoformat()}, 10, 3000)]:
+            response = client.get(f"/api/v1/dashboard/business/wells/{well_id}", headers=headers, params=params)
+            assert response.status_code == 200, response.text
+            detail = response.json()
+            assert Decimal(detail["well"]["planned_days"]) == expected
+            assert Decimal(detail["well"]["planned_depth"]) == depth
+            assert len(detail["sections"]) == 2  # MH repeats the second PH master section.
+            assert sum(Decimal(s["planned_days"]) for s in detail["sections"]) == expected

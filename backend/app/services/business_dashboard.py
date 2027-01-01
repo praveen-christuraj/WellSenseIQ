@@ -46,6 +46,7 @@ from app.models import (
     DailyCostEntry,
     DailyCostServiceLine,
     DailyCostServiceRateItem,
+    HoleSection,
     MudCostEntry,
     Rig,
     User,
@@ -210,9 +211,22 @@ def _plan_map(
     return effective
 
 
-def _scope_plan(well: Well, scope: str) -> tuple[Decimal, Decimal, int]:
+def _report_grids(db, org, well_ids, adjustments, cutoff):
+    """Use one signed grid per well and scope for both headline and detail figures."""
+    from app.services.sow_adjustment import original_drilling_grids
+
+    grids = {key: [s for s in revision.sections if s.plan_side == "after"]
+             for key, revision in adjustments.items() if revision.sections}
+    if cutoff is not None:
+        missing = [wid for wid in well_ids if (wid, "drilling") not in adjustments]
+        for wid, sections in original_drilling_grids(db, org, missing, cutoff).items():
+            grids[wid, "drilling"] = sections
+    return grids
+
+
+def _scope_plan(well: Well, scope: str, grids) -> tuple[Decimal, Decimal, int]:
     """(planned days, deepest planned depth in standardized metres, section count)."""
-    sections = well.sections_for_scope(scope)
+    sections = grids.get((well.id, scope), well.sections_for_scope(scope))
     scope_unit = well.scope_value(scope, "depth_unit")
     days = sum(
         (Decimal(phase.days) for section in sections for phase in section.phases),
@@ -225,9 +239,9 @@ def _scope_plan(well: Well, scope: str) -> tuple[Decimal, Decimal, int]:
     return days, depth, len(sections)
 
 
-def _plan_for_well(well: Well, adjustments: dict[tuple[str, str], Any]) -> dict[str, Any]:
-    drilling_days, drilling_depth, drilling_sections = _scope_plan(well, "drilling")
-    completion_days, completion_depth, completion_sections = _scope_plan(well, "completion")
+def _plan_for_well(well: Well, adjustments: dict[tuple[str, str], Any], grids) -> dict[str, Any]:
+    drilling_days, drilling_depth, drilling_sections = _scope_plan(well, "drilling", grids)
+    completion_days, completion_depth, completion_sections = _scope_plan(well, "completion", grids)
     drilling_adjustment = adjustments.get((well.id, "drilling"))
     completion_adjustment = adjustments.get((well.id, "completion"))
     planned_completion = (
@@ -673,7 +687,8 @@ def dashboard(
 
     # ---- plan ------------------------------------------------------------------
     plan_map = _plan_map(db, organization_id, well_ids, cutoff=cutoff) if caps.plan else {}
-    plans = {well.id: _plan_for_well(well, plan_map) for well in wells}
+    grids = _report_grids(db, organization_id, well_ids, plan_map, cutoff) if caps.plan else {}
+    plans = {well.id: _plan_for_well(well, plan_map, grids) for well in wells}
 
     # ---- exact actual days ------------------------------------------------------
     # Actual days are elapsed time from the Well Spud Date & Time, not the number
@@ -1968,43 +1983,49 @@ def well_detail(
         detail_scopes = (
             (normalized_scope,) if normalized_scope in ("drilling", "completion") else ("drilling", "completion")
         )
+        cutoff = afe_service._funding_cutoff(date_to) if date_to else None
+        revisions = _plan_map(db, organization_id, [well_id], cutoff=cutoff) if caps.plan else {}
+        grids = _report_grids(db, organization_id, [well_id], revisions, cutoff) if caps.plan else {}
+        # The cost query groups actuals by master section. Match that grain
+        # before joining PH/MH/ST rows or one charge appears on multiple paths.
+        section_groups = defaultdict(list)
         for sec_scope in detail_scopes:
+            for section in grids.get((well_id, sec_scope), well.sections_for_scope(sec_scope)):
+                section_groups[sec_scope, section.hole_section_id].append(section)
+        configured = {key[1] for key in section_groups}
+        labels = afe_service._funding_targets(db, HoleSection, organization_id, configured)
+        for (sec_scope, section_id), occurrences in section_groups.items():
             scope_unit = well.scope_value(sec_scope, "depth_unit")
-            for section in well.sections_for_scope(sec_scope):
-                values = used.get(section.hole_section_id)
-                amount = Decimal(values[4] or 0) if values else Decimal("0")
-                active_days = int(values[3] or 0) if values else 0
-                planned_days = sum((Decimal(phase.days) for phase in section.phases), Decimal("0"))
-                from_m = depth_to_meters(section.from_depth, scope_unit) or Decimal("0.00")
-                to_m = depth_to_meters(section.to_depth, scope_unit) or Decimal("0.00")
-                sec_entered = detail_latest_sections.get((well_id, section.hole_section_id))
-                sec_actual = (
-                    _money(sec_entered.actual_depth)
-                    if sec_entered is not None
-                    else (_money(to_m) if active_days else None)
-                )
-                sections.append(DashboardSectionRow(
-                    hole_section_id=section.hole_section_id,
-                    section_code=section.hole_section.section_code if section.hole_section else "",
-                    section_name=section.hole_section.section_name if section.hole_section else "",
-                    scope=sec_scope,
-                    from_depth=_money(from_m),
-                    to_depth=_money(to_m),
-                    actual_depth=sec_actual,
-                    depth_unit="m",
-                    planned_days=_money(planned_days),
-                    active_days=active_days,
-                    amount=_money(amount),
-                    share=_percent(amount, total_section) if total_section else None,
-                    reached=bool(active_days) or (reached_depth > 0 and to_m <= reached_depth),
-                    planned_phase_count=len(section.phases),
-                ))
+            label = labels.get(section_id)
+            values = used.get(section_id)
+            amount = Decimal(values[4] or 0) if values else Decimal("0")
+            active_days = int(values[3] or 0) if values else 0
+            planned_days = sum((Decimal(phase.days) for section in occurrences for phase in section.phases), Decimal("0"))
+            from_m = depth_to_meters(min(s.from_depth for s in occurrences), scope_unit) or Decimal("0.00")
+            to_m = depth_to_meters(max(s.to_depth for s in occurrences), scope_unit) or Decimal("0.00")
+            sec_entered = detail_latest_sections.get((well_id, section_id))
+            sec_actual = (
+                _money(sec_entered.actual_depth)
+                if sec_entered is not None
+                else (_money(to_m) if active_days else None)
+            )
+            sections.append(DashboardSectionRow(
+                hole_section_id=section_id,
+                section_code=label.section_code if label else "",
+                section_name=label.section_name if label else "",
+                scope=sec_scope,
+                from_depth=_money(from_m),
+                to_depth=_money(to_m),
+                actual_depth=sec_actual,
+                depth_unit="m",
+                planned_days=_money(planned_days) if caps.plan else None,
+                active_days=active_days,
+                amount=_money(amount),
+                share=_percent(amount, total_section) if total_section else None,
+                reached=bool(active_days) or (reached_depth > 0 and to_m <= reached_depth),
+                planned_phase_count=sum(len(s.phases) for s in occurrences) if caps.plan else None,
+            ))
         # Cost booked to a section that has since left the configuration stays visible.
-        configured = {
-            section.hole_section_id
-            for scope in ("drilling", "completion")
-            for section in well.sections_for_scope(scope)
-        }
         for section_id, values in used.items():
             if section_id in configured:
                 continue

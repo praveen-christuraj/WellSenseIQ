@@ -36,7 +36,7 @@ from sqlalchemy import Date, Numeric, Select, String, and_, case, exists, func, 
 from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.core.time import WAT, as_utc
+from app.core.time import WAT, as_utc, wat_today
 from app.core.units import depth_to_meters, normalize_depth_unit
 from app.models.drilling_path import (
     AfePathAssignment, DailyCostPathWorksheet,
@@ -6458,7 +6458,7 @@ def well_cost_report(
         raise HTTPException(status_code=404, detail="Well not found in this workspace")
     query = select(DailyCostEntry.id).where(
         DailyCostEntry.organization_id == organization_id, DailyCostEntry.well_id == well_id,
-        DailyCostEntry.is_deleted.is_(False), DailyCostEntry.cost_date <= (date_to or date.today()),
+        DailyCostEntry.is_deleted.is_(False), DailyCostEntry.cost_date <= (date_to or wat_today()),
     )
     if scope in ("drilling", "completion"):
         query = query.join(Afe, DailyCostEntry.afe_id == Afe.id).where(Afe.configuration_scope == scope)
@@ -6589,10 +6589,13 @@ def _progress_planned_days(
     if adjustment is not None:
         days = _rate(Decimal(adjustment.planned_days_after))
     else:
-        days = _rate(sum(
-            (Decimal(phase.days) for section in well.sections_for_scope(scope) for phase in section.phases),
-            Decimal("0"),
-        ))
+        sections = well.sections_for_scope(scope)
+        if as_of is not None and scope == "drilling":
+            from app.services.sow_adjustment import original_drilling_grids
+
+            original = original_drilling_grids(db, organization_id, [well.id], afe_service._funding_cutoff(as_of))
+            sections = original.get(well.id, sections)
+        days = _rate(sum((Decimal(p.days) for s in sections for p in s.phases), Decimal("0")))
     if cache is not None:
         cache[("planned", well.id, scope, as_of)] = days
     return days
