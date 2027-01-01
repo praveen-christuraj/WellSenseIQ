@@ -619,3 +619,14 @@ class DailyCostAmendment(Base):
     reopened_by: Mapped[str] = mapped_column(String(255), default="", server_default="", nullable=False)
     reopened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+
+
+class AfeSowPlanCoverage(Base):
+    """Immutable selection of signed after-side rows funded by a managed AFE."""
+
+    __tablename__ = "afe_sow_plan_coverage"
+
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    adjustment_id: Mapped[str] = mapped_column(ForeignKey("afe_sow_adjustments.id", ondelete="CASCADE"), primary_key=True)
+    pair_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    assignment_id: Mapped[str] = mapped_column(ForeignKey("afe_path_assignments.id", ondelete="RESTRICT"))

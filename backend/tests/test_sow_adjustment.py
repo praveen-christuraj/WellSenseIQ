@@ -829,3 +829,112 @@ def test_batch3_plan_continuity_pending_and_effective_budget():
         assert Decimal(latest["before"]["summary"]["total"]) == 900
         assert Decimal(latest["incremental_delta"]) == -200
         assert Decimal(latest["delta_total"]) == -300
+
+
+@pytest.mark.parametrize("both", [False, True])
+def test_batch4_funded_occurrence_pricing_and_history(both):
+    from sqlalchemy import select
+    from app.models.drilling_path import AfePathAssignment
+    from test_afe import _funding_path, _stage_funding
+
+    with TestClient(app) as client:
+        headers = login(client)
+        setup = _setup(client, headers, automatic=True)
+        well, afe, hole = setup["well"]["id"], setup["afe"]["id"], setup["hole"]["id"]
+        with SessionLocal.begin() as db:
+            ph, pilot = _funding_path(db, well, "PH", hole, number=91)
+            mh, main = _funding_path(db, well, "MH", hole, number=92)
+        if both:
+            assert _stage_funding(client, headers, afe, ph).status_code == 200
+        stage = _stage_funding(client, headers, afe, mh, section_instance_ids=[main])
+        assert stage.status_code in (200, 201), stage.text
+        _approve_afe(client, headers, afe)
+        start_scope(client, headers, well, scope="drilling")
+        rig = f"/api/v1/rig-well/wells/{well}"
+        sow = f"/api/v1/afe/afes/{afe}/sow-adjustments"
+
+        def section(path, instance, days):
+            return {"hole_section_id": hole, "path_id": path, "section_instance_id": instance,
+                    "from_depth": "0", "to_depth": "1000", "work_kind": "new_hole",
+                    "phases": [dict(setup["phases"][0], days=str(days))]}
+
+        plan = _post(client, rig + "/plan-adjustments", headers, {
+            "reason": "Revise PH and MH durations", "sections": [section(ph, pilot, 3), section(mh, main, 8)],
+        })
+        _post(client, f"/api/v1/rig-well/plan-adjustments/{plan['id']}/approve",
+              headers, {"remarks": "Reviewed"}, status=200)
+        line = dict(_service_line(setup["service"]["id"], unit_rate="100"), charges=[])
+        payload = _adjustment_payload(setup, services=[line], apply_plan_revision=1, base_revision=0)
+        preview = _post(client, sow + "/preview", headers, payload, status=200)
+        expected = 1100 if both else 800
+        assert Decimal(preview["adjusted_total"]) == expected
+        assert preview["funded_section_keys"] == sorted(
+            s["pair_key"] for s in plan["sections_after"] if both or s["section_instance_id"] == main)
+        draft = _post(client, sow, headers, payload)
+        assert draft["funded_section_keys"] == preview["funded_section_keys"]
+        assert Decimal(draft["after"]["summary"]["total"]) == expected
+        impact = client.get(rig + "/plan-financial-impact?scope=drilling", headers=headers)
+        assert impact.status_code == 200, impact.text
+        assert Decimal(impact.json()["afes"][0]["delta"]) == expected - 1000, impact.text
+        assert Decimal(impact.json()["afes"][0]["funded_days"]) == expected / 100
+        changes = impact.json()["phases"]
+        assert any("MH-01" in r["section"] and r["coverage"] for r in changes)
+        assert any("PH-01" in r["section"] and bool(r["coverage"]) == both for r in changes)
+        if both:
+            decision = f"/api/v1/afe/sow-adjustments/{draft['id']}/approve"
+            _post(client, decision, headers, {"remarks": "Reviewed both paths"}, status=200)
+            payload.update(apply_plan_revision=None, base_revision=1)
+            successor = _post(client, sow, headers, payload)
+            assert Decimal(successor["before"]["summary"]["total"]) == expected
+            assert Decimal(successor["adjusted_total"]) == expected
+            return
+        # Simulate withdrawal after draft creation. Historical reads retain the signed scope.
+        with SessionLocal.begin() as db:
+            db.scalar(select(AfePathAssignment).where(AfePathAssignment.afe_id == afe)).is_active = False
+        decision = f"/api/v1/afe/sow-adjustments/{draft['id']}/approve"
+        assert client.post(decision, headers=headers, json={"remarks": "Review"}).status_code == 409
+        assert client.post(sow + "/preview", headers=headers, json=payload).status_code == 409
+        history = client.get(sow, headers=headers).json()
+        assert Decimal(history[0]["after"]["summary"]["total"]) == expected
+
+
+def test_batch4_sidetrack_assignment_boundaries_and_unmapped_repeats():
+    from types import SimpleNamespace as Row
+    from sqlalchemy import select
+    from app.models import Afe
+    from app.models.drilling_path import AfePathAssignment
+    from app.services import sow_adjustment as sow
+    from fastapi import HTTPException
+    from test_afe import _funding_path, _stage_funding
+
+    with TestClient(app) as client:
+        headers = login(client)
+        setup = _setup(client, headers, automatic=True)
+        well, afe, hole = setup["well"]["id"], setup["afe"]["id"], setup["hole"]["id"]
+        with SessionLocal.begin() as db:
+            mh, main = _funding_path(db, well, "MH", hole, number=92)
+            st, branch = _funding_path(db, well, "ST", hole, number=93, parent=mh)
+        assert _stage_funding(client, headers, afe, st).status_code == 200
+        _approve_afe(client, headers, afe)
+
+        def section(path, instance, days):
+            return Row(pair_key=path, hole_section_id=hole, section_name="Surface", path_id=path,
+                       section_instance_id=instance,
+                       phases=[Row(phase_id="drill", phase_name="Drilling", days=Decimal(days))])
+
+        rows = [section(mh, main, "8"), section(st, branch, "2.125")]
+        with pytest.raises(HTTPException, match="Repeated sections"):
+            sow.plan_grid(rows)
+        with SessionLocal.begin() as db:
+            award = db.get(Afe, afe)
+            selected = sow.plan_coverage(db, award, rows)
+            assert sow.plan_grid(rows, selected).total_days == Decimal("2.125")
+            for invalid in ([rows[0]], [rows[1], rows[1]], [section(mh, branch, "8")], [section(st, None, "2")]):
+                with pytest.raises(HTTPException) as error:
+                    sow.plan_coverage(db, award, invalid)
+                assert error.value.status_code == 409
+            assignment = db.scalar(select(AfePathAssignment).where(AfePathAssignment.afe_id == afe))
+            assignment.coverage_to = date.today() - timedelta(days=2)
+            db.flush()
+            with pytest.raises(HTTPException, match="not currently effective"):
+                sow.plan_coverage(db, award, rows)

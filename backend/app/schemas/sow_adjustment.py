@@ -286,6 +286,7 @@ class AfeSowBundleOut(BaseModel):
 
 
 class AfeSowAdjustmentOut(BaseModel):
+    funded_section_keys: list[str] = Field(default_factory=list)
     id: str
     afe_id: str
     well_id: str
@@ -329,6 +330,8 @@ class AfeSowAdjustmentOut(BaseModel):
 
 class AfeSowAdjustmentPreviewOut(BaseModel):
     """A priced, not-yet-saved revision: the after side plus derived totals."""
+
+    funded_section_keys: list[str] = Field(default_factory=list)
 
     standard_currency: str
     services: list[ServiceLineOut] = Field(default_factory=list)
@@ -406,6 +409,8 @@ class ServiceImpact(BaseModel):
 
 
 class AfePlanImpact(BaseModel):
+    funded_days: Decimal
+    funded_occurrences: list[str] = Field(default_factory=list)
     afe_code: str
     sow_revision: int | None
     currency: str

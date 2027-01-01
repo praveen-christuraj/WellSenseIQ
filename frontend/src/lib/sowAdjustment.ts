@@ -20,6 +20,7 @@ import type {
   ServiceLineOut,
   TangibleLineInput,
   TangibleLineOut,
+  WellScope,
 } from './afe'
 
 export type SowStatus = 'draft' | 'approved' | 'void'
@@ -70,6 +71,32 @@ export type PlanSectionRow = {
   total_days: string
   change: LineChange
   phases: PlanPhaseRow[]
+}
+
+// Service selectors use the same master section / phase keys as the rate card.
+// Monetary calculations stay on the server. Sum display days in thousandths.
+export function fundedPlanScope(well: WellScope, plan: WellPlanAdjustment, keys?: string[]): WellScope {
+  if (!keys?.length) return { ...well, total_days: plan.planned_days_after, sections: plan.sections_after }
+  const selected = new Set(keys)
+  const grouped = new Map<string, WellScope['sections'][number]>()
+  const ticks = (days: string) => Math.round(Number(days) * 1000)
+  let total = 0
+  for (const row of plan.sections_after) {
+    if (!selected.has(row.pair_key)) continue
+    total += ticks(row.total_days)
+    const section = grouped.get(row.hole_section_id)
+    if (!section) {
+      grouped.set(row.hole_section_id, { ...row, phases: row.phases.map(phase => ({ ...phase })) })
+      continue
+    }
+    section.total_days = String((ticks(section.total_days) + ticks(row.total_days)) / 1000)
+    for (const phase of row.phases) {
+      const prior = section.phases.find(p => p.phase_id === phase.phase_id)
+      if (prior) prior.days = String((ticks(prior.days) + ticks(phase.days)) / 1000)
+      else section.phases.push({ ...phase })
+    }
+  }
+  return { ...well, total_days: String(total / 1000), sections: Array.from(grouped.values()) }
 }
 
 export type WellPlanAdjustment = {
@@ -162,6 +189,7 @@ export type AfeSowAdjustment = {
   adjusted_total: string
   delta_total: string
   base_revision?: number | null
+  funded_section_keys?: string[]
   pricing_plan_revision?: number | null
   observed_plan_revision?: number | null
   applied_plan_revision?: number | null
@@ -180,6 +208,7 @@ export type AfeSowAdjustment = {
 }
 
 export type AfeSowAdjustmentPreview = {
+  funded_section_keys?: string[]
   standard_currency: string
   services: ServiceLineOut[]
   consumables: ConsumableLineOut[]

@@ -13,6 +13,7 @@ type Impact = {
     section: string, phase: string, change: string, previous_days: string, proposed_days: string, coverage: string[]
   }[]
   afes: {
+    funded_days: string, funded_occurrences: string[]
     afe_code: string, sow_revision: number | null, currency: string, delta: string | null
     services: {
       service: string, currency: string, previous_amount: string, proposed_amount: string, delta: string, review: string[]
@@ -75,6 +76,10 @@ export function PlanFinancialImpact({ wellId, scope, planId, afeId }: Props) {
         {impact.afes.map(afe => <Box key={afe.afe_code}>
           <Typography fontWeight={700}>{afe.afe_code} · {afe.sow_revision ? `SOW Rev ${afe.sow_revision}` : 'Original AFE'} ·
             {' '}Estimated service change {afe.delta == null ? 'unavailable — check conversion' : amountText(afe.delta, afe.currency)}
+          </Typography>
+          <Typography variant="body2">
+            {afe.funded_occurrences.length ? 'Assigned to this AFE' : 'Plan duration'} · {formatDays(afe.funded_days)}
+            {afe.funded_occurrences.length > 0 && ` (${afe.funded_occurrences.join(', ')})`}
           </Typography>
           {afe.services.length === 0 ? <Typography variant="body2">No affected day-rate lines found.</Typography> :
             <TableContainer><Table size="small" aria-label={`Affected services for ${afe.afe_code}`}>

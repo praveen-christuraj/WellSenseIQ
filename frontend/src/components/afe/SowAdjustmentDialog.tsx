@@ -18,7 +18,7 @@ import { ServiceLineDialog } from './ServiceLineDialog'
 import { TangibleLineDialog } from './TangibleLineDialog'
 import {
   SOW_CHANGE_LABEL, SOW_CHANGE_TONE, SOW_STATUS_LABEL, SOW_STATUS_TONE, adjustmentDeltaText,
-  listWellPlanAdjustments, type WellPlanAdjustment, approveAfeAdjustment, createAfeAdjustment, listAfeAdjustments, pairSowLines, previewAfeAdjustment,
+  fundedPlanScope, listWellPlanAdjustments, type WellPlanAdjustment, approveAfeAdjustment, createAfeAdjustment, listAfeAdjustments, pairSowLines, previewAfeAdjustment,
   updateAfeAdjustment, voidAfeAdjustment,
   type AfeSowAdjustment, type AfeSowAdjustmentInput, type AfeSowAdjustmentPreview,
   type LineChange, type PairedSowLine, type SowConsumableLineInput, type SowServiceLineInput,
@@ -180,9 +180,10 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
   const selectedRevision = draft ? draft.pricing_plan_revision :
     applyPlan ? currentPlan?.revision_number : approved?.pricing_plan_revision
   const pricingPlan = plans.find(row => row.revision_number === selectedRevision)
-  const pricingScope = estimate && pricingPlan ? {
-    ...estimate.well, total_days: pricingPlan.planned_days_after, sections: pricingPlan.sections_after,
-  } : estimate?.well
+  const fundedKeys = preview?.funded_section_keys ?? draft?.funded_section_keys ??
+    (applyPlan ? undefined : approved?.funded_section_keys)
+  const pricingScope = estimate && pricingPlan
+    ? fundedPlanScope(estimate.well, pricingPlan, fundedKeys) : estimate?.well
   const observedRevision = canReadPlan ? currentPlan?.revision_number ?? 0 : undefined
   const requestedRevision = !editingId && applyPlan ? currentPlan?.revision_number : undefined
   const isStale = (row: AfeSowAdjustment) => (row.base_revision ?? 0) !== baseRevision ||
@@ -471,6 +472,10 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
                 setPreview(null)
                 setConfirmedLines(null)
               }}/>} label={`Apply plan Rev ${currentPlan.revision_number} to automatic day rates. Keep manual quantities and fixed charges.`}/>}
+            {pricingPlan && pricingScope && Boolean(fundedKeys?.length) && <Alert severity="info">
+              Automatic day rates use {daysText(pricingScope.total_days)} assigned to this AFE
+              {' '}out of {daysText(pricingPlan.planned_days_after)} in plan Rev {pricingPlan.revision_number}.
+            </Alert>}
             {draft && isStale(draft) && <Alert severity="error">This draft is outdated. Void it and prepare a new revision.</Alert>}
             {open && afe.status === 'approval' && can('afe:read') && can('rig-well:read') &&
               <PlanFinancialImpact key={afe.id} wellId={afe.well_id} scope={afe.configuration_scope} afeId={afe.id}/>}

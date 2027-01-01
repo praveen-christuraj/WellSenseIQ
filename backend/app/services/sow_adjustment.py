@@ -45,6 +45,7 @@ from app.models.sow_adjustment import (
     AfeSowAdjustment,
     AfeSowConsumableLine,
     AfeSowExchangeRate,
+    AfeSowPlanCoverage,
     AfeSowServiceCharge,
     AfeSowServiceLine,
     AfeSowServiceRate,
@@ -1691,18 +1692,77 @@ def _side_rates(rows: Sequence[AfeSowExchangeRate], side: str) -> dict[str, Deci
     }
 
 
-def plan_grid(sections):
-    return engine.WellScope(tuple(
-        engine.SectionScope(s.hole_section_id, s.section_name, tuple(
-            engine.PhaseScope(p.phase_id, p.phase_name, p.days) for p in s.phases
-        )) for s in sections
-    ))
+def plan_grid(sections, coverage=None):
+    """Project funded occurrences onto the rate card's section and phase keys."""
+    selected = [s for s in sections if not coverage or s.pair_key in coverage]
+    if coverage and len(selected) != len(coverage):
+        raise HTTPException(409, "The saved SOW coverage no longer matches the signed plan.")
+    groups = {}
+    for section in selected:
+        key = section.hole_section_id
+        if key in groups and not coverage:
+            raise HTTPException(409, "Repeated sections require approved path or wellbore coverage before pricing.")
+        _, phases = groups.setdefault(key, (section.section_name, {}))
+        if len({p.phase_id for p in section.phases}) != len(section.phases):
+            raise HTTPException(409, "Repeated phases in one occurrence require review before pricing.")
+        for phase in section.phases:
+            prior = phases.get(phase.phase_id)
+            days = phase.days + (prior.days if prior else Decimal(0))
+            phases[phase.phase_id] = engine.PhaseScope(phase.phase_id, phase.phase_name, days)
+    return engine.WellScope(tuple(engine.SectionScope(key, label, tuple(phases.values()))
+                                  for key, (label, phases) in groups.items()))
 
 
-def _pricing_scope(db, well, scope, revision):
-    """Resolve the exact signed grid, including for a historical SOW."""
+def check_unassigned_occurrences(before, after):
+    original = {s.hole_section_id: s.section_instance_id for s in before if s.section_instance_id}
+    if any(s.section_instance_id and original.get(s.hole_section_id, s.section_instance_id)
+           != s.section_instance_id for s in after):
+        raise HTTPException(409, "Section occurrence changed. Review path assignments before pricing.")
+
+
+def plan_coverage(db, afe, sections, *, state=None, allow_empty=False):
+    """Resolve only current, approved awards. Never infer an occurrence from its name."""
+    if afe.configuration_scope != "drilling":
+        return {}
+    state = state or afe_service._funding_state_for_afe(db, afe)
+    if afe.id not in state.managed:
+        return {}
+    today = afe_service.wat_today()
+    eligible, _ = afe_service._effective_awards(state, today, afe_service._funding_cutoff(today))
+    if afe.id not in eligible:
+        raise HTTPException(409, "AFE coverage is not currently effective. Review approval, dates and replacements.")
+    awards = {(a.path_id, a.section_instance_id): a.id for a in state.rows[afe.id]}
+    instances = afe_service._funding_targets(db, WellSectionInstance, afe.organization_id,
+                                             {s.section_instance_id for s in sections if s.section_instance_id})
+    selected = {}
+    seen = set()
+    for section in sections:
+        instance = instances.get(section.section_instance_id)
+        if (not instance or instance.well_id != afe.well_id or instance.path_id != section.path_id
+                or instance.hole_section_id != section.hole_section_id or instance.id in seen):
+            raise HTTPException(409, "Confirm a distinct path and wellbore for each plan section before pricing.")
+        seen.add(instance.id)
+        assignment = awards.get((instance.path_id, instance.id)) or awards.get((instance.path_id, None))
+        if assignment:
+            if instance.execution_state == "cancelled" or state.paths[instance.path_id].status == "cancelled":
+                raise HTTPException(409, "Review funding for the cancelled path or wellbore before pricing.")
+            selected[section.pair_key] = assignment
+    if not selected and not allow_empty:
+        raise HTTPException(409, "No plan sections match this AFE's approved coverage. Review the funding assignment.")
+    return selected
+
+
+def _stored_coverage(db, adjustment):
+    return dict(db.execute(select(AfeSowPlanCoverage.pair_key, AfeSowPlanCoverage.assignment_id).where(
+        AfeSowPlanCoverage.organization_id == adjustment.organization_id,
+        AfeSowPlanCoverage.adjustment_id == adjustment.id,
+    )).all())
+
+
+def _pricing_scope(db, well, scope, revision, *, afe=None, snapshot=None):
+    """Use live funding for writes and frozen selection for historical reads."""
     if not revision:
-        return afe_service._scope_for_well(well, scope)
+        return afe_service._scope_for_well(well, scope), {}
     plan = db.scalar(select(WellPlanAdjustment).where(
         WellPlanAdjustment.organization_id == well.organization_id,
         WellPlanAdjustment.well_id == well.id, WellPlanAdjustment.configuration_scope == scope,
@@ -1710,19 +1770,20 @@ def _pricing_scope(db, well, scope, revision):
     ))
     if not plan:
         raise HTTPException(409, "The signed plan used for pricing is unavailable.")
-    grid = plan_grid(_plan_out(db, plan, well).sections_after)
-    if (len({s.section_id for s in grid.sections}) != len(grid.sections)
-            or any(len({p.phase_id for p in s.phases}) != len(s.phases) for s in grid.sections)):
-        raise HTTPException(409, "Repeated sections or phases need occurrence review before applying plan rates.")
-    return grid
+    signed = _plan_out(db, plan, well)
+    sections = signed.sections_after
+    coverage = _stored_coverage(db, snapshot) if snapshot is not None else plan_coverage(db, afe, sections)
+    if snapshot is None and not coverage:
+        check_unassigned_occurrences(signed.sections_before, sections)
+    return plan_grid(sections, coverage), coverage
 
 
-def _pricing_revision(db, adjustment, side):
+def _pricing_source(db, adjustment, side):
     if side == "after":
-        return adjustment.pricing_plan_revision
+        return adjustment
     if not adjustment.base_revision:
         return None
-    return db.scalar(select(AfeSowAdjustment.pricing_plan_revision).where(
+    return db.scalar(select(AfeSowAdjustment).where(
         AfeSowAdjustment.organization_id == adjustment.organization_id,
         AfeSowAdjustment.afe_id == adjustment.afe_id,
         AfeSowAdjustment.revision_number == adjustment.base_revision,
@@ -1749,7 +1810,9 @@ def _bundle_out(
     lookups = _sow_line_lookups(db, organization_id, services, consumables, tangibles)
     resolved = _sow_resolved(services, consumables, tangibles, lookups)
     well = db.get(Well, adjustment.well_id)
-    scope = _pricing_scope(db, well, adjustment.configuration_scope, _pricing_revision(db, adjustment, side))
+    source = _pricing_source(db, adjustment, side)
+    scope, _ = _pricing_scope(db, well, adjustment.configuration_scope,
+                              source.pricing_plan_revision if source else None, snapshot=source)
     priced = afe_service._price(
         scope,
         resolved,
@@ -1778,6 +1841,7 @@ def _adjustment_out(
     before = _bundle_out(db, row.organization_id, row, "before") if include_lines else None
     previous_total = before.summary.total if before and before.summary.currency.converted else None
     return AfeSowAdjustmentOut(
+        funded_section_keys=sorted(_stored_coverage(db, row)) if row.pricing_plan_revision else [],
         base_revision=row.base_revision,
         observed_plan_revision=row.observed_plan_revision,
         pricing_plan_revision=row.pricing_plan_revision,
@@ -1892,8 +1956,8 @@ def _price_revision(
     original_currency: str,
     previous: AfeSowAdjustment | None,
     plan_revision: int | None,
-) -> tuple[afe_service.Resolved, afe_service.Lookups, afe_service.Priced, str]:
-    """Validate and price the revised estimate lines through theAFE pipeline.
+) -> tuple[afe_service.Resolved, afe_service.Lookups, afe_service.Priced, str, dict[str, str]]:
+    """Validate and price the revised estimate lines through the AFE pipeline.
 
     The revision must price to the same standard currency as the saved
     estimate so original and adjusted totals compare like for like.
@@ -1906,7 +1970,7 @@ def _price_revision(
         )
     standard_currency = original_currency or requested_standard
     well = db.get(Well, afe.well_id)
-    scope = _pricing_scope(db, well, afe.configuration_scope, plan_revision)
+    scope, coverage = _pricing_scope(db, well, afe.configuration_scope, plan_revision, afe=afe)
     payload = _estimate_payload(data)
     resolved = afe_service._validate_request(db, afe.organization_id, scope, payload)
     _retain_captured_rates(afe, previous, data, resolved)
@@ -1926,7 +1990,7 @@ def _price_revision(
             status_code=422,
             detail=f"The revised estimate is not fully convertible. {afe_service._conversion_problem(priced.result.currency)}",
         )
-    return resolved, lookups, priced, standard_currency
+    return resolved, lookups, priced, standard_currency, coverage
 
 
 def _derive_totals(priced: afe_service.Priced) -> tuple[Decimal, Decimal, Decimal, Decimal]:
@@ -1996,6 +2060,11 @@ def _check_draft_base(db, afe, row):
             or (row.observed_plan_revision or 0) != _plan_number(db, afe)
             or (row.applied_plan_revision and afe.status != "approval")):
         raise HTTPException(409, "Plan or financial baseline changed. Void the outdated draft and review a new SOW.")
+    if row.pricing_plan_revision:
+        _, live = _pricing_scope(db, db.get(Well, row.well_id), row.configuration_scope,
+                                 row.pricing_plan_revision, afe=afe)
+        if live != _stored_coverage(db, row):
+            raise HTTPException(409, "Funding coverage changed. Void the draft and review the revised allocation.")
 
 
 def preview_afe_adjustment(
@@ -2023,11 +2092,12 @@ def preview_afe_adjustment(
         pricing_plan = draft.pricing_plan_revision
     else:
         _, pricing_plan = _pricing_context(db, afe, data, previous)
-    resolved, _lookups, priced, standard_currency = _price_revision(
+    resolved, _lookups, priced, standard_currency, coverage = _price_revision(
         db, afe, data, currency, draft or previous, pricing_plan)
 
     adjusted_services, adjusted_consumables, adjusted_tangibles, adjusted_total = _derive_totals(priced)
     return AfeSowAdjustmentPreviewOut(
+        funded_section_keys=sorted(coverage),
         standard_currency=standard_currency,
         services=priced.services,
         consumables=priced.consumables,
@@ -2075,7 +2145,7 @@ def create_afe_adjustment(
         )
     previous = _revision_base(db, organization_id, afe_id, data)
     observed, pricing_plan = _pricing_context(db, afe, data, previous)
-    resolved, _lookups, priced, standard_currency = _price_revision(db, afe, data, currency, previous, pricing_plan)
+    resolved, _lookups, priced, standard_currency, coverage = _price_revision(db, afe, data, currency, previous, pricing_plan)
     adjusted_services, adjusted_consumables, adjusted_tangibles, adjusted_total = _derive_totals(priced)
     revision = int(
         db.scalar(
@@ -2114,6 +2184,9 @@ def create_afe_adjustment(
     )
     db.add(row)
     db.flush()
+    for key, assignment_id in coverage.items():
+        db.add(AfeSowPlanCoverage(organization_id=organization_id, adjustment_id=row.id,
+                                  pair_key=key, assignment_id=assignment_id))
     _before_afe_rows(afe, row, previous)
     before_keys = {
         "services": {item.pair_key for item in row.service_lines},
@@ -2209,7 +2282,7 @@ def update_afe_adjustment(
             "tangibles": _assign_pair_keys(data.tangibles, "tg", before_keys["tangibles"], "tangible"),
         }
         pricing_data = data if "exchange_rates" in provided else _RevisionView(data, row)
-        resolved, _lookups, priced, standard_currency = _price_revision(
+        resolved, _lookups, priced, standard_currency, _ = _price_revision(
             db, afe, pricing_data, row.standard_currency or "", row, row.pricing_plan_revision
         )
         for columns in ("service_lines", "consumable_lines", "tangible_lines"):
@@ -2264,7 +2337,7 @@ def update_afe_adjustment(
         after_tangibles = [item for item in row.tangible_lines if item.plan_side == "after"]
         lookups = _sow_line_lookups(db, organization_id, after_services, after_consumables, after_tangibles)
         resolved_rows = _sow_resolved(after_services, after_consumables, after_tangibles, lookups)
-        scope = _pricing_scope(db, well, row.configuration_scope, row.pricing_plan_revision)
+        scope, _ = _pricing_scope(db, well, row.configuration_scope, row.pricing_plan_revision, snapshot=row)
         rates = {rate.currency_code: Decimal(rate.rate) for rate in data.exchange_rates}
         priced = afe_service._price(
             scope, resolved_rows, lookups, row.standard_currency or "", rates
