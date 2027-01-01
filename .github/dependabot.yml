@@ -30,3 +30,7 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
+    # PostgreSQL major upgrades require a separate data migration plan.
+    ignore:
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
