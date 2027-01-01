@@ -13,14 +13,6 @@ from app.services import afe as pricing
 from app.services import sow_adjustment as sow
 
 
-def _grid(sections):
-    return engine.WellScope(tuple(
-        engine.SectionScope(s.hole_section_id, s.section_name, tuple(
-            engine.PhaseScope(p.phase_id, p.phase_name, p.days) for p in s.phases
-        )) for s in sections
-    ))
-
-
 def _changes(before, after):
     """Compare by master identity, independently of order and total duration."""
     def index(grid):
@@ -126,7 +118,7 @@ def assess(db: Session, org: str, well_id: str, scope: str, plan_id: str | None,
     ).order_by(WellPlanAdjustment.revision_number.desc()).limit(1))
     proposal = sow._plan_out(db, plan, well)
     base = sow._plan_out(db, previous, well).sections_after if previous else proposal.sections_before
-    before, after = _grid(base), _grid(proposal.sections_after)
+    before, after = sow.plan_grid(base), sow.plan_grid(proposal.sections_after)
     result = PlanImpact(revision=plan.revision_number, status=plan.status,
                         previous_revision=previous.revision_number if previous else None,
                         phases=[], afes=[], warnings=[])

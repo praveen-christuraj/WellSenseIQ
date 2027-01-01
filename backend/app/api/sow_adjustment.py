@@ -53,6 +53,9 @@ def preview_afe_adjustment(
     afe_id: str, data: AfeSowAdjustmentCreate, db: Db, user: Current
 ) -> AfeSowAdjustmentPreviewOut:
     """Price a revised estimate without saving it — same derivation as the save."""
+    if data.apply_plan_revision is not None or data.observed_plan_revision is not None:
+        require("rig-well:read")(user)
+        require("afe:read")(user)
     return service.preview_afe_adjustment(db, user.organization_id, afe_id, data)
 
 
@@ -65,6 +68,9 @@ def preview_afe_adjustment(
 def create_afe_adjustment(
     afe_id: str, data: AfeSowAdjustmentCreate, request: Request, db: Db, user: Current
 ) -> AfeSowAdjustmentOut:
+    if data.apply_plan_revision is not None or data.observed_plan_revision is not None:
+        require("rig-well:read")(user)
+        require("afe:read")(user)
     return service.create_afe_adjustment(db, user.organization_id, afe_id, data, user, request)
 
 

@@ -4507,7 +4507,6 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
     lih_to_date = lih_cost_service.lih_total_for_afe(
         db, entry.organization_id, entry.afe_id, through_date=as_of, currency=entry.standard_currency,
     )
-    afe_available = _money(planned_total - lih_to_date)
     actual_including_lih = _money(actual_to_date + lih_to_date)
     upa = _money(
         sum((Decimal(row.standard_amount) for _, row in actual_all if row.classification == "UPA"), Decimal("0"))
@@ -4528,6 +4527,8 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
             and adjustment.configuration_scope == entry.afe.configuration_scope
             and adjustment.standard_currency == entry.standard_currency):
         adjusted_total = _money(Decimal(adjustment.adjusted_total))
+    effective_budget = adjusted_total if adjusted_total is not None else planned_total
+    afe_available = _money(effective_budget - lih_to_date)
     return DailyCostComparison(
         effective_on=as_of,
         currency=entry.standard_currency,
@@ -4538,8 +4539,8 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
         lih_cost_to_date=lih_to_date,
         actual_including_lih=actual_including_lih,
         afe_available=afe_available,
-        balance=_money(planned_total - lih_to_date - actual_to_date),
-        over_budget=actual_including_lih > planned_total,
+        balance=_money(afe_available - actual_to_date),
+        over_budget=actual_including_lih > effective_budget,
         includes_draft_entries=True,
         upa_to_date=upa,
         npt_to_date=npt,
@@ -6435,24 +6436,19 @@ def _effective_sow_map(db: Session, organization_id: str, afe_ids: list[str], *,
     return effective
 
 
-def _effective_plan_map_for_well(db: Session, organization_id: str, well_id: str) -> dict[str, Any]:
-    """Latest approved plan adjustment per configuration scope for one well."""
-    try:
-        from app.models.sow_adjustment import WellPlanAdjustment
+def _effective_plan_map_for_well(db: Session, organization_id: str, well_id: str, *,
+                                  as_of: date | None = None) -> dict[str, Any]:
+    """Use the same reporting cutoff as SOW funding. A failed lookup cannot certify a baseline."""
+    from app.models.sow_adjustment import WellPlanAdjustment
 
-        rows = list(
-            db.scalars(
-                select(WellPlanAdjustment)
-                .where(
-                    WellPlanAdjustment.organization_id == organization_id,
-                    WellPlanAdjustment.well_id == well_id,
-                    WellPlanAdjustment.status == "approved",
-                )
-                .order_by(WellPlanAdjustment.configuration_scope, WellPlanAdjustment.revision_number.desc())
-            ).all()
-        )
-    except Exception:  # noqa: BLE001 - unmigrated database has no adjustment tables yet
-        return {}
+    stmt = select(WellPlanAdjustment).where(
+        WellPlanAdjustment.organization_id == organization_id,
+        WellPlanAdjustment.well_id == well_id,
+        WellPlanAdjustment.status == "approved",
+    )
+    if as_of is not None:
+        stmt = stmt.where(WellPlanAdjustment.approved_at <= afe_service._funding_cutoff(as_of))
+    rows = db.scalars(stmt.order_by(WellPlanAdjustment.revision_number.desc()))
     effective: dict[str, Any] = {}
     for row in rows:
         effective.setdefault(row.configuration_scope, row)
@@ -7091,7 +7087,7 @@ def well_cost_summary(
     # The locked baselines above stay the original plan. Approved adjustments
     # revise the plan alongside them; only currency-matching adjustments apply.
     sow_map = _effective_sow_map(db, organization_id, [option.id for option in afe_options], as_of=date_to)
-    plan_map = _effective_plan_map_for_well(db, organization_id, well_id)
+    plan_map = _effective_plan_map_for_well(db, organization_id, well_id, as_of=date_to)
     afe_scope = {row.afe_id: (row.afe.configuration_scope if row.afe else "drilling") for row in entries}
     adjusted_by_afe: dict[str, Decimal] = {}
     for option in afe_options:
@@ -7362,15 +7358,16 @@ def well_cost_summary(
     raw_actual_including_lih = _money(raw_actual_total + lih_total)
     actual_including_lih = _money(actual_total + lih_total)
     comparison_actual_including_lih = _money(comparison_actual + lih_total)
-    comparison_balance = _money(planned_total - comparison_actual)
-    comparison_balance_including_lih = _money(planned_total - lih_total - comparison_actual)
+    effective_budget = adjusted_planned if adjusted_planned is not None else planned_total
+    comparison_balance = _money(effective_budget - comparison_actual)
+    comparison_balance_including_lih = _money(effective_budget - lih_total - comparison_actual)
     comparison_used = (
-        (comparison_actual / planned_total * Decimal("100")).quantize(DECIMAL_QUANT, rounding=ROUND_HALF_UP)
-        if planned_total > 0 else Decimal("0.00")
+        (comparison_actual / effective_budget * Decimal("100")).quantize(DECIMAL_QUANT, rounding=ROUND_HALF_UP)
+        if effective_budget > 0 else Decimal("0.00")
     )
     comparison_used_including_lih = (
-        (comparison_actual_including_lih / planned_total * Decimal("100")).quantize(DECIMAL_QUANT, rounding=ROUND_HALF_UP)
-        if planned_total > 0 else Decimal("0.00")
+        (comparison_actual_including_lih / effective_budget * Decimal("100")).quantize(DECIMAL_QUANT, rounding=ROUND_HALF_UP)
+        if effective_budget > 0 else Decimal("0.00")
     )
     comparison_adjusted_balance = (
         _money(adjusted_planned - comparison_actual) if adjusted_planned is not None else None
@@ -7507,10 +7504,10 @@ def well_cost_summary(
             tangibles=_money(values["Tangibles"]), other_expenses=_money(values["Other Expenses"]),
             total=total,
             upa=_money(values["UPA"]), npt=_money(values["NPT"]), cumulative=cumulative,
-            budget_balance=_money(planned_total - cumulative),
+            budget_balance=_money(effective_budget - cumulative),
             lih=day_lih,
             cumulative_including_lih=_money(cumulative + cumulative_lih),
-            budget_balance_including_lih=_money(planned_total - cumulative - cumulative_lih),
+            budget_balance_including_lih=_money(effective_budget - cumulative - cumulative_lih),
             sheets=len(values["sheets"]),
             status=("submitted" if statuses == {"submitted"} else "draft" if statuses == {"draft"} else "mixed"),
             adjusted_budget_balance=_money(adjusted_planned - cumulative) if adjusted_planned is not None else None,
@@ -7551,6 +7548,7 @@ def well_cost_summary(
         lih_for_afe = lih_by_afe.get(option.id, Decimal("0.00"))
         days_recorded = sorted({row.cost_date for row in entry_rows})
         adjusted_for_afe = adjusted_by_afe.get(option.id)
+        funded = adjusted_for_afe if adjusted_for_afe is not None else planned
         positions.append(DailyCostAfePosition(
             afe_id=option.id, afe_code=option.afe_code, afe_name=option.afe_name,
             afe_status=option.status, currency=option.standard_currency,
@@ -7563,10 +7561,10 @@ def well_cost_summary(
             other_expenses=other_for_afe,
             lih_cost=lih_for_afe,
             actual_including_lih=_money(actual + lih_for_afe),
-            afe_available=_money(planned - lih_for_afe),
-            balance=_money(planned - actual),
-            balance_including_lih=_money(planned - lih_for_afe - actual),
-            over_budget=actual + lih_for_afe > planned, sheets=len(entry_rows), days_recorded=len(days_recorded),
+            afe_available=_money(funded - lih_for_afe),
+            balance=_money(funded - actual),
+            balance_including_lih=_money(funded - lih_for_afe - actual),
+            over_budget=actual + lih_for_afe > funded, sheets=len(entry_rows), days_recorded=len(days_recorded),
             first_day=days_recorded[0] if days_recorded else None,
             last_day=days_recorded[-1] if days_recorded else None,
             adjusted_planned_total=adjusted_for_afe,
@@ -7880,15 +7878,24 @@ def well_cost_summary(
                     "reconciliation was saved. Review in Cost Reconciliation."
                 ),
             ))
-    if actual_total > planned_total and planned_total > 0:
+    for option in afe_options:
+        plan = plan_map.get(option.configuration_scope)
+        funding = sow_map.get(option.id)
+        if plan and (not funding or funding.pricing_plan_revision != plan.revision_number):
+            warnings.append(DailyCostWarnings(
+                code="plan-financial-review", severity="warning",
+                message=(f"{option.afe_code} needs financial review for {option.configuration_scope} "
+                         f"plan Rev {plan.revision_number}. Comparisons use the last authorized budget."),
+            ))
+    if actual_total > effective_budget and (effective_budget > 0 or adjusted_planned is not None):
         warnings.append(DailyCostWarnings(
             code="well-over-budget", severity="warning",
-            message=f"Actual cost exceeds the locked AFE budget by {currency} {actual_total - planned_total:,.3f}."))
+            message=f"Actual cost exceeds the effective AFE budget by {currency} {actual_total - effective_budget:,.3f}."))
     over_afe = [row for row in positions if row.over_budget]
     if over_afe:
         warnings.append(DailyCostWarnings(
             code="afe-over-budget", severity="warning",
-            message=f"{len(over_afe)} AFE on this well is over its locked budget."))
+            message=f"{len(over_afe)} AFE on this well is over its effective budget."))
     if upa or npt:
         warnings.append(DailyCostWarnings(
             code="upa-npt", severity="warning",
@@ -7905,7 +7912,7 @@ def well_cost_summary(
             message=(
                 f"LIH Cost Register: {currency} {lih_total:,.3f} across {lih_entries} day(s) and "
                 f"{lih_lines} item(s) is added to the actual cost and deducted explicitly from the AFE "
-                f"total. AFE available after LIH: {currency} {_money(planned_total - lih_total):,.3f}; "
+                f"total. AFE available after LIH: {currency} {_money(effective_budget - lih_total):,.3f}; "
                 f"actual cost including LIH: {currency} {actual_including_lih:,.3f}."
             )))
     if lih_excluded:
@@ -7938,7 +7945,7 @@ def well_cost_summary(
     recorded_days = len(set(days))
     elapsed_days = (max(days) - min(days)).days + 1 if days else 0
     average = _money(actual_total / recorded_days) if recorded_days else Decimal("0.00")
-    remaining = planned_total - actual_total
+    remaining = effective_budget - actual_total
     days_to_budget = None  # computed below from eligible recurring spend and reserved allowances
     adjusted_balance = _money(adjusted_planned - actual_total) if adjusted_planned is not None else None
     adjusted_used = (
@@ -7949,7 +7956,7 @@ def well_cost_summary(
     # Progress milestones count through the last cost sheet included in this
     # report for each scope. An entered completion timestamp overrides that date
     # inside _well_progress_row and freezes the count at the exact completion time.
-    progress_cache: dict = {}
+    progress_cache: dict = {("plan_map", well_id): plan_map}
     progress_as_of: dict[str, date] = {}
     for entry in windowed:
         entry_scope = afe_scope.get(entry.afe_id, "drilling")
@@ -7967,7 +7974,7 @@ def well_cost_summary(
     spud_days_variance = sum((row.days_variance for row in spudded_rows), Decimal("0.000"))
     totals = DailyCostWellTotals(
         currency=currency, planned=planned_total, actual=actual_total, balance=_money(remaining),
-        used_percent=(actual_total / planned_total * Decimal("100")).quantize(DECIMAL_QUANT, rounding=ROUND_HALF_UP) if planned_total > 0 else Decimal("0.00"),
+        used_percent=(actual_total / effective_budget * Decimal("100")).quantize(DECIMAL_QUANT, rounding=ROUND_HALF_UP) if effective_budget > 0 else Decimal("0.00"),
         services=_money(services), consumables=_money(consumables), tangibles=_money(tangibles),
         other_expenses=_money(other_expenses),
         services_actual_planned=_money(services_actual_planned),
@@ -8010,7 +8017,7 @@ def well_cost_summary(
         lih_cost=lih_total,
         lih_line_count=lih_lines,
         lih_entries=lih_entries,
-        afe_available=_money(planned_total - lih_total),
+        afe_available=_money(effective_budget - lih_total),
         actual_including_lih=actual_including_lih,
         comparison_actual_including_lih=comparison_actual_including_lih,
         comparison_balance_including_lih=comparison_balance_including_lih,

@@ -175,7 +175,20 @@ export function PlanAdjustmentDialog({ open, well, initialScope, intent, onClose
 
   const revisedDays = totalDays + (addsMainHole ? configuredTotalDays : 0)
   const revisedCount = sections.length + (addsMainHole ? configuredSections : 0)
-  const seedFromConfiguration = (config: WellConfiguration, mainHole = false) => {
+  const [baseRevision, setBaseRevision] = useState(0)
+  const seedFromConfiguration = (config: WellConfiguration, mainHole = false, history = scoped) => {
+    const current = history.find(row => row.status === 'approved')
+    setBaseRevision(current?.revision_number ?? 0)
+    if (current) {
+      const grid = current.sections_after.map((section, i) => ({
+        ...section, pair_key: `s${i}`,
+        phases: section.phases.map((phase, j) => ({ ...phase, pair_key: `p${i}-${j}` })),
+      }))
+      seedFromDraft({ ...current, sections_before: grid, sections_after: grid, adds_path_type: null,
+        planned_days_before: current.planned_days_after, section_count_before: current.section_count_after })
+      if (mainHole) setSections([])
+      return
+    }
     const seededBaseline: BaselineMap = new Map()
     const seeded: SectionInput[] = config.sections.map((section, sectionIndex) => {
       const sectionPair = `s${sectionIndex}`
@@ -265,7 +278,7 @@ export function PlanAdjustmentDialog({ open, well, initialScope, intent, onClose
       if (!preserveCurrentForm) {
         const pending = proposeMainHole && rows.find(row => row.configuration_scope === 'drilling' && row.status === 'draft' && row.adds_path_type === 'MH')
         if (pending) { startEdit(pending); setExpanded(pending.id) }
-        else seedFromConfiguration(config, proposeMainHole)
+        else seedFromConfiguration(config, proposeMainHole, rows.filter(row => row.configuration_scope === activeScope))
       }
       return rows
     } catch (caught) {
@@ -384,6 +397,7 @@ export function PlanAdjustmentDialog({ open, well, initialScope, intent, onClose
         })
       } else {
         await createWellPlanAdjustment(well.id, {
+          base_plan_revision: baseRevision,
           configuration_scope: scope, reason: reason.trim(), sow_summary: scopeSummary.trim(), sections: toPayload(),
           adds_path_type: addsPathType,
         })
@@ -512,7 +526,7 @@ export function PlanAdjustmentDialog({ open, well, initialScope, intent, onClose
           ? <Box py={4} display="grid" sx={{ placeItems: 'center' }}><CircularProgress size={26}/></Box>
           : <>
             <Alert severity="info">
-              Configured {scope} plan: {formatDays(configuredTotalDays)} across {configuredSections} section(s)
+              Starting {scope} plan: {formatDays(configuredTotalDays)} across {configuredSections} section(s)
               {configuration ? ` · Plan status ${planLabel(configuration.config_status)} · Well status ${trackingLabel(configuration.status)}` : ''}
               {scope === 'drilling' && well.has_plan_adjustment && well.adjusted_total_days != null && <> · Effective {formatDays(well.adjusted_total_days)} (Rev {well.plan_revision})</>}
             </Alert>
@@ -528,7 +542,7 @@ export function PlanAdjustmentDialog({ open, well, initialScope, intent, onClose
                   ? 'Only draft revisions can be edited. Approving a revision locks it.'
                   : openDraft
                     ? `Revision ${openDraft.revision_number} is still a draft. Approve or void it before starting another.`
-                    : 'Prefilled with the configured plan — change the entered values the scope change affects and add or remove sections and phases.'}
+                    : 'Review the starting plan, then change the affected sections and phases.'}
               </Typography>
               <Box display="grid" gap={1.5}>
                  <TextField label="Reason" required fullWidth value={reason} onChange={event => { setDirty(true); setReason(event.target.value) }} inputProps={{ maxLength: 500 }} helperText="Why the plan changed — recorded permanently with the revision."/>
@@ -666,6 +680,7 @@ export function PlanAdjustmentDialog({ open, well, initialScope, intent, onClose
                  {editingId && !mainHoleIntent && <Box><Button color="inherit" disabled={saving || dirty} onClick={cancelEdit}>Stop viewing draft</Button></Box>}
               </Box>
             </Box>}
+            {!editingId && baseRevision > 0 && <Alert severity="info">New adjustments start from approved plan Rev {baseRevision}.</Alert>}
             {scoped.length === 0
               ? <Typography color="text.secondary" fontSize={13}>No {scope} adjustments recorded yet.</Typography>
               : scoped.map(adjustment => <Box key={adjustment.id} sx={{ p: 1.8, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>

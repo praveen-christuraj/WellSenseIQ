@@ -1229,7 +1229,7 @@ export default function DailyCostSheet() {
   // actual cost and subtracted from the AFE amount, so it reduces what is left.
   const lihToDate = Number(day.comparison.lih_cost_to_date ?? 0)
   const actualIncludingLih = Number(day.comparison.actual_including_lih ?? actualToDate)
-  const remaining = Number(day.comparison.planned_total) - lihToDate - actualToDate
+  const remaining = Number(day.comparison.adjusted_planned_total ?? day.comparison.planned_total) - lihToDate - actualToDate
   const upaToDate = Number(day.comparison.upa_to_date) + (hasPreviewForEdits
     ? Number(preview?.upa_total ?? 0) - Number(entry.upa_total) : 0)
   const nptToDate = Number(day.comparison.npt_to_date) + (hasPreviewForEdits
@@ -1887,10 +1887,9 @@ export default function DailyCostSheet() {
       {day.comparison.has_adjustment && day.comparison.adjusted_planned_total != null && <>
         <StatCard label="Adjusted AFE" value={<KpiMoney value={day.comparison.adjusted_planned_total} currency={standard}/>} hint="Latest approved SOW revision"/>
         <StatCard
-          label="Adjusted balance"
-          value={<KpiMoney value={Number(day.comparison.adjusted_planned_total) - lihToDate - actualToDate} currency={standard}/>}
-          hint={Number(day.comparison.adjusted_planned_total) - lihToDate - actualToDate < 0 ? 'Adjusted budget is exceeded' : 'Adjusted less LIH and actual to date'}
-          tone={Number(day.comparison.adjusted_planned_total) - lihToDate - actualToDate < 0 ? 'bad' : 'good'}
+          label="Original balance"
+          value={<KpiMoney value={Number(day.comparison.planned_total) - lihToDate - actualToDate} currency={standard}/>}
+          hint="Original AFE less LIH and actual to date"
         />
       </>}
       <StatCard
@@ -1925,7 +1924,7 @@ export default function DailyCostSheet() {
         hint={lihToDate ? 'Deducted from the AFE, added to actual' : 'No LIH recorded against this AFE up to this day'}
         tone={lihToDate ? 'bad' : undefined}
       />
-      <StatCard label="Remaining balance" value={<KpiMoney value={remaining} currency={standard}/>} hint={remaining < 0 ? 'AFE budget is exceeded' : 'Planned less LIH and actual, other expenses included'} tone={remaining < 0 ? 'bad' : 'good'}/>
+      <StatCard label="Remaining balance" value={<KpiMoney value={remaining} currency={standard}/>} hint={remaining < 0 ? 'AFE budget is exceeded' : 'Effective AFE less LIH and actual, other expenses included'} tone={remaining < 0 ? 'bad' : 'good'}/>
       <StatCard label="UPA to date" value={<KpiMoney value={upaToDate} currency={standard}/>} hint="Unplanned Activity charges" tone={upaToDate ? 'bad' : undefined}/>
       <StatCard label="NPT to date" value={<KpiMoney value={nptToDate} currency={standard}/>} hint="Non-Productive Time charges" tone={nptToDate ? 'bad' : undefined}/>
     </Box>
@@ -2147,7 +2146,7 @@ export default function DailyCostSheet() {
         </Box>
       </Box>
       <Box display="grid" gap={1} mb={1.5} sx={{ gridTemplateColumns: { xs: '1fr', sm: 'repeat(6, auto)' }, justifyContent: { sm: 'flex-end' }, alignItems: 'center' }}>
-        <Typography fontSize={11.5} color="text.secondary">Total AFE {dailyMoney(day.comparison.planned_total, standard)}</Typography>
+        <Typography fontSize={11.5} color="text.secondary">Effective AFE {dailyMoney(day.comparison.adjusted_planned_total ?? day.comparison.planned_total, standard)}</Typography>
         <Typography fontSize={11.5} color="text.secondary">Actual (recorded) {dailyMoney(day.comparison.raw_actual_to_date ?? day.comparison.actual_to_date, standard)}</Typography>
         <Typography fontSize={11.5} fontWeight={700} color={day.comparison.has_any_reconciliation ? 'primary.main' : 'text.secondary'}>Reconciled {dailyMoney(day.comparison.reconciled_actual_to_date ?? day.comparison.actual_to_date, standard)}</Typography>
         <Typography fontSize={11.5} fontWeight={700} color={otherToDate ? 'error.main' : 'text.secondary'}>Less other {dailyMoney(otherToDate, standard)}</Typography>

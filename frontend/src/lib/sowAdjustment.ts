@@ -101,6 +101,7 @@ export type WellPlanAdjustment = {
 }
 
 export type WellPlanAdjustmentInput = {
+  base_plan_revision?: number
   configuration_scope?: AdjustmentScope
   reason: string
   sow_summary?: string
@@ -127,6 +128,8 @@ export type AfeSowLinesInput = {
 
 export type AfeSowAdjustmentInput = AfeSowLinesInput & {
   base_revision?: number
+  apply_plan_revision?: number
+  observed_plan_revision?: number
   reason: string
   sow_summary?: string
 }
@@ -158,6 +161,10 @@ export type AfeSowAdjustment = {
   adjusted_tangibles_total: string
   adjusted_total: string
   delta_total: string
+  base_revision?: number | null
+  pricing_plan_revision?: number | null
+  observed_plan_revision?: number | null
+  applied_plan_revision?: number | null
   incremental_delta?: string | null
   before: AfeSowBundle | null
   after: AfeSowBundle | null

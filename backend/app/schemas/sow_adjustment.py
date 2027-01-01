@@ -101,6 +101,7 @@ class WellPlanAdjustmentCreate(BaseModel):
     are additions.
     """
 
+    base_plan_revision: int | None = Field(default=None, ge=0)
     configuration_scope: SowScope = "drilling"
     sections: list[PlanSectionIn] = Field(min_length=1, max_length=50)
     reason: str = Field(min_length=3, max_length=500)
@@ -252,6 +253,8 @@ class AfeSowAdjustmentCreate(AfeSowLinesIn):
     """
 
     base_revision: int | None = Field(default=None, ge=0)
+    apply_plan_revision: int | None = Field(default=None, ge=1)
+    observed_plan_revision: int | None = Field(default=None, ge=0)
     reason: str = Field(min_length=3, max_length=500)
     sow_summary: str = Field(default="", max_length=2000)
 
@@ -301,6 +304,10 @@ class AfeSowAdjustmentOut(BaseModel):
     adjusted_consumables_total: Decimal
     adjusted_tangibles_total: Decimal
     adjusted_total: Decimal
+    base_revision: int | None = None
+    observed_plan_revision: int | None = None
+    pricing_plan_revision: int | None = None
+    applied_plan_revision: int | None = None
     incremental_delta: Decimal | None = None
     delta_total: Decimal
     # The two-sided revision lines, priced exactly as each side was entered.

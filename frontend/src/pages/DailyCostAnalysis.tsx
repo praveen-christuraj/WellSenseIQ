@@ -343,19 +343,19 @@ export default function DailyCostAnalysis() {
     { headerName: 'NPT', field: 'npt', minWidth: 125, valueFormatter: params => dailyMoney(String(params.value ?? '0'), currency) },
     { headerName: 'CUMULATIVE', field: 'cumulative', minWidth: 150, valueFormatter: params => dailyMoney(String(params.value ?? '0'), currency) },
     {
-      headerName: 'AFE BALANCE', field: 'budget_balance', minWidth: 150,
+      headerName: 'EFFECTIVE BALANCE', field: 'budget_balance', minWidth: 150,
       cellRenderer: (params: ICellRendererParams<DailyCostDailyRow>) => {
         const value = Number(params.data?.budget_balance ?? 0)
         return <Typography fontSize={12} fontWeight={700} color={value < 0 ? 'error.main' : 'success.main'}>{dailyMoney(value, currency)}</Typography>
       },
     },
     ...(hasAdjustment ? [{
-      headerName: 'ADJ AFE BALANCE', field: 'adjusted_budget_balance' as const, minWidth: 160,
-      headerTooltip: 'Adjusted AFE amount less cumulative actual to date',
+      headerName: 'ORIGINAL BALANCE', colId: 'original_balance', minWidth: 160,
+      headerTooltip: 'Original AFE amount less cumulative actual to date',
       cellRenderer: (params: ICellRendererParams<DailyCostDailyRow>) => {
-        const raw = params.data?.adjusted_budget_balance
+        const raw = params.data?.cumulative
         if (raw == null) return <Typography fontSize={12} color="text.secondary">—</Typography>
-        const value = Number(raw)
+        const value = Number(summary?.totals.planned) - Number(raw)
         return <Typography fontSize={12} fontWeight={700} color={value < 0 ? 'error.main' : 'success.main'}>{dailyMoney(value, currency)}</Typography>
       },
     } satisfies ColDef<DailyCostDailyRow>] : []),
@@ -406,7 +406,7 @@ export default function DailyCostAnalysis() {
         title: 'AFE position',
         subtitle: `${summary.well.well_code} — ${summary.well.well_name} · ${summary.afes.length} AFE${summary.afes.length === 1 ? '' : 's'} locked on this well`,
         kpis: [
-          { label: 'AFE planned', value: dailyMoney(summary.totals.planned, currency), hint: `${summary.totals.used_percent}% used` },
+          { label: 'AFE planned', value: dailyMoney(summary.totals.planned, currency), hint: summary.totals.adjusted_planned != null ? 'Original budget' : `${summary.totals.used_percent}% used` },
           ...(hasAdjustment && summary.totals.adjusted_planned != null
             ? [{ label: 'Adjusted AFE', value: dailyMoney(summary.totals.adjusted_planned, currency), hint: `${summary.totals.adjusted_used_percent ?? '—'}% of the adjusted AFE spent` }]
             : []),
@@ -683,7 +683,7 @@ export default function DailyCostAnalysis() {
             '& th[align="right"], & td[align="right"]': { textAlign: 'right' },
             '& td[align="right"]': { whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
           }}>
-            <thead><tr><th>AFE</th><th>STATUS</th><th>SHEETS</th><th align="right">PLANNED</th>{hasAdjustment && <th align="right">ADJUSTED</th>}<th align="right">ACTUAL</th><th align="right">OTHER EXPENSES</th><th align="right">LIH COST</th><th align="right">ACTUAL INCL. LIH</th><th align="right">BALANCE</th>{hasAdjustment && <th align="right">ADJ BALANCE</th>}<th align="right">DAYS</th></tr></thead>
+            <thead><tr><th>AFE</th><th>STATUS</th><th>SHEETS</th><th align="right">PLANNED</th>{hasAdjustment && <th align="right">ADJUSTED</th>}<th align="right">ACTUAL</th><th align="right">OTHER EXPENSES</th><th align="right">LIH COST</th><th align="right">ACTUAL INCL. LIH</th><th align="right">EFFECTIVE BALANCE</th>{hasAdjustment && <th align="right">ORIGINAL BALANCE</th>}<th align="right">DAYS</th></tr></thead>
             <tbody>{summary.afes.map(afe => <tr key={afe.afe_id}>
               <td><Typography fontSize={12} fontWeight={700}>{afe.afe_code}</Typography><Typography fontSize={10.5} color="text.secondary">{afe.afe_name}</Typography></td>
               <td><Tag tone={afe.over_budget ? 'warning' : 'info'}>{afe.afe_status}</Tag></td>
@@ -695,7 +695,7 @@ export default function DailyCostAnalysis() {
               <td align="right">{Number(afe.lih_cost ?? 0) > 0 ? <Typography fontSize={12} fontWeight={700} color="warning.main">− {dailyMoney(afe.lih_cost, afe.currency)}</Typography> : <Typography fontSize={12} color="text.secondary">—</Typography>}</td>
               <td align="right">{dailyMoney(afe.actual_including_lih ?? afe.actual, afe.currency)}</td>
               <td align="right"><Typography fontSize={12} fontWeight={700} color={Number(afe.balance_including_lih ?? afe.balance) < 0 ? 'error.main' : 'success.main'}>{dailyMoney(afe.balance_including_lih ?? afe.balance, afe.currency)}</Typography></td>
-              {hasAdjustment && <td align="right">{afe.adjusted_balance != null ? <Typography fontSize={12} fontWeight={700} color={Number(afe.adjusted_balance) < 0 ? 'error.main' : 'success.main'}>{dailyMoney(afe.adjusted_balance, afe.currency)}</Typography> : <Typography fontSize={12} color="text.secondary">—</Typography>}</td>}
+              {hasAdjustment && <td align="right">{dailyMoney(Number(afe.planned_total) - Number(afe.actual_including_lih ?? afe.actual), afe.currency)}</td>}
               <td align="right">{afe.days_recorded}</td>
             </tr>)}</tbody>
           </Box>

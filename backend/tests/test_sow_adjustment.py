@@ -742,3 +742,90 @@ def test_pa09_fractional_plan_reprices_only_automatic_days_at_approved_rate():
         service = result.json()["afes"][0]["services"][0]
         assert Decimal(service["previous_amount"]) == Decimal("1751.250")
         assert Decimal(service["proposed_amount"]) == Decimal("1592.466")
+
+
+def test_batch3_plan_continuity_pending_and_effective_budget():
+    with TestClient(app) as client:
+        headers = login(client)
+        setup = _setup(client, headers, automatic=True)
+        well_id, afe_id = setup["well"]["id"], setup["afe"]["id"]
+        _approve_afe(client, headers, afe_id)
+        start_scope(client, headers, well_id, scope="drilling")
+        rig = f"/api/v1/rig-well/wells/{well_id}"
+        sow = f"/api/v1/afe/afes/{afe_id}/sow-adjustments"
+        line = dict(_service_line(setup["service"]["id"], unit_rate="100"), charges=[])
+
+        def plan(days, base):
+            return _post(client, rig + "/plan-adjustments", headers, {
+                "reason": "Change phase duration", "base_plan_revision": base, "sections": [{
+                    "hole_section_id": setup["hole"]["id"], "from_depth": "0", "to_depth": "1000",
+                    "phases": [dict(setup["phases"][0], days=str(days))],
+                }],
+            })
+
+        def approve(row):
+            return _post(client, f"/api/v1/rig-well/plan-adjustments/{row['id']}/approve",
+                         headers, {"remarks": "Engineering review"}, status=200)
+
+        def budget():
+            return client.get(f"/api/v1/afe/afes/{afe_id}/estimate", headers=headers).json()["summary"]["total"]
+
+        first = plan(8, 0)
+        payload = _adjustment_payload(setup, services=[line], apply_plan_revision=1, base_revision=0)
+        assert client.post(sow, headers=headers, json=payload).status_code == 409
+        assert Decimal(budget()) == 1000
+        approve(first)
+        second = plan(9, 1)
+        assert Decimal(second["planned_days_before"]) == 8
+        assert Decimal(second["delta_days"]) == 1
+        preview = _post(client, sow + "/preview", headers, payload, status=200)
+        assert Decimal(preview["adjusted_total"]) == 800
+        draft = _post(client, sow, headers, payload)
+        assert Decimal(draft["adjusted_total"]) == 800
+        assert client.post(sow, headers=headers, json=payload).status_code == 409
+        approve(second)
+        stale = f"/api/v1/afe/sow-adjustments/{draft['id']}"
+        assert client.post(stale + "/approve", headers=headers, json={"remarks": "Stale"}).status_code == 409
+        _post(client, stale + "/void", headers, {"remarks": "Refresh baseline"}, status=200)
+        assert client.post(sow, headers=headers, json=payload).status_code == 409
+        payload.update(apply_plan_revision=2, observed_plan_revision=2)
+        revised = _post(client, sow, headers, payload)
+        day = _post(client, "/api/v1/daily-cost/entries", headers, {
+            "well_id": well_id, "afe_id": afe_id, "cost_date": date.today().isoformat(), "remarks": "",
+        })
+        rates_only = client.patch(f"/api/v1/afe/sow-adjustments/{revised['id']}", headers=headers,
+                                  json={"exchange_rates": []})
+        assert rates_only.status_code == 200, rates_only.text
+        assert Decimal(rates_only.json()["adjusted_total"]) == 900
+        assert not day["comparison"]["has_adjustment"]
+        assert Decimal(day["comparison"]["balance"]) == 1000
+        summary_url = f"/api/v1/daily-cost/wells/{well_id}/cost-summary"
+        report = client.get(summary_url, headers=headers).json()
+        assert any(w["code"] == "plan-financial-review" for w in report["warnings"])
+        pending = report["totals"]
+        assert Decimal(pending["adjusted_planned_days"]) == 9
+        assert pending["adjusted_planned"] is None
+        approved = _post(client, f"/api/v1/afe/sow-adjustments/{revised['id']}/approve", headers,
+                         {"remarks": "Revised allowance"}, status=200)
+        assert Decimal(approved["adjusted_total"]) == 900
+        assert approved["applied_plan_revision"] == 2
+        assert Decimal(budget()) == 1000
+        payload["base_revision"] = revised["revision_number"]
+        duplicate = client.post(sow, headers=headers, json=payload)
+        assert duplicate.status_code == 409 and "already applied" in duplicate.text
+        comparison = client.get(f"/api/v1/daily-cost/entries/{day['entry']['id']}", headers=headers).json()["comparison"]
+        assert Decimal(comparison["planned_total"]) == 1000
+        assert Decimal(comparison["balance"]) == 900
+        funded = client.get(summary_url, headers=headers).json()
+        assert not any(w["code"] == "plan-financial-review" for w in funded["warnings"])
+        assert Decimal(funded["totals"]["balance"]) == 900
+        third = plan(7, 2)
+        approve(third)
+        history = client.get(sow, headers=headers).json()
+        assert Decimal(history[0]["after"]["summary"]["total"]) == 900
+        assert Decimal(history[1]["after"]["summary"]["total"]) == 800
+        payload.update(apply_plan_revision=3, observed_plan_revision=3)
+        latest = _post(client, sow, headers, payload)
+        assert Decimal(latest["before"]["summary"]["total"]) == 900
+        assert Decimal(latest["incremental_delta"]) == -200
+        assert Decimal(latest["delta_total"]) == -300

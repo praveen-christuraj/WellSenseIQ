@@ -48,6 +48,7 @@ from sqlalchemy import (
     Numeric,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -76,6 +77,9 @@ class AfeSowAdjustment(Base):
             "adjusted_services_total >= 0 AND adjusted_consumables_total >= 0 AND adjusted_tangibles_total >= 0",
             name="ck_afe_sow_adjusted_groups",
         ),
+        Index("uq_sow_live_plan", "organization_id", "afe_id", "applied_plan_revision", unique=True,
+              postgresql_where=text("status <> 'void' AND applied_plan_revision IS NOT NULL"),
+              sqlite_where=text("status <> 'void' AND applied_plan_revision IS NOT NULL")),
         Index("ix_afe_sow_org_afe", "organization_id", "afe_id"),
         Index("ix_afe_sow_org_well", "organization_id", "well_id"),
     )
@@ -88,6 +92,11 @@ class AfeSowAdjustment(Base):
     well_id: Mapped[str] = mapped_column(ForeignKey("wells.id", ondelete="RESTRICT"), nullable=False, index=True)
     rig_id: Mapped[str] = mapped_column(ForeignKey("rigs.id", ondelete="RESTRICT"), nullable=False, index=True)
     configuration_scope: Mapped[str] = mapped_column(String(20), default="drilling", nullable=False)
+    # NULL preserves legacy lineage, zero identifies the configured/original baseline.
+    base_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    observed_plan_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pricing_plan_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    applied_plan_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     revision_number: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft", nullable=False)
     reason: Mapped[str] = mapped_column(String(500), nullable=False)
@@ -476,6 +485,8 @@ class WellPlanAdjustment(Base):
     )
     well_id: Mapped[str] = mapped_column(ForeignKey("wells.id", ondelete="RESTRICT"), nullable=False, index=True)
     configuration_scope: Mapped[str] = mapped_column(String(20), default="drilling", nullable=False)
+    # NULL preserves legacy lineage, zero identifies the configured/original baseline.
+    base_plan_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     revision_number: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft", nullable=False)
     reason: Mapped[str] = mapped_column(String(500), nullable=False)

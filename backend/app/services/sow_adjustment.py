@@ -697,6 +697,7 @@ def _publish_occurrence(
 
 def _publish_recovery_plan(
     db: Session, well: Well, revision: WellPlanAdjustment, user: User, approved_at: datetime,
+    previous: WellPlanAdjustment | None,
 ) -> bool:
     """Publish a full recovery grid without rewriting earlier configuration or approvals."""
     from app.services.drilling_paths import _flush, _next_wb_number, paths_for_well, require_enhanced_writes
@@ -713,9 +714,13 @@ def _publish_recovery_plan(
     require_enhanced_writes(db, org)
     unit = well.scope_value("drilling", "depth_unit")
     current = well.sections_for_scope("drilling")
+    # Rebuild the same comparison grid used at draft creation. Legacy drafts
+    # only used published recovery geometry or the original configuration.
+    if revision.base_plan_revision is None:
+        previous = history[-1][0] if history else None
     live_before = _before_plan_rows(
         well, "drilling", org, revision.id,
-        source=[s for s in history[-1][0].sections if s.plan_side == "after"] if history else None,
+        source=[s for s in previous.sections if s.plan_side == "after"] if previous else None,
     )
     before = [row for row in revision.sections if row.plan_side == "before"]
 
@@ -1014,7 +1019,12 @@ def create_well_plan_adjustment(
         )
         or 0
     ) + 1
+    previous = effective_well_plan_adjustment(db, organization_id, well.id, data.configuration_scope)
+    base = previous.revision_number if previous else 0
+    if data.base_plan_revision is not None and data.base_plan_revision != base:
+        raise HTTPException(409, "The approved plan changed. Reload before revising it.")
     row = WellPlanAdjustment(
+        base_plan_revision=base,
         organization_id=organization_id,
         well_id=well.id,
         configuration_scope=data.configuration_scope,
@@ -1028,10 +1038,9 @@ def create_well_plan_adjustment(
     )
     db.add(row)
     db.flush()
-    history = published_recovery_plans(db, organization_id, well.id) if data.configuration_scope == "drilling" else []
     before_rows = _before_plan_rows(
         well, data.configuration_scope, organization_id, row.id,
-        source=[section for section in history[-1][0].sections if section.plan_side == "after"] if history else None,
+        source=[section for section in previous.sections if section.plan_side == "after"] if previous else None,
     )
     after_rows = (_late_mh_after_rows(data.sections, well, row, before_rows)
                   if row.adds_path_type == "MH" else _after_plan_rows(data.sections, before_rows, organization_id, row.id))
@@ -1163,13 +1172,15 @@ def _set_well_plan_status(
             raise HTTPException(status_code=409, detail=blocker)
         activation_note = ""
         current = effective_well_plan_adjustment(db, organization_id, well.id, row.configuration_scope)
+        if row.base_plan_revision is not None and row.base_plan_revision != (current.revision_number if current else 0):
+            raise HTTPException(409, "Plan baseline changed. Void this draft and prepare a new revision.")
         if current is not None and current.revision_number > row.revision_number:
             raise HTTPException(status_code=409, detail="A newer approved plan supersedes this proposal.", headers={"X-Error-Code": "PLAN_SUPERSEDED"})
         if row.adds_path_type == "MH":
             mh = _materialize_main_hole(db, well, row, user)
             activation_note = f" Main Hole {mh.path_code} and its sections authorized by this revision."
         approved_at = _now()
-        if not row.adds_path_type and _publish_recovery_plan(db, well, row, user, approved_at):
+        if not row.adds_path_type and _publish_recovery_plan(db, well, row, user, approved_at, current):
             activation_note = " Published the authorized recovery ranges and any new sidetrack occurrences."
         row.status = "approved"
         row.approved_by = _actor_name(user)
@@ -1189,6 +1200,14 @@ def _set_well_plan_status(
             raise HTTPException(409, "A published recovery plan requires a reviewed successor; void cannot remove its signed authority.")
         if row.status == "void":
             raise HTTPException(status_code=409, detail="This plan adjustment is already void")
+        if row.status == "approved" and db.scalar(select(AfeSowAdjustment.id).where(
+            AfeSowAdjustment.organization_id == organization_id,
+            AfeSowAdjustment.well_id == well.id,
+            AfeSowAdjustment.configuration_scope == row.configuration_scope,
+            AfeSowAdjustment.pricing_plan_revision == row.revision_number,
+            AfeSowAdjustment.status == "approved",
+        )):
+            raise HTTPException(409, "An approved SOW uses this plan. Prepare a successor revision.")
         row.status = "void"
         action, summary = "void", f"Voided plan adjustment {label}" + (f": {remarks.strip()}" if remarks.strip() else "")
     _record_audit(
@@ -1672,6 +1691,44 @@ def _side_rates(rows: Sequence[AfeSowExchangeRate], side: str) -> dict[str, Deci
     }
 
 
+def plan_grid(sections):
+    return engine.WellScope(tuple(
+        engine.SectionScope(s.hole_section_id, s.section_name, tuple(
+            engine.PhaseScope(p.phase_id, p.phase_name, p.days) for p in s.phases
+        )) for s in sections
+    ))
+
+
+def _pricing_scope(db, well, scope, revision):
+    """Resolve the exact signed grid, including for a historical SOW."""
+    if not revision:
+        return afe_service._scope_for_well(well, scope)
+    plan = db.scalar(select(WellPlanAdjustment).where(
+        WellPlanAdjustment.organization_id == well.organization_id,
+        WellPlanAdjustment.well_id == well.id, WellPlanAdjustment.configuration_scope == scope,
+        WellPlanAdjustment.revision_number == revision, WellPlanAdjustment.approved_at.is_not(None),
+    ))
+    if not plan:
+        raise HTTPException(409, "The signed plan used for pricing is unavailable.")
+    grid = plan_grid(_plan_out(db, plan, well).sections_after)
+    if (len({s.section_id for s in grid.sections}) != len(grid.sections)
+            or any(len({p.phase_id for p in s.phases}) != len(s.phases) for s in grid.sections)):
+        raise HTTPException(409, "Repeated sections or phases need occurrence review before applying plan rates.")
+    return grid
+
+
+def _pricing_revision(db, adjustment, side):
+    if side == "after":
+        return adjustment.pricing_plan_revision
+    if not adjustment.base_revision:
+        return None
+    return db.scalar(select(AfeSowAdjustment.pricing_plan_revision).where(
+        AfeSowAdjustment.organization_id == adjustment.organization_id,
+        AfeSowAdjustment.afe_id == adjustment.afe_id,
+        AfeSowAdjustment.revision_number == adjustment.base_revision,
+    ))
+
+
 def _bundle_out(
     db: Session,
     organization_id: str,
@@ -1692,7 +1749,7 @@ def _bundle_out(
     lookups = _sow_line_lookups(db, organization_id, services, consumables, tangibles)
     resolved = _sow_resolved(services, consumables, tangibles, lookups)
     well = db.get(Well, adjustment.well_id)
-    scope = afe_service._scope_for_well(well, adjustment.configuration_scope)
+    scope = _pricing_scope(db, well, adjustment.configuration_scope, _pricing_revision(db, adjustment, side))
     priced = afe_service._price(
         scope,
         resolved,
@@ -1721,6 +1778,10 @@ def _adjustment_out(
     before = _bundle_out(db, row.organization_id, row, "before") if include_lines else None
     previous_total = before.summary.total if before and before.summary.currency.converted else None
     return AfeSowAdjustmentOut(
+        base_revision=row.base_revision,
+        observed_plan_revision=row.observed_plan_revision,
+        pricing_plan_revision=row.pricing_plan_revision,
+        applied_plan_revision=row.applied_plan_revision,
         id=row.id,
         afe_id=row.afe_id,
         well_id=row.well_id,
@@ -1830,6 +1891,7 @@ def _price_revision(
     data: Any,
     original_currency: str,
     previous: AfeSowAdjustment | None,
+    plan_revision: int | None,
 ) -> tuple[afe_service.Resolved, afe_service.Lookups, afe_service.Priced, str]:
     """Validate and price the revised estimate lines through theAFE pipeline.
 
@@ -1844,7 +1906,7 @@ def _price_revision(
         )
     standard_currency = original_currency or requested_standard
     well = db.get(Well, afe.well_id)
-    scope = afe_service._scope_for_well(well, afe.configuration_scope)
+    scope = _pricing_scope(db, well, afe.configuration_scope, plan_revision)
     payload = _estimate_payload(data)
     resolved = afe_service._validate_request(db, afe.organization_id, scope, payload)
     _retain_captured_rates(afe, previous, data, resolved)
@@ -1890,6 +1952,52 @@ def _open_sow_draft(db: Session, organization_id: str, afe_id: str) -> AfeSowAdj
     ))
 
 
+def _plan_number(db, afe):
+    plan = effective_well_plan_adjustment(db, afe.organization_id, afe.well_id, afe.configuration_scope)
+    return plan.revision_number if plan else 0
+
+
+def _pricing_context(db, afe, data, previous):
+    observed = _plan_number(db, afe)
+    if data.observed_plan_revision is not None and data.observed_plan_revision != observed:
+        raise HTTPException(409, "The engineering plan changed. Reload the SOW before continuing.")
+    requested = data.apply_plan_revision
+    if requested is None:
+        return observed, (previous.pricing_plan_revision or 0) if previous else 0
+    if requested != observed or afe.status != "approval":
+        raise HTTPException(409, "Apply only the latest approved plan to an approved AFE.")
+    if db.scalar(select(AfeSowAdjustment.id).where(
+        AfeSowAdjustment.organization_id == afe.organization_id,
+        AfeSowAdjustment.afe_id == afe.id, AfeSowAdjustment.status == "approved",
+        AfeSowAdjustment.applied_plan_revision == requested,
+    )):
+        raise HTTPException(409, "This AFE has already applied the plan revision.")
+    return observed, requested
+
+
+def _lock_sow(db, org, adjustment_id):
+    from app.services.drilling_paths import lock_well
+
+    criteria = (AfeSowAdjustment.organization_id == org, AfeSowAdjustment.id == adjustment_id)
+    well_id = db.scalar(select(AfeSowAdjustment.well_id).where(*criteria))
+    if well_id is None:
+        raise HTTPException(404, "SOW adjustment not found in this workspace")
+    lock_well(db, _well_or_404(db, well_id, org))
+    row = db.scalar(select(AfeSowAdjustment).where(*criteria).with_for_update(of=AfeSowAdjustment)
+                    .execution_options(populate_existing=True))
+    if not row:
+        raise HTTPException(404, "SOW adjustment not found in this workspace")
+    return row
+
+
+def _check_draft_base(db, afe, row):
+    current = effective_afe_adjustment(db, row.organization_id, row.afe_id)
+    if ((row.base_revision or 0) != (current.revision_number if current else 0)
+            or (row.observed_plan_revision or 0) != _plan_number(db, afe)
+            or (row.applied_plan_revision and afe.status != "approval")):
+        raise HTTPException(409, "Plan or financial baseline changed. Void the outdated draft and review a new SOW.")
+
+
 def preview_afe_adjustment(
     db: Session,
     organization_id: str,
@@ -1909,8 +2017,15 @@ def preview_afe_adjustment(
         )
     previous = _revision_base(db, organization_id, afe_id, data)
     # Only one draft may exist. Match PATCH when it already captured new catalogue items.
-    source = _open_sow_draft(db, organization_id, afe_id) or previous
-    resolved, _lookups, priced, standard_currency = _price_revision(db, afe, data, currency, source)
+    draft = _open_sow_draft(db, organization_id, afe_id)
+    if draft:
+        _check_draft_base(db, afe, draft)
+        pricing_plan = draft.pricing_plan_revision
+    else:
+        _, pricing_plan = _pricing_context(db, afe, data, previous)
+    resolved, _lookups, priced, standard_currency = _price_revision(
+        db, afe, data, currency, draft or previous, pricing_plan)
+
     adjusted_services, adjusted_consumables, adjusted_tangibles, adjusted_total = _derive_totals(priced)
     return AfeSowAdjustmentPreviewOut(
         standard_currency=standard_currency,
@@ -1934,6 +2049,10 @@ def create_afe_adjustment(
     request: Request | None,
 ) -> AfeSowAdjustmentOut:
     afe = _afe_or_404(db, afe_id, organization_id)
+    from app.services.drilling_paths import lock_well
+
+    lock_well(db, _well_or_404(db, afe.well_id, organization_id))
+    db.refresh(afe)
     if afe.status == "draft":
         raise HTTPException(
             status_code=409,
@@ -1955,7 +2074,8 @@ def create_afe_adjustment(
             detail=f"Revision {open_draft.revision_number} for {afe.afe_code} is still a draft. Approve or void it before starting another.",
         )
     previous = _revision_base(db, organization_id, afe_id, data)
-    resolved, _lookups, priced, standard_currency = _price_revision(db, afe, data, currency, previous)
+    observed, pricing_plan = _pricing_context(db, afe, data, previous)
+    resolved, _lookups, priced, standard_currency = _price_revision(db, afe, data, currency, previous, pricing_plan)
     adjusted_services, adjusted_consumables, adjusted_tangibles, adjusted_total = _derive_totals(priced)
     revision = int(
         db.scalar(
@@ -1967,6 +2087,10 @@ def create_afe_adjustment(
         or 0
     ) + 1
     row = AfeSowAdjustment(
+        base_revision=previous.revision_number if previous else 0,
+        observed_plan_revision=observed,
+        pricing_plan_revision=pricing_plan,
+        applied_plan_revision=data.apply_plan_revision,
         organization_id=organization_id,
         afe_id=afe.id,
         well_id=afe.well_id,
@@ -2029,7 +2153,7 @@ def create_afe_adjustment(
         db, user=user, action="create", entity_type="afe_sow_adjustment", record_id=row.id,
         entity_label=f"{afe.afe_code} Rev {revision}",
         summary=(
-            f"Recorded SOW adjustment Rev {revision} (draft) for AFE {afe.afe_code}: "
+            f"Recorded SOW adjustment Rev {revision} (draft) for AFE {afe.afe_code} using plan Rev {pricing_plan}: "
             f"{standard_currency} {adjusted_total:,.3f} vs original {standard_currency} {Decimal(total):,.3f} "
             f"({len(data.services)} service, {len(data.consumables)} consumable, {len(data.tangibles)} tangible revised line(s)). "
             f"Reason: {row.reason}"
@@ -2049,18 +2173,12 @@ def update_afe_adjustment(
     user: User,
     request: Request | None,
 ) -> AfeSowAdjustmentOut:
-    row = db.scalar(
-        select(AfeSowAdjustment).where(
-            AfeSowAdjustment.id == adjustment_id,
-            AfeSowAdjustment.organization_id == organization_id,
-        )
-    )
-    if row is None:
-        raise HTTPException(status_code=404, detail="SOW adjustment not found in this workspace")
+    row = _lock_sow(db, organization_id, adjustment_id)
     if row.status != "draft":
         raise HTTPException(status_code=409, detail="Only a draft SOW adjustment can be edited. Record a new revision instead.")
     afe = db.get(Afe, row.afe_id)
     well = db.get(Well, row.well_id)
+    _check_draft_base(db, afe, row)
     changed: list[str] = []
     provided = data.model_fields_set
     for field in ("reason", "sow_summary"):
@@ -2092,7 +2210,7 @@ def update_afe_adjustment(
         }
         pricing_data = data if "exchange_rates" in provided else _RevisionView(data, row)
         resolved, _lookups, priced, standard_currency = _price_revision(
-            db, afe, pricing_data, row.standard_currency or "", row
+            db, afe, pricing_data, row.standard_currency or "", row, row.pricing_plan_revision
         )
         for columns in ("service_lines", "consumable_lines", "tangible_lines"):
             for stale in [item for item in getattr(row, columns) if item.plan_side == "after"]:
@@ -2146,7 +2264,7 @@ def update_afe_adjustment(
         after_tangibles = [item for item in row.tangible_lines if item.plan_side == "after"]
         lookups = _sow_line_lookups(db, organization_id, after_services, after_consumables, after_tangibles)
         resolved_rows = _sow_resolved(after_services, after_consumables, after_tangibles, lookups)
-        scope = afe_service._scope_for_well(well, row.configuration_scope)
+        scope = _pricing_scope(db, well, row.configuration_scope, row.pricing_plan_revision)
         rates = {rate.currency_code: Decimal(rate.rate) for rate in data.exchange_rates}
         priced = afe_service._price(
             scope, resolved_rows, lookups, row.standard_currency or "", rates
@@ -2199,14 +2317,7 @@ def _set_afe_adjustment_status(
     request: Request | None,
     remarks: str = "",
 ) -> AfeSowAdjustmentOut:
-    row = db.scalar(
-        select(AfeSowAdjustment).where(
-            AfeSowAdjustment.id == adjustment_id,
-            AfeSowAdjustment.organization_id == organization_id,
-        )
-    )
-    if row is None:
-        raise HTTPException(status_code=404, detail="SOW adjustment not found in this workspace")
+    row = _lock_sow(db, organization_id, adjustment_id)
     afe = db.get(Afe, row.afe_id)
     well = db.get(Well, row.well_id)
     if status == "approved":
@@ -2217,6 +2328,7 @@ def _set_afe_adjustment_status(
             raise HTTPException(status_code=403, detail="The person who created this SOW adjustment cannot approve it.")
         if row.status != "draft":
             raise HTTPException(status_code=409, detail="Only a draft SOW adjustment can be approved")
+        _check_draft_base(db, afe, row)
         if row.original_total is None:
             raise HTTPException(status_code=422, detail="This adjustment has no converted original total and cannot be approved")
         if afe is not None:
@@ -2225,13 +2337,18 @@ def _set_afe_adjustment_status(
         row.approved_by = _actor_name(user)
         row.approved_at = _now()
         action, summary = "approve", (
-            f"Approved SOW adjustment Rev {row.revision_number} for AFE {afe.afe_code if afe else ''}: "
+            f"Approved SOW adjustment Rev {row.revision_number} for AFE {afe.afe_code if afe else ''} using plan Rev {row.pricing_plan_revision or 0}: "
             f"{row.standard_currency} {Decimal(row.adjusted_total):,.3f}"
             + (f". {remarks.strip()}" if remarks.strip() else "")
         )
     else:
         if row.status == "void":
             raise HTTPException(status_code=409, detail="This SOW adjustment is already void")
+        if row.status == "approved" and db.scalar(select(AfeSowAdjustment.id).where(
+            AfeSowAdjustment.organization_id == organization_id, AfeSowAdjustment.afe_id == row.afe_id,
+            AfeSowAdjustment.status == "approved", AfeSowAdjustment.base_revision == row.revision_number,
+        )):
+            raise HTTPException(409, "A later approved SOW depends on this revision.")
         row.status = "void"
         action, summary = "void", (
             f"Voided SOW adjustment Rev {row.revision_number} for AFE {afe.afe_code if afe else ''}"

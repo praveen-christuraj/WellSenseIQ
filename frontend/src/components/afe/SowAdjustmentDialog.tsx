@@ -18,7 +18,7 @@ import { ServiceLineDialog } from './ServiceLineDialog'
 import { TangibleLineDialog } from './TangibleLineDialog'
 import {
   SOW_CHANGE_LABEL, SOW_CHANGE_TONE, SOW_STATUS_LABEL, SOW_STATUS_TONE, adjustmentDeltaText,
-  approveAfeAdjustment, createAfeAdjustment, listAfeAdjustments, pairSowLines, previewAfeAdjustment,
+  listWellPlanAdjustments, type WellPlanAdjustment, approveAfeAdjustment, createAfeAdjustment, listAfeAdjustments, pairSowLines, previewAfeAdjustment,
   updateAfeAdjustment, voidAfeAdjustment,
   type AfeSowAdjustment, type AfeSowAdjustmentInput, type AfeSowAdjustmentPreview,
   type LineChange, type PairedSowLine, type SowConsumableLineInput, type SowServiceLineInput,
@@ -168,8 +168,25 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
   const estimateReady = afe.estimate_saved_at != null && !afe.conversion_pending && afe.total_cost != null
   const openDraft = adjustments.find(item => item.status === 'draft' && item.id !== editingId) ?? null
 
+  const [plans, setPlans] = useState<WellPlanAdjustment[]>([])
+  const [applyPlan, setApplyPlan] = useState(false)
+  const currentPlan = plans.find(row => row.status === 'approved')
+  const linked = currentPlan && adjustments.find(row => row.status === 'approved'
+    && row.applied_plan_revision === currentPlan.revision_number)
+  const draft = adjustments.find(row => row.id === editingId)
+  const canReadPlan = can('rig-well:read')
   const approved = adjustments.find(row => row.status === 'approved')
   const baseRevision = approved?.revision_number ?? 0
+  const selectedRevision = draft ? draft.pricing_plan_revision :
+    applyPlan ? currentPlan?.revision_number : approved?.pricing_plan_revision
+  const pricingPlan = plans.find(row => row.revision_number === selectedRevision)
+  const pricingScope = estimate && pricingPlan ? {
+    ...estimate.well, total_days: pricingPlan.planned_days_after, sections: pricingPlan.sections_after,
+  } : estimate?.well
+  const observedRevision = canReadPlan ? currentPlan?.revision_number ?? 0 : undefined
+  const requestedRevision = !editingId && applyPlan ? currentPlan?.revision_number : undefined
+  const isStale = (row: AfeSowAdjustment) => (row.base_revision ?? 0) !== baseRevision ||
+    (canReadPlan && (row.observed_plan_revision ?? 0) !== observedRevision)
   const previous = editingId ? adjustments.find(row => row.id === editingId)?.before?.summary : approved?.after?.summary
   const [confirmedLines, setConfirmedLines] = useState<ModuleLines | null>(null)
   const manualReview = lines.services.some(line => manualCharges(line).length > 0)
@@ -178,11 +195,13 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
     setLoading(true)
     setError('')
     try {
-      const [estimateResult, referenceResult, rows] = await Promise.all([
+      const [estimateResult, referenceResult, rows, history] = await Promise.all([
         api<AfeEstimate>(`/afe/afes/${afe.id}/estimate`),
         api<AfeReference>('/afe/reference'),
         listAfeAdjustments(afe.id),
+        canReadPlan ? listWellPlanAdjustments(afe.well_id, afe.configuration_scope) : Promise.resolve([]),
       ])
+      setPlans(history)
       setEstimate(estimateResult)
       setReference(referenceResult)
       setAdjustments(rows)
@@ -196,6 +215,7 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
   }
 
   const seedFromBaseline = (estimateResult: AfeEstimate, revision?: AfeSowAdjustment, editing = false) => {
+    setApplyPlan(false)
     const bundle = revision?.after
     if (revision && !bundle) throw new Error('The revision lines are unavailable. Reload before editing.')
     setLines(bundle ? {
@@ -298,11 +318,12 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
 
   useEffect(() => {
     if (!open || !estimateReady || loading || error) return
+    setPreview(null)
     let current = true
     const timer = window.setTimeout(() => {
       previewAfeAdjustment(afe.id, {
         reason: 'preview',
-        base_revision: baseRevision,
+        base_revision: baseRevision, observed_plan_revision: observedRevision, apply_plan_revision: requestedRevision,
         services: lines.services,
         consumables: lines.consumables,
         tangibles: lines.tangibles,
@@ -320,7 +341,7 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
     }, 700)
     return () => { current = false; window.clearTimeout(timer) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewSignature, open, afe.id, baseRevision, estimateReady, loading, editingId, error])
+  }, [previewSignature, open, afe.id, baseRevision, requestedRevision, observedRevision, estimateReady, loading, editingId, error])
 
   const previewLine = (kind: 'services' | 'consumables' | 'tangibles', clientKey: string) => {
     const rows = preview?.[kind] as (ServiceLineOut | ConsumableLineOut | TangibleLineOut)[] | undefined
@@ -339,7 +360,7 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
     setFormError('')
     try {
       const payload: AfeSowAdjustmentInput = {
-        ...(!editingId && { base_revision: baseRevision }),
+        ...(!editingId && { base_revision: baseRevision, observed_plan_revision: observedRevision, apply_plan_revision: requestedRevision }),
         reason: reason.trim(),
         sow_summary: sowSummary.trim(),
         standard_currency: standardCurrency,
@@ -439,6 +460,18 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
         {loading
           ? <Box py={4} display="grid" sx={{ placeItems: 'center' }}><CircularProgress size={26}/></Box>
           : <>
+            {currentPlan && afe.status === 'approval' && <Alert severity={linked ? 'success' : 'warning'}>
+              Plan Rev {currentPlan.revision_number} · {daysText(currentPlan.planned_days_after)}.
+              {linked ? ` Applied by approved SOW Rev ${linked.revision_number}.`
+                : ' Financial review pending. The current budget remains authorized until SOW approval.'}
+            </Alert>}
+            {currentPlan && !linked && canAdjust && !openDraft && !editingId && afe.status === 'approval' &&
+              <FormControlLabel control={<Checkbox checked={applyPlan} onChange={event => {
+                setApplyPlan(event.target.checked)
+                setPreview(null)
+                setConfirmedLines(null)
+              }}/>} label={`Apply plan Rev ${currentPlan.revision_number} to automatic day rates. Keep manual quantities and fixed charges.`}/>}
+            {draft && isStale(draft) && <Alert severity="error">This draft is outdated. Void it and prepare a new revision.</Alert>}
             {open && afe.status === 'approval' && can('afe:read') && can('rig-well:read') &&
               <PlanFinancialImpact key={afe.id} wellId={afe.well_id} scope={afe.configuration_scope} afeId={afe.id}/>}
             {!estimateReady && <Alert severity="warning">Save the estimate with all conversion rates before recording an adjustment — the original totals must be convertible.</Alert>}
@@ -593,7 +626,7 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
                 />}
                 <ErrorMessage message={formError}/>
                 <Box display="flex" gap={1} flexWrap="wrap">
-                  <Button variant="contained" disabled={saving || (manualReview && confirmedLines !== lines) || reason.trim().length < 3 || currencyBlocked || (openDraft != null && editingId == null)} onClick={() => void submitForm()}>
+                  <Button variant="contained" disabled={saving || !preview || Boolean(previewError) || (draft && isStale(draft)) || (manualReview && confirmedLines !== lines) || reason.trim().length < 3 || currencyBlocked || (openDraft != null && editingId == null)} onClick={() => void submitForm()}>
                     {saving ? 'Saving…' : editingId ? 'Save draft' : 'Save draft revision'}
                   </Button>
                   {editingId && <Button color="inherit" disabled={saving} onClick={() => {
@@ -612,6 +645,8 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
                 <Box display="flex" justifyContent="space-between" alignItems="center" gap={1.5} flexWrap="wrap">
                   <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
                     <Typography fontWeight={800} fontSize={14}>Revision {adjustment.revision_number}</Typography>
+                    {adjustment.applied_plan_revision != null && <Tag tone="info">Plan Rev {adjustment.applied_plan_revision}</Tag>}
+                    {adjustment.status === 'draft' && isStale(adjustment) && <Tag tone="warning">Outdated draft</Tag>}
                     <Tag tone={SOW_STATUS_TONE[adjustment.status]}>{SOW_STATUS_LABEL[adjustment.status]}</Tag>
                     <Typography fontSize={12} color="text.secondary">
                       {formatWatDateTime(adjustment.created_at)} by {adjustment.created_by || 'workspace user'}
@@ -654,7 +689,7 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
                 </Typography>}
                 <Box display="flex" gap={1} mt={1.2} flexWrap="wrap">
                   {canAdjust && adjustment.status === 'draft' && <Button size="small" variant="outlined" onClick={() => seedFromDraft(adjustment)}>Edit draft</Button>}
-                  {canDecide && adjustment.status === 'draft' && <Button size="small" variant="contained" onClick={() => { setDecision({ adjustment, action: 'approve' }); setRemarks(''); setDecisionError('') }}>Approve</Button>}
+                  {canDecide && adjustment.status === 'draft' && <Button size="small" variant="contained" disabled={isStale(adjustment)} onClick={() => { setDecision({ adjustment, action: 'approve' }); setRemarks(''); setDecisionError('') }}>Approve</Button>}
                   {canDecide && adjustment.status !== 'void' && <Button size="small" variant="outlined" color="error" onClick={() => { setDecision({ adjustment, action: 'void' }); setRemarks(''); setDecisionError('') }}>Void</Button>}
                 </Box>
               </Box>)}
@@ -662,11 +697,11 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
       </Box>
     </PanelDialog>
 
-    {estimate && reference && <>
+    {estimate && pricingScope && reference && <>
       {editor?.kind === 'service' && <ServiceLineDialog
         open
         initial={editor.key ? lines.services.find(line => line.client_key === editor.key) ?? null : null}
-        scope={estimate.well}
+        scope={pricingScope}
         reference={reference}
         onClose={() => setEditor(null)}
         onSave={line => { upsertService(line); setEditor(null) }}
@@ -674,7 +709,7 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
       {editor?.kind === 'consumable' && <ConsumableLineDialog
         open
         initial={editor.key ? lines.consumables.find(line => line.client_key === editor.key) ?? null : null}
-        scope={estimate.well}
+        scope={pricingScope}
         reference={reference}
         onClose={() => setEditor(null)}
         onSave={rows => { upsertConsumables(rows); setEditor(null) }}
