@@ -626,3 +626,119 @@ def test_impact_uses_approved_sow_rates_and_flags_uncovered_new_section():
         assert Decimal(data["afes"][0]["delta"]) == -400
         assert data["phases"][0]["coverage"]
         assert data["phases"][1]["coverage"] == []
+
+
+@pytest.mark.parametrize("case,quantity,unit,rate,expected", [
+    ("PA-07", "6", "days", "125", "750"),
+    ("PA-08", "1", "hours", "24000", "1000"),
+    ("PA-09", "0.731", "days", "125.125", "91.466"),
+    ("PA-11", "1", "days", "5000", "5000"),
+])
+def test_sow_quantities_and_fixed_costs(case, quantity, unit, rate, expected):
+    with TestClient(app) as client:
+        headers = login(client)
+        setup = _setup(client, headers)
+        afe_id = setup["afe"]["id"]
+        _approve_afe(client, headers, afe_id)
+        line = _service_line(setup["service"]["id"], unit_rate=rate, quantity=quantity)
+        line["charges"][0]["quantity_unit"] = unit
+        if case == "PA-11":
+            line.update(charging_basis="Per Service Rate", hole_section_id=setup["hole"]["id"],
+                        service_amount=rate, rates=[], charges=[])
+        path = f"/api/v1/afe/afes/{afe_id}/sow-adjustments"
+        payload = _adjustment_payload(setup, services=[line])
+        preview = _post(client, path + "/preview", headers, payload, status=200)
+        draft = _post(client, path, headers, payload)
+        assert Decimal(preview["adjusted_total"]) == Decimal(draft["adjusted_total"]) == Decimal(expected)
+        saved = draft["after"]["services"][0]
+        if case != "PA-11":
+            assert saved["charges"][0]["quantity_unit"] == unit
+            assert Decimal(saved["charges"][0]["quantity"]) == Decimal(quantity)
+        _post(client, f"/api/v1/afe/sow-adjustments/{draft['id']}/approve", headers,
+              {"remarks": "Verified rate card"}, status=200)
+        well = f"/api/v1/rig-well/wells/{setup['well']['id']}"
+        plan = _post(client, well + "/plan-adjustments", headers, {
+            "reason": "Reduce drilling duration", "sections": [{
+                "hole_section_id": setup["hole"]["id"], "from_depth": "0", "to_depth": "1000",
+                "phases": [dict(setup["phases"][0], days="8.125")],
+            }],
+        })
+        impact = client.get(well + "/plan-financial-impact?scope=drilling&plan_id=" + plan["id"], headers=headers)
+        assert impact.status_code == 200, impact.text
+        card = impact.json()["afes"][0]
+        assert Decimal(card["delta"]) == 0
+        if case == "PA-11":
+            assert card["services"] == []
+        else:
+            assert "Check entered quantities" in card["services"][0]["review"]
+
+
+def test_pa10_pa12_inherit_previous_rate_card_and_preserve_catalogue_capture():
+    from test_catalogue import _setup_tangible_lists, _tangible_payload
+
+    with TestClient(app) as client:
+        headers = login(client)
+        setup = _setup(client, headers)
+        afe_id = setup["afe"]["id"]
+        _approve_afe(client, headers, afe_id)
+        category, subcategory, manufacturer = _setup_tangible_lists(client, headers)
+        url = "/api/v1/master-data/tangibles"
+        item = _post(client, url, headers, _tangible_payload(category["id"], subcategory["id"], manufacturer["id"]))
+        path = f"/api/v1/afe/afes/{afe_id}/sow-adjustments"
+        line = _service_line(setup["service"]["id"], pair_key="new-service", unit_rate="200", quantity="8")
+        tangible = {"tangible_id": item["id"], "quantity": "1", "pair_key": "new-item", "client_key": "new-item"}
+        payload = _adjustment_payload(setup, services=[line], tangibles=[tangible], base_revision=0)
+        first = _post(client, path, headers, payload)
+        _post(client, url + "/" + item["id"] + "/revise", headers, {
+            "unit_rate": "1300", "cost_uplift": "120", "currency": "USD",
+            "po_number": "PO-4500999", "effective_date": "2026-03-01", "reason": "Vendor re-quote",
+        }, status=200)
+        # A draft-only addition retains its captured price after a master rate change.
+        draft_preview = _post(client, path + "/preview", headers, payload, status=200)
+        assert Decimal(draft_preview["adjusted_total"]) == 3100
+        edited = client.patch(f"/api/v1/afe/sow-adjustments/{first['id']}", headers=headers,
+                              json={key: payload[key] for key in ("services", "consumables", "tangibles")})
+        assert edited.status_code == 200, edited.text
+        assert Decimal(edited.json()["adjusted_total"]) == 3100
+        _post(client, f"/api/v1/afe/sow-adjustments/{first['id']}/approve", headers,
+              {"remarks": "Verified first revision"}, status=200)
+        assert client.post(path, headers=headers, json=payload).status_code == 409
+        payload["base_revision"] = 1
+        line["charges"][0]["quantity"] = "7"
+        preview = _post(client, path + "/preview", headers, payload, status=200)
+        second = _post(client, path, headers, payload)
+        assert Decimal(preview["adjusted_total"]) == Decimal(second["adjusted_total"]) == 2900
+        assert Decimal(second["original_total"]) == 1000
+        assert Decimal(second["incremental_delta"]) == -200
+        assert Decimal(second["delta_total"]) == 1900
+        assert [row["client_key"] for row in second["before"]["services"]] == ["new-service"]
+        assert Decimal(second["before"]["services"][0]["amount"]) == 1600
+        assert Decimal(second["before"]["tangibles"][0]["amount"]) == 1500
+        assert Decimal(second["after"]["tangibles"][0]["amount"]) == 1500
+
+
+def test_pa09_fractional_plan_reprices_only_automatic_days_at_approved_rate():
+    with TestClient(app) as client:
+        headers = login(client)
+        setup = _setup(client, headers, automatic=True)
+        afe_id = setup["afe"]["id"]
+        _approve_afe(client, headers, afe_id)
+        line = _service_line(setup["service"]["id"], unit_rate="125.125")
+        line["charges"] = []
+        line["rates"].append({"category": "Mobilization", "unit_rate": "500"})
+        sow = _post(client, f"/api/v1/afe/afes/{afe_id}/sow-adjustments", headers,
+                    _adjustment_payload(setup, services=[line]))
+        _post(client, f"/api/v1/afe/sow-adjustments/{sow['id']}/approve", headers,
+              {"remarks": "Signed rates"}, status=200)
+        path = f"/api/v1/rig-well/wells/{setup['well']['id']}"
+        plan = _post(client, path + "/plan-adjustments", headers, {
+            "reason": "Fractional phase change", "sections": [{
+                "hole_section_id": setup["hole"]["id"], "from_depth": "0", "to_depth": "1000",
+                "phases": [dict(setup["phases"][0], days="8.731")],
+            }],
+        })
+        result = client.get(path + "/plan-financial-impact?scope=drilling&plan_id=" + plan["id"], headers=headers)
+        assert result.status_code == 200, result.text
+        service = result.json()["afes"][0]["services"][0]
+        assert Decimal(service["previous_amount"]) == Decimal("1751.250")
+        assert Decimal(service["proposed_amount"]) == Decimal("1592.466")

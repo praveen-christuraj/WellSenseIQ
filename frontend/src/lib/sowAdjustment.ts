@@ -126,6 +126,7 @@ export type AfeSowLinesInput = {
 }
 
 export type AfeSowAdjustmentInput = AfeSowLinesInput & {
+  base_revision?: number
   reason: string
   sow_summary?: string
 }
@@ -157,6 +158,7 @@ export type AfeSowAdjustment = {
   adjusted_tangibles_total: string
   adjusted_total: string
   delta_total: string
+  incremental_delta?: string | null
   before: AfeSowBundle | null
   after: AfeSowBundle | null
   afe_code: string

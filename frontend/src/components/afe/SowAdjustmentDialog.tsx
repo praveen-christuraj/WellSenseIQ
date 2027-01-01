@@ -2,14 +2,14 @@ import { PlanFinancialImpact } from '../PlanFinancialImpact'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AddRounded, DeleteOutlineRounded, EditOutlined } from '@mui/icons-material'
 import {
-  Alert, Box, Button, CircularProgress, Divider, MenuItem, Paper, Table, TableBody, TableCell,
+  Alert, Box, Button, Checkbox, FormControlLabel, CircularProgress, Divider, MenuItem, Paper, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Typography,
 } from '@mui/material'
 import { ErrorMessage, FormDialog, PanelDialog, Tag } from '../Common'
 import { useAuth } from '../../context/AuthContext'
 import { api } from '../../lib/api'
 import {
-  amountText, estimateToInput,
+  amountText, estimateToInput, daysText, toDays, ONE_TIME_CATEGORIES,
   type Afe, type AfeEstimate, type AfeReference, type ConsumableLineInput, type ConsumableLineOut,
   type ServiceLineInput, type ServiceLineOut, type TangibleLineInput, type TangibleLineOut,
 } from '../../lib/afe'
@@ -107,24 +107,20 @@ type BaselineMaps = {
   tangibles: Map<string, BaselineEntry>
 }
 
-function baselineFromEstimate(estimate: AfeEstimate): BaselineMaps {
-  const entry = (line: { amount: string | number; remarks: string }): BaselineEntry =>
-    ({ amount: String(line.amount ?? '0'), remarks: line.remarks ?? '' })
+function baselineFromBundle(bundle: AfeSowAdjustment['before'], original = false): BaselineMaps {
+  const entries = (rows: { client_key: string | null; amount: string | number; remarks: string }[], prefix: string) =>
+    new Map(rows.map((line, i) => [original ? prefix + i : line.client_key ?? '',
+      { amount: String(line.amount), remarks: line.remarks }]))
   return {
-    services: new Map(estimate.services.map(line => [line.client_key ?? '', entry(line)])),
-    consumables: new Map(estimate.consumables.map(line => [line.client_key ?? '', entry(line)])),
-    tangibles: new Map(estimate.tangibles.map(line => [line.client_key ?? '', entry(line)])),
+    services: entries(bundle?.services ?? [], 'sv'),
+    consumables: entries(bundle?.consumables ?? [], 'cs'),
+    tangibles: entries(bundle?.tangibles ?? [], 'tg'),
   }
 }
 
-function baselineFromBundle(adjustment: AfeSowAdjustment): BaselineMaps {
-  const entry = (line: { amount: string | number; remarks: string }): BaselineEntry =>
-    ({ amount: String(line.amount ?? '0'), remarks: line.remarks ?? '' })
-  return {
-    services: new Map((adjustment.before?.services ?? []).map(line => [line.client_key ?? '', entry(line)])),
-    consumables: new Map((adjustment.before?.consumables ?? []).map(line => [line.client_key ?? '', entry(line)])),
-    tangibles: new Map((adjustment.before?.tangibles ?? []).map(line => [line.client_key ?? '', entry(line)])),
-  }
+function manualCharges(line: ServiceLineInput) {
+  return [...line.charges, ...line.scope_days].filter(row =>
+    !ONE_TIME_CATEGORIES.includes(row.category) && Number(row.quantity) > 0)
 }
 
 const emptyBaseline = (): BaselineMaps => ({
@@ -172,6 +168,12 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
   const estimateReady = afe.estimate_saved_at != null && !afe.conversion_pending && afe.total_cost != null
   const openDraft = adjustments.find(item => item.status === 'draft' && item.id !== editingId) ?? null
 
+  const approved = adjustments.find(row => row.status === 'approved')
+  const baseRevision = approved?.revision_number ?? 0
+  const previous = editingId ? adjustments.find(row => row.id === editingId)?.before?.summary : approved?.after?.summary
+  const [confirmedLines, setConfirmedLines] = useState<ModuleLines | null>(null)
+  const manualReview = lines.services.some(line => manualCharges(line).length > 0)
+
   const load = async () => {
     setLoading(true)
     setError('')
@@ -184,7 +186,8 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
       setEstimate(estimateResult)
       setReference(referenceResult)
       setAdjustments(rows)
-      if (!editingId) seedFromEstimate(estimateResult)
+      setEditingId(null)
+      seedFromBaseline(estimateResult, rows.find(row => row.status === 'approved'))
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'SOW adjustments could not be loaded')
     } finally {
@@ -192,23 +195,25 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
     }
   }
 
-  const seedFromEstimate = (estimateResult: AfeEstimate) => {
-    setLines(toSowLines(estimateResult))
-    setBaseline(baselineFromEstimate(estimateResult))
-    setStandardCurrency(estimateResult.summary.currency.standard_currency)
-    setExchangeRates(estimateResult.summary.currency.exchange_rates.map(rate => ({ currency_code: rate.currency_code, rate: rate.rate })))
+  const seedFromBaseline = (estimateResult: AfeEstimate, revision?: AfeSowAdjustment, editing = false) => {
+    const bundle = revision?.after
+    if (revision && !bundle) throw new Error('The revision lines are unavailable. Reload before editing.')
+    setLines(bundle ? {
+      services: bundle.services.map(serviceOutToInput),
+      consumables: bundle.consumables.map(consumableOutToInput),
+      tangibles: bundle.tangibles.map(tangibleOutToInput),
+    } : toSowLines(estimateResult))
+    setBaseline(baselineFromBundle(editing ? revision?.before ?? null : bundle ?? estimateResult, !revision))
+    const currency = (bundle ?? estimateResult).summary.currency
+    setStandardCurrency(revision?.standard_currency ?? currency.standard_currency)
+    setExchangeRates(currency.exchange_rates.map(({ currency_code, rate }) => ({ currency_code, rate })))
+    setConfirmedLines(null)
+    setPreview(null)
   }
 
   const seedFromDraft = (adjustment: AfeSowAdjustment) => {
-    if (!adjustment.after) return
-    setLines({
-      services: adjustment.after.services.map(serviceOutToInput),
-      consumables: adjustment.after.consumables.map(consumableOutToInput),
-      tangibles: adjustment.after.tangibles.map(tangibleOutToInput),
-    })
-    setBaseline(baselineFromBundle(adjustment))
-    setStandardCurrency(adjustment.standard_currency)
-    setExchangeRates(adjustment.after.summary.currency.exchange_rates.map(rate => ({ currency_code: rate.currency_code, rate: rate.rate })))
+    if (!estimate || !adjustment.after) return
+    seedFromBaseline(estimate, adjustment, true)
     setReason(adjustment.reason)
     setSowSummary(adjustment.sow_summary)
     setEditingId(adjustment.id)
@@ -292,11 +297,12 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
   }), [lines, standardCurrency, exchangeRates])
 
   useEffect(() => {
-    if (!open || !estimateReady) return
+    if (!open || !estimateReady || loading || error) return
     let current = true
     const timer = window.setTimeout(() => {
       previewAfeAdjustment(afe.id, {
         reason: 'preview',
+        base_revision: baseRevision,
         services: lines.services,
         consumables: lines.consumables,
         tangibles: lines.tangibles,
@@ -314,7 +320,7 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
     }, 700)
     return () => { current = false; window.clearTimeout(timer) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewSignature, open, afe.id])
+  }, [previewSignature, open, afe.id, baseRevision, estimateReady, loading, editingId, error])
 
   const previewLine = (kind: 'services' | 'consumables' | 'tangibles', clientKey: string) => {
     const rows = preview?.[kind] as (ServiceLineOut | ConsumableLineOut | TangibleLineOut)[] | undefined
@@ -333,6 +339,7 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
     setFormError('')
     try {
       const payload: AfeSowAdjustmentInput = {
+        ...(!editingId && { base_revision: baseRevision }),
         reason: reason.trim(),
         sow_summary: sowSummary.trim(),
         standard_currency: standardCurrency,
@@ -374,7 +381,7 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
     }
   }
 
-  const multiCurrency = Boolean(estimate?.summary.currency.multi_currency)
+  const multiCurrency = Boolean(preview?.summary.currency.multi_currency || exchangeRates.length || estimate?.summary.currency.multi_currency)
   const currencyBlocked = multiCurrency && (!standardCurrency || exchangeRates.some(rate => !rate.currency_code.trim() || !(Number(rate.rate) > 0)))
 
   const changeTag = (change: LineChange) => <Tag tone={SOW_CHANGE_TONE[change]}>{SOW_CHANGE_LABEL[change]}</Tag>
@@ -435,14 +442,16 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
             {open && afe.status === 'approval' && can('afe:read') && can('rig-well:read') &&
               <PlanFinancialImpact key={afe.id} wellId={afe.well_id} scope={afe.configuration_scope} afeId={afe.id}/>}
             {!estimateReady && <Alert severity="warning">Save the estimate with all conversion rates before recording an adjustment — the original totals must be convertible.</Alert>}
-            {canAdjust && estimateReady && <Box sx={{ p: 1.8, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
+            {canAdjust && estimateReady && !error && <Box sx={{ p: 1.8, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
               <Typography fontWeight={800} fontSize={14} mb={.3}>{editingId ? 'Edit draft revision' : 'New adjustment draft'}</Typography>
               <Typography color="text.secondary" fontSize={12} mb={1.5}>
                 {editingId
                   ? 'Only draft revisions can be edited. Approving a revision locks it.'
                   : openDraft
                     ? `Revision ${openDraft.revision_number} is still a draft. Approve or void it before starting another.`
-                    : 'Prefilled with the saved estimate — change the values the scope change affects and add or remove lines.'}
+                    : approved
+                      ? `Starting from approved SOW Rev ${baseRevision}. Review inherited quantities and rates before saving.`
+                      : 'Starting from the saved AFE estimate.'}
               </Typography>
               <Box display="grid" gap={1.5}>
                 <TextField label="Reason" required fullWidth value={reason} onChange={event => setReason(event.target.value)} inputProps={{ maxLength: 500 }} helperText="Why the scope changed — recorded permanently with the revision."/>
@@ -485,6 +494,13 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
                           {change !== 'kept' && changeTag(change)}
                           {wasChip(baseline.services.get(line.pair_key ?? ''), priced ? String(priced.amount) : null, line.currency || currency)}
                         </Box>
+                        {manualCharges(line).map((row, index) =>
+                          <Typography key={index} variant="body2" color="warning.main">
+                            Manual · {row.category} · {row.quantity} {row.quantity_unit}
+                            {row.quantity_unit === 'hours' && ` = ${daysText(toDays(row.quantity, row.quantity_unit))}`}
+                          </Typography>)}
+                        {line.charging_basis !== 'Day Rate' &&
+                          <Typography variant="body2" color="text.secondary">Independent of planned days</Typography>}
                       </TableCell>
                       <TableCell align="right">
                         <Typography fontSize={12.5} fontWeight={700}>{priced ? amountText(priced.amount, line.currency || currency) : '—'}</Typography>
@@ -564,16 +580,20 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
                   {previewError
                     ? <ErrorMessage message={previewError}/>
                     : <Box display="grid" gridTemplateColumns={{ xs: '1fr 1fr', sm: 'repeat(4, 1fr)' }} gap={1.2}>
-                      <DerivedCell label="Services" value={preview ? amountText(preview.adjusted_services_total, preview.standard_currency) : '…'} was={amountText(afe.services_total, afe.standard_currency)}/>
-                      <DerivedCell label="Consumables" value={preview ? amountText(preview.adjusted_consumables_total, preview.standard_currency) : '…'} was={amountText(afe.consumables_total, afe.standard_currency)}/>
-                      <DerivedCell label="Tangibles" value={preview ? amountText(preview.adjusted_tangibles_total, preview.standard_currency) : '…'} was={amountText(afe.tangibles_total, afe.standard_currency)}/>
-                      <DerivedCell label="Total" value={preview ? amountText(preview.adjusted_total, preview.standard_currency) : '…'} was={amountText(afe.total_cost, afe.standard_currency)}/>
+                      <DerivedCell label="Services" value={preview ? amountText(preview.adjusted_services_total, preview.standard_currency) : '…'} was={amountText(previous?.services_total ?? afe.services_total, afe.standard_currency)}/>
+                      <DerivedCell label="Consumables" value={preview ? amountText(preview.adjusted_consumables_total, preview.standard_currency) : '…'} was={amountText(previous?.consumables_total ?? afe.consumables_total, afe.standard_currency)}/>
+                      <DerivedCell label="Tangibles" value={preview ? amountText(preview.adjusted_tangibles_total, preview.standard_currency) : '…'} was={amountText(previous?.tangibles_total ?? afe.tangibles_total, afe.standard_currency)}/>
+                      <DerivedCell label="Total" value={preview ? amountText(preview.adjusted_total, preview.standard_currency) : '…'} was={amountText(previous?.total ?? afe.total_cost, afe.standard_currency)}/>
                     </Box>}
                 </Box>
 
+                {manualReview && <FormControlLabel
+                  control={<Checkbox checked={confirmedLines === lines} onChange={event => setConfirmedLines(event.target.checked ? lines : null)}/>}
+                  label="I reviewed the manually entered days and hours. Keep these quantities in the draft."
+                />}
                 <ErrorMessage message={formError}/>
                 <Box display="flex" gap={1} flexWrap="wrap">
-                  <Button variant="contained" disabled={saving || reason.trim().length < 3 || currencyBlocked || (openDraft != null && editingId == null)} onClick={() => void submitForm()}>
+                  <Button variant="contained" disabled={saving || (manualReview && confirmedLines !== lines) || reason.trim().length < 3 || currencyBlocked || (openDraft != null && editingId == null)} onClick={() => void submitForm()}>
                     {saving ? 'Saving…' : editingId ? 'Save draft' : 'Save draft revision'}
                   </Button>
                   {editingId && <Button color="inherit" disabled={saving} onClick={() => {
@@ -581,7 +601,7 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
                     setReason('')
                     setSowSummary('')
                     setFormError('')
-                    if (estimate) seedFromEstimate(estimate)
+                    if (estimate) seedFromBaseline(estimate, approved)
                   }}>Cancel edit</Button>}
                 </Box>
               </Box>
@@ -600,7 +620,8 @@ export function SowAdjustmentDialog({ open, afe, onClose, onChanged }: {
                   <Typography fontWeight={800} fontSize={14}>
                     {amountText(adjustment.adjusted_total, adjustment.standard_currency)}{' '}
                     <Typography component="span" fontSize={12.5} color={Number(adjustment.delta_total) < 0 ? 'success.main' : 'text.secondary'}>
-                      ({adjustmentDeltaText(adjustment.delta_total, adjustment.standard_currency)})
+                      (vs original {adjustmentDeltaText(adjustment.delta_total, adjustment.standard_currency)})
+                      {adjustment.incremental_delta != null && <> · vs saved starting values {adjustmentDeltaText(adjustment.incremental_delta, adjustment.standard_currency)}</>}
                     </Typography>
                   </Typography>
                 </Box>

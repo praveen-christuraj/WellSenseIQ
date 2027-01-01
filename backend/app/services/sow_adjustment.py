@@ -15,6 +15,7 @@ and cost-group totals are derived from those lines server-side.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Iterable, Sequence
@@ -1232,23 +1233,30 @@ def _estimate_payload(data: Any) -> EstimateIn:
     )
 
 
-def _before_afe_rows(db: Session, afe: Afe, adjustment: AfeSowAdjustment) -> None:
-    """Snapshot the saved estimate lines on the before side of the revision."""
+def _source_rows(afe: Afe, revision: AfeSowAdjustment | None, collection: str, prefix: str):
+    """Use the actual approved pair keys, including additions and gaps after removals."""
+    if revision is not None:
+        return [(line.pair_key, line) for line in getattr(revision, collection) if line.plan_side == "after"]
+    return [(f"{prefix}{i}", line) for i, line in enumerate(getattr(afe, collection))]
 
+
+def _before_afe_rows(afe: Afe, adjustment: AfeSowAdjustment,
+                     previous: AfeSowAdjustment | None) -> None:
+    """Freeze the effective line baseline independently of the original AFE totals."""
     organization_id = adjustment.organization_id
 
-    def line_meta(index: int, prefix: str) -> dict[str, Any]:
+    def line_meta(pair_key: str) -> dict[str, Any]:
         return {
             "organization_id": organization_id,
             "adjustment_id": adjustment.id,
             "plan_side": "before",
-            "pair_key": f"{prefix}{index}",
+            "pair_key": pair_key,
         }
 
     rows: list[Any] = []
-    for index, line in enumerate(afe.service_lines):
+    for index, (key, line) in enumerate(_source_rows(afe, previous, "service_lines", "sv")):
         row = AfeSowServiceLine(
-            **line_meta(index, "sv"),
+            **line_meta(key),
             service_id=line.service_id,
             charging_basis=line.charging_basis,
             hole_section_id=line.hole_section_id,
@@ -1321,10 +1329,10 @@ def _before_afe_rows(db: Session, afe: Afe, adjustment: AfeSowAdjustment) -> Non
             for entry in line.scope_days
         ]
         rows.append(row)
-    for index, line in enumerate(afe.consumable_lines):
+    for index, (key, line) in enumerate(_source_rows(afe, previous, "consumable_lines", "cs")):
         rows.append(
             AfeSowConsumableLine(
-                **line_meta(index, "cs"),
+                **line_meta(key),
                 category=line.category,
                 hole_section_id=line.hole_section_id,
                 phase_id=line.phase_id,
@@ -1338,10 +1346,10 @@ def _before_afe_rows(db: Session, afe: Afe, adjustment: AfeSowAdjustment) -> Non
                 sort_order=index,
             )
         )
-    for index, line in enumerate(afe.tangible_lines):
+    for index, (key, line) in enumerate(_source_rows(afe, previous, "tangible_lines", "tg")):
         rows.append(
             AfeSowTangibleLine(
-                **line_meta(index, "tg"),
+                **line_meta(key),
                 tangible_id=line.tangible_id,
                 quantity=Decimal(line.quantity),
                 captured_rate=Decimal(line.captured_rate),
@@ -1352,8 +1360,7 @@ def _before_afe_rows(db: Session, afe: Afe, adjustment: AfeSowAdjustment) -> Non
                 sort_order=index,
             )
         )
-    for row in rows:
-        db.add(row)
+    _attach_lines(adjustment, rows)
 
 
 def _after_afe_rows(
@@ -1481,6 +1488,10 @@ def _after_afe_rows(
                 sort_order=index,
             )
         )
+    _attach_lines(adjustment, rows)
+
+
+def _attach_lines(adjustment: AfeSowAdjustment, rows: list[Any]) -> None:
     for row in rows:
         if isinstance(row, AfeSowServiceLine):
             adjustment.service_lines.append(row)
@@ -1707,6 +1718,8 @@ def _adjustment_out(
 ) -> AfeSowAdjustmentOut:
     original = row.original_total if row.original_total is not None else None
     delta = (Decimal(row.adjusted_total) - Decimal(original)) if original is not None else Decimal(row.adjusted_total)
+    before = _bundle_out(db, row.organization_id, row, "before") if include_lines else None
+    previous_total = before.summary.total if before and before.summary.currency.converted else None
     return AfeSowAdjustmentOut(
         id=row.id,
         afe_id=row.afe_id,
@@ -1727,7 +1740,8 @@ def _adjustment_out(
         adjusted_tangibles_total=Decimal(row.adjusted_tangibles_total),
         adjusted_total=Decimal(row.adjusted_total),
         delta_total=delta,
-        before=_bundle_out(db, row.organization_id, row, "before") if include_lines else None,
+        before=before,
+        incremental_delta=(Decimal(row.adjusted_total) - previous_total if previous_total is not None else None),
         after=_bundle_out(db, row.organization_id, row, "after") if include_lines else None,
         afe_code=afe.afe_code if afe else "",
         afe_name=afe.afe_name if afe else "",
@@ -1789,11 +1803,33 @@ def effective_afe_adjustments_for_well(
     return effective
 
 
+def _retain_captured_rates(afe: Afe, previous: AfeSowAdjustment | None, data: Any,
+                           resolved: afe_service.Resolved) -> None:
+    """A quantity edit must not recapture today's catalogue price for a paired item."""
+    for module, collection, prefix, identity in (
+        ("consumables", "consumable_lines", "cs", "drill_bit_id"),
+        ("tangibles", "tangible_lines", "tg", "tangible_id"),
+    ):
+        baseline = dict(_source_rows(afe, previous, collection, prefix))
+        for entry, row in zip(getattr(data, module), getattr(resolved, module), strict=True):
+            prior = baseline.get(entry.pair_key)
+            item_id = getattr(entry, identity)
+            if prior is None or not item_id or item_id != getattr(prior, identity):
+                continue
+            row.captured_rate = Decimal(prior.captured_rate)
+            row.currency = prior.currency
+            row.line = replace(row.line, captured_rate=row.captured_rate, currency=row.currency)
+            if module == "tangibles":
+                row.uom = prior.uom
+                row.line = replace(row.line, uom=row.uom)
+
+
 def _price_revision(
     db: Session,
     afe: Afe,
     data: Any,
     original_currency: str,
+    previous: AfeSowAdjustment | None,
 ) -> tuple[afe_service.Resolved, afe_service.Lookups, afe_service.Priced, str]:
     """Validate and price the revised estimate lines through theAFE pipeline.
 
@@ -1811,6 +1847,7 @@ def _price_revision(
     scope = afe_service._scope_for_well(well, afe.configuration_scope)
     payload = _estimate_payload(data)
     resolved = afe_service._validate_request(db, afe.organization_id, scope, payload)
+    _retain_captured_rates(afe, previous, data, resolved)
     lookups = afe_service._load_lookups(
         db,
         afe.organization_id,
@@ -1837,6 +1874,22 @@ def _derive_totals(priced: afe_service.Priced) -> tuple[Decimal, Decimal, Decima
     return services, consumables, tangibles, services + consumables + tangibles
 
 
+def _revision_base(db: Session, organization_id: str, afe_id: str,
+                   data: AfeSowAdjustmentCreate) -> AfeSowAdjustment | None:
+    previous = effective_afe_adjustment(db, organization_id, afe_id)
+    if data.base_revision is not None and data.base_revision != (previous.revision_number if previous else 0):
+        raise HTTPException(409, "The approved SOW changed. Reload the latest approved lines before continuing.")
+    return previous
+
+
+def _open_sow_draft(db: Session, organization_id: str, afe_id: str) -> AfeSowAdjustment | None:
+    return db.scalar(select(AfeSowAdjustment).where(
+        AfeSowAdjustment.organization_id == organization_id,
+        AfeSowAdjustment.afe_id == afe_id,
+        AfeSowAdjustment.status == "draft",
+    ))
+
+
 def preview_afe_adjustment(
     db: Session,
     organization_id: str,
@@ -1854,7 +1907,10 @@ def preview_afe_adjustment(
             status_code=422,
             detail=f"The saved estimate for {afe.afe_code} mixes currencies without a complete conversion. Save it with a standard currency and rates first.",
         )
-    resolved, _lookups, priced, standard_currency = _price_revision(db, afe, data, currency)
+    previous = _revision_base(db, organization_id, afe_id, data)
+    # Only one draft may exist. Match PATCH when it already captured new catalogue items.
+    source = _open_sow_draft(db, organization_id, afe_id) or previous
+    resolved, _lookups, priced, standard_currency = _price_revision(db, afe, data, currency, source)
     adjusted_services, adjusted_consumables, adjusted_tangibles, adjusted_total = _derive_totals(priced)
     return AfeSowAdjustmentPreviewOut(
         standard_currency=standard_currency,
@@ -1892,19 +1948,14 @@ def create_afe_adjustment(
             status_code=422,
             detail=f"The saved estimate for {afe.afe_code} mixes currencies without a complete conversion. Save it with a standard currency and rates first.",
         )
-    open_draft = db.scalar(
-        select(AfeSowAdjustment.revision_number).where(
-            AfeSowAdjustment.organization_id == organization_id,
-            AfeSowAdjustment.afe_id == afe_id,
-            AfeSowAdjustment.status == "draft",
-        )
-    )
+    open_draft = _open_sow_draft(db, organization_id, afe_id)
     if open_draft is not None:
         raise HTTPException(
             status_code=409,
-            detail=f"Revision {open_draft} for {afe.afe_code} is still a draft. Approve or void it before starting another.",
+            detail=f"Revision {open_draft.revision_number} for {afe.afe_code} is still a draft. Approve or void it before starting another.",
         )
-    resolved, _lookups, priced, standard_currency = _price_revision(db, afe, data, currency)
+    previous = _revision_base(db, organization_id, afe_id, data)
+    resolved, _lookups, priced, standard_currency = _price_revision(db, afe, data, currency, previous)
     adjusted_services, adjusted_consumables, adjusted_tangibles, adjusted_total = _derive_totals(priced)
     revision = int(
         db.scalar(
@@ -1939,19 +1990,21 @@ def create_afe_adjustment(
     )
     db.add(row)
     db.flush()
+    _before_afe_rows(afe, row, previous)
     before_keys = {
-        "services": {f"sv{index}" for index in range(len(afe.service_lines))},
-        "consumables": {f"cs{index}" for index in range(len(afe.consumable_lines))},
-        "tangibles": {f"tg{index}" for index in range(len(afe.tangible_lines))},
+        "services": {item.pair_key for item in row.service_lines},
+        "consumables": {item.pair_key for item in row.consumable_lines},
+        "tangibles": {item.pair_key for item in row.tangible_lines},
     }
     keys = {
         "services": _assign_pair_keys(data.services, "sv", before_keys["services"], "service"),
         "consumables": _assign_pair_keys(data.consumables, "cs", before_keys["consumables"], "consumable"),
         "tangibles": _assign_pair_keys(data.tangibles, "tg", before_keys["tangibles"], "tangible"),
     }
-    _before_afe_rows(db, afe, row)
     _after_afe_rows(row, resolved, keys)
-    for index, rate in enumerate(sorted(afe.exchange_rates, key=lambda item: item.sort_order)):
+    source_rates = ([r for r in previous.exchange_rates if r.plan_side == "after"]
+                    if previous else afe.exchange_rates)
+    for index, rate in enumerate(sorted(source_rates, key=lambda item: item.sort_order)):
         row.exchange_rates.append(
             AfeSowExchangeRate(
                 organization_id=organization_id,
@@ -2039,7 +2092,7 @@ def update_afe_adjustment(
         }
         pricing_data = data if "exchange_rates" in provided else _RevisionView(data, row)
         resolved, _lookups, priced, standard_currency = _price_revision(
-            db, afe, pricing_data, row.standard_currency or ""
+            db, afe, pricing_data, row.standard_currency or "", row
         )
         for columns in ("service_lines", "consumable_lines", "tangible_lines"):
             for stale in [item for item in getattr(row, columns) if item.plan_side == "after"]:
