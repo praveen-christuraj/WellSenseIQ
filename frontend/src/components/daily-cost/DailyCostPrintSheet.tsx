@@ -608,7 +608,7 @@ function ReportCover({ report }: { report: CostPrintReport }) {
   const services = costRows.services
   const consumables = costRows.consumables
   const groupPosition = (group: 'Services' | 'Consumables' | 'Tangibles') => {
-    // Planned values come from the locked AFE budget schedule. Summary factor
+    // The dated budget schedule includes applicable approved SOW lines. Summary factor
     // rows are driven by recorded actuals and can omit a planned-only group
     // (most visibly Tangibles), which previously made its printed AFE value 0.
     const planned = budgetLines
@@ -630,7 +630,8 @@ function ReportCover({ report }: { report: CostPrintReport }) {
     latestComparison.has_mud_reconciliation || budgetLines.some(line => line.is_mud_reconciled),
   )
   const unappliedMudDelta = !summary && !comparisonAlreadyReconciled ? (mudFallback?.delta ?? 0) : 0
-  const totalPlanned = asNumber(summary?.totals.planned ?? latestComparison.planned_total)
+  const revisedBudget = summary ? summary.totals.adjusted_planned : latestComparison.adjusted_planned_total
+  const totalPlanned = asNumber(revisedBudget ?? summary?.totals.planned ?? latestComparison.planned_total)
   const totalActual = summary
     ? asNumber(summary.totals.comparison_actual ?? summary.totals.actual)
     : asNumber(latestComparison.actual_to_date) + unappliedMudDelta
@@ -655,7 +656,9 @@ function ReportCover({ report }: { report: CostPrintReport }) {
       : asNumber(latestComparison.balance) - unappliedMudDelta
   const spud = progressRows.find(row => row.spud_at)?.spud_at
   const actualDays = progressRows.reduce((total, row) => total + asNumber(row.actual_days), 0)
-  const plannedDays = progressRows.reduce((total, row) => total + asNumber(row.planned_days), 0)
+  const plannedDays = report.reportKind !== 'daily' && summary?.totals.adjusted_planned_days != null
+    ? asNumber(summary.totals.adjusted_planned_days)
+    : progressRows.reduce((total, row) => total + asNumber(row.planned_days), 0)
   const sectionDepths = new Map<string, string>()
   for (const day of overviewDays) {
     for (const depth of day.entry.section_depths ?? []) sectionDepths.set(depth.hole_section_id ?? depth.section_code, depth.actual_depth)
@@ -897,7 +900,7 @@ function ReportCover({ report }: { report: CostPrintReport }) {
         {/* Bottom-right (under Consumption / losses): AFE vs actual summary and,
             only when records exist, NDT Inspection Details beneath it. */}
         <div className={`dcr-stack${ndtInspections.length ? ' dcr-stack--ndt' : ''}`}>
-          <section className="dcr-panel dcr-overall"><h2>AFE vs actual summary</h2><table><tbody><tr><th>Services</th><td>{printMoney(servicePosition.planned, currency)}</td><td>{printMoney(servicePosition.actual, currency)}</td></tr><tr><th>Consumables</th><td>{printMoney(consumablePosition.planned, currency)}</td><td>{printMoney(consumableComparisonActual, currency)}</td></tr><tr><th>Tangibles</th><td>{printMoney(tangiblePosition.planned, currency)}</td><td>{printMoney(tangiblePosition.actual, currency)}</td></tr><tr><th>Other expenses</th><td>—</td><td>{printMoney(otherExpenses, currency)}</td></tr><tr><th>LIH cost · register</th><td>—</td><td>{printMoney(lihTotal, currency)}</td></tr><tr className="dcr-total"><th>Total</th><td>{printMoney(totalPlanned, currency)}</td><td>{printMoney(actualIncludingLih, currency)}</td></tr></tbody></table><p>AFE available = {printMoney(balance, currency)} · {percent(actualIncludingLih, totalPlanned)} used</p></section>
+          <section className="dcr-panel dcr-overall"><h2>{revisedBudget != null ? 'Adjusted AFE vs actual' : 'AFE vs actual summary'}</h2><table><tbody><tr><th>Services</th><td>{printMoney(servicePosition.planned, currency)}</td><td>{printMoney(servicePosition.actual, currency)}</td></tr><tr><th>Consumables</th><td>{printMoney(consumablePosition.planned, currency)}</td><td>{printMoney(consumableComparisonActual, currency)}</td></tr><tr><th>Tangibles</th><td>{printMoney(tangiblePosition.planned, currency)}</td><td>{printMoney(tangiblePosition.actual, currency)}</td></tr><tr><th>Other expenses</th><td>—</td><td>{printMoney(otherExpenses, currency)}</td></tr><tr><th>LIH cost · register</th><td>—</td><td>{printMoney(lihTotal, currency)}</td></tr><tr className="dcr-total"><th>Total</th><td>{printMoney(totalPlanned, currency)}</td><td>{printMoney(actualIncludingLih, currency)}</td></tr></tbody></table><p>AFE available = {printMoney(balance, currency)} · {percent(actualIncludingLih, totalPlanned)} used</p></section>
           {ndtInspections.length > 0 && <section className="dcr-panel dcr-ndt"><h2>NDT Inspection Details</h2><table><colgroup><col/><col/><col/><col/><col/></colgroup><thead><tr><th rowSpan={2}>Description</th><th rowSpan={2}>Received</th><th rowSpan={2}>Consumed</th><th colSpan={2}>Backloads</th></tr><tr><th>Good</th><th>Bad</th></tr></thead><tbody>{ndtInspections.map(row => <tr key={row.id}><td>{row.description}</td><td className="num">{quantityText(row.quantity_received)}</td><td className="num">{quantityText(row.quantity_consumed)}</td><td className="num">{quantityText(row.quantity_backloaded_good)}</td><td className="num">{quantityText(row.quantity_backloaded_bad)}</td></tr>)}</tbody></table></section>}
         </div>
       </div>

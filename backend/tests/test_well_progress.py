@@ -337,7 +337,11 @@ def test_milestone_order_and_future_dates_are_rejected():
         }).status_code == 422
 
 
-def test_day_sheet_summary_and_plan_adjustment_report_progress():
+def test_day_sheet_summary_and_plan_adjustment_report_progress(monkeypatch):
+    from datetime import datetime, timezone
+    from app.services import sow_adjustment
+
+    monkeypatch.setattr(sow_adjustment, "_now", lambda: datetime(2026, 10, 19, 12, tzinfo=timezone.utc))
     with TestClient(app) as client:
         headers = login(client)
         well, afe, service, hole, phase = setup_well(client, headers)
@@ -374,6 +378,10 @@ def test_day_sheet_summary_and_plan_adjustment_report_progress():
         drilling = client.get(
             f"/api/v1/daily-cost/wells/{well['id']}/progress", headers=headers, params={"as_of": "2026-10-19"},
         ).json()["scopes"][0]
+        earlier = client.get(
+            f"/api/v1/daily-cost/wells/{well['id']}/progress", headers=headers, params={"as_of": "2026-10-18"},
+        ).json()["scopes"][0]
+        assert Decimal(earlier["planned_days"]) == 10
         assert Decimal(drilling["planned_days"]) == Decimal("12.5")
         assert Decimal(drilling["days_variance"]) == Decimal("0.583") - Decimal("12.5")
 

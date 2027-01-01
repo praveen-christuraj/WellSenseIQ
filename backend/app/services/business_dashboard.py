@@ -178,7 +178,7 @@ def _default_currency(db: Session, organization_id: str) -> str:
 
 
 def _plan_map(
-    db: Session, organization_id: str, well_ids: Sequence[str]
+    db: Session, organization_id: str, well_ids: Sequence[str], *, cutoff: datetime | None = None,
 ) -> dict[tuple[str, str], Any]:
     """Latest approved plan adjustment per (well, configuration scope)."""
     if not well_ids:
@@ -191,6 +191,7 @@ def _plan_map(
                     WellPlanAdjustment.organization_id == organization_id,
                     WellPlanAdjustment.well_id.in_(list(well_ids)),
                     WellPlanAdjustment.status == "approved",
+                    *([WellPlanAdjustment.approved_at <= cutoff] if cutoff is not None else []),
                 )
                 .order_by(
                     WellPlanAdjustment.well_id,
@@ -200,6 +201,8 @@ def _plan_map(
             ).all()
         )
     except Exception:  # noqa: BLE001 - an unmigrated database has no adjustment tables yet
+        if cutoff is not None:
+            raise
         return {}
     effective: dict[tuple[str, str], Any] = {}
     for row in rows:
@@ -554,6 +557,7 @@ def dashboard(
 
     caps = capabilities(user)
     generated_at = _now()
+    cutoff = afe_service._funding_cutoff(date_to) if date_to else None
 
     # ---- scope: rigs and wells ------------------------------------------------
     all_wells = _load_wells(db, organization_id)
@@ -631,8 +635,8 @@ def dashboard(
             try:
                 # The pricing helper is shared with the AFE register and overview so the
                 # dashboard shows exactly the same saved estimate totals.
-                afe_outs = {row.id: row for row in afe_service._outs_for(db, organization_id, afes)}
-                sow_map = afe_service._effective_sow_map(db, organization_id, [afe.id for afe in afes])
+                afe_outs = {row.id: row for row in afe_service._outs_for(db, organization_id, afes, include_sow=False)}
+                sow_map = afe_service._effective_sow_map(db, organization_id, [afe.id for afe in afes], cutoff=cutoff)
             except Exception:  # noqa: BLE001 - one malformed legacy estimate must not blank the page
                 log.exception("Business dashboard could not price saved AFE estimates")
                 afe_read_error = True
@@ -668,7 +672,7 @@ def dashboard(
         available = sorted({*available, selected})
 
     # ---- plan ------------------------------------------------------------------
-    plan_map = _plan_map(db, organization_id, well_ids) if caps.plan else {}
+    plan_map = _plan_map(db, organization_id, well_ids, cutoff=cutoff) if caps.plan else {}
     plans = {well.id: _plan_for_well(well, plan_map) for well in wells}
 
     # ---- exact actual days ------------------------------------------------------
@@ -1099,10 +1103,11 @@ def dashboard(
                 excluded_afe_count += 1
         amount = None if pending else _money(Decimal(getattr(out, "total_cost", 0)) * afe_fx)
         adjusted = None
-        if out is not None and getattr(out, "has_sow_adjustment", False):
-            adjustment = sow_map.get(afe.id)
-            if adjustment is not None and str(adjustment.standard_currency or "") == code:
-                adjusted = _money(Decimal(adjustment.adjusted_total) * afe_fx)
+        adjustment = sow_map.get(afe.id)
+        if (out is not None and adjustment is not None and adjustment.well_id == afe.well_id
+                and adjustment.configuration_scope == afe.configuration_scope
+                and adjustment.standard_currency == code):
+            adjusted = _money(Decimal(adjustment.adjusted_total) * afe_fx)
         effective = adjusted if adjusted is not None else amount
         actual_bucket = per_afe.get(afe.id)
         actual = _money(actual_bucket["total"]) if actual_bucket else (
@@ -1139,7 +1144,7 @@ def dashboard(
             afe_amount=amount,
             sow_adjusted_amount=adjusted,
             has_sow_adjustment=adjusted is not None,
-            sow_revision=getattr(out, "sow_revision", None),
+            sow_revision=adjustment.revision_number if adjusted is not None else None,
             effective_afe_amount=effective,
             actual_amount=actual,
             raw_actual_amount=(
@@ -1401,7 +1406,7 @@ def dashboard(
         upa_days=upa_days_total if caps.actuals else None,
         day_variance=_money(Decimal(actual_days_total) - planned_days_total) if caps.plan and caps.actuals else None,
         afe_amount=_money(afe_amount_total) if caps.budget else None,
-        sow_adjusted_amount=_money(sow_adjusted_total) if caps.budget and sow_adjusted_total else None,
+        sow_adjusted_amount=_money(sow_adjusted_total) if caps.budget and any(row.has_sow_adjustment for row in well_rows) else None,
         effective_afe_amount=_money(effective_total) if caps.budget else None,
         actual_amount=_money(actual_total) if caps.actuals else None,
         raw_actual_amount=_money(raw_actual_total) if caps.actuals else None,

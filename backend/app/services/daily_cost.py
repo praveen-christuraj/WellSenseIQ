@@ -1080,6 +1080,119 @@ def _service_rate_snapshots(organization_id: str, line: Any, order: int) -> list
     return service_rates
 
 
+def _estimate_allowances(baseline, estimate, conversion, *, capture_rates=False):
+    """Build the same scoped budget keys for initial capture and read-only SOW comparisons."""
+    organization_id = baseline.organization_id
+    budgets: list[DailyCostBaselineBudgetLine] = []
+    service_rates: list[DailyCostBaselineServiceRate] = []
+    order = 0
+    for line in estimate.services:
+        if not line.id:
+            raise HTTPException(status_code=409, detail="A saved AFE service line has no stable identifier")
+        currency, factor = line.currency.upper(), conversion.get(line.currency.upper())
+        if factor is None or factor <= 0:
+            raise HTTPException(status_code=422, detail=f"AFE is missing a conversion factor for {currency}")
+        for scope_key, section_id, phase_id, native_amount in _service_budget_scopes(
+            line, estimate.summary.currency.standard_currency
+        ):
+            budgets.append(_make_budget_line(
+                organization_id, baseline, cost_group="Services", budget_kind="service",
+                item_key=line.id, item_code=line.service_code, item_name=line.service_name,
+                source_line_id=line.id, section_id=section_id, phase_id=phase_id, quantity=Decimal("1"),
+                unit_rate=Decimal(line.service_amount), native_amount=native_amount, currency=currency,
+                fx_rate=factor, uom="", sort_order=order, service_group=line.service_group,
+                scope_key=scope_key,
+            ))
+            order += 1
+        if capture_rates:
+            service_rates.extend(_service_rate_snapshots(organization_id, line, order))
+
+    for line in estimate.consumables:
+        if not line.id:
+            raise HTTPException(status_code=409, detail="A saved AFE consumable line has no stable identifier")
+        currency, factor = line.currency.upper(), conversion.get(line.currency.upper())
+        if factor is None or factor <= 0:
+            raise HTTPException(status_code=422, detail=f"AFE is missing a conversion factor for {currency}")
+        if line.category == "Drill Bits":
+            kind, item_key = "drill_bit", line.drill_bit_id or ""
+            item_code, item_name = line.bit_code or "DRILL-BIT", line.bit_name or "Drill bit allowance"
+            rate_value, uom = Decimal(line.effective_rate or line.captured_rate or Decimal("0")), "unit"
+        else:
+            kind, item_key = "consumable_category", line.category
+            item_code = f"BULK-{line.category.upper().replace(' ', '-')}"
+            item_name, rate_value, uom = f"{line.category} allowance", Decimal("0"), ""
+        budgets.append(_make_budget_line(
+            organization_id, baseline, cost_group="Consumables", budget_kind=kind, item_key=item_key,
+            item_code=item_code, item_name=item_name, source_line_id=line.id,
+            section_id=line.hole_section_id, phase_id=line.phase_id, quantity=Decimal(line.quantity),
+            unit_rate=rate_value, native_amount=Decimal(line.amount), currency=currency,
+            fx_rate=factor, uom=uom, sort_order=order,
+        ))
+        order += 1
+
+    for line in estimate.tangibles:
+        if not line.id:
+            raise HTTPException(status_code=409, detail="A saved AFE tangible line has no stable identifier")
+        currency, factor = line.currency.upper(), conversion.get(line.currency.upper())
+        if factor is None or factor <= 0:
+            raise HTTPException(status_code=422, detail=f"AFE is missing a conversion factor for {currency}")
+        budgets.append(_make_budget_line(
+            organization_id, baseline, cost_group="Tangibles", budget_kind="tangible", item_key=line.tangible_id,
+            item_code=line.tangible_code, item_name=line.tangible_name, source_line_id=line.id,
+            section_id=None, phase_id=None, quantity=Decimal(line.quantity), unit_rate=Decimal(line.effective_rate),
+            native_amount=Decimal(line.amount), currency=currency, fx_rate=factor, uom=line.uom, sort_order=order,
+        ))
+        order += 1
+    return budgets, service_rates
+
+
+def _report_allowances(db: Session, baseline: DailyCostBaseline, adjustment) -> list[DailyCostBaselineBudgetLine]:
+    """Project signed SOW lines without updating the baseline, actuals or daily rate card."""
+    if adjustment is None:
+        return list(baseline.budget_lines)
+    from app.services import sow_adjustment as sow
+
+    org = baseline.organization_id
+    bundle = sow._bundle_out(db, org, adjustment, "after")
+    # A paired service retains its original ledger key only while it still
+    # represents the same service. New lines keep their own revision identity.
+    afe = db.get(Afe, baseline.afe_id)
+    originals = dict(sow._source_rows(afe, None, "service_lines", "sv"))
+    locked = {r.source_afe_line_id for r in baseline.budget_lines if r.cost_group == "Services"}
+    services = []
+    for line in bundle.services:
+        original = originals.get(line.client_key)
+        if original and original.id in locked and original.service_id == line.service_id:
+            line = line.model_copy(update={"id": original.id})
+        services.append(line)
+    conversion = {r.currency_code.upper(): Decimal(r.rate) for r in bundle.summary.currency.exchange_rates}
+    conversion[baseline.standard_currency.upper()] = Decimal("1")
+    projected, _ = _estimate_allowances(baseline, bundle.model_copy(update={"services": services}), conversion)
+    # Preserve the booked key when a single-scope service becomes multi-scope
+    # or vice versa. Never assign one old key to an unrelated section.
+    old_keys = {(r.source_afe_line_id, r.section_id, r.phase_id): r.item_key
+                for r in baseline.budget_lines if r.cost_group == "Services"}
+    for row in projected:
+        if row.cost_group == "Services":
+            identity = row.source_afe_line_id, row.section_id, row.phase_id
+            row.item_key = old_keys.get(identity, row.item_key)
+    # Signed group totals are authoritative even for aggregate-only legacy
+    # approvals or a difference introduced by per-line currency rounding.
+    for group, target in (("Services", adjustment.adjusted_services_total),
+                          ("Consumables", adjustment.adjusted_consumables_total),
+                          ("Tangibles", adjustment.adjusted_tangibles_total)):
+        difference = _money(Decimal(target) - sum(r.planned_amount for r in projected if r.cost_group == group))
+        if difference:
+            projected.append(_make_budget_line(
+                org, baseline, cost_group=group, budget_kind="sow_adjustment", item_key=f"{adjustment.id}:{group}",
+                item_code="SOW", item_name=f"SOW Rev {adjustment.revision_number} · {group} adjustment",
+                source_line_id=adjustment.id, section_id=None, phase_id=None, quantity=Decimal(1),
+                unit_rate=Decimal(0), native_amount=difference, currency=baseline.standard_currency,
+                fx_rate=Decimal(1), uom="", sort_order=len(projected),
+            ))
+    return projected
+
+
 def _ensure_afe_baseline(
     db: Session, organization_id: str, well: Well, afe: Afe,
     rate_baseline: DailyCostWellRateBaseline, user: User,
@@ -1150,65 +1263,7 @@ def _ensure_afe_baseline(
             section_snapshots[scope_key] = snapshot
         baseline.well_sections = list(section_snapshots.values())
 
-        budgets: list[DailyCostBaselineBudgetLine] = []
-        service_rates: list[DailyCostBaselineServiceRate] = []
-        order = 0
-        for line in estimate.services:
-            if not line.id:
-                raise HTTPException(status_code=409, detail="A saved AFE service line has no stable identifier")
-            currency, factor = line.currency.upper(), conversion.get(line.currency.upper())
-            if factor is None or factor <= 0:
-                raise HTTPException(status_code=422, detail=f"AFE is missing a conversion factor for {currency}")
-            for scope_key, section_id, phase_id, native_amount in _service_budget_scopes(
-                line, estimate.summary.currency.standard_currency
-            ):
-                budgets.append(_make_budget_line(
-                    organization_id, baseline, cost_group="Services", budget_kind="service",
-                    item_key=line.id, item_code=line.service_code, item_name=line.service_name,
-                    source_line_id=line.id, section_id=section_id, phase_id=phase_id, quantity=Decimal("1"),
-                    unit_rate=Decimal(line.service_amount), native_amount=native_amount, currency=currency,
-                    fx_rate=factor, uom="", sort_order=order, service_group=line.service_group,
-                    scope_key=scope_key,
-                ))
-                order += 1
-            service_rates.extend(_service_rate_snapshots(organization_id, line, order))
-
-        for line in estimate.consumables:
-            if not line.id:
-                raise HTTPException(status_code=409, detail="A saved AFE consumable line has no stable identifier")
-            currency, factor = line.currency.upper(), conversion.get(line.currency.upper())
-            if factor is None or factor <= 0:
-                raise HTTPException(status_code=422, detail=f"AFE is missing a conversion factor for {currency}")
-            if line.category == "Drill Bits":
-                kind, item_key = "drill_bit", line.drill_bit_id or ""
-                item_code, item_name = line.bit_code or "DRILL-BIT", line.bit_name or "Drill bit allowance"
-                rate_value, uom = Decimal(line.effective_rate or line.captured_rate or Decimal("0")), "unit"
-            else:
-                kind, item_key = "consumable_category", line.category
-                item_code = f"BULK-{line.category.upper().replace(' ', '-')}"
-                item_name, rate_value, uom = f"{line.category} allowance", Decimal("0"), ""
-            budgets.append(_make_budget_line(
-                organization_id, baseline, cost_group="Consumables", budget_kind=kind, item_key=item_key,
-                item_code=item_code, item_name=item_name, source_line_id=line.id,
-                section_id=line.hole_section_id, phase_id=line.phase_id, quantity=Decimal(line.quantity),
-                unit_rate=rate_value, native_amount=Decimal(line.amount), currency=currency,
-                fx_rate=factor, uom=uom, sort_order=order,
-            ))
-            order += 1
-
-        for line in estimate.tangibles:
-            if not line.id:
-                raise HTTPException(status_code=409, detail="A saved AFE tangible line has no stable identifier")
-            currency, factor = line.currency.upper(), conversion.get(line.currency.upper())
-            if factor is None or factor <= 0:
-                raise HTTPException(status_code=422, detail=f"AFE is missing a conversion factor for {currency}")
-            budgets.append(_make_budget_line(
-                organization_id, baseline, cost_group="Tangibles", budget_kind="tangible", item_key=line.tangible_id,
-                item_code=line.tangible_code, item_name=line.tangible_name, source_line_id=line.id,
-                section_id=None, phase_id=None, quantity=Decimal(line.quantity), unit_rate=Decimal(line.effective_rate),
-                native_amount=Decimal(line.amount), currency=currency, fx_rate=factor, uom=line.uom, sort_order=order,
-            ))
-            order += 1
+        budgets, service_rates = _estimate_allowances(baseline, estimate, conversion, capture_rates=True)
         baseline.budget_lines = budgets
         baseline.service_rates = service_rates
         db.add(baseline)
@@ -4199,12 +4254,24 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
     the planned amount less the tracked actuals less those unexpected charges.
     """
     as_of = effective_on or entry.cost_date
+    # This is a dated allowance comparison, not authority to open a new path.
+    # The original plan and ledger remain locked; a later SOW must not appear
+    # on a cost date before the financial decision took effect in WAT.
+    adjusted_total: Decimal | None = None
+    adjustment = afe_service._effective_sow_map(
+        db, entry.organization_id, [entry.afe_id], cutoff=afe_service._funding_cutoff(as_of),
+    ).get(entry.afe_id)
+    if (adjustment is not None and adjustment.well_id == entry.well_id
+            and adjustment.configuration_scope == entry.afe.configuration_scope
+            and adjustment.standard_currency == entry.standard_currency):
+        adjusted_total = _money(Decimal(adjustment.adjusted_total))
+    allowances = _report_allowances(db, entry.baseline, adjustment if adjusted_total is not None else None)
     group_names = ALL_COST_GROUPS
     planned_by_group: dict[str, Decimal] = {key: Decimal("0") for key in group_names}
     planned_by_key: dict[tuple[str, str], Decimal] = defaultdict(lambda: Decimal("0"))
     budget_meta: dict[tuple[str, str], DailyCostBaselineBudgetLine] = {}
     planned_keys: set[tuple[str, str]] = set()
-    for row in entry.baseline.budget_lines:
+    for row in allowances:
         key = (row.cost_group, f"{row.budget_kind}:{row.item_key}")
         planned_amount = Decimal(row.planned_amount)
         planned_by_group[row.cost_group] += planned_amount
@@ -4214,7 +4281,7 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
     # Service groups to print with the plan, resolved from the configured
     # reporting group so the report groups services like the AFE estimate.
     report_groups = _service_report_groups(
-        db, entry.organization_id, entry.baseline.budget_lines, entry.baseline.service_rates
+        db, entry.organization_id, allowances, entry.baseline.service_rates
     )
 
     entries = list(
@@ -4493,7 +4560,7 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
     ]
     tracked_actual_to_date = _money(sum(actual_by_group[group] for group in TRACKED_COST_GROUPS))
     other_expenses_to_date = actual_by_group["Other Expenses"]
-    planned_total = _money(sum(planned_by_group.values(), Decimal("0")))
+    planned_total = _money(entry.baseline.total_amount)
     actual_to_date = _money(tracked_actual_to_date + other_expenses_to_date)
     cost_recon_total_delta = _money(cost_recon.total_delta_standard)
     raw_actual_to_date = _money(
@@ -4516,17 +4583,6 @@ def _comparison(db: Session, entry: DailyCostEntry, effective_on: date | None = 
         sum((Decimal(row.standard_amount) for _, row in actual_all if row.classification == "NPT"), Decimal("0"))
         + cost_recon_npt_delta
     )
-    # This is a dated allowance comparison, not authority to open a new path.
-    # The original plan and ledger remain locked; a later SOW must not appear
-    # on a cost date before the financial decision took effect in WAT.
-    adjusted_total: Decimal | None = None
-    adjustment = afe_service._effective_sow_map(
-        db, entry.organization_id, [entry.afe_id], cutoff=afe_service._funding_cutoff(as_of),
-    ).get(entry.afe_id)
-    if (adjustment is not None and adjustment.well_id == entry.well_id
-            and adjustment.configuration_scope == entry.afe.configuration_scope
-            and adjustment.standard_currency == entry.standard_currency):
-        adjusted_total = _money(Decimal(adjustment.adjusted_total))
     effective_budget = adjusted_total if adjusted_total is not None else planned_total
     afe_available = _money(effective_budget - lih_to_date)
     return DailyCostComparison(
@@ -6519,16 +6575,16 @@ def _reject_future_milestone(value: datetime, label: str) -> None:
 
 
 def _progress_planned_days(
-    db: Session, organization_id: str, well: Well, scope: str, cache: dict | None = None,
+    db: Session, organization_id: str, well: Well, scope: str, cache: dict | None = None, *, as_of: date | None = None,
 ) -> Decimal:
     """Planned days of one scope: an approved plan adjustment replaces the configured phase days."""
-    if cache is not None and ("planned", well.id, scope) in cache:
-        return cache[("planned", well.id, scope)]
-    plan_map = (cache or {}).get(("plan_map", well.id))
+    if cache is not None and ("planned", well.id, scope, as_of) in cache:
+        return cache[("planned", well.id, scope, as_of)]
+    plan_map = (cache or {}).get(("plan_map", well.id, as_of))
     if plan_map is None:
-        plan_map = _effective_plan_map_for_well(db, organization_id, well.id)
+        plan_map = _effective_plan_map_for_well(db, organization_id, well.id, as_of=as_of)
         if cache is not None:
-            cache[("plan_map", well.id)] = plan_map
+            cache[("plan_map", well.id, as_of)] = plan_map
     adjustment = plan_map.get(scope)
     if adjustment is not None:
         days = _rate(Decimal(adjustment.planned_days_after))
@@ -6538,7 +6594,7 @@ def _progress_planned_days(
             Decimal("0"),
         ))
     if cache is not None:
-        cache[("planned", well.id, scope)] = days
+        cache[("planned", well.id, scope, as_of)] = days
     return days
 
 
@@ -6549,7 +6605,7 @@ def _well_progress_row(
     spud: datetime | None = getattr(well, f"{scope}_spud_at")
     completed: datetime | None = getattr(well, f"{scope}_progress_completed_at")
     milestone_label: str = getattr(well, f"{scope}_milestone_label", "") or ""
-    planned_days = _progress_planned_days(db, organization_id, well, scope, cache)
+    planned_days = _progress_planned_days(db, organization_id, well, scope, cache, as_of=as_of)
     actual_days: Decimal | None = None
     days_variance: Decimal | None = None
     # An open scope counts through the last sheet, a closed one to its exact completion.
@@ -6823,7 +6879,7 @@ def progress_overview(
         rows: list[DailyCostWellProgress] = []
         for scope in PROGRESS_SCOPES:
             entry = state.get(scope) or {}
-            planned = _progress_planned_days(db, organization_id, well, scope, cache)
+            planned = _progress_planned_days(db, organization_id, well, scope, cache, as_of=date_to)
             actual = entry.get("actual_days")
             rows.append(DailyCostWellProgress(
                 scope=scope,  # type: ignore[arg-type]
@@ -7092,7 +7148,9 @@ def well_cost_summary(
     adjusted_by_afe: dict[str, Decimal] = {}
     for option in afe_options:
         adjustment = sow_map.get(option.id)
-        if adjustment is not None and str(adjustment.standard_currency) == option.standard_currency:
+        if (adjustment is not None and adjustment.well_id == well_id
+                and adjustment.configuration_scope == option.configuration_scope
+                and adjustment.standard_currency == option.standard_currency):
             adjusted_by_afe[option.id] = _money(Decimal(adjustment.adjusted_total))
 
     raw_lines = _line_union(
@@ -7574,6 +7632,15 @@ def well_cost_summary(
             has_adjustment=adjusted_for_afe is not None,
         ))
 
+    allowances_by_afe = {
+        b.afe_id: _report_allowances(db, b, sow_map[b.afe_id] if b.afe_id in adjusted_by_afe else None)
+        for b in baselines
+    }
+    if adjusted_by_afe:
+        for group in TRACKED_COST_GROUPS:
+            planned_by_group[group] = sum((row.planned_amount for rows in allowances_by_afe.values()
+                                           for row in rows if row.cost_group == group), Decimal(0))
+
     # ---- factors -------------------------------------------------------------
     section_planned: dict[tuple[str, str], Decimal] = defaultdict(lambda: Decimal("0"))
     for baseline in baselines:
@@ -7581,7 +7648,7 @@ def well_cost_summary(
             section.hole_section_id: (section.section_code_snapshot, section.section_name_snapshot)
             for section in baseline.well_sections
         }
-        for budget_line in baseline.budget_lines:
+        for budget_line in allowances_by_afe[baseline.afe_id]:
             label = section_labels.get(budget_line.section_id or "", (None, None))
             if label[0]:
                 section_planned[(label[0], label[1] or label[0])] += Decimal(budget_line.planned_amount)
@@ -7594,7 +7661,7 @@ def well_cost_summary(
 
     factors = [
         DailyCostFactorGroup(
-            dimension="cost_group", label=FACTOR_LABELS["cost_group"], currency=currency, total=planned_total,
+            dimension="cost_group", label=FACTOR_LABELS["cost_group"], currency=currency, total=effective_budget,
             rows=_factor_rows(db, factor_lines, "cost_group", currency=currency, total=actual_total,
                               planned_lookup=planned_by_group_lookup),
         ),
@@ -7699,9 +7766,9 @@ def well_cost_summary(
     report_groups: dict[str, str] = {}
     for baseline in baselines:
         report_groups.update(
-            _service_report_groups(db, organization_id, baseline.budget_lines, baseline.service_rates)
+            _service_report_groups(db, organization_id, allowances_by_afe[baseline.afe_id], baseline.service_rates)
         )
-        for budget_line in baseline.budget_lines:
+        for budget_line in allowances_by_afe[baseline.afe_id]:
             key = f"{budget_line.budget_kind}:{budget_line.item_key}"
             planned_by_key[key] = planned_by_key.get(key, Decimal("0")) + Decimal(budget_line.planned_amount)
             meta.setdefault(key, budget_line)
@@ -7881,7 +7948,7 @@ def well_cost_summary(
     for option in afe_options:
         plan = plan_map.get(option.configuration_scope)
         funding = sow_map.get(option.id)
-        if plan and (not funding or funding.pricing_plan_revision != plan.revision_number):
+        if plan and (option.id not in adjusted_by_afe or funding.pricing_plan_revision != plan.revision_number):
             warnings.append(DailyCostWarnings(
                 code="plan-financial-review", severity="warning",
                 message=(f"{option.afe_code} needs financial review for {option.configuration_scope} "
@@ -7956,12 +8023,14 @@ def well_cost_summary(
     # Progress milestones count through the last cost sheet included in this
     # report for each scope. An entered completion timestamp overrides that date
     # inside _well_progress_row and freezes the count at the exact completion time.
-    progress_cache: dict = {("plan_map", well_id): plan_map}
+    progress_cache: dict = {}
     progress_as_of: dict[str, date] = {}
     for entry in windowed:
         entry_scope = afe_scope.get(entry.afe_id, "drilling")
         if entry_scope not in progress_as_of or entry.cost_date > progress_as_of[entry_scope]:
             progress_as_of[entry_scope] = entry.cost_date
+    for cutoff in {*progress_as_of.values(), None}:
+        progress_cache[("plan_map", well_id, cutoff)] = plan_map
     active_progress_scopes = (
         (selected_scope,) if selected_scope in ("drilling", "completion") else PROGRESS_SCOPES
     )

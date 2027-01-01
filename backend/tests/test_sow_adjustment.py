@@ -819,6 +819,23 @@ def test_batch3_plan_continuity_pending_and_effective_budget():
         funded = client.get(summary_url, headers=headers).json()
         assert not any(w["code"] == "plan-financial-review" for w in funded["warnings"])
         assert Decimal(funded["totals"]["balance"]) == 900
+        # The approved schedule changes both report surfaces without changing the booked key.
+        original_line = day["comparison"]["budget_lines"][0]
+        assert Decimal(original_line["planned"]) == 1000
+        for view in (comparison, funded):
+            service, = [r for r in view["budget_lines"] if r["cost_group"] == "Services"]
+            assert service["budget_key"] == original_line["budget_key"]
+            assert Decimal(service["planned"]) == Decimal(service["balance"]) == 900
+        assert Decimal(next(g["planned"] for g in comparison["groups"] if g["cost_group"] == "Services")) == 900
+        dashboard = "/api/v1/dashboard/business"
+        current = client.get(dashboard, headers=headers).json()["kpis"]
+        assert Decimal(current["effective_afe_amount"]) == 900
+        assert Decimal(current["planned_days"]) == 9
+        prior = client.get(dashboard, headers=headers,
+                           params={"to": (date.today() - timedelta(days=2)).isoformat()}).json()["kpis"]
+        assert Decimal(prior["effective_afe_amount"]) == 1000
+        assert Decimal(prior["planned_days"]) == 10
+        assert prior["sow_adjusted_amount"] is None
         third = plan(7, 2)
         approve(third)
         history = client.get(sow, headers=headers).json()
