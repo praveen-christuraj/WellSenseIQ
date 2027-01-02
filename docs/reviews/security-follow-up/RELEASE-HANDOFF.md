@@ -1,5 +1,7 @@
 # WellSenseIQ release verification and remediation plan
 
+For the current Stage 8 assignment, use the [detailed verification plan](stage-8/README.md) and [online agent prompt](stage-8/AGENT-PROMPT.md). The PostgreSQL upgrade remains deferred.
+
 ## Scope and starting point
 
 Read [Stage 7 follow-up](STAGE-7-FOLLOWUP.md), [original container decisions](STAGE-7-CONTAINERS.md), [Stage 6F](STAGE-6F.md), [integrated regression results](STAGE-6E.md), [database preflight](STAGE-6D-DAILY-COST.md) and [rollback conditions](IMPLEMENTATION-REPORT.md#deployment-conditions-and-rollback). Treat the historical findings as a comparison baseline. The release decision depends on the actual candidate.

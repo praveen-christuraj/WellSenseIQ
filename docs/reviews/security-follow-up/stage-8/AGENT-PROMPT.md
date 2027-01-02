@@ -1,0 +1,9 @@
+# Stage 8 prompt for a repository-connected agent
+
+Work in praveen-christuraj/WellSenseIQ. Create an evidence-only branch from the latest main using your normal online branch workflow. Read AGENTS.md and repository memory first. Then read docs/reviews/security-follow-up/stage-8/README.md completely, including its linked sources, before making changes. Follow that Stage 8 plan in order.
+
+Identify the exact SHA and deployment profile under review. Recheck the current GitHub Actions run and artifacts, including its attempt. Run all feasible verification on isolated infrastructure with synthetic data. Keep separate records for hosted and local results. Reconcile all four jobs, the full backend suite and PostgreSQL-only tests, frontend, 27 IT findings and 43 observations, route coverage, both scanners, restart, migration, restore and the business workflows in the plan. Preserve every existing check. Verify actual image IDs and database validity at scan time. Historical counts are comparison points only.
+
+PostgreSQL stays at 18.6. No upgrade is authorized. Preserve ports, volumes, Compose configuration, application behavior, draft visibility and Android. Do not change production code, tests, CI, dependencies, scanner thresholds or database metadata. Do not touch a VM, use production data, publish images, contact IT or accept risk. Document proposed remediation with file references, impact and retest steps for separate approval.
+
+Keep going on independent checks if a dependency is blocked. Record any unavailable capability, exact failed step, consequence, owner and next action. Never claim a missing test passed. Copy the three templates into a new results directory for this candidate and run. Complete all six deliverables specified in section 8G. Redact and check evidence before committing it to your branch. Return the branch, commit, report links, outcome table and release recommendation. Stop before Stage 9. Do not merge to main or deploy.
