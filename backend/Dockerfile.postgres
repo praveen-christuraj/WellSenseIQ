@@ -26,7 +26,7 @@ COPY requirements.txt ./
 # Optional corporate CA is mounted for this step only, never copied into layers.
 RUN --mount=type=secret,id=proxy_ca \
     if [ -f /run/secrets/proxy_ca ]; then export PIP_CERT=/run/secrets/proxy_ca; fi; \
-    pip install --only-binary=:all: --require-hashes -r requirements.txt \
+    pip install --only-binary=:all: --no-binary=pyyaml --require-hashes -r requirements.txt \
     && pip check \
     && python -c "import psycopg, uvloop, argon2, openpyxl, pypdf, sqlalchemy, zlib" \
     && python -m pip uninstall -y pip \
