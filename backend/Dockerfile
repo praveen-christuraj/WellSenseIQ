@@ -1,4 +1,4 @@
-FROM python:3.15.2-slim-bookworm@sha256:498829c717b1e59fc42f0e7865eafe4e04ca0f70a3769d4ae70ba218df54507c AS application
+FROM python:3.15.2-slim-bookworm@sha256:498829c717b1e59fc42f0e7865eafe4e04ca0f70a3769d4ae70ba218df54507c
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -37,16 +37,3 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
 # wrapper as Render's former Python runtime. Compose overrides this entrypoint
 # for its separate migration and already-migrated API services.
 ENTRYPOINT ["/app/start-hosted.sh"]
-
-# The hardened Compose profile always uses PostgreSQL for API and migrations.
-# Refuse package removal if a future base adds another reverse dependency.
-FROM application AS postgres-runtime
-USER root
-RUN set -eu; \
-    dpkg --purge libsqlite3-0; \
-    rm /usr/local/lib/python*/lib-dynload/_sqlite3.*.so; \
-    python -c "import importlib.util, psycopg, zlib; assert importlib.util.find_spec('_sqlite3') is None"
-USER app
-
-# Preserve SQLite support for local and existing hosted builds.
-FROM application AS default-runtime

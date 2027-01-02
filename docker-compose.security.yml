@@ -16,7 +16,9 @@ services:
         ALPINE_MIRROR: ${ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
   api:
     build:
+      dockerfile: Dockerfile.postgres
       target: postgres-runtime
   migrate:
     build:
+      dockerfile: Dockerfile.postgres
       target: postgres-runtime

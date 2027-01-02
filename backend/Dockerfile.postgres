@@ -1,0 +1,45 @@
+# PostgreSQL-only security overlay. Keep Python, entrypoint and lock aligned with Dockerfile.
+FROM python:3.15.2-alpine3.25@sha256:1142f8d998f17781f98d18136dfa8f0793e30694ef1d495f3b64490b0efc570c AS postgres-runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+WORKDIR /app
+# Preserve the existing backup volume owner. Alpine reserves GID 999 for the empty ping group.
+RUN --mount=type=secret,id=proxy_ca \
+    set -eu; \
+    if [ -f /run/secrets/proxy_ca ]; then export SSL_CERT_FILE=/run/secrets/proxy_ca; fi; \
+    apk upgrade --no-cache; \
+    rm /usr/local/lib/python*/lib-dynload/_sqlite3.*.so; \
+    deps="$(apk --no-network info -R .python-rundeps | grep '^so:' | grep -v '^so:libsqlite3[.]')"; \
+    test -n "$deps"; \
+    apk --no-network add --virtual .app-rundeps $deps; \
+    apk --no-network del .python-rundeps; \
+    if apk --no-network info -e sqlite-libs; then exit 1; fi; \
+    python -c 'import ssl, bz2, ctypes, readline, zlib' \
+    && test -f /usr/share/zoneinfo/Africa/Lagos \
+    && grep -qx 'ping:x:999:' /etc/group && delgroup ping \
+    && addgroup -S -g 999 app && adduser -S -D -H -u 999 -G app -h /app -s /sbin/nologin app \
+    && mkdir -p /app/backups && chown app:app /app/backups
+COPY requirements.txt ./
+# Optional corporate CA is mounted for this step only, never copied into layers.
+RUN --mount=type=secret,id=proxy_ca \
+    if [ -f /run/secrets/proxy_ca ]; then export PIP_CERT=/run/secrets/proxy_ca; fi; \
+    pip install --only-binary=:all: --require-hashes -r requirements.txt \
+    && pip check \
+    && python -c "import psycopg, uvloop, argon2, openpyxl, pypdf, sqlalchemy, zlib" \
+    && python -m pip uninstall -y pip \
+    && rm -rf "$(python -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')/ensurepip"
+
+# Root-owned application code remains read-only to the runtime account.
+USER app
+# The context allowlist contains only the lock, application and Alembic files.
+COPY --chmod=0755 . ./
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+    CMD python -c "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status == 200 else 1)"
+# Hosted Docker deployments use the same reviewed migration/credential-removal
+# wrapper as Render's former Python runtime. Compose overrides this entrypoint
+# for its separate migration and already-migrated API services.
+ENTRYPOINT ["/app/start-hosted.sh"]

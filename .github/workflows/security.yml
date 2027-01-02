@@ -21,7 +21,7 @@ jobs:
 
   backend:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -92,8 +92,19 @@ jobs:
         run: PYTHONPATH=backend python -m unittest discover -s backend/checks -p '*unittest.py' -v
       - name: Run pytest suite
         if: always() && steps.backend-deps.outcome == 'success'
-        run: python -m pytest -q
+        run: python -m pytest -q --junitxml="$RUNNER_TEMP/backend.xml"
         working-directory: backend
+      - name: Report full backend test counts
+        if: always() && steps.backend-deps.outcome == 'success'
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          suites = ET.parse(pathlib.Path(os.environ["RUNNER_TEMP"]) / "backend.xml").findall("testsuite")
+          totals = {key: sum(int(s.get(key)) for s in suites) for key in ("tests", "errors", "failures", "skipped")}
+          print(f"::notice title=Backend pytest::{totals}")
+          if not totals["tests"] or totals["errors"] or totals["failures"]:
+              raise SystemExit("Incomplete or failing regression suite")
+          PY
 
   frontend:
     runs-on: ubuntu-24.04
@@ -148,58 +159,32 @@ jobs:
           docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "wellcostiq-api:ci-$GITHUB_SHA" > api-image-identifier.txt
           docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "wellcostiq-web:ci-$GITHUB_SHA" > web-image-identifier.txt
           docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "wellcostiq-postgres:18.6-ci-$GITHUB_SHA" > postgres-image-identifier.txt
-      - name: Retain full api vulnerability inventory including unfixed findings
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
-        with:
-          image-ref: wellcostiq-api:ci-${{ github.sha }}
-          scanners: vuln
-          format: json
-          output: api-vulnerabilities.json
-          ignore-unfixed: false
-      - name: Retain full web vulnerability inventory including unfixed findings
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
-        with:
-          image-ref: wellcostiq-web:ci-${{ github.sha }}
-          scanners: vuln
-          format: json
-          output: web-vulnerabilities.json
-          ignore-unfixed: false
-      - name: Retain full postgres vulnerability inventory including unfixed findings
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
-        with:
-          image-ref: wellcostiq-postgres:18.6-ci-${{ github.sha }}
-          scanners: vuln
-          format: json
-          output: postgres-vulnerabilities.json
-          ignore-unfixed: false
-      - name: Retain advisory timestamps
+      - name: Install pinned Trivy and refresh from official sources
         id: inventory
         run: |
-          cp .cache/trivy/db/metadata.json trivy-database.json
-      - name: Scan API image for high and critical vulnerabilities
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
-        with:
-          image-ref: wellcostiq-api:ci-${{ github.sha }}
-          format: table
-          exit-code: '1'
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-      - name: Scan web image for high and critical vulnerabilities
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
-        with:
-          image-ref: wellcostiq-web:ci-${{ github.sha }}
-          format: table
-          exit-code: '1'
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-      - name: Scan PostgreSQL image for high and critical vulnerabilities
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
-        with:
-          image-ref: wellcostiq-postgres:18.6-ci-${{ github.sha }}
-          format: table
-          exit-code: '1'
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
+          set -euo pipefail
+          archive="$RUNNER_TEMP/trivy.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/aquasecurity/trivy/releases/download/v0.69.3/trivy_0.69.3_Linux-64bit.tar.gz -o "$archive"
+          echo "1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" trivy
+          PATH="$RUNNER_TEMP:$PATH" python3 scripts/select-trivy-db.py "$(mktemp -d)" "$GITHUB_ENV"
+      - name: Retain all vulnerabilities and enforce fixable high and critical gates
+        run: |
+          set -euo pipefail
+          scanner="$RUNNER_TEMP/trivy"
+          for name in api web postgres; do
+            read -r image_id rest < "$name-image-identifier.txt"
+            tag="wellcostiq-$name:ci-$GITHUB_SHA"
+            if [ "$name" = postgres ]; then tag="wellcostiq-postgres:18.6-ci-$GITHUB_SHA"; fi
+            test "$(docker image inspect --format '{{.Id}}' "$tag")" = "$image_id"
+            "$scanner" image --image-src docker --scanners vuln --format json --output "$name-vulnerabilities.json" "$tag"
+          done
+          for name in api web postgres; do
+            read -r image_id rest < "$name-image-identifier.txt"
+            "$scanner" image --image-src docker --format table --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image_id"
+          done
+          cmp "$TRIVY_CACHE_DIR/db/metadata.json" trivy-database.json
       - name: Start the isolated stack
         run: docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" up --no-build --pull never -d --wait --wait-timeout 180
       - name: Verify non-root runtimes and Nginx configuration

@@ -1096,3 +1096,5 @@ For dated drilling reports before the first approval, use that revision's before
 Use docker-compose.security.yml after the base Compose file for the hardened PostgreSQL 18.6 candidate. Only the release target applies Alpine fixes. Check volume permissions for postgres UID 70 before rollout. See docs/reviews/security-follow-up/STAGE-7-CONTAINERS.md for pending image verification and rollback.
 
 The security overlay selects postgres-runtime for both migration and API. It excludes SQLite. Default builds preserve SQLite. Review docs/reviews/security-follow-up/RELEASE-HANDOFF.md and require all jobs for the same release SHA even though container checks run in parallel.
+
+The hardened API and migration service share backend/Dockerfile.postgres (Python 3.15.2 on Alpine, UID/GID 999). The default backend/Dockerfile retains Debian and SQLite. CI uses one isolated Trivy snapshot across all images, checks both official registries on expiry and blocks release on stale evidence. Keep the independent Grype gate and the full backend suite.
