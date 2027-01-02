@@ -121,6 +121,15 @@ def test_all_decimal_database_columns_retain_three_places():
     special_storage = {
         f"{table}.{field}": (28, 7) for table, fields in depth_fields.items() for field in fields
     }
+    # Backdated Records migration c8d3e5a71b42 preserves eight places for
+    # typed values and their current and historical validation bounds.
+    special_storage.update({
+        "custom_dataset_cells.numeric_value": (28, 8),
+        "custom_dataset_columns.min_value": (28, 8),
+        "custom_dataset_columns.max_value": (28, 8),
+        "custom_dataset_field_revisions.min_value": (28, 8),
+        "custom_dataset_field_revisions.max_value": (28, 8),
+    })
     # A constrained allocation percentage needs only three integer places, not
     # the range of a monetary value; its fractional scale remains three.
     special_storage["daily_cost_common_allocations.percent"] = (6, 3)
