@@ -175,17 +175,7 @@ jobs:
       - name: Match inventories to built images and retain advisory timestamps
         run: |
           cp .cache/trivy/db/metadata.json trivy-database.json
-          python3 - <<'PY'
-          import json, pathlib
-          from collections import Counter
-          for image in ("api", "web", "postgres"):
-              expected = pathlib.Path(f"{image}-image-identifier.txt").read_text().split()[0]
-              report = json.loads(pathlib.Path(f"{image}-vulnerabilities.json").read_text())
-              if report["Metadata"]["ImageID"] != expected or not report["Results"]:
-                  raise SystemExit(f"Missing or mismatched {image} inventory")
-              findings = [v for r in report["Results"] for v in r.get("Vulnerabilities", [])]
-              print(image, expected, Counter(v["Severity"] for v in findings))
-          PY
+          python3 scripts/verify-container-reports.py
       - name: Scan API image for high and critical vulnerabilities
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:

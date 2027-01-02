@@ -1094,3 +1094,5 @@ For dated drilling reports before the first approval, use that revision's before
 ## Stage 7 container builds
 
 Use docker-compose.security.yml after the base Compose file for the hardened PostgreSQL 18.6 candidate. Only the release target applies Alpine fixes. Check volume permissions for postgres UID 70 before rollout. See docs/reviews/security-follow-up/STAGE-7-CONTAINERS.md for pending image verification and rollback.
+
+The security overlay selects postgres-runtime for both migration and API. It excludes SQLite. Default builds preserve SQLite. Review docs/reviews/security-follow-up/RELEASE-HANDOFF.md and require all jobs for the same release SHA even though container checks run in parallel.
