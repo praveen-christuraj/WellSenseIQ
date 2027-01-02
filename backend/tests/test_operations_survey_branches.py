@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Organization, Role, User
 from app.models.drilling_path import WellDrillingPath, WellSectionInstance
-from app.models.operations import OpsDailyReport, OpsPlanSurveyStation, OpsPlanVersion, OpsSurvey
+from app.models.operations import OpsDailyReport, OpsPlanVersion, OpsSurvey
 from app.models.rig_well import Block, HoleSection, Rig, Well
 from app.schemas.operations import (
     OpsPlanSurveyIn, OpsPlanSurveyOut, OpsReportRevisionOut, OpsReportSaveIn, OpsTrajectoryComparison, OpsWellPathOut,
@@ -23,14 +23,18 @@ from app.services.operations import plan_surveys, reports, well_path
 from app.services.operations.survey_import import survey_preview
 
 PARENT = "b2f3048dc591"
-HEAD = "d91c6e3b104a"
+SURVEY_REVISION = "d91c6e3b104a"
 
 
 def migrate(engine, target, *, downgrade=False):
     config = Config()
     config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == [HEAD]
+    assert script.get_revision(SURVEY_REVISION).down_revision == PARENT
+    head = script.get_current_head()  # Alembic rejects multiple heads.
+    assert head is not None
+    if target == "head":
+        target = head
     revisions = script._downgrade_revs if downgrade else script._upgrade_revs
     with engine.begin() as connection, EnvironmentContext(
         config, script, fn=lambda current, _: revisions(target, current), destination_rev=target,
@@ -86,41 +90,71 @@ def seed(db):
 
 @pytest.fixture
 def data(sqlite_engine):
-    migrate(sqlite_engine, HEAD)
+    migrate(sqlite_engine, "head")
     with Session(sqlite_engine, autoflush=False, expire_on_commit=False) as db:
         yield db, *seed(db)
 
 
+def seed_historical_well(connection):
+    """Use only columns present before survey branching, independent of the current ORM."""
+    sql = connection.exec_driver_sql
+    sql("INSERT INTO organizations (id, name, slug, created_at) VALUES ('org', 'Survey', 'survey', CURRENT_TIMESTAMP)")
+    sql("INSERT INTO rigs (id, organization_id, rig_code, rig_name, created_at, updated_at) "
+        "VALUES ('rig', 'org', 'R1', 'Rig', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+    sql("INSERT INTO blocks (id, organization_id, block_code, block_name, created_at, updated_at) "
+        "VALUES ('block', 'org', 'B1', 'Block', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+    sql("INSERT INTO wells (id, organization_id, rig_id, block_id, well_code, well_name, well_location, "
+        "objective, created_at, updated_at) "
+        "VALUES ('well', 'org', 'rig', 'block', 'W1', 'Well', 'North', 'Test', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+
+
 def test_populated_migration_preserves_rows_and_enforces_both_unique_keys(sqlite_engine):
     migrate(sqlite_engine, PARENT)
-    with Session(sqlite_engine) as db:
-        org, well, _, ph, st, _, _, plan = seed(db)
-        ids = org, plan.id, ph.id, st.id
-        db.add(OpsPlanSurveyStation(id="legacy", organization_id=org, plan_version_id=plan.id,
-                                    md_m=400, inc_deg=0, tool="", source="import", source_file="legacy.xlsx", source_sheet="Sheet"))
-        db.add(OpsSurvey(id="legacy-actual", organization_id=org, well_id=well.id, md_m=400, source_page=7))
-        db.commit()
-    migrate(sqlite_engine, HEAD)
+    with sqlite_engine.begin() as connection:
+        seed_historical_well(connection)
+        sql = connection.exec_driver_sql
+        sql("INSERT INTO ops_plan_versions (id, organization_id, well_id, scope, version_no, label, basis, "
+            "status, prepared_by, approved_by, notes, is_deleted, created_at, updated_at, created_by, updated_by) "
+            "VALUES ('plan', 'org', 'well', 'drilling', 1, 'Design', 'engineer', 'draft', '', '', '', "
+            "0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '', '')")
+        sql("INSERT INTO ops_surveys (id, organization_id, well_id, scope, md_m, source_page, tool, source, "
+            "confidence, created_at, updated_at, is_deleted) "
+            "VALUES ('legacy-actual', 'org', 'well', 'drilling', 400, 7, '', 'manual', 1, "
+            "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)")
+        sql("INSERT INTO well_drilling_paths (id, organization_id, well_id, path_type, path_number, path_code, "
+            "origin, parent_path_id, created_at, updated_at) VALUES "
+            "('ph', 'org', 'well', 'PH', 1, 'PH-01', 'original', NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+            "('st', 'org', 'well', 'ST', 1, 'ST-01', 'unplanned_field_decision', 'ph', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+        sql("INSERT INTO ops_plan_survey_stations (id, organization_id, plan_version_id, md_m, inc_deg, "
+            "tool, source, source_file, source_sheet) "
+            "VALUES ('legacy', 'org', 'plan', 400, 0, '', 'import', 'legacy.xlsx', 'Sheet')")
+    migrate(sqlite_engine, SURVEY_REVISION)
     migrate(sqlite_engine, PARENT, downgrade=True)
-    migrate(sqlite_engine, HEAD)
-    org, plan_id, ph_id, st_id = ids
-    with Session(sqlite_engine) as db:
-        old = db.get(OpsPlanSurveyStation, "legacy")
-        assert (old.path_id, old.source_file, old.source_sheet) == (None, "legacy.xlsx", "Sheet")
-        actual = db.get(OpsSurvey, "legacy-actual")
-        assert (actual.path_id, actual.report_id, actual.source_page) == (None, None, 7)
-        fields = dict(organization_id=org, plan_version_id=plan_id, md_m=400, inc_deg=0,
-                      tool="", source="manual", source_file="", source_sheet="")
-        db.add_all([OpsPlanSurveyStation(path_id=path, **fields) for path in [ph_id, st_id]])
-        db.commit()
-        for path in (None, ph_id, st_id):
-            db.add(OpsPlanSurveyStation(path_id=path, **fields))
-            with pytest.raises(sa.exc.IntegrityError):
-                db.flush()
-            db.rollback()
+    migrate(sqlite_engine, SURVEY_REVISION)
+    with sqlite_engine.begin() as connection:
+        sql = connection.exec_driver_sql
+        assert sql("SELECT path_id, source_file, source_sheet FROM ops_plan_survey_stations "
+                   "WHERE id = 'legacy'").one() == (None, "legacy.xlsx", "Sheet")
+        assert sql("SELECT path_id, report_id, source_page FROM ops_surveys "
+                   "WHERE id = 'legacy-actual'").one() == (None, None, 7)
+        station = ("INSERT INTO ops_plan_survey_stations (id, organization_id, plan_version_id, md_m, inc_deg, "
+                   "tool, source, source_file, source_sheet, path_id) "
+                   "VALUES (?, 'org', 'plan', 400, 0, '', 'manual', '', '', ?)")
+        for path in ("ph", "st"):
+            sql(station, (path, path))
+        for path in (None, "ph", "st"):
+            with pytest.raises(sa.exc.IntegrityError, match="UNIQUE constraint failed"):
+                sql(station, (f"duplicate-{path}", path))
     with pytest.raises(RuntimeError, match="equal-depth"):
         migrate(sqlite_engine, PARENT, downgrade=True)
-    migrate(sqlite_engine, HEAD)
+    with sqlite_engine.connect() as connection:
+        assert MigrationContext.configure(connection).get_current_heads() == (SURVEY_REVISION,)
+        paths = connection.exec_driver_sql("SELECT path_id FROM ops_plan_survey_stations").scalars()
+        assert set(paths) == {None, "ph", "st"}
+    migrate(sqlite_engine, "head")
+    with sqlite_engine.connect() as connection:
+        rows = connection.exec_driver_sql("SELECT path_id, md_m FROM ops_plan_survey_stations")
+        assert set(rows) == {(None, 400), ("ph", 400), ("st", 400)}
 
 
 def test_planned_same_md_separate_curves_reject_repeat_and_invalid_placement(data):
@@ -185,7 +219,7 @@ def _report(db, org, well, day, datum, **kwargs):
     return report
 
 
-def test_downgrade_refuses_signed_datum_without_snapshot_stations(data, sqlite_engine):
+def test_reopening_preserves_signed_datum_without_snapshot_stations(data):
     db, org, well, user, *_ = data
     report = _report(db, org, well, 1, "KB", status="approved")
     reports.reopen_report(db, org, report.id, "Reviewed datum correction", user, can_amend=True)
@@ -193,7 +227,26 @@ def test_downgrade_refuses_signed_datum_without_snapshot_stations(data, sqlite_e
     db.commit()
     revision = OpsReportRevisionOut.model_validate(reports.list_revisions(db, org, report.id)[0])
     assert (revision.status_snapshot, revision.survey_datum_snapshot, revision.surveys) == ("approved", "KB", [])
-    db.rollback()
+
+
+def test_downgrade_refuses_signed_datum_without_snapshot_stations(sqlite_engine):
+    migrate(sqlite_engine, SURVEY_REVISION)
+
+    with sqlite_engine.begin() as connection:
+        seed_historical_well(connection)
+        sql = connection.exec_driver_sql
+        sql("INSERT INTO ops_daily_reports (id, organization_id, rig_id, rig_code_snapshot, rig_name_snapshot, "
+            "well_id, well_code_snapshot, well_name_snapshot, scope, report_type, report_date, report_no_text, "
+            "event_code, period_minutes, depth_unit, customer, project, site, datum, supervisor, engineer, uwi, "
+            "block_text, status, extraction_status, operation_summary, forward_plan, hse_summary, remarks, "
+            "submitted_by, approved_by, rejection_reason, is_current, revision_no, is_deleted, created_at, "
+            "updated_at, created_by, updated_by) VALUES "
+            "('report', 'org', 'rig', 'R1', 'Rig', 'well', 'W1', 'Well', 'drilling', 'DDR', '2026-01-01', "
+            "'1', '', 1440, 'm', '', '', '', 'RT', '', '', '', '', 'draft', 'none', '', '', '', '', "
+            "'', '', '', 1, 2, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '', '')")
+        sql("INSERT INTO ops_report_revisions (id, organization_id, report_id, revision_no, status_snapshot, "
+            "report_date, captured_at, survey_datum_snapshot) VALUES "
+            "('revision', 'org', 'report', 1, 'approved', '2026-01-01', CURRENT_TIMESTAMP, 'KB')")
 
     @sa.event.listens_for(sqlite_engine, "before_execute")
     def reject_ddl(conn, clauseelement, multiparams, params, execution_options):
@@ -203,7 +256,7 @@ def test_downgrade_refuses_signed_datum_without_snapshot_stations(data, sqlite_e
         migrate(sqlite_engine, PARENT, downgrade=True)
 
     with sqlite_engine.connect() as connection:
-        assert MigrationContext.configure(connection).get_current_heads() == (HEAD,)
+        assert MigrationContext.configure(connection).get_current_heads() == (SURVEY_REVISION,)
         assert connection.scalar(sa.text("SELECT survey_datum_snapshot FROM ops_report_revisions")) == "KB"
         assert connection.scalar(sa.text("SELECT COUNT(*) FROM ops_report_revision_surveys")) == 0
 
