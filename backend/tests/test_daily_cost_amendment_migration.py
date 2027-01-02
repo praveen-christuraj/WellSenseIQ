@@ -6,11 +6,14 @@ import sqlite3
 import subprocess
 import sys
 
+import pytest
+
 
 PREVIOUS_HEAD = "e8c3a1f75d24"
 
 
-def test_amendment_created_at_is_added_and_backfilled(tmp_path):
+@pytest.mark.parametrize("target", ["f9a2c7d4e611", "head"], ids=["round-trip", "forward"])
+def test_amendment_created_at_is_added_and_backfilled(tmp_path, target):
     database = tmp_path / "amendment-created-at.sqlite3"
     environment = {**os.environ, "DATABASE_URL": f"sqlite:///{database}"}
     backend = Path(__file__).resolve().parents[1]
@@ -37,13 +40,17 @@ def test_amendment_created_at_is_added_and_backfilled(tmp_path):
             "29, 'Correction', 'Owner', '2026-10-30 12:34:56')"
         )
 
-    migrate("upgrade", "head")
+    migrate("upgrade", target)
     with sqlite3.connect(database) as connection:
         columns = {row[1]: row for row in connection.execute("PRAGMA table_info(daily_cost_amendments)")}
         assert columns["created_at"][3] == 1  # NOT NULL
         assert connection.execute(
             "SELECT created_at = reopened_at FROM daily_cost_amendments WHERE id = 'amendment'"
         ).fetchone() == (1,)
+
+    # The later independent-review migration intentionally blocks rollback.
+    if target == "head":
+        return
 
     migrate("downgrade", PREVIOUS_HEAD)
     with sqlite3.connect(database) as connection:

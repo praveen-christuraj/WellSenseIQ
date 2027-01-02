@@ -2,6 +2,7 @@
 from pathlib import Path
 from runpy import run_path
 
+import pytest
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
@@ -12,7 +13,7 @@ def test_historical_decision_evidence():
     from app.invoice_grant_inventory import inventory
 
     revision = Path(__file__).parents[1] / "alembic/versions/b53a78f42e1d_independent_review.py"
-    upgrade = run_path(str(revision))["upgrade"]
+    migration = run_path(str(revision))
     with sa.create_engine("sqlite://").begin() as db:
         sql = db.exec_driver_sql
         sql("CREATE TABLE organizations(id TEXT)")
@@ -53,7 +54,10 @@ def test_historical_decision_evidence():
         sql("INSERT INTO cost_reconciliation_events VALUES ('1','one','c','create',1,'old',1),"
             "('2','one','c','update',2,'new',2)")
         with Operations.context(MigrationContext.configure(db)):
-            upgrade()
+            migration["upgrade"]()
+            with pytest.raises(RuntimeError, match="discard identity evidence"):
+                migration["downgrade"]()
+        # Verify the original actor and grant evidence after rollback was refused.
         assert sql("SELECT submitted_by_user_id FROM ops_daily_reports").scalar() == "u"
         assert sql("SELECT submitted_by_user_id FROM ops_report_revisions").scalar() is None
         assert dict(sql("SELECT id,created_by_user_id FROM invoice_adjustments").all()) == {"a":"u", "b":None}
@@ -68,8 +72,6 @@ def test_historical_decision_evidence():
 def test_postgres_owner_grants_on_populated_workspaces():
     """Exercise psycopg parameter typing before the independent review upgrade."""
     import os
-
-    import pytest
 
     url = os.getenv("TEST_DATABASE_URL")
     if not url or sa.engine.make_url(url).get_backend_name() != "postgresql":

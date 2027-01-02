@@ -1,5 +1,9 @@
 # Durable project memory
 
+## Historical migration tests
+
+Exercise reversible migrations at their named revisions and check populated upgrades to the current head separately. Revision `b53a78f42e1d` refuses to discard independent approval evidence. Keep that refusal and the plan and SOW funding safeguards under test. Use disposable databases for these checks.
+
 ## Well closeout and funding (API 0.50.0, schema d61c2f87b014)
 
 - Use the loaded lifecycle revision for status changes. The completion dialog previews outstanding drafts and tangible figures for authorized approvers. Send the reviewed values with the acknowledgement so the locked transition can reject changed amounts. The dialog now reviews all currency groups together with separate AFE amounts and one evidence fingerprint per currency. Preserve existing closeouts. The new source table populates only on future sign-offs.

@@ -70,8 +70,11 @@ def test_opening_stock_permission_migration_grants_only_owners(tmp_path):
     backend = Path(__file__).resolve().parents[1]
 
     def migrate(action, target):
-        subprocess.run([sys.executable, "-m", "alembic", action, target], cwd=backend,
-                       env=environment, check=True, capture_output=True, text=True)
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", action, target], cwd=backend,
+            env=environment, capture_output=True, text=True,
+        )
+        assert result.returncode == 0, result.stderr
 
     migrate("upgrade", "c4a7e1b93d52")
     with sqlite3.connect(database) as connection:
@@ -79,9 +82,8 @@ def test_opening_stock_permission_migration_grants_only_owners(tmp_path):
             connection.execute("INSERT INTO organizations (id, slug, name, created_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)", (org, org, org))
             for role, is_owner in (("owner", 1), ("editor", 0)):
                 connection.execute("INSERT INTO roles (id, organization_id, name, description, is_owner, created_at) VALUES (?, ?, ?, '', ?, CURRENT_TIMESTAMP)", (f"{org}-{role}", org, role, is_owner))
-    for _ in range(2):
-        migrate("upgrade", "head")
-    with sqlite3.connect(database) as connection:
+
+    def assert_owner_grants(connection):
         permission_ids = dict(connection.execute("SELECT organization_id, id FROM permissions WHERE key = 'mud-cost:opening-stock-update'"))
         assert set(permission_ids) == {"one", "two"}
         # Later migrations backfill their own owner capabilities too (for example the
@@ -93,8 +95,16 @@ def test_opening_stock_permission_migration_grants_only_owners(tmp_path):
         assert mud_assignments == {
             (f"{org}-owner", permission_ids[org]) for org in ("one", "two")
         }
+
+    for _ in range(2):
+        migrate("upgrade", "a7b3c9d21e60")
+    with sqlite3.connect(database) as connection:
+        assert_owner_grants(connection)
     migrate("downgrade", "c4a7e1b93d52")
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT COUNT(*) FROM permissions WHERE key = 'mud-cost:opening-stock-update'").fetchone()[0] == 0
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
     migrate("upgrade", "head")
+    with sqlite3.connect(database) as connection:
+        assert_owner_grants(connection)
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []

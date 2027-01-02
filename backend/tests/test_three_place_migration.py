@@ -11,7 +11,8 @@ PREVIOUS = 'b4d621f389aa'
 REVISION = 'c1d9e5a4f702'
 
 
-def test_legacy_rounding_positive_preflight_and_downgrade(tmp_path):
+@pytest.mark.parametrize("target", [REVISION, "head"], ids=["round-trip", "forward"])
+def test_legacy_rounding_positive_preflight_and_downgrade(tmp_path, target):
     path = tmp_path / 'legacy.sqlite3'
     env = {**os.environ, 'DATABASE_URL': f'sqlite:///{path}'}
 
@@ -56,7 +57,7 @@ def test_legacy_rounding_positive_preflight_and_downgrade(tmp_path):
         db.execute("UPDATE invoice_payment_term_splits SET percentage=0.001 WHERE id='split'")
         db.execute("UPDATE invoice_payment_term_splits SET percentage=99.999 WHERE id='split-rest'")
 
-    applied = migrate('upgrade', 'head')
+    applied = migrate('upgrade', target)
     assert applied.returncode == 0, applied.stderr
     with sqlite3.connect(path) as db:
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
@@ -73,6 +74,10 @@ def test_legacy_rounding_positive_preflight_and_downgrade(tmp_path):
         with pytest.raises(sqlite3.IntegrityError):
             db.execute("INSERT INTO services (id,organization_id,service_code,service_name,service_category,provider_type,created_at,updated_at) VALUES ('second','org','SVC2','mud logging','Drilling Services','In House Services',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
         assert 'source_activity_code' in {row[1] for row in db.execute('PRAGMA table_info(ops_activity_blocks)')}
+
+    # The later independent-review migration intentionally blocks rollback.
+    if target == "head":
+        return
 
     undone = migrate('downgrade', PREVIOUS)
     assert undone.returncode == 0, undone.stderr

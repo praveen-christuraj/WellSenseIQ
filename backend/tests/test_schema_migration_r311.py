@@ -157,7 +157,7 @@ def test_sqlite_occurrence_downgrade_preserves_legacy_rows_and_constraints(tmp_p
     try:
         migrate("f3a9c1e24b78")
         ids = _seed_legacy_database(engine)
-        migrate("head")
+        migrate("d91c6e3b104a")
         with engine.begin() as connection:
             connection.execute(sa.text(
                 "INSERT INTO ops_plan_versions (id, organization_id, well_id, scope, version_no, label, basis, "

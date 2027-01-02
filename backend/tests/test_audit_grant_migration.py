@@ -6,11 +6,14 @@ import sqlite3
 import subprocess
 import sys
 
+import pytest
+
 
 PREVIOUS_HEAD = "f1d7a4c95b23"  # pragma: allowlist secret - Alembic parent revision ID.
 
 
-def test_audit_grant_migration_preserves_users_passwords_and_audit_rows(tmp_path):
+@pytest.mark.parametrize("target", ["f2a6c8d41e07", "head"], ids=["round-trip", "forward"])
+def test_audit_grant_migration_preserves_users_passwords_and_audit_rows(tmp_path, target):
     database = tmp_path / "audit-grants.sqlite3"
     environment = {**os.environ, "DATABASE_URL": f"sqlite:///{database}"}
     backend = Path(__file__).resolve().parents[1]
@@ -49,7 +52,7 @@ def test_audit_grant_migration_preserves_users_passwords_and_audit_rows(tmp_path
             "FROM users JOIN audit_logs ON audit_logs.actor_user_id = users.id"
         ).fetchall()
 
-    migrate("upgrade", "head")
+    migrate("upgrade", target)
     with sqlite3.connect(database) as connection:
         after = connection.execute(
             "SELECT users.id, users.password_hash, users.token_version, audit_logs.summary "
@@ -59,6 +62,10 @@ def test_audit_grant_migration_preserves_users_passwords_and_audit_rows(tmp_path
         assert connection.execute("SELECT COUNT(*) FROM organizations").fetchone() == (1,)
         assert connection.execute("SELECT COUNT(*) FROM users").fetchone() == (1,)
         assert connection.execute("SELECT COUNT(*) FROM audit_logs").fetchone() == (1,)
+
+    # The later independent-review migration intentionally blocks rollback.
+    if target == "head":
+        return
 
     migrate("downgrade", PREVIOUS_HEAD)
     with sqlite3.connect(database) as connection:

@@ -14,8 +14,11 @@ def test_scoped_configuration_migration_preserves_legacy_plans_and_afes(tmp_path
     backend = Path(__file__).resolve().parents[1]
 
     def migrate(target, op="upgrade"):
-        subprocess.run([sys.executable, "-m", "alembic", op, target], cwd=backend,
-                       env=environment, check=True, capture_output=True, text=True)
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", op, target], cwd=backend,
+            env=environment, capture_output=True, text=True,
+        )
+        assert result.returncode == 0, result.stderr
 
     migrate("e2664cd07e88")
     with sqlite3.connect(database) as connection:
@@ -34,8 +37,8 @@ def test_scoped_configuration_migration_preserves_legacy_plans_and_afes(tmp_path
         )
         for identity, afe_type in (("drilling", "Drilling"), ("completion", "Completion")):
             connection.execute("INSERT INTO afes (id, organization_id, rig_id, well_id, afe_code, afe_name, afe_type, created_at, updated_at) VALUES (?, 'org', 'rig', 'well', ?, 'Existing AFE', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", (identity, identity, afe_type))
-    migrate("head")
-    # Cross the occurrence-identity revisions regardless of what sits at head.
+    migrate("d91c6e3b104a")
+    # Round-trip occurrence identity through survey branching before upgrading to head.
     migrate("b41f7c9d2e63", op="downgrade")
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT version_num FROM alembic_version").fetchall() == [("b41f7c9d2e63",)]

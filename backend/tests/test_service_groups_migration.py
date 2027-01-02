@@ -89,10 +89,7 @@ def test_service_group_migration_backfills_legacy_master_data_and_daily_snapshot
             "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
         )
 
-    migrate("head")
-    migrate("head")  # Re-running the head must be a no-op.
-
-    with sqlite3.connect(database) as connection:
+    def assert_service_groups(connection):
         connection.execute("PRAGMA foreign_keys=ON")
         assert connection.execute("SELECT service_group FROM services WHERE id = 'service'").fetchone() == ("Miscellaneous Services",)
         assert connection.execute("SELECT service_group FROM daily_cost_baseline_budget_lines WHERE id = 'service-budget'").fetchone() == ("Miscellaneous Services",)
@@ -108,6 +105,12 @@ def test_service_group_migration_backfills_legacy_master_data_and_daily_snapshot
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'uq_services_org_name_ci'"
         ).fetchone() == ("uq_services_org_name_ci",)
+
+    migrate("b4d8e2c91a70")
+    migrate("b4d8e2c91a70")  # Re-running the revision must be a no-op.
+
+    with sqlite3.connect(database) as connection:
+        assert_service_groups(connection)
 
     downgraded = subprocess.run(
         [sys.executable, "-m", "alembic", "downgrade", PREVIOUS],
@@ -128,10 +131,10 @@ def test_service_group_migration_backfills_legacy_master_data_and_daily_snapshot
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
     migrate("head")
+    migrate("head")
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT COUNT(*) FROM services").fetchone()[0] == 1
-        assert connection.execute("SELECT service_group FROM services").fetchone() == ("Miscellaneous Services",)
-        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert_service_groups(connection)
 
 
 def test_service_group_taxonomy_is_the_reported_order():

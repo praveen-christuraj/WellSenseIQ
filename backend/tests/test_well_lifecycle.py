@@ -614,8 +614,7 @@ def test_migration_moves_final_review_to_the_well_ladder_and_grants_rollback(tmp
             [("r-planner", "p-update"), ("r-planner", "p-read"), ("r-viewer", "p-read")],
         )
 
-    migrate("head")
-    with closing(sqlite3.connect(database)) as connection, connection:
+    def assert_lifecycle(connection):
         assert wells(connection) == {
             "W-PLAN": ("upcoming", "draft", "upcoming", "draft"),
             # Signed off but never started: still upcoming, on a configured plan.
@@ -643,6 +642,10 @@ def test_migration_moves_final_review_to_the_well_ladder_and_grants_rollback(tmp
             with pytest.raises(sqlite3.IntegrityError):
                 connection.execute(invalid)
 
+    migrate("e1b4f7a92c35")
+    with closing(sqlite3.connect(database)) as connection, connection:
+        assert_lifecycle(connection)
+
     # Downgrade the lifecycle migration itself: `-1` would only step back over the
     # migration that happens to sit above it, so name the revision it revises.
     migrate("d7e3a91c4f60", op="downgrade")
@@ -657,7 +660,7 @@ def test_migration_moves_final_review_to_the_well_ladder_and_grants_rollback(tmp
         assert connection.execute("SELECT COUNT(*) FROM permissions WHERE key = 'rig-well:rollback'").fetchone() == (0,)
     migrate("head")
     with closing(sqlite3.connect(database)) as connection, connection:
-        assert wells(connection)["W-REVIEW"] == ("final_review", "completed", "final_review", "completed")
+        assert_lifecycle(connection)
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
