@@ -40,3 +40,15 @@ Artifact downloads from this environment returned 403. Use the subsequent run's 
 | PostgreSQL | 0 | 0 | 01df3235b9b24888bcc81e9ebe305f4a0eedcb9fec0816c27ee0e845433aabfc |
 
 The freshness check blocked release on January 2. Both GHCR and Docker Hub served the same December 31 database layer with a January 1 refresh deadline. Track [upstream issue 731](https://github.com/aquasecurity/trivy-db/issues/731). Rerun the entire workflow on the release SHA when the publisher restores updates. Do not edit timestamps or waive stale results. The check now runs at the end so runtime evidence can still be collected. An independent Grype check uses a checksum-pinned scanner with its own age validation and scans the three local image IDs. Its findings are separate evidence. Both scanners must pass.
+
+## Independent cross-check
+
+[Run 53300870094](https://github.com/praveen-christuraj/WellSenseIQ/actions/runs/53300870094) on 9e9cce6 passed hosted builds, all three Trivy fixable gates, runtime checks and HTTPS checks. It failed both Grype and the Trivy freshness gate. Grype's database was built January 2 at 06:18 UTC.
+
+| Grype image | High | Critical | With a listed fix |
+| --- | ---: | ---: | ---: |
+| API | 39 | 4 | 0 |
+| Web | 20 | 0 | 0 |
+| PostgreSQL | 43 | 0 | 38 |
+
+Do not combine these values with Trivy. Resolve the PostgreSQL package matches before sign-off. A different package catalog, distribution advisory status and component detection can produce different results. Review individual matches. The follow-up workflow includes package/version details for critical and fixable high findings in its annotations.

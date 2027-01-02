@@ -263,7 +263,7 @@ jobs:
             "$scanner" "docker:$image_id" -o json > "grype-$name.json"
           done
           python3 - <<'PY'
-          import json, pathlib
+          import json, pathlib, re
           from collections import Counter
           def load(name):
               return json.loads(pathlib.Path(f"grype-{name}.json").read_text())
@@ -276,7 +276,14 @@ jobs:
               fixes = [v for v in issues if v["fix"]["state"] == "fixed"]
               if fixes:
                   blocked.append(image)
-              print(f"::notice title=Grype {image}::DB {built} high={counts['High']} critical={counts['Critical']} with_fix={len(fixes)}")
+              details = set()
+              for match in matches:
+                  issue, pkg = match["vulnerability"], match["artifact"]
+                  if issue["severity"] == "Critical" or (issue["severity"] == "High" and issue["fix"]["state"] == "fixed"):
+                      versions = ",".join(issue["fix"]["versions"] or [])
+                      details.add(f"{pkg['name']}@{pkg['version']} {issue['id']} -> {versions or 'no-fix'}")
+              summary = re.sub(r"[^A-Za-z0-9_.:@,+ /|>=-]", "_", " | ".join(sorted(details)))[:5000]
+              print(f"::notice title=Grype {image}::DB {built} high={counts['High']} critical={counts['Critical']} with_fix={len(fixes)} {summary}")
           if blocked:
               raise SystemExit(f"Fixable Grype findings in {blocked}")
           PY
