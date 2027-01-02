@@ -125,7 +125,8 @@ jobs:
     env:
       COMPOSE_FILE: docker-compose.yml:docker-compose.security.yml
       ALPINE_MIRROR: ${{ vars.ALPINE_MIRROR || 'https://dl-cdn.alpinelinux.org/alpine' }}
-    needs: [secret-scan, backend, frontend]
+    # Run alongside the full test suites. All four jobs must pass for release.
+    needs: [secret-scan]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -171,6 +172,20 @@ jobs:
           format: json
           output: postgres-vulnerabilities.json
           ignore-unfixed: false
+      - name: Match inventories to built images and retain advisory timestamps
+        run: |
+          cp .cache/trivy/db/metadata.json trivy-database.json
+          python3 - <<'PY'
+          import json, pathlib
+          from collections import Counter
+          for image in ("api", "web", "postgres"):
+              expected = pathlib.Path(f"{image}-image-identifier.txt").read_text().split()[0]
+              report = json.loads(pathlib.Path(f"{image}-vulnerabilities.json").read_text())
+              if report["Metadata"]["ImageID"] != expected or not report["Results"]:
+                  raise SystemExit(f"Missing or mismatched {image} inventory")
+              findings = [v for r in report["Results"] for v in r.get("Vulnerabilities", [])]
+              print(image, expected, Counter(v["Severity"] for v in findings))
+          PY
       - name: Scan API image for high and critical vulnerabilities
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
@@ -207,6 +222,8 @@ jobs:
             grep -Eq "^CapEff:[[:space:]]+0+$" /proc/1/status
           '
           test "$(docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" exec -T api id -u)" -ne 0
+          docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" exec -T api \
+            python -c "import importlib.util, psycopg, zlib; assert importlib.util.find_spec('_sqlite3') is None"
           test "$(docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" exec -T web id -u)" -ne 0
           docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" exec -T web nginx -t
           curl --fail --silent http://127.0.0.1:8080/api/health
@@ -242,6 +259,7 @@ jobs:
           path: |
             *-image-identifier.txt
             *-vulnerabilities.json
+            trivy-database.json
           retention-days: 14
       - name: Stop the disposable stack without deleting volumes
         if: always()

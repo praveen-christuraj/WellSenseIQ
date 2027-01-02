@@ -14,3 +14,9 @@ services:
     build:
       args:
         ALPINE_MIRROR: ${ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
+  api:
+    build:
+      target: postgres-runtime
+  migrate:
+    build:
+      target: postgres-runtime
