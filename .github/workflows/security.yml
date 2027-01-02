@@ -172,10 +172,10 @@ jobs:
           format: json
           output: postgres-vulnerabilities.json
           ignore-unfixed: false
-      - name: Match inventories to built images and retain advisory timestamps
+      - name: Retain advisory timestamps
+        id: inventory
         run: |
           cp .cache/trivy/db/metadata.json trivy-database.json
-          python3 scripts/verify-container-reports.py
       - name: Scan API image for high and critical vulnerabilities
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
@@ -242,6 +242,47 @@ jobs:
             --head "http://$origin/" | tr -d '\r')
           echo "$headers" | grep -Eiq '^Strict-Transport-Security: max-age=31536000; includeSubDomains$'
           echo "$headers" | grep -Eiq '^Content-Security-Policy: .*; upgrade-insecure-requests(;|$)'
+      - name: Cross-check local images with an independent Grype database
+        env:
+          GRYPE_DB_VALIDATE_AGE: "true"
+          GRYPE_DB_MAX_ALLOWED_BUILT_AGE: 48h
+          GRYPE_CHECK_FOR_APP_UPDATE: "false"
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/grype.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/anchore/grype/releases/download/v0.124.0/grype_0.124.0_linux_amd64.tar.gz -o "$archive"
+          echo "eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" grype
+          scanner="$RUNNER_TEMP/grype"
+          "$scanner" db update
+          "$scanner" db status -o json > grype-database.json
+          export GRYPE_DB_AUTO_UPDATE=false
+          for name in api web postgres; do
+            read -r image_id rest < "$name-image-identifier.txt"
+            "$scanner" "docker:$image_id" -o json > "grype-$name.json"
+          done
+          python3 - <<'PY'
+          import json, pathlib
+          from collections import Counter
+          def load(name):
+              return json.loads(pathlib.Path(f"grype-{name}.json").read_text())
+          built = load("database")["built"]
+          blocked = []
+          for image in ("api", "web", "postgres"):
+              matches = load(image)["matches"]
+              issues = [m["vulnerability"] for m in matches if m["vulnerability"]["severity"] in ("Critical", "High")]
+              counts = Counter(v["severity"] for v in issues)
+              fixes = [v for v in issues if v["fix"]["state"] == "fixed"]
+              if fixes:
+                  blocked.append(image)
+              print(f"::notice title=Grype {image}::DB {built} high={counts['High']} critical={counts['Critical']} with_fix={len(fixes)}")
+          if blocked:
+              raise SystemExit(f"Fixable Grype findings in {blocked}")
+          PY
+      - name: Require current Trivy evidence before release
+        if: always() && steps.inventory.outcome == 'success'
+        run: python3 scripts/verify-container-reports.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -250,6 +291,7 @@ jobs:
             *-image-identifier.txt
             *-vulnerabilities.json
             trivy-database.json
+            grype-*.json
           retention-days: 14
       - name: Stop the disposable stack without deleting volumes
         if: always()

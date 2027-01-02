@@ -28,3 +28,15 @@ The remaining local critical match CVE-2023-45853 concerns MiniZip. The installe
 [Hosted run 53300004338](https://github.com/praveen-christuraj/WellSenseIQ/actions/runs/53300004338) for 1955348 succeeded on all three image builds, inventory identity checks, fixable HIGH/CRITICAL scans, stack startup, non-root runtime checks, API entrypoint, Nginx configuration, HTTP controls, HTTPS header checks, artifact upload and stack shutdown. This resolves the local Alpine download obstacle for the hosted build. The frontend and secret jobs passed. The full backend suite was running when these results were recorded.
 
 Artifact downloads from this environment returned 403. Use the subsequent run's container check annotations for counts, timestamps and IDs. Download the full artifact on an authorized runner and run `python3 /path/to/repo/scripts/verify-container-reports.py` from its extracted directory. Match the workflow SHA to every report tag before using the results. Keep each scan associated with its own build. An advisory with no available vendor fix can remain present after the CI gate passes.
+
+## Hosted counts and external blocker
+
+[Run 53300422670](https://github.com/praveen-christuraj/WellSenseIQ/actions/runs/53300422670) on eb1bbfd rebuilt the three images. Check annotations verified these high/critical results using the expired Trivy snapshot. No listed fix remained among those matches.
+
+| Image | High | Critical | Image ID (sha256) |
+| --- | ---: | ---: | --- |
+| API | 12 | 1 | 7b2fa4471e685bfc61edcfb2f8d550b6987d3102f9678bb0ce8b0bb3a24fc86e |
+| Web | 0 | 0 | bf95c6b13cf09988beed362c6a261435a1fb03f1fc6028ae3699e6696824238d |
+| PostgreSQL | 0 | 0 | 01df3235b9b24888bcc81e9ebe305f4a0eedcb9fec0816c27ee0e845433aabfc |
+
+The freshness check blocked release on January 2. Both GHCR and Docker Hub served the same December 31 database layer with a January 1 refresh deadline. Track [upstream issue 731](https://github.com/aquasecurity/trivy-db/issues/731). Rerun the entire workflow on the release SHA when the publisher restores updates. Do not edit timestamps or waive stale results. The check now runs at the end so runtime evidence can still be collected. An independent Grype check uses a checksum-pinned scanner with its own age validation and scans the three local image IDs. Its findings are separate evidence. Both scanners must pass.
