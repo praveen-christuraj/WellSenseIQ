@@ -1090,3 +1090,7 @@ Use WAT end-of-day cutoffs for explicitly dated plan and SOW queries. Key progre
 A late MH proposal copies the previous approved PH grid, including signed days, rather than reconstructing the carried phases from configuration. Approval separately checks the signed before-side, carried after-side, physical path and occurrence identities, depth ranges and configuration update times. A changed physical grid still requires a fresh proposal. A signed plan referenced as the base of another approved plan cannot be voided. Apply a successor revision.
 
 For dated drilling reports before the first approval, use that revision's before-side to exclude later wellbores published into configuration. Dashboard section costs are recorded by master section. Combine repeated occurrences within the scope before joining those costs, retaining the individual occurrences in engineering and SOW records. Undated cost report exports include the current WAT cost day. See docs/reviews/plan-sow-batch-verification.md for the release checks and boundaries.
+
+## Stage 7 container builds
+
+Use docker-compose.security.yml after the base Compose file for the hardened PostgreSQL 18.6 candidate. Only the release target applies Alpine fixes. Check volume permissions for postgres UID 70 before rollout. See docs/reviews/security-follow-up/STAGE-7-CONTAINERS.md for pending image verification and rollback.

@@ -122,6 +122,9 @@ jobs:
         working-directory: frontend
 
   containers:
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.security.yml
+      ALPINE_MIRROR: ${{ vars.ALPINE_MIRROR || 'https://dl-cdn.alpinelinux.org/alpine' }}
     needs: [secret-scan, backend, frontend]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -138,7 +141,36 @@ jobs:
           path.chmod(0o600)
           PY
       - name: Build pinned images
-        run: docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" build
+        run: docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" build --pull --no-cache api web db
+      - name: Record built image identifiers
+        run: |
+          docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "wellcostiq-api:ci-$GITHUB_SHA" > api-image-identifier.txt
+          docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "wellcostiq-web:ci-$GITHUB_SHA" > web-image-identifier.txt
+          docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "wellcostiq-postgres:18.6-ci-$GITHUB_SHA" > postgres-image-identifier.txt
+      - name: Retain full api vulnerability inventory including unfixed findings
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          image-ref: wellcostiq-api:ci-${{ github.sha }}
+          scanners: vuln
+          format: json
+          output: api-vulnerabilities.json
+          ignore-unfixed: false
+      - name: Retain full web vulnerability inventory including unfixed findings
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          image-ref: wellcostiq-web:ci-${{ github.sha }}
+          scanners: vuln
+          format: json
+          output: web-vulnerabilities.json
+          ignore-unfixed: false
+      - name: Retain full postgres vulnerability inventory including unfixed findings
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          image-ref: wellcostiq-postgres:18.6-ci-${{ github.sha }}
+          scanners: vuln
+          format: json
+          output: postgres-vulnerabilities.json
+          ignore-unfixed: false
       - name: Scan API image for high and critical vulnerabilities
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
@@ -155,10 +187,25 @@ jobs:
           exit-code: '1'
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+      - name: Scan PostgreSQL image for high and critical vulnerabilities
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          image-ref: wellcostiq-postgres:18.6-ci-${{ github.sha }}
+          format: table
+          exit-code: '1'
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
       - name: Start the isolated stack
-        run: docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" up -d --wait --wait-timeout 180
+        run: docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" up --no-build --pull never -d --wait --wait-timeout 180
       - name: Verify non-root runtimes and Nginx configuration
         run: |
+          docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" exec -T db sh -ec '
+            test "$(id -u)" = "$(id -u postgres)"
+            test "$(id -u)" -ne 0
+            test ! -e /usr/local/bin/gosu
+            test "$(postgres --version)" = "postgres (PostgreSQL) 18.6"
+            grep -Eq "^CapEff:[[:space:]]+0+$" /proc/1/status
+          '
           test "$(docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" exec -T api id -u)" -ne 0
           test "$(docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" exec -T web id -u)" -ne 0
           docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" exec -T web nginx -t
@@ -177,7 +224,7 @@ jobs:
         run: docker run --rm --entrypoint sh "wellcostiq-api:ci-$GITHUB_SHA" -c 'test -x /app/start-hosted.sh && head -n 1 /app/start-hosted.sh'
       - name: Verify HTTPS-only web headers in a dedicated build
         run: |
-          docker build -f frontend/Dockerfile --build-arg NGINX_HTTPS_ENABLED=true -t wellcostiq-web:https-check frontend
+          docker build -f frontend/Dockerfile --build-arg ALPINE_MIRROR --build-arg NGINX_HTTPS_ENABLED=true -t wellcostiq-web:https-check frontend
           # The TLS proxy terminates HTTPS externally. Probe the origin's actual
           # response over loopback. Static files need no live API upstream.
           container=$(docker run -d --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev \
@@ -188,15 +235,13 @@ jobs:
             --head "http://$origin/" | tr -d '\r')
           echo "$headers" | grep -Eiq '^Strict-Transport-Security: max-age=31536000; includeSubDomains$'
           echo "$headers" | grep -Eiq '^Content-Security-Policy: .*; upgrade-insecure-requests(;|$)'
-      - name: Record built image identifiers
-        run: |
-          docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "wellcostiq-api:ci-$GITHUB_SHA" > api-image-identifier.txt
-          docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "wellcostiq-web:ci-$GITHUB_SHA" > web-image-identifier.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: container-identifiers
-          path: '*-image-identifier.txt'
+          path: |
+            *-image-identifier.txt
+            *-vulnerabilities.json
           retention-days: 14
       - name: Stop the disposable stack without deleting volumes
         if: always()

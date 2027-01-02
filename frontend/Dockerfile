@@ -11,13 +11,23 @@ RUN --mount=type=secret,id=proxy_ca,uid=1000,gid=1000,mode=0400 \
 COPY --chown=node:node --chmod=0755 . ./
 RUN npm run build
 
-FROM nginx:1.31-alpine3.24@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8 AS runtime
+FROM nginx:1.31-alpine3.24@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8 AS patched
 # High port and writable temporary files allow a non-root, read-only runtime.
+ARG ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine
 RUN --mount=type=secret,id=proxy_ca \
     set -eu; \
     if [ -f /run/secrets/proxy_ca ]; then export SSL_CERT_FILE=/run/secrets/proxy_ca; fi; \
-    apk upgrade --no-cache; \
+    case "$ALPINE_MIRROR" in *[!a-zA-Z0-9./:_-]*) exit 1;; esac; \
+    echo "$ALPINE_MIRROR" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)*$'; \
+    printf '%s/v3.24/main\n%s/v3.24/community\n' "$ALPINE_MIRROR" "$ALPINE_MIRROR" > /tmp/alpine-repos; \
+    apk --repositories-file /tmp/alpine-repos upgrade --no-cache; \
+    rm /tmp/alpine-repos; \
+    for dependency in 'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35' 'ssl_client>=1.37.0-r35'; do \
+        apk --no-network info -e "$dependency" >/dev/null || { echo "Missing security update $dependency" >&2; exit 1; }; \
+    done; \
     sed -i '/^user[[:space:]]/d; s@^pid[[:space:]].*;@pid /tmp/nginx.pid;@' /etc/nginx/nginx.conf
+
+FROM patched AS runtime
 COPY --chmod=0644 proxy_params_wcp.conf /etc/nginx/proxy_params_wcp.conf
 COPY --chmod=0644 nginx.conf /etc/nginx/conf.d/default.conf
 # The API upstream is a separate include so the load-balanced stack can replace
