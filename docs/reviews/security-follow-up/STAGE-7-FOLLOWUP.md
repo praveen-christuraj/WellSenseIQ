@@ -52,3 +52,11 @@ The freshness check blocked release on January 2. Both GHCR and Docker Hub serve
 | PostgreSQL | 43 | 0 | 38 |
 
 Do not combine these values with Trivy. Resolve the PostgreSQL package matches before sign-off. A different package catalog, distribution advisory status and component detection can produce different results. Review individual matches. The follow-up workflow includes package/version details for critical and fixable high findings in its annotations.
+
+## Decision required before further remediation
+
+[Run 53301583472](https://github.com/praveen-christuraj/WellSenseIQ/actions/runs/53301583472) on 373bc9c reproduced the counts. [Priority register](STAGE-7-PRIORITY.csv) covers all 38 fixable high and four critical Grype package matches from job annotations. It excludes other unfixed high matches. Full artifacts require an authorized download outside this restricted network.
+
+Every fixable match identifies postgresql 18.6 and lists 18.7 in the 18 series. No Alpine library upgrade can change this server version. The official postgres:18.7-alpine3.24 manifest resolved to sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df during review. No change to the approved database version was made. Review vendor applicability against the PostgreSQL 18.7 release notes. Obtain explicit approval before changing the pin.
+
+The four API critical matches concern three advisory IDs. CVE-2026-5450 appears against libc-bin and libc6. CVE-2026-151128 and CVE-2026-151129 concern perl-base. Grype lists no fix. Retain the separate Trivy zlib review. Avoid removing essential Debian packages or mixing distribution repositories. Require supported updates or documented IT disposition.
