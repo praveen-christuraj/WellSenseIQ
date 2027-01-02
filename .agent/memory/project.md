@@ -1,5 +1,9 @@
 # Durable project memory
 
+## Unplanned Daily Cost precision
+
+Revision `b74d2c1e905f` checks all four unplanned totals and metre endpoints before changing storage to NUMERIC(28,3). Stop on excess precision and follow `docs/reviews/security-follow-up/STAGE-6D-DAILY-COST.md`. Preserve exact path conversions and source-rate snapshots separately.
+
 ## Historical migration tests
 
 Exercise reversible migrations at their named revisions and check populated upgrades to the current head separately. Revision `b53a78f42e1d` refuses to discard independent approval evidence. Keep that refusal and the plan and SOW funding safeguards under test. Use disposable databases for these checks.

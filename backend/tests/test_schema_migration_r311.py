@@ -273,6 +273,20 @@ def test_f01_upgrade_reaches_one_head_and_is_idempotent(migrated_database):
         applied = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar()
     assert applied == head
 
+    # Model-only precision checks cannot detect a different type in Alembic.
+    from app.core.database import Base
+    import app.models  # noqa: F401
+
+    inspector = sa.inspect(engine)
+    for name, fields in {
+        "daily_cost_entries": ("unplanned_services_total", "unplanned_consumables_total"),
+        "daily_cost_unplanned_sections": ("from_depth", "to_depth"),
+    }.items():
+        actual = {column["name"]: column["type"] for column in inspector.get_columns(name)}
+        for field in fields:
+            model = Base.metadata.tables[name].c[field].type
+            assert (actual[field].precision, actual[field].scale) == (model.precision, model.scale) == (28, 3)
+
     if engine.dialect.name == "postgresql":
         with engine.connect() as conn:
             version_num = conn.execute(sa.text("SHOW server_version_num")).scalar()

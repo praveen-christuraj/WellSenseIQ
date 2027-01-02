@@ -1718,8 +1718,8 @@ class DailyCostUnplannedSectionIn(_Strict):
     scope: Literal["drilling", "completion"]
     hole_section_id: str = Field(min_length=1, max_length=36)
     phase_ids: list[str] = Field(default_factory=list, max_length=50)
-    from_depth: Decimal | None = Field(default=None, ge=0)
-    to_depth: Decimal | None = Field(default=None, ge=0)
+    from_depth: Decimal3 | None = Field(default=None, ge=0)
+    to_depth: Decimal3 | None = Field(default=None, ge=0)
     reason: str = Field(min_length=3, max_length=500)
 
 
@@ -1727,8 +1727,8 @@ class DailyCostUnplannedSectionUpdate(_Strict):
     """Editable fields. The hole section and scope are fixed once declared."""
 
     phase_ids: list[str] = Field(default_factory=list, max_length=50)
-    from_depth: Decimal | None = Field(default=None, ge=0)
-    to_depth: Decimal | None = Field(default=None, ge=0)
+    from_depth: Decimal3 | None = Field(default=None, ge=0)
+    to_depth: Decimal3 | None = Field(default=None, ge=0)
     reason: str = Field(min_length=3, max_length=500)
 
 

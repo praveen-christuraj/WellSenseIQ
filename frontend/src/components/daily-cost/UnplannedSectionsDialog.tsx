@@ -123,6 +123,11 @@ export function UnplannedSectionsDialog({ open, onClose, reference, wellId, scop
   const validate = (): string => {
     if (editing === 'new' && !form.holeSectionId) return 'Choose the hole section drilled outside the plan.'
     if (form.reason.trim().length < REASON_MIN) return `Give a reason of at least ${REASON_MIN} characters; it is shown on the sheet and in reports.`
+    for (const depth of [form.fromDepth, form.toDepth]) {
+      if (depth && !/^(?:\d+(?:\.\d{0,3}0*)?|\.\d{1,3}0*)$/.test(depth)) {
+        return 'Enter non-negative depths in metres with up to three decimal places.'
+      }
+    }
     if (form.fromDepth && form.toDepth && Number(form.toDepth) < Number(form.fromDepth)) return 'To depth cannot be shallower than from depth.'
     return ''
   }
@@ -296,8 +301,10 @@ export function UnplannedSectionsDialog({ open, onClose, reference, wellId, scop
             </TextField>
             <Stack direction="row" gap={1.5}>
               <TextField label="From depth (m)" type="number" size="small" fullWidth value={form.fromDepth}
+                inputProps={{ min: 0, step: 0.001 }}
                 onChange={event => setForm(current => ({ ...current, fromDepth: event.target.value }))} />
               <TextField label="To depth (m)" type="number" size="small" fullWidth value={form.toDepth}
+                inputProps={{ min: 0, step: 0.001 }}
                 onChange={event => setForm(current => ({ ...current, toDepth: event.target.value }))} />
             </Stack>
             <TextField
