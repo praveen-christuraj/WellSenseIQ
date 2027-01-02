@@ -511,7 +511,7 @@ def test_f09_late_mh_requires_a_real_approved_revision():
         headers = login(client)
         approver = login(client, email="approver@example.com")
         master = _master_data(client, headers)
-        well, _config, _ph = _ph_well(client, headers, master)
+        well, config, _ph = _ph_well(client, headers, master)
 
         def attempt(reference):
             return client.post(
@@ -537,19 +537,30 @@ def test_f09_late_mh_requires_a_real_approved_revision():
         assert attempt(pending["id"]).status_code == 409
 
         # An approved revision that does not add an MH is not authority.
-        unrelated = _adjustment(client, headers, well["id"], master, adds_path_type=None)
-        client.post(f"/api/v1/rig-well/plan-adjustments/{unrelated['id']}/approve",
-                    headers=approver, json={"remarks": "approved"})
+        # A duration-only revision must retain both live PH occurrences.
+        # Dropping one or omitting its identity would invalidate the later MH baseline.
+        pilot = []
+        for index, (key, start, end) in enumerate([("hole_a", 0, 1000), ("hole_b", 1000, 3000)]):
+            original = config["sections"][index]
+            section = _section(master, key, start, end, path_id=original["path_id"], days="4")
+            section["section_instance_id"] = original["instance_id"]
+            pilot.append(section)
+        unrelated = _post(client, f"/api/v1/rig-well/wells/{well['id']}/plan-adjustments", headers, {
+            "configuration_scope": "drilling", "reason": "Reduce pilot duration", "sections": pilot,
+        })
+        signed = _post(client, f"/api/v1/rig-well/plan-adjustments/{unrelated['id']}/approve",
+                       approver, {"remarks": "approved"}, status=200)
+        assert Decimal(signed["planned_days_after"]) == 8
         unrelated_attempt = attempt(unrelated["id"])
         assert unrelated_attempt.status_code == 422
         assert "does not add a Main Hole" in unrelated_attempt.json()["detail"]
 
         # The matching approved revision activates the MH exactly once.
         revision = _adjustment(client, headers, well["id"], master)
-        assert client.post(
-            f"/api/v1/rig-well/plan-adjustments/{revision['id']}/approve",
-            headers=approver, json={"remarks": "approved"},
-        ).status_code == 200
+        approved = _post(client, f"/api/v1/rig-well/plan-adjustments/{revision['id']}/approve",
+                         approver, {"remarks": "approved"}, status=200)
+        assert Decimal(approved["planned_days_before"]) == 8
+        assert Decimal(approved["planned_days_after"]) == 13
         added = attempt(revision["id"])
         replay = attempt(revision["id"])
         assert added.status_code == replay.status_code == 201

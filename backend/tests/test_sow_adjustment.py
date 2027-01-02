@@ -930,7 +930,7 @@ def test_batch4_funded_occurrence_pricing_and_history(both):
         assert Decimal(history[0]["after"]["summary"]["total"]) == expected
 
 
-def test_batch4_sidetrack_assignment_boundaries_and_unmapped_repeats():
+def test_batch4_sidetrack_assignment_boundaries_and_unmapped_repeats(request):
     from types import SimpleNamespace as Row
     from sqlalchemy import select
     from app.models import Afe
@@ -946,6 +946,17 @@ def test_batch4_sidetrack_assignment_boundaries_and_unmapped_repeats():
         with SessionLocal.begin() as db:
             mh, main = _funding_path(db, well, "MH", hole, number=92)
             st, branch = _funding_path(db, well, "ST", hole, number=93, parent=mh)
+
+        def detach_test_sidetrack():
+            # SQLite checks the self-referencing RESTRICT key even during DROP TABLE.
+            # Release just this fixture's link after all funding assertions.
+            from app.models.drilling_path import WellDrillingPath
+
+            with SessionLocal.begin() as db:
+                db.get(WellDrillingPath, st).parent_path_id = None
+
+        if engine.dialect.name == "sqlite":
+            request.addfinalizer(detach_test_sidetrack)
         assert _stage_funding(client, headers, afe, st).status_code == 200
         _approve_afe(client, headers, afe)
 

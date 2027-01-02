@@ -1,7 +1,7 @@
 """Standalone unittest suite for Well Operations hours accounting, workflow & UX fixes.
 
 Run from repo root without pytest:
-    PYTHONPATH=backend .venv/bin/python -m unittest discover -s backend/checks -p "*unittest.py" -v
+    PYTHONPATH=backend python -m unittest discover -s backend/checks -p "*unittest.py" -v
 """
 
 from __future__ import annotations
@@ -271,8 +271,10 @@ class DomainAccountingTests(unittest.TestCase):
 
     def test_contracts_version_inventory_and_zero_json_cols(self):
         api_ts = (REPO_ROOT / "frontend/src/lib/api.ts").read_text(encoding="utf-8")
-        self.assertEqual(API_VERSION, "0.44.0")
-        self.assertIn("REQUIRED_API_VERSION = '0.44.0'", api_ts)
+        # Hours accounting shipped in 0.44.0. Later releases still need matching contracts.
+        self.assertRegex(API_VERSION, r"^\d+\.\d+\.\d+$")
+        self.assertGreaterEqual(tuple(map(int, API_VERSION.split("."))), (0, 44, 0))
+        self.assertIn(f"export const REQUIRED_API_VERSION = '{API_VERSION}'", api_ts.splitlines())
 
         inv = json.loads((REPO_ROOT / "docs/SECURITY_ROUTE_INVENTORY.json").read_text(encoding="utf-8"))
         self.assertEqual(inv.get("violations", []), [])
@@ -286,9 +288,8 @@ class DomainAccountingTests(unittest.TestCase):
     def test_alembic_round_trip_and_clamp(self):
         scratch = _TMP_DIR / "alembic_rt.sqlite3"
         env = {**os.environ, "DATABASE_URL": f"sqlite:///{scratch}"}
-        alembic_bin = str(REPO_ROOT / ".venv/bin/alembic")
         for args in (["upgrade", "head"], ["downgrade", "-1"], ["upgrade", "head"]):
-            res = subprocess.run([alembic_bin, *args], cwd=str(REPO_ROOT / "backend"), env=env, capture_output=True, text=True)
+            res = subprocess.run([sys.executable, "-m", "alembic", *args], cwd=str(REPO_ROOT / "backend"), env=env, capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f"alembic {args} failed:\n{res.stdout}\n{res.stderr}")
 
 
