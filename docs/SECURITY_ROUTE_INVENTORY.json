@@ -7,7 +7,7 @@
       "authenticated_dependency": false,
       "capabilities": [],
       "handler": "app.main.api_root",
-      "source_line": 210,
+      "source_line": 212,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -17,7 +17,7 @@
       "authenticated_dependency": false,
       "capabilities": [],
       "handler": "app.main.health",
-      "source_line": 222,
+      "source_line": 224,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -34,7 +34,7 @@
         }
       ],
       "handler": "app.api.afe.list_afes",
-      "source_line": 41,
+      "source_line": 56,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -51,7 +51,7 @@
         }
       ],
       "handler": "app.api.afe.create_afe",
-      "source_line": 51,
+      "source_line": 66,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -68,7 +68,7 @@
         }
       ],
       "handler": "app.api.afe.bulk_delete",
-      "source_line": 62,
+      "source_line": 77,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -85,7 +85,7 @@
         }
       ],
       "handler": "app.api.afe.bulk_permanent_delete",
-      "source_line": 72,
+      "source_line": 87,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -102,7 +102,7 @@
         }
       ],
       "handler": "app.api.afe.bulk_restore",
-      "source_line": 67,
+      "source_line": 82,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -119,7 +119,7 @@
         }
       ],
       "handler": "app.api.afe.list_deleted",
-      "source_line": 46,
+      "source_line": 61,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -136,7 +136,7 @@
         }
       ],
       "handler": "app.api.afe.import_afes",
-      "source_line": 56,
+      "source_line": 71,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -153,7 +153,7 @@
         }
       ],
       "handler": "app.api.afe.delete_afe",
-      "source_line": 94,
+      "source_line": 109,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -170,7 +170,7 @@
         }
       ],
       "handler": "app.api.afe.get_afe",
-      "source_line": 83,
+      "source_line": 98,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -187,7 +187,7 @@
         }
       ],
       "handler": "app.api.afe.update_afe",
-      "source_line": 89,
+      "source_line": 104,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -204,7 +204,7 @@
         }
       ],
       "handler": "app.api.afe.get_estimate",
-      "source_line": 114,
+      "source_line": 129,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -221,7 +221,7 @@
         }
       ],
       "handler": "app.api.afe.save_estimate",
-      "source_line": 128,
+      "source_line": 143,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -238,7 +238,58 @@
         }
       ],
       "handler": "app.api.afe.preview_estimate",
-      "source_line": 119,
+      "source_line": 134,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/afe/afes/{afe_id}/path-assignments",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "afe:read"
+          ]
+        }
+      ],
+      "handler": "app.api.afe.list_path_assignments",
+      "source_line": 174,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/afe/afes/{afe_id}/path-assignments",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "afe:estimate"
+          ]
+        }
+      ],
+      "handler": "app.api.afe.set_path_assignment",
+      "source_line": 184,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/afe/afes/{afe_id}/path-assignments/{path_id}",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "afe:estimate"
+          ]
+        }
+      ],
+      "handler": "app.api.afe.remove_path_assignment",
+      "source_line": 196,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -255,7 +306,7 @@
         }
       ],
       "handler": "app.api.afe.permanently_delete_afe",
-      "source_line": 104,
+      "source_line": 119,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -272,7 +323,7 @@
         }
       ],
       "handler": "app.api.afe.print_afe",
-      "source_line": 139,
+      "source_line": 154,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -289,7 +340,7 @@
         }
       ],
       "handler": "app.api.afe.restore_afe",
-      "source_line": 99,
+      "source_line": 114,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -306,7 +357,7 @@
         }
       ],
       "handler": "app.api.sow_adjustment.list_afe_adjustments",
-      "source_line": 36,
+      "source_line": 38,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -323,7 +374,7 @@
         }
       ],
       "handler": "app.api.sow_adjustment.create_afe_adjustment",
-      "source_line": 57,
+      "source_line": 62,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -340,7 +391,7 @@
         }
       ],
       "handler": "app.api.sow_adjustment.preview_afe_adjustment",
-      "source_line": 45,
+      "source_line": 47,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -357,7 +408,7 @@
         }
       ],
       "handler": "app.api.afe.change_status",
-      "source_line": 133,
+      "source_line": 148,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -374,7 +425,24 @@
         }
       ],
       "handler": "app.api.afe.export_audit",
-      "source_line": 145,
+      "source_line": 160,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/afe/funding",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "afe:read"
+          ]
+        }
+      ],
+      "handler": "app.api.afe.resolve_funding",
+      "source_line": 47,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -391,7 +459,7 @@
         }
       ],
       "handler": "app.api.afe.overview",
-      "source_line": 36,
+      "source_line": 42,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -408,7 +476,7 @@
         }
       ],
       "handler": "app.api.afe.reference",
-      "source_line": 31,
+      "source_line": 37,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -425,7 +493,7 @@
         }
       ],
       "handler": "app.api.sow_adjustment.update_afe_adjustment",
-      "source_line": 69,
+      "source_line": 77,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -442,7 +510,7 @@
         }
       ],
       "handler": "app.api.sow_adjustment.approve_afe_adjustment",
-      "source_line": 80,
+      "source_line": 88,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -459,7 +527,7 @@
         }
       ],
       "handler": "app.api.sow_adjustment.void_afe_adjustment",
-      "source_line": 91,
+      "source_line": 99,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -720,7 +788,7 @@
         }
       ],
       "handler": "app.api.audit.list_audit",
-      "source_line": 38,
+      "source_line": 69,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -737,7 +805,7 @@
         }
       ],
       "handler": "app.api.audit.export_audit_csv",
-      "source_line": 54,
+      "source_line": 85,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -747,7 +815,7 @@
       "authenticated_dependency": true,
       "capabilities": [],
       "handler": "app.api.auth.change_password",
-      "source_line": 282,
+      "source_line": 283,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -757,7 +825,7 @@
       "authenticated_dependency": false,
       "capabilities": [],
       "handler": "app.api.security.forgot_password",
-      "source_line": 212,
+      "source_line": 248,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -767,7 +835,7 @@
       "authenticated_dependency": false,
       "capabilities": [],
       "handler": "app.api.auth.login",
-      "source_line": 98,
+      "source_line": 99,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -777,7 +845,7 @@
       "authenticated_dependency": false,
       "capabilities": [],
       "handler": "app.api.auth.logout",
-      "source_line": 226,
+      "source_line": 227,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -787,7 +855,7 @@
       "authenticated_dependency": true,
       "capabilities": [],
       "handler": "app.api.auth.logout_all",
-      "source_line": 252,
+      "source_line": 253,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -797,7 +865,7 @@
       "authenticated_dependency": true,
       "capabilities": [],
       "handler": "app.api.auth.me",
-      "source_line": 264,
+      "source_line": 265,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -807,7 +875,7 @@
       "authenticated_dependency": false,
       "capabilities": [],
       "handler": "app.api.auth.refresh",
-      "source_line": 175,
+      "source_line": 176,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -817,7 +885,7 @@
       "authenticated_dependency": false,
       "capabilities": [],
       "handler": "app.api.security.reset_password",
-      "source_line": 257,
+      "source_line": 293,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -834,7 +902,7 @@
         }
       ],
       "handler": "app.api.backup.cleanup",
-      "source_line": 474,
+      "source_line": 471,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -851,7 +919,7 @@
         }
       ],
       "handler": "app.api.backup.list_jobs",
-      "source_line": 312,
+      "source_line": 308,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -868,7 +936,7 @@
         }
       ],
       "handler": "app.api.backup.create_backup",
-      "source_line": 344,
+      "source_line": 340,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -885,7 +953,7 @@
         }
       ],
       "handler": "app.api.backup.import_archive",
-      "source_line": 423,
+      "source_line": 429,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -902,7 +970,7 @@
         }
       ],
       "handler": "app.api.backup.delete_job",
-      "source_line": 463,
+      "source_line": 460,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -919,7 +987,7 @@
         }
       ],
       "handler": "app.api.backup.download",
-      "source_line": 392,
+      "source_line": 407,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -936,7 +1004,7 @@
         }
       ],
       "handler": "app.api.backup.job_tables",
-      "source_line": 369,
+      "source_line": 365,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -953,7 +1021,7 @@
         }
       ],
       "handler": "app.api.backup.verify",
-      "source_line": 380,
+      "source_line": 376,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -970,7 +1038,7 @@
         }
       ],
       "handler": "app.api.backup.overview",
-      "source_line": 221,
+      "source_line": 219,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -987,7 +1055,7 @@
         }
       ],
       "handler": "app.api.backup.readiness",
-      "source_line": 245,
+      "source_line": 243,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1004,7 +1072,7 @@
         }
       ],
       "handler": "app.api.backup.list_restore_requests",
-      "source_line": 485,
+      "source_line": 488,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1021,7 +1089,7 @@
         }
       ],
       "handler": "app.api.backup.create_restore_request",
-      "source_line": 504,
+      "source_line": 507,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1038,7 +1106,7 @@
         }
       ],
       "handler": "app.api.backup.approve",
-      "source_line": 526,
+      "source_line": 529,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1055,7 +1123,7 @@
         }
       ],
       "handler": "app.api.backup.cancel",
-      "source_line": 546,
+      "source_line": 549,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1072,7 +1140,7 @@
         }
       ],
       "handler": "app.api.backup.execute",
-      "source_line": 576,
+      "source_line": 579,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1089,7 +1157,7 @@
         }
       ],
       "handler": "app.api.backup.reject",
-      "source_line": 536,
+      "source_line": 539,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1106,7 +1174,7 @@
         }
       ],
       "handler": "app.api.backup.validate",
-      "source_line": 556,
+      "source_line": 559,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1123,7 +1191,7 @@
         }
       ],
       "handler": "app.api.backup.validations",
-      "source_line": 570,
+      "source_line": 573,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1140,7 +1208,7 @@
         }
       ],
       "handler": "app.api.backup.get_settings_row",
-      "source_line": 252,
+      "source_line": 250,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1157,7 +1225,7 @@
         }
       ],
       "handler": "app.api.backup.update_settings",
-      "source_line": 259,
+      "source_line": 257,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1327,7 +1395,7 @@
         }
       ],
       "handler": "app.api.cost_reconciliation.bulk_delete",
-      "source_line": 363,
+      "source_line": 361,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1344,7 +1412,7 @@
         }
       ],
       "handler": "app.api.cost_reconciliation.bulk_finalize",
-      "source_line": 344,
+      "source_line": 342,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1361,7 +1429,7 @@
         }
       ],
       "handler": "app.api.cost_reconciliation.bulk_permanent_delete",
-      "source_line": 400,
+      "source_line": 398,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1378,7 +1446,7 @@
         }
       ],
       "handler": "app.api.cost_reconciliation.bulk_restore",
-      "source_line": 381,
+      "source_line": 379,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1429,7 +1497,7 @@
         }
       ],
       "handler": "app.api.cost_reconciliation.delete_entry",
-      "source_line": 353,
+      "source_line": 351,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1463,7 +1531,7 @@
         }
       ],
       "handler": "app.api.cost_reconciliation.update_entry",
-      "source_line": 277,
+      "source_line": 276,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1480,7 +1548,7 @@
         }
       ],
       "handler": "app.api.cost_reconciliation.finalize_entry",
-      "source_line": 300,
+      "source_line": 298,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1497,7 +1565,7 @@
         }
       ],
       "handler": "app.api.cost_reconciliation.permanent_delete_entry",
-      "source_line": 390,
+      "source_line": 388,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1514,7 +1582,7 @@
         }
       ],
       "handler": "app.api.cost_reconciliation.reopen_entry",
-      "source_line": 322,
+      "source_line": 320,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1531,7 +1599,7 @@
         }
       ],
       "handler": "app.api.cost_reconciliation.restore_entry",
-      "source_line": 372,
+      "source_line": 370,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1548,7 +1616,7 @@
         }
       ],
       "handler": "app.api.cost_reconciliation.export_audit",
-      "source_line": 428,
+      "source_line": 425,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1571,7 +1639,7 @@
         }
       ],
       "handler": "app.api.cost_reconciliation.import_reconciliations",
-      "source_line": 411,
+      "source_line": 409,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1832,7 +1900,7 @@
         }
       ],
       "handler": "app.api.custom_data.list_datasets",
-      "source_line": 75,
+      "source_line": 83,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1849,7 +1917,7 @@
         }
       ],
       "handler": "app.api.custom_data.create_dataset",
-      "source_line": 91,
+      "source_line": 99,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1866,7 +1934,7 @@
         }
       ],
       "handler": "app.api.custom_data.deleted_datasets",
-      "source_line": 85,
+      "source_line": 93,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1883,7 +1951,7 @@
         }
       ],
       "handler": "app.api.custom_data.delete_dataset",
-      "source_line": 111,
+      "source_line": 119,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1900,7 +1968,7 @@
         }
       ],
       "handler": "app.api.custom_data.get_dataset",
-      "source_line": 96,
+      "source_line": 104,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1917,7 +1985,7 @@
         }
       ],
       "handler": "app.api.custom_data.update_dataset",
-      "source_line": 101,
+      "source_line": 109,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1934,7 +2002,24 @@
         }
       ],
       "handler": "app.api.custom_data.entities",
-      "source_line": 166,
+      "source_line": 187,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/custom-data/datasets/{dataset_id}/export/print",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "custom-data:export"
+          ]
+        }
+      ],
+      "handler": "app.api.custom_data.printable_rows",
+      "source_line": 370,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1951,7 +2036,41 @@
         }
       ],
       "handler": "app.api.custom_data.export_rows",
-      "source_line": 264,
+      "source_line": 342,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/custom-data/datasets/{dataset_id}/grants",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "custom-data:update"
+          ]
+        }
+      ],
+      "handler": "app.api.custom_data.get_grants",
+      "source_line": 131,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/custom-data/datasets/{dataset_id}/grants",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "custom-data:update"
+          ]
+        }
+      ],
+      "handler": "app.api.custom_data.put_grants",
+      "source_line": 137,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1968,7 +2087,7 @@
         }
       ],
       "handler": "app.api.custom_data.list_imports",
-      "source_line": 250,
+      "source_line": 279,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -1985,7 +2104,7 @@
         }
       ],
       "handler": "app.api.custom_data.commit_import",
-      "source_line": 221,
+      "source_line": 242,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2002,7 +2121,7 @@
         }
       ],
       "handler": "app.api.custom_data.preview_import",
-      "source_line": 198,
+      "source_line": 219,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2019,7 +2138,30 @@
         }
       ],
       "handler": "app.api.custom_data.export_import_errors",
-      "source_line": 255,
+      "source_line": 289,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/custom-data/datasets/{dataset_id}/imports/{batch_id}/restore",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "custom-data:import"
+          ]
+        },
+        {
+          "mode": "all",
+          "keys": [
+            "custom-data:restore"
+          ]
+        }
+      ],
+      "handler": "app.api.custom_data.restore_replacement",
+      "source_line": 284,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2036,7 +2178,7 @@
         }
       ],
       "handler": "app.api.custom_data.run_match",
-      "source_line": 181,
+      "source_line": 202,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2053,7 +2195,64 @@
         }
       ],
       "handler": "app.api.custom_data.purge_dataset",
-      "source_line": 117,
+      "source_line": 125,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/custom-data/datasets/{dataset_id}/reporting/dictionary",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "custom-data:export"
+          ]
+        }
+      ],
+      "handler": "app.api.custom_data.reporting_dictionary",
+      "source_line": 308,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/custom-data/datasets/{dataset_id}/reporting/extract",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "custom-data:export"
+          ]
+        }
+      ],
+      "handler": "app.api.custom_data.reporting_extract",
+      "source_line": 318,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/custom-data/datasets/{dataset_id}/reporting/publication",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "custom-data:publish-reporting"
+          ]
+        },
+        {
+          "mode": "all",
+          "keys": [
+            "custom-data:export"
+          ]
+        }
+      ],
+      "handler": "app.api.custom_data.publication",
+      "source_line": 364,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2070,7 +2269,7 @@
         }
       ],
       "handler": "app.api.custom_data.restore_dataset",
-      "source_line": 106,
+      "source_line": 114,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2087,7 +2286,24 @@
         }
       ],
       "handler": "app.api.custom_data.create_row",
-      "source_line": 142,
+      "source_line": 163,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/custom-data/datasets/{dataset_id}/rows/paste",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "custom-data:create"
+          ]
+        }
+      ],
+      "handler": "app.api.custom_data.paste_rows",
+      "source_line": 359,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2104,7 +2320,7 @@
         }
       ],
       "handler": "app.api.custom_data.query_rows",
-      "source_line": 132,
+      "source_line": 153,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2121,7 +2337,7 @@
         }
       ],
       "handler": "app.api.custom_data.delete_row",
-      "source_line": 152,
+      "source_line": 173,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2138,7 +2354,7 @@
         }
       ],
       "handler": "app.api.custom_data.get_row",
-      "source_line": 137,
+      "source_line": 158,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2155,7 +2371,24 @@
         }
       ],
       "handler": "app.api.custom_data.update_row",
-      "source_line": 147,
+      "source_line": 168,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/custom-data/datasets/{dataset_id}/rows/{row_id}/history",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "custom-data:read"
+          ]
+        }
+      ],
+      "handler": "app.api.custom_data.row_history",
+      "source_line": 298,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2172,7 +2405,7 @@
         }
       ],
       "handler": "app.api.custom_data.restore_row",
-      "source_line": 158,
+      "source_line": 179,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2189,7 +2422,7 @@
         }
       ],
       "handler": "app.api.custom_data.set_target",
-      "source_line": 171,
+      "source_line": 192,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2206,7 +2439,7 @@
         }
       ],
       "handler": "app.api.custom_data.put_schema",
-      "source_line": 123,
+      "source_line": 144,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2223,7 +2456,7 @@
         }
       ],
       "handler": "app.api.custom_data.overview",
-      "source_line": 70,
+      "source_line": 78,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2240,7 +2473,7 @@
         }
       ],
       "handler": "app.api.custom_data.starter_templates",
-      "source_line": 64,
+      "source_line": 72,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2257,7 +2490,7 @@
         }
       ],
       "handler": "app.api.daily_cost.elapsed_hours",
-      "source_line": 398,
+      "source_line": 400,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2274,7 +2507,7 @@
         }
       ],
       "handler": "app.api.daily_cost.list_entries",
-      "source_line": 219,
+      "source_line": 221,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2291,7 +2524,7 @@
         }
       ],
       "handler": "app.api.daily_cost.create_entry",
-      "source_line": 284,
+      "source_line": 286,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2308,7 +2541,7 @@
         }
       ],
       "handler": "app.api.daily_cost.bulk_delete",
-      "source_line": 289,
+      "source_line": 291,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2325,7 +2558,7 @@
         }
       ],
       "handler": "app.api.daily_cost.bulk_permanent_delete",
-      "source_line": 299,
+      "source_line": 301,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2342,7 +2575,7 @@
         }
       ],
       "handler": "app.api.daily_cost.bulk_restore",
-      "source_line": 294,
+      "source_line": 296,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2359,7 +2592,7 @@
         }
       ],
       "handler": "app.api.daily_cost.deleted_entries",
-      "source_line": 214,
+      "source_line": 216,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2376,7 +2609,7 @@
         }
       ],
       "handler": "app.api.daily_cost.latest_entries_per_rig",
-      "source_line": 193,
+      "source_line": 195,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2393,7 +2626,7 @@
         }
       ],
       "handler": "app.api.daily_cost.delete_entry",
-      "source_line": 382,
+      "source_line": 384,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2410,7 +2643,7 @@
         }
       ],
       "handler": "app.api.daily_cost.get_entry",
-      "source_line": 309,
+      "source_line": 311,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2427,7 +2660,7 @@
         }
       ],
       "handler": "app.api.daily_cost.save_entry",
-      "source_line": 356,
+      "source_line": 358,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2444,7 +2677,7 @@
         }
       ],
       "handler": "app.api.sow_adjustment.list_amendments",
-      "source_line": 185,
+      "source_line": 193,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2461,7 +2694,7 @@
         }
       ],
       "handler": "app.api.daily_cost.baseline",
-      "source_line": 304,
+      "source_line": 306,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2478,7 +2711,7 @@
         }
       ],
       "handler": "app.api.daily_cost.entry_checks_for_sheet",
-      "source_line": 323,
+      "source_line": 325,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2495,7 +2728,7 @@
         }
       ],
       "handler": "app.api.daily_cost.reopen_entry_checks",
-      "source_line": 345,
+      "source_line": 347,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2512,7 +2745,7 @@
         }
       ],
       "handler": "app.api.daily_cost.review_entry_checks",
-      "source_line": 334,
+      "source_line": 336,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2529,7 +2762,7 @@
         }
       ],
       "handler": "app.api.daily_cost.update_entry_date",
-      "source_line": 361,
+      "source_line": 363,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2546,7 +2779,7 @@
         }
       ],
       "handler": "app.api.daily_cost.import_entry",
-      "source_line": 367,
+      "source_line": 369,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2563,7 +2796,7 @@
         }
       ],
       "handler": "app.api.daily_cost.permanently_delete_entry",
-      "source_line": 392,
+      "source_line": 394,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2580,7 +2813,7 @@
         }
       ],
       "handler": "app.api.daily_cost.preview_entry",
-      "source_line": 314,
+      "source_line": 316,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2597,7 +2830,7 @@
         }
       ],
       "handler": "app.api.daily_cost.refresh_service_rates",
-      "source_line": 426,
+      "source_line": 428,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2614,7 +2847,7 @@
         }
       ],
       "handler": "app.api.daily_cost.reopen_entry",
-      "source_line": 377,
+      "source_line": 379,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2631,7 +2864,7 @@
         }
       ],
       "handler": "app.api.daily_cost.restore_entry",
-      "source_line": 387,
+      "source_line": 389,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2648,7 +2881,41 @@
         }
       ],
       "handler": "app.api.daily_cost.submit_entry",
-      "source_line": 372,
+      "source_line": 374,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/daily-cost/entries/{entry_id}/worksheets",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:read"
+          ]
+        }
+      ],
+      "handler": "app.api.daily_cost.entry_worksheets",
+      "source_line": 434,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/daily-cost/entries/{entry_id}/worksheets",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "daily-cost:update"
+          ]
+        }
+      ],
+      "handler": "app.api.daily_cost.open_worksheet",
+      "source_line": 443,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2665,7 +2932,7 @@
         }
       ],
       "handler": "app.api.daily_cost.export_audit",
-      "source_line": 420,
+      "source_line": 422,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2682,7 +2949,7 @@
         }
       ],
       "handler": "app.api.daily_cost.mud_reconciliation_overview",
-      "source_line": 125,
+      "source_line": 127,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2699,7 +2966,7 @@
         }
       ],
       "handler": "app.api.daily_cost.overview",
-      "source_line": 60,
+      "source_line": 62,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2716,7 +2983,7 @@
         }
       ],
       "handler": "app.api.daily_cost.progress_overview",
-      "source_line": 108,
+      "source_line": 110,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2733,7 +3000,7 @@
         }
       ],
       "handler": "app.api.daily_cost.reference",
-      "source_line": 55,
+      "source_line": 57,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2750,7 +3017,7 @@
         }
       ],
       "handler": "app.api.daily_cost.list_unplanned_sections",
-      "source_line": 236,
+      "source_line": 238,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2767,7 +3034,7 @@
         }
       ],
       "handler": "app.api.daily_cost.create_unplanned_section",
-      "source_line": 248,
+      "source_line": 250,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2784,7 +3051,7 @@
         }
       ],
       "handler": "app.api.daily_cost.update_unplanned_section",
-      "source_line": 258,
+      "source_line": 260,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2801,7 +3068,7 @@
         }
       ],
       "handler": "app.api.daily_cost.delete_unplanned_section",
-      "source_line": 268,
+      "source_line": 270,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2818,7 +3085,7 @@
         }
       ],
       "handler": "app.api.daily_cost.restore_unplanned_section",
-      "source_line": 276,
+      "source_line": 278,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2835,7 +3102,7 @@
         }
       ],
       "handler": "app.api.daily_cost.tracked_wells",
-      "source_line": 65,
+      "source_line": 67,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2852,7 +3119,7 @@
         }
       ],
       "handler": "app.api.daily_cost.well_entry_checks",
-      "source_line": 91,
+      "source_line": 93,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2875,7 +3142,7 @@
         }
       ],
       "handler": "app.api.daily_cost.well_cost_report",
-      "source_line": 175,
+      "source_line": 177,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2892,7 +3159,7 @@
         }
       ],
       "handler": "app.api.daily_cost.well_cost_summary",
-      "source_line": 71,
+      "source_line": 73,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2909,7 +3176,7 @@
         }
       ],
       "handler": "app.api.daily_cost.well_progress",
-      "source_line": 142,
+      "source_line": 144,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -2926,7 +3193,7 @@
         }
       ],
       "handler": "app.api.daily_cost.update_well_progress",
-      "source_line": 156,
+      "source_line": 158,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7183,7 +7450,7 @@
         }
       ],
       "handler": "app.api.vendor_master.bulk_soft_delete_orders",
-      "source_line": 2260,
+      "source_line": 2273,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7200,7 +7467,7 @@
         }
       ],
       "handler": "app.api.vendor_master.bulk_permanent_delete_orders",
-      "source_line": 2317,
+      "source_line": 2330,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7217,7 +7484,7 @@
         }
       ],
       "handler": "app.api.vendor_master.bulk_restore_orders",
-      "source_line": 2291,
+      "source_line": 2304,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7251,7 +7518,7 @@
         }
       ],
       "handler": "app.api.vendor_master.bulk_upload_documents",
-      "source_line": 3548,
+      "source_line": 3561,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7268,7 +7535,7 @@
         }
       ],
       "handler": "app.api.vendor_master.soft_delete_document",
-      "source_line": 3856,
+      "source_line": 3869,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7285,7 +7552,7 @@
         }
       ],
       "handler": "app.api.vendor_master.download_document",
-      "source_line": 3777,
+      "source_line": 3790,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7302,7 +7569,7 @@
         }
       ],
       "handler": "app.api.vendor_master.update_document",
-      "source_line": 3816,
+      "source_line": 3829,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7319,7 +7586,7 @@
         }
       ],
       "handler": "app.api.vendor_master.permanently_delete_document",
-      "source_line": 3913,
+      "source_line": 3926,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7336,7 +7603,7 @@
         }
       ],
       "handler": "app.api.vendor_master.restore_document",
-      "source_line": 3886,
+      "source_line": 3899,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7370,7 +7637,7 @@
         }
       ],
       "handler": "app.api.vendor_master.list_all_order_line_items",
-      "source_line": 2942,
+      "source_line": 2955,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7387,7 +7654,7 @@
         }
       ],
       "handler": "app.api.vendor_master.bulk_revise_all_order_line_items",
-      "source_line": 3107,
+      "source_line": 3120,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7404,7 +7671,7 @@
         }
       ],
       "handler": "app.api.vendor_master.import_all_order_line_items",
-      "source_line": 3093,
+      "source_line": 3106,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7421,7 +7688,7 @@
         }
       ],
       "handler": "app.api.vendor_master.download_line_item_price_revision_template",
-      "source_line": 2985,
+      "source_line": 2998,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7438,7 +7705,7 @@
         }
       ],
       "handler": "app.api.vendor_master.soft_delete_order_line_item",
-      "source_line": 3447,
+      "source_line": 3460,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7455,7 +7722,7 @@
         }
       ],
       "handler": "app.api.vendor_master.update_order_line_item",
-      "source_line": 3273,
+      "source_line": 3286,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7472,7 +7739,7 @@
         }
       ],
       "handler": "app.api.vendor_master.amend_order_line_item",
-      "source_line": 3343,
+      "source_line": 3356,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7489,7 +7756,7 @@
         }
       ],
       "handler": "app.api.vendor_master.permanently_delete_order_line_item",
-      "source_line": 3511,
+      "source_line": 3524,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7506,7 +7773,7 @@
         }
       ],
       "handler": "app.api.vendor_master.restore_order_line_item",
-      "source_line": 3478,
+      "source_line": 3491,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7523,7 +7790,7 @@
         }
       ],
       "handler": "app.api.vendor_master.list_order_line_item_revisions",
-      "source_line": 3425,
+      "source_line": 3438,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7540,7 +7807,7 @@
         }
       ],
       "handler": "app.api.vendor_master.soft_delete_order",
-      "source_line": 2098,
+      "source_line": 2111,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7557,7 +7824,7 @@
         }
       ],
       "handler": "app.api.vendor_master.update_order",
-      "source_line": 1999,
+      "source_line": 2012,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7591,7 +7858,7 @@
         }
       ],
       "handler": "app.api.vendor_master.list_documents",
-      "source_line": 3670,
+      "source_line": 3683,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7608,7 +7875,7 @@
         }
       ],
       "handler": "app.api.vendor_master.upload_documents",
-      "source_line": 3686,
+      "source_line": 3699,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7625,7 +7892,7 @@
         }
       ],
       "handler": "app.api.vendor_master.list_order_line_items",
-      "source_line": 3121,
+      "source_line": 3134,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7642,7 +7909,7 @@
         }
       ],
       "handler": "app.api.vendor_master.create_order_line_item",
-      "source_line": 3145,
+      "source_line": 3158,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7659,7 +7926,7 @@
         }
       ],
       "handler": "app.api.vendor_master.bulk_revise_single_order_line_items",
-      "source_line": 3257,
+      "source_line": 3270,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7676,7 +7943,7 @@
         }
       ],
       "handler": "app.api.vendor_master.import_single_order_line_items",
-      "source_line": 3241,
+      "source_line": 3254,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7693,7 +7960,7 @@
         }
       ],
       "handler": "app.api.vendor_master.permanently_delete_order",
-      "source_line": 2202,
+      "source_line": 2215,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -7710,7 +7977,7 @@
         }
       ],
       "handler": "app.api.vendor_master.restore_order",
-      "source_line": 2124,
+      "source_line": 2137,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9233,7 +9500,7 @@
       "authenticated_dependency": true,
       "capabilities": [],
       "handler": "app.api.security.notifications",
-      "source_line": 652,
+      "source_line": 683,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9250,7 +9517,7 @@
         }
       ],
       "handler": "app.api.security.send_notification",
-      "source_line": 716,
+      "source_line": 743,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9267,7 +9534,7 @@
         }
       ],
       "handler": "app.api.security.list_announcements",
-      "source_line": 764,
+      "source_line": 791,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9284,7 +9551,7 @@
         }
       ],
       "handler": "app.api.security.recall_announcement",
-      "source_line": 798,
+      "source_line": 825,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9294,7 +9561,7 @@
       "authenticated_dependency": true,
       "capabilities": [],
       "handler": "app.api.security.notification_overview",
-      "source_line": 696,
+      "source_line": 723,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9304,7 +9571,7 @@
       "authenticated_dependency": true,
       "capabilities": [],
       "handler": "app.api.security.read_notifications",
-      "source_line": 848,
+      "source_line": 882,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9314,7 +9581,7 @@
       "authenticated_dependency": true,
       "capabilities": [],
       "handler": "app.api.security.read_all_notifications",
-      "source_line": 834,
+      "source_line": 876,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9324,7 +9591,7 @@
       "authenticated_dependency": true,
       "capabilities": [],
       "handler": "app.api.security.dismiss_notification",
-      "source_line": 902,
+      "source_line": 915,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9334,7 +9601,7 @@
       "authenticated_dependency": true,
       "capabilities": [],
       "handler": "app.api.security.notification_detail",
-      "source_line": 862,
+      "source_line": 888,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9344,7 +9611,7 @@
       "authenticated_dependency": true,
       "capabilities": [],
       "handler": "app.api.security.read_notification",
-      "source_line": 874,
+      "source_line": 898,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9354,7 +9621,7 @@
       "authenticated_dependency": true,
       "capabilities": [],
       "handler": "app.api.security.unread_notification",
-      "source_line": 889,
+      "source_line": 905,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9372,7 +9639,7 @@
         }
       ],
       "handler": "app.api.operations.operations_ai_review",
-      "source_line": 1845,
+      "source_line": 1860,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9409,7 +9676,7 @@
         }
       ],
       "handler": "app.api.operations.audit",
-      "source_line": 2406,
+      "source_line": 2421,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9427,7 +9694,7 @@
         }
       ],
       "handler": "app.api.operations.time_depth",
-      "source_line": 1918,
+      "source_line": 1933,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9444,7 +9711,7 @@
         }
       ],
       "handler": "app.api.operations.list_code_links",
-      "source_line": 1674,
+      "source_line": 1684,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9461,7 +9728,7 @@
         }
       ],
       "handler": "app.api.operations.create_code_link",
-      "source_line": 1688,
+      "source_line": 1698,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9478,7 +9745,7 @@
         }
       ],
       "handler": "app.api.operations.create_code_links_batch",
-      "source_line": 1697,
+      "source_line": 1707,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9495,7 +9762,7 @@
         }
       ],
       "handler": "app.api.operations.delete_code_links",
-      "source_line": 1715,
+      "source_line": 1725,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9512,7 +9779,7 @@
         }
       ],
       "handler": "app.api.operations.purge_code_links",
-      "source_line": 1733,
+      "source_line": 1743,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9529,7 +9796,7 @@
         }
       ],
       "handler": "app.api.operations.restore_code_links",
-      "source_line": 1724,
+      "source_line": 1734,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9546,7 +9813,7 @@
         }
       ],
       "handler": "app.api.operations.update_code_link",
-      "source_line": 1706,
+      "source_line": 1716,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9563,7 +9830,7 @@
         }
       ],
       "handler": "app.api.operations.purge_single_code_link",
-      "source_line": 1742,
+      "source_line": 1752,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9580,7 +9847,7 @@
         }
       ],
       "handler": "app.api.operations.list_correlations",
-      "source_line": 1517,
+      "source_line": 1527,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9597,7 +9864,7 @@
         }
       ],
       "handler": "app.api.operations.create_correlation",
-      "source_line": 1609,
+      "source_line": 1619,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9614,7 +9881,7 @@
         }
       ],
       "handler": "app.api.operations.create_correlations_batch",
-      "source_line": 1614,
+      "source_line": 1624,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9631,7 +9898,7 @@
         }
       ],
       "handler": "app.api.operations.delete_correlations",
-      "source_line": 1632,
+      "source_line": 1642,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9648,7 +9915,7 @@
         }
       ],
       "handler": "app.api.operations.purge_correlations",
-      "source_line": 1650,
+      "source_line": 1660,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9665,7 +9932,7 @@
         }
       ],
       "handler": "app.api.operations.restore_correlations",
-      "source_line": 1641,
+      "source_line": 1651,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9682,7 +9949,7 @@
         }
       ],
       "handler": "app.api.operations.correlation_reference",
-      "source_line": 1532,
+      "source_line": 1542,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9699,7 +9966,7 @@
         }
       ],
       "handler": "app.api.operations.update_correlation",
-      "source_line": 1623,
+      "source_line": 1633,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9716,7 +9983,7 @@
         }
       ],
       "handler": "app.api.operations.purge_single_correlation",
-      "source_line": 1660,
+      "source_line": 1670,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9734,7 +10001,7 @@
         }
       ],
       "handler": "app.api.operations.dashboard",
-      "source_line": 1863,
+      "source_line": 1878,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9751,7 +10018,7 @@
         }
       ],
       "handler": "app.api.operations.default_codes",
-      "source_line": 2031,
+      "source_line": 2046,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9873,7 +10140,7 @@
         }
       ],
       "handler": "app.api.operations.audit",
-      "source_line": 2406,
+      "source_line": 2421,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -9992,7 +10259,7 @@
         }
       ],
       "handler": "app.api.operations.elapsed_days",
-      "source_line": 1799,
+      "source_line": 1814,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10010,7 +10277,7 @@
         }
       ],
       "handler": "app.api.operations.elapsed_days_export_audit",
-      "source_line": 1825,
+      "source_line": 1840,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10067,7 +10334,7 @@
         }
       ],
       "handler": "app.api.operations.sequence_ledger",
-      "source_line": 1160,
+      "source_line": 1170,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10084,7 +10351,7 @@
         }
       ],
       "handler": "app.api.operations.audit",
-      "source_line": 2406,
+      "source_line": 2421,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10101,7 +10368,7 @@
         }
       ],
       "handler": "app.api.operations.list_masters",
-      "source_line": 2039,
+      "source_line": 2054,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10118,7 +10385,7 @@
         }
       ],
       "handler": "app.api.operations.create_master",
-      "source_line": 2049,
+      "source_line": 2064,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10135,7 +10402,7 @@
         }
       ],
       "handler": "app.api.operations.bulk_delete_masters",
-      "source_line": 2153,
+      "source_line": 2168,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10152,7 +10419,7 @@
         }
       ],
       "handler": "app.api.operations.bulk_purge_masters",
-      "source_line": 2173,
+      "source_line": 2188,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10169,7 +10436,7 @@
         }
       ],
       "handler": "app.api.operations.bulk_restore_masters",
-      "source_line": 2163,
+      "source_line": 2178,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10186,7 +10453,7 @@
         }
       ],
       "handler": "app.api.operations.import_codes",
-      "source_line": 2073,
+      "source_line": 2088,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10203,7 +10470,7 @@
         }
       ],
       "handler": "app.api.operations.code_import_template",
-      "source_line": 2129,
+      "source_line": 2144,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10220,7 +10487,7 @@
         }
       ],
       "handler": "app.api.operations.update_master",
-      "source_line": 2061,
+      "source_line": 2076,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10237,7 +10504,7 @@
         }
       ],
       "handler": "app.api.operations.purge_single_master",
-      "source_line": 2184,
+      "source_line": 2199,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10254,7 +10521,7 @@
         }
       ],
       "handler": "app.api.operations.list_plans",
-      "source_line": 2197,
+      "source_line": 2212,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10271,7 +10538,7 @@
         }
       ],
       "handler": "app.api.operations.create_plan",
-      "source_line": 2279,
+      "source_line": 2294,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10288,7 +10555,7 @@
         }
       ],
       "handler": "app.api.operations.purge_plans",
-      "source_line": 2374,
+      "source_line": 2389,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10305,7 +10572,7 @@
         }
       ],
       "handler": "app.api.operations.audit",
-      "source_line": 2406,
+      "source_line": 2421,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10322,7 +10589,7 @@
         }
       ],
       "handler": "app.api.operations.delete_plan",
-      "source_line": 2362,
+      "source_line": 2377,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10339,7 +10606,7 @@
         }
       ],
       "handler": "app.api.operations.get_plan",
-      "source_line": 2241,
+      "source_line": 2256,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10356,7 +10623,7 @@
         }
       ],
       "handler": "app.api.operations.update_plan",
-      "source_line": 2284,
+      "source_line": 2299,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10373,7 +10640,7 @@
         }
       ],
       "handler": "app.api.operations.activate_plan",
-      "source_line": 2351,
+      "source_line": 2366,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10390,7 +10657,7 @@
         }
       ],
       "handler": "app.api.operations.preview_timeline",
-      "source_line": 2312,
+      "source_line": 2327,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10407,7 +10674,7 @@
         }
       ],
       "handler": "app.api.operations.add_plan_item",
-      "source_line": 2345,
+      "source_line": 2360,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10424,7 +10691,7 @@
         }
       ],
       "handler": "app.api.operations.save_timeline",
-      "source_line": 2333,
+      "source_line": 2348,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10441,7 +10708,7 @@
         }
       ],
       "handler": "app.api.operations.plan_item_close",
-      "source_line": 1177,
+      "source_line": 1187,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10458,7 +10725,7 @@
         }
       ],
       "handler": "app.api.operations.plan_item_reopen",
-      "source_line": 1194,
+      "source_line": 1204,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10475,7 +10742,7 @@
         }
       ],
       "handler": "app.api.operations.plan_item_state",
-      "source_line": 1167,
+      "source_line": 1177,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10492,7 +10759,7 @@
         }
       ],
       "handler": "app.api.operations.reopen_plan",
-      "source_line": 2290,
+      "source_line": 2305,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10509,7 +10776,7 @@
         }
       ],
       "handler": "app.api.operations.restore_plan",
-      "source_line": 2367,
+      "source_line": 2382,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10526,7 +10793,7 @@
         }
       ],
       "handler": "app.api.operations.plan_sequence_export",
-      "source_line": 1216,
+      "source_line": 1226,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10543,7 +10810,7 @@
         }
       ],
       "handler": "app.api.operations.study_plan",
-      "source_line": 2300,
+      "source_line": 2315,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10560,7 +10827,7 @@
         }
       ],
       "handler": "app.api.operations.get_planned_survey",
-      "source_line": 2246,
+      "source_line": 2261,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10577,7 +10844,7 @@
         }
       ],
       "handler": "app.api.operations.save_planned_survey",
-      "source_line": 2263,
+      "source_line": 2278,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10600,7 +10867,7 @@
         }
       ],
       "handler": "app.api.operations.preview_planned_survey",
-      "source_line": 2252,
+      "source_line": 2267,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10617,7 +10884,7 @@
         }
       ],
       "handler": "app.api.operations.plan_timeline_rollup",
-      "source_line": 1206,
+      "source_line": 1216,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10634,7 +10901,7 @@
         }
       ],
       "handler": "app.api.operations.planned_survey_trajectory",
-      "source_line": 2268,
+      "source_line": 2283,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10651,7 +10918,7 @@
         }
       ],
       "handler": "app.api.operations.reference",
-      "source_line": 1450,
+      "source_line": 1460,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10668,7 +10935,7 @@
         }
       ],
       "handler": "app.api.operations.list_reports",
-      "source_line": 705,
+      "source_line": 710,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10685,7 +10952,7 @@
         }
       ],
       "handler": "app.api.operations.create_report",
-      "source_line": 926,
+      "source_line": 936,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10702,7 +10969,7 @@
         }
       ],
       "handler": "app.api.operations.bulk_assign",
-      "source_line": 1292,
+      "source_line": 1302,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10719,7 +10986,7 @@
         }
       ],
       "handler": "app.api.operations.bulk_assign_preview",
-      "source_line": 1282,
+      "source_line": 1292,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10736,7 +11003,7 @@
         }
       ],
       "handler": "app.api.operations.bulk_delete",
-      "source_line": 1338,
+      "source_line": 1348,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10753,7 +11020,7 @@
         }
       ],
       "handler": "app.api.operations.bulk_edit",
-      "source_line": 781,
+      "source_line": 791,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10770,7 +11037,7 @@
         }
       ],
       "handler": "app.api.operations.bulk_purge",
-      "source_line": 1352,
+      "source_line": 1362,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10787,7 +11054,7 @@
         }
       ],
       "handler": "app.api.operations.bulk_restore",
-      "source_line": 1345,
+      "source_line": 1355,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10804,7 +11071,7 @@
         }
       ],
       "handler": "app.api.operations.list_deleted_reports",
-      "source_line": 731,
+      "source_line": 741,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10821,7 +11088,7 @@
         }
       ],
       "handler": "app.api.operations.audit",
-      "source_line": 2406,
+      "source_line": 2421,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10856,7 +11123,7 @@
         }
       ],
       "handler": "app.api.operations.report_from_document",
-      "source_line": 740,
+      "source_line": 750,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10873,7 +11140,7 @@
         }
       ],
       "handler": "app.api.operations.import_reports",
-      "source_line": 1361,
+      "source_line": 1371,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10890,7 +11157,7 @@
         }
       ],
       "handler": "app.api.operations.reports_sequence_summary",
-      "source_line": 818,
+      "source_line": 828,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10907,7 +11174,7 @@
         }
       ],
       "handler": "app.api.operations.timeline_codes_apply",
-      "source_line": 1130,
+      "source_line": 1140,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10924,7 +11191,7 @@
         }
       ],
       "handler": "app.api.operations.timeline_codes_clear",
-      "source_line": 1150,
+      "source_line": 1160,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10941,7 +11208,7 @@
         }
       ],
       "handler": "app.api.operations.timeline_codes_preview",
-      "source_line": 1120,
+      "source_line": 1130,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10958,7 +11225,7 @@
         }
       ],
       "handler": "app.api.operations.timeline_codes_split",
-      "source_line": 1140,
+      "source_line": 1150,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10975,7 +11242,7 @@
         }
       ],
       "handler": "app.api.operations.get_report",
-      "source_line": 920,
+      "source_line": 930,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -10992,7 +11259,7 @@
         }
       ],
       "handler": "app.api.operations.save_report",
-      "source_line": 934,
+      "source_line": 944,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11015,7 +11282,7 @@
         }
       ],
       "handler": "app.api.operations.ai_prefill_report",
-      "source_line": 1060,
+      "source_line": 1070,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11032,7 +11299,7 @@
         }
       ],
       "handler": "app.api.operations.approve_report",
-      "source_line": 1001,
+      "source_line": 1011,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11049,7 +11316,7 @@
         }
       ],
       "handler": "app.api.operations.get_brief",
-      "source_line": 1079,
+      "source_line": 1089,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11066,7 +11333,7 @@
         }
       ],
       "handler": "app.api.operations.review_brief",
-      "source_line": 1084,
+      "source_line": 1094,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11101,7 +11368,7 @@
         }
       ],
       "handler": "app.api.operations.add_report_source",
-      "source_line": 757,
+      "source_line": 767,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11118,7 +11385,7 @@
         }
       ],
       "handler": "app.api.operations.set_report_milestone",
-      "source_line": 837,
+      "source_line": 847,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11135,7 +11402,7 @@
         }
       ],
       "handler": "app.api.operations.generate_narratives",
-      "source_line": 1043,
+      "source_line": 1053,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11158,7 +11425,7 @@
         }
       ],
       "handler": "app.api.operations.print_report",
-      "source_line": 2384,
+      "source_line": 2399,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11175,7 +11442,7 @@
         }
       ],
       "handler": "app.api.operations.reject_report",
-      "source_line": 1012,
+      "source_line": 1022,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11192,7 +11459,7 @@
         }
       ],
       "handler": "app.api.operations.reopen_report",
-      "source_line": 1023,
+      "source_line": 1033,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11209,7 +11476,7 @@
         }
       ],
       "handler": "app.api.operations.list_report_revisions",
-      "source_line": 991,
+      "source_line": 1001,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11226,7 +11493,7 @@
         }
       ],
       "handler": "app.api.operations.submit_report",
-      "source_line": 969,
+      "source_line": 979,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11243,7 +11510,7 @@
         }
       ],
       "handler": "app.api.operations.submit_readiness",
-      "source_line": 953,
+      "source_line": 963,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11260,7 +11527,7 @@
         }
       ],
       "handler": "app.api.operations.preview_surveys",
-      "source_line": 1301,
+      "source_line": 1311,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11277,7 +11544,7 @@
         }
       ],
       "handler": "app.api.operations.report_timeline_codes",
-      "source_line": 1104,
+      "source_line": 1114,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11294,7 +11561,7 @@
         }
       ],
       "handler": "app.api.operations.review_timeline",
-      "source_line": 1092,
+      "source_line": 1102,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11315,7 +11582,7 @@
         }
       ],
       "handler": "app.api.operations.scope_reference",
-      "source_line": 1436,
+      "source_line": 1446,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11367,7 +11634,7 @@
         }
       ],
       "handler": "app.api.operations.well_summary",
-      "source_line": 1754,
+      "source_line": 1764,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11385,7 +11652,7 @@
         }
       ],
       "handler": "app.api.operations.summary_export_audit",
-      "source_line": 1779,
+      "source_line": 1794,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11404,7 +11671,7 @@
         }
       ],
       "handler": "app.api.operations.well_diagram",
-      "source_line": 1977,
+      "source_line": 1992,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11424,7 +11691,7 @@
         }
       ],
       "handler": "app.api.operations.well_path",
-      "source_line": 1945,
+      "source_line": 1960,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11460,7 +11727,7 @@
         }
       ],
       "handler": "app.api.rbac.list_permissions",
-      "source_line": 242,
+      "source_line": 243,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11477,7 +11744,7 @@
         }
       ],
       "handler": "app.api.rbac.create_permission",
-      "source_line": 247,
+      "source_line": 248,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11494,7 +11761,7 @@
         }
       ],
       "handler": "app.api.rbac.delete_permission",
-      "source_line": 271,
+      "source_line": 272,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11511,7 +11778,7 @@
         }
       ],
       "handler": "app.api.rbac.update_permission",
-      "source_line": 259,
+      "source_line": 260,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11734,7 +12001,7 @@
         }
       ],
       "handler": "app.api.report_builder.catalog",
-      "source_line": 136,
+      "source_line": 150,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11753,7 +12020,7 @@
         }
       ],
       "handler": "app.api.report_builder.catalog_table",
-      "source_line": 144,
+      "source_line": 158,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11772,7 +12039,7 @@
         }
       ],
       "handler": "app.api.report_builder.list_definitions",
-      "source_line": 222,
+      "source_line": 236,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11789,7 +12056,7 @@
         }
       ],
       "handler": "app.api.report_builder.create_definition",
-      "source_line": 254,
+      "source_line": 268,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11806,7 +12073,7 @@
         }
       ],
       "handler": "app.api.report_builder.create_from_starter",
-      "source_line": 267,
+      "source_line": 281,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11823,7 +12090,7 @@
         }
       ],
       "handler": "app.api.report_builder.delete_definition",
-      "source_line": 307,
+      "source_line": 330,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11842,7 +12109,7 @@
         }
       ],
       "handler": "app.api.report_builder.get_definition",
-      "source_line": 286,
+      "source_line": 300,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11859,7 +12126,7 @@
         }
       ],
       "handler": "app.api.report_builder.update_definition",
-      "source_line": 291,
+      "source_line": 305,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11876,7 +12143,7 @@
         }
       ],
       "handler": "app.api.report_builder.duplicate_definition",
-      "source_line": 317,
+      "source_line": 340,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11893,7 +12160,7 @@
         }
       ],
       "handler": "app.api.report_builder.publish",
-      "source_line": 326,
+      "source_line": 349,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11912,7 +12179,7 @@
         }
       ],
       "handler": "app.api.report_builder.run_definition",
-      "source_line": 384,
+      "source_line": 408,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11931,7 +12198,7 @@
         }
       ],
       "handler": "app.api.report_builder.list_versions",
-      "source_line": 344,
+      "source_line": 368,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11950,7 +12217,7 @@
         }
       ],
       "handler": "app.api.report_builder.version_detail",
-      "source_line": 360,
+      "source_line": 384,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11973,7 +12240,7 @@
         }
       ],
       "handler": "app.api.report_builder.export_audit",
-      "source_line": 544,
+      "source_line": 574,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -11996,7 +12263,7 @@
         }
       ],
       "handler": "app.api.report_builder.start_export_receipt",
-      "source_line": 513,
+      "source_line": 541,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12015,7 +12282,7 @@
         }
       ],
       "handler": "app.api.report_builder.formula_help",
-      "source_line": 183,
+      "source_line": 197,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12034,7 +12301,7 @@
         }
       ],
       "handler": "app.api.report_builder.lookups",
-      "source_line": 156,
+      "source_line": 170,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12051,7 +12318,7 @@
         }
       ],
       "handler": "app.api.report_builder.my_reports",
-      "source_line": 410,
+      "source_line": 435,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12068,7 +12335,7 @@
         }
       ],
       "handler": "app.api.report_builder.get_my_report",
-      "source_line": 426,
+      "source_line": 451,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12091,7 +12358,7 @@
         }
       ],
       "handler": "app.api.report_builder.export_csv",
-      "source_line": 450,
+      "source_line": 476,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12108,7 +12375,7 @@
         }
       ],
       "handler": "app.api.report_builder.run_my_report",
-      "source_line": 431,
+      "source_line": 456,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12127,7 +12394,7 @@
         }
       ],
       "handler": "app.api.report_builder.preview",
-      "source_line": 203,
+      "source_line": 217,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12146,7 +12413,7 @@
         }
       ],
       "handler": "app.api.report_builder.starters",
-      "source_line": 161,
+      "source_line": 175,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12165,7 +12432,7 @@
         }
       ],
       "handler": "app.api.report_builder.validate",
-      "source_line": 194,
+      "source_line": 208,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12223,7 +12490,7 @@
         }
       ],
       "handler": "app.api.rig_well.list_blocks",
-      "source_line": 1449,
+      "source_line": 1473,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12240,7 +12507,7 @@
         }
       ],
       "handler": "app.api.rig_well.create_block",
-      "source_line": 1469,
+      "source_line": 1493,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12257,7 +12524,7 @@
         }
       ],
       "handler": "app.api.rig_well.bulk_delete_blocks",
-      "source_line": 1640,
+      "source_line": 1664,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12274,7 +12541,7 @@
         }
       ],
       "handler": "app.api.rig_well.list_blocks_dropdown",
-      "source_line": 1424,
+      "source_line": 1448,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12291,7 +12558,7 @@
         }
       ],
       "handler": "app.api.rig_well.import_blocks",
-      "source_line": 1681,
+      "source_line": 1705,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12308,7 +12575,7 @@
         }
       ],
       "handler": "app.api.rig_well.soft_delete_block",
-      "source_line": 1561,
+      "source_line": 1585,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12325,7 +12592,7 @@
         }
       ],
       "handler": "app.api.rig_well.update_block",
-      "source_line": 1518,
+      "source_line": 1542,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12342,7 +12609,7 @@
         }
       ],
       "handler": "app.api.rig_well.permanently_delete_block",
-      "source_line": 1612,
+      "source_line": 1636,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12359,7 +12626,7 @@
         }
       ],
       "handler": "app.api.rig_well.restore_block",
-      "source_line": 1590,
+      "source_line": 1614,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12376,7 +12643,7 @@
         }
       ],
       "handler": "app.api.rig_well.configuration_options",
-      "source_line": 1043,
+      "source_line": 1067,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12393,7 +12660,7 @@
         }
       ],
       "handler": "app.api.rig_well.list_deleted_entries",
-      "source_line": 3878,
+      "source_line": 4157,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12410,7 +12677,7 @@
         }
       ],
       "handler": "app.api.rig_well.bulk_permanently_delete",
-      "source_line": 4173,
+      "source_line": 4452,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12427,7 +12694,7 @@
         }
       ],
       "handler": "app.api.rig_well.bulk_restore_deleted",
-      "source_line": 4064,
+      "source_line": 4343,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12444,7 +12711,41 @@
         }
       ],
       "handler": "app.api.rig_well.audit_export",
-      "source_line": 4434,
+      "source_line": 4704,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/rig-well/mapping/apply",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:import"
+          ]
+        }
+      ],
+      "handler": "app.api.drilling_paths.post_mapping_apply",
+      "source_line": 412,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/rig-well/mapping/preview",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:read"
+          ]
+        }
+      ],
+      "handler": "app.api.drilling_paths.get_mapping_preview",
+      "source_line": 405,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12461,7 +12762,7 @@
         }
       ],
       "handler": "app.api.rig_well.overview",
-      "source_line": 870,
+      "source_line": 894,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12478,7 +12779,7 @@
         }
       ],
       "handler": "app.api.sow_adjustment.update_well_plan_adjustment",
-      "source_line": 133,
+      "source_line": 141,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12495,7 +12796,7 @@
         }
       ],
       "handler": "app.api.sow_adjustment.approve_well_plan_adjustment",
-      "source_line": 144,
+      "source_line": 152,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12512,7 +12813,7 @@
         }
       ],
       "handler": "app.api.sow_adjustment.void_well_plan_adjustment",
-      "source_line": 155,
+      "source_line": 163,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12529,7 +12830,7 @@
         }
       ],
       "handler": "app.api.rig_well.list_rigs",
-      "source_line": 1070,
+      "source_line": 1094,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12546,7 +12847,7 @@
         }
       ],
       "handler": "app.api.rig_well.create_rig",
-      "source_line": 1095,
+      "source_line": 1119,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12563,7 +12864,7 @@
         }
       ],
       "handler": "app.api.rig_well.bulk_delete_rigs",
-      "source_line": 1299,
+      "source_line": 1323,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12580,7 +12881,7 @@
         }
       ],
       "handler": "app.api.rig_well.list_rigs_dropdown",
-      "source_line": 1010,
+      "source_line": 1034,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12597,7 +12898,7 @@
         }
       ],
       "handler": "app.api.rig_well.import_rigs",
-      "source_line": 1347,
+      "source_line": 1371,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12614,7 +12915,7 @@
         }
       ],
       "handler": "app.api.rig_well.soft_delete_rig",
-      "source_line": 1187,
+      "source_line": 1211,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12631,7 +12932,7 @@
         }
       ],
       "handler": "app.api.rig_well.update_rig",
-      "source_line": 1144,
+      "source_line": 1168,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12648,7 +12949,7 @@
         }
       ],
       "handler": "app.api.rig_well.permanently_delete_rig",
-      "source_line": 1250,
+      "source_line": 1274,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12665,7 +12966,7 @@
         }
       ],
       "handler": "app.api.rig_well.restore_rig",
-      "source_line": 1228,
+      "source_line": 1252,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12673,9 +12974,16 @@
       "path": "/api/v1/rig-well/rollout",
       "public_allowlisted": false,
       "authenticated_dependency": true,
-      "capabilities": [],
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:read"
+          ]
+        }
+      ],
       "handler": "app.api.drilling_paths.get_rollout",
-      "source_line": 49,
+      "source_line": 51,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12685,7 +12993,7 @@
       "authenticated_dependency": true,
       "capabilities": [],
       "handler": "app.api.drilling_paths.update_rollout",
-      "source_line": 61,
+      "source_line": 65,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12702,7 +13010,7 @@
         }
       ],
       "handler": "app.api.rig_well.list_sub_activities",
-      "source_line": 3274,
+      "source_line": 3553,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12719,7 +13027,7 @@
         }
       ],
       "handler": "app.api.rig_well.create_sub_activity",
-      "source_line": 3406,
+      "source_line": 3685,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12736,7 +13044,7 @@
         }
       ],
       "handler": "app.api.rig_well.sub_activity_options",
-      "source_line": 3351,
+      "source_line": 3630,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12753,7 +13061,7 @@
         }
       ],
       "handler": "app.api.rig_well.bulk_delete_sub_activities",
-      "source_line": 3668,
+      "source_line": 3947,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12770,7 +13078,7 @@
         }
       ],
       "handler": "app.api.rig_well.list_deleted_sub_activities",
-      "source_line": 3319,
+      "source_line": 3598,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12787,7 +13095,7 @@
         }
       ],
       "handler": "app.api.rig_well.import_sub_activities",
-      "source_line": 3731,
+      "source_line": 4010,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12804,7 +13112,7 @@
         }
       ],
       "handler": "app.api.rig_well.sub_activity_vendor_options",
-      "source_line": 3373,
+      "source_line": 3652,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12821,7 +13129,7 @@
         }
       ],
       "handler": "app.api.rig_well.soft_delete_sub_activity",
-      "source_line": 3572,
+      "source_line": 3851,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12838,7 +13146,7 @@
         }
       ],
       "handler": "app.api.rig_well.update_sub_activity",
-      "source_line": 3490,
+      "source_line": 3769,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12855,7 +13163,7 @@
         }
       ],
       "handler": "app.api.rig_well.permanently_delete_sub_activity",
-      "source_line": 3637,
+      "source_line": 3916,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12872,7 +13180,24 @@
         }
       ],
       "handler": "app.api.rig_well.restore_sub_activity",
-      "source_line": 3614,
+      "source_line": 3893,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/rig-well/wellbore-annual",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:read"
+          ]
+        }
+      ],
+      "handler": "app.api.drilling_paths.wellbore_annual",
+      "source_line": 560,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12889,7 +13214,7 @@
         }
       ],
       "handler": "app.api.rig_well.list_wells",
-      "source_line": 1948,
+      "source_line": 1997,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12906,7 +13231,7 @@
         }
       ],
       "handler": "app.api.rig_well.create_well",
-      "source_line": 2118,
+      "source_line": 2167,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12923,7 +13248,7 @@
         }
       ],
       "handler": "app.api.rig_well.bulk_delete_wells",
-      "source_line": 2623,
+      "source_line": 2731,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12940,7 +13265,7 @@
         }
       ],
       "handler": "app.api.rig_well.assign_casing_policy",
-      "source_line": 2318,
+      "source_line": 2367,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12957,7 +13282,7 @@
         }
       ],
       "handler": "app.api.rig_well.import_wells",
-      "source_line": 2749,
+      "source_line": 2857,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12974,7 +13299,7 @@
         }
       ],
       "handler": "app.api.rig_well.soft_delete_well",
-      "source_line": 2363,
+      "source_line": 2412,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -12991,7 +13316,7 @@
         }
       ],
       "handler": "app.api.rig_well.update_well",
-      "source_line": 2253,
+      "source_line": 2302,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13008,7 +13333,34 @@
         }
       ],
       "handler": "app.api.sow_adjustment.well_adjusted_summary",
-      "source_line": 166,
+      "source_line": 174,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/rig-well/wells/{well_id}/closeouts",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:read"
+          ]
+        }
+      ],
+      "handler": "app.api.rig_well.well_closeouts",
+      "source_line": 3353,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/rig-well/wells/{well_id}/completion-preview",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [],
+      "handler": "app.api.rig_well.completion_preview",
+      "source_line": 3251,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13025,7 +13377,7 @@
         }
       ],
       "handler": "app.api.rig_well.get_well_configuration",
-      "source_line": 2907,
+      "source_line": 3015,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13042,7 +13394,7 @@
         }
       ],
       "handler": "app.api.rig_well.save_well_configuration",
-      "source_line": 2922,
+      "source_line": 3030,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13050,9 +13402,16 @@
       "path": "/api/v1/rig-well/wells/{well_id}/intervals",
       "public_allowlisted": false,
       "authenticated_dependency": true,
-      "capabilities": [],
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:read"
+          ]
+        }
+      ],
       "handler": "app.api.drilling_paths.list_intervals",
-      "source_line": 216,
+      "source_line": 266,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13069,7 +13428,7 @@
         }
       ],
       "handler": "app.api.drilling_paths.post_interval",
-      "source_line": 250,
+      "source_line": 308,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13086,7 +13445,7 @@
         }
       ],
       "handler": "app.api.drilling_paths.post_interval_correct",
-      "source_line": 289,
+      "source_line": 347,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13103,7 +13462,58 @@
         }
       ],
       "handler": "app.api.drilling_paths.post_interval_verify",
-      "source_line": 262,
+      "source_line": 320,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/rig-well/wells/{well_id}/intervals/{interval_id}/withdraw",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:verify"
+          ]
+        }
+      ],
+      "handler": "app.api.drilling_paths.post_interval_withdraw",
+      "source_line": 373,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/rig-well/wells/{well_id}/lifecycle-history",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:read"
+          ]
+        }
+      ],
+      "handler": "app.api.rig_well.lifecycle_history",
+      "source_line": 3318,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/rig-well/wells/{well_id}/lifecycle-history/export",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:export"
+          ]
+        }
+      ],
+      "handler": "app.api.rig_well.lifecycle_history_export",
+      "source_line": 3382,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13111,9 +13521,16 @@
       "path": "/api/v1/rig-well/wells/{well_id}/meterage",
       "public_allowlisted": false,
       "authenticated_dependency": true,
-      "capabilities": [],
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:read"
+          ]
+        }
+      ],
       "handler": "app.api.drilling_paths.get_meterage",
-      "source_line": 202,
+      "source_line": 242,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13121,9 +13538,16 @@
       "path": "/api/v1/rig-well/wells/{well_id}/paths",
       "public_allowlisted": false,
       "authenticated_dependency": true,
-      "capabilities": [],
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:read"
+          ]
+        }
+      ],
       "handler": "app.api.drilling_paths.get_paths",
-      "source_line": 104,
+      "source_line": 143,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13140,7 +13564,41 @@
         }
       ],
       "handler": "app.api.drilling_paths.post_path",
-      "source_line": 111,
+      "source_line": 151,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/rig-well/wells/{well_id}/paths/{path_id}/policy",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:paths"
+          ]
+        }
+      ],
+      "handler": "app.api.drilling_paths.post_path_policy",
+      "source_line": 525,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/rig-well/wells/{well_id}/paths/{path_id}/policy-at",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:read"
+          ]
+        }
+      ],
+      "handler": "app.api.drilling_paths.get_policy_at",
+      "source_line": 547,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13157,7 +13615,7 @@
         }
       ],
       "handler": "app.api.drilling_paths.post_sidetrack",
-      "source_line": 135,
+      "source_line": 175,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13174,7 +13632,7 @@
         }
       ],
       "handler": "app.api.drilling_paths.post_transition",
-      "source_line": 171,
+      "source_line": 211,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13191,7 +13649,7 @@
         }
       ],
       "handler": "app.api.rig_well.permanently_delete_well",
-      "source_line": 2522,
+      "source_line": 2629,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13208,7 +13666,7 @@
         }
       ],
       "handler": "app.api.sow_adjustment.list_well_plan_adjustments",
-      "source_line": 107,
+      "source_line": 115,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13225,7 +13683,47 @@
         }
       ],
       "handler": "app.api.sow_adjustment.create_well_plan_adjustment",
-      "source_line": 121,
+      "source_line": 129,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/rig-well/wells/{well_id}/plan-financial-impact",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:read"
+          ]
+        },
+        {
+          "mode": "all",
+          "keys": [
+            "afe:read"
+          ]
+        }
+      ],
+      "handler": "app.api.sow_adjustment.plan_financial_impact",
+      "source_line": 202,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/rig-well/wells/{well_id}/policy-history",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:read"
+          ]
+        }
+      ],
+      "handler": "app.api.drilling_paths.get_policy_history",
+      "source_line": 503,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13242,7 +13740,58 @@
         }
       ],
       "handler": "app.api.rig_well.restore_well",
-      "source_line": 2451,
+      "source_line": 2509,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/rig-well/wells/{well_id}/rig-assignments",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:read"
+          ]
+        }
+      ],
+      "handler": "app.api.drilling_paths.get_rig_assignments",
+      "source_line": 428,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/rig-well/wells/{well_id}/rig-assignments",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:paths"
+          ]
+        }
+      ],
+      "handler": "app.api.drilling_paths.post_rig_assignment",
+      "source_line": 449,
+      "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/rig-well/wells/{well_id}/rig-assignments/{assignment_id}/close",
+      "public_allowlisted": false,
+      "authenticated_dependency": true,
+      "capabilities": [
+        {
+          "mode": "all",
+          "keys": [
+            "rig-well:paths"
+          ]
+        }
+      ],
+      "handler": "app.api.drilling_paths.close_rig_assignment",
+      "source_line": 467,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13259,7 +13808,7 @@
         }
       ],
       "handler": "app.api.rig_well.activate_well_scope",
-      "source_line": 2202,
+      "source_line": 2251,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13269,7 +13818,7 @@
       "authenticated_dependency": true,
       "capabilities": [],
       "handler": "app.api.rig_well.transition_well",
-      "source_line": 3103,
+      "source_line": 3259,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13286,7 +13835,7 @@
         }
       ],
       "handler": "app.api.rbac.list_role_templates",
-      "source_line": 291,
+      "source_line": 292,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13303,7 +13852,7 @@
         }
       ],
       "handler": "app.api.rbac.list_roles",
-      "source_line": 179,
+      "source_line": 180,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13320,7 +13869,7 @@
         }
       ],
       "handler": "app.api.rbac.create_role",
-      "source_line": 184,
+      "source_line": 185,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13337,7 +13886,7 @@
         }
       ],
       "handler": "app.api.rbac.delete_role",
-      "source_line": 213,
+      "source_line": 214,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13354,7 +13903,7 @@
         }
       ],
       "handler": "app.api.rbac.update_role",
-      "source_line": 196,
+      "source_line": 197,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13371,7 +13920,7 @@
         }
       ],
       "handler": "app.api.rbac.apply_role_template",
-      "source_line": 301,
+      "source_line": 302,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13388,7 +13937,7 @@
         }
       ],
       "handler": "app.api.rbac.assign_permissions",
-      "source_line": 225,
+      "source_line": 226,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13407,7 +13956,7 @@
         }
       ],
       "handler": "app.api.security.security_overview",
-      "source_line": 304,
+      "source_line": 340,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13425,7 +13974,7 @@
         }
       ],
       "handler": "app.api.security.list_reset_requests",
-      "source_line": 336,
+      "source_line": 372,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13442,7 +13991,7 @@
         }
       ],
       "handler": "app.api.security.approve_reset",
-      "source_line": 379,
+      "source_line": 415,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13459,7 +14008,7 @@
         }
       ],
       "handler": "app.api.security.reissue_reset_code",
-      "source_line": 401,
+      "source_line": 437,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13476,7 +14025,7 @@
         }
       ],
       "handler": "app.api.security.reject_reset",
-      "source_line": 428,
+      "source_line": 464,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13493,7 +14042,7 @@
         }
       ],
       "handler": "app.api.security.security_users",
-      "source_line": 369,
+      "source_line": 405,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13510,7 +14059,7 @@
         }
       ],
       "handler": "app.api.security.bulk_account_action",
-      "source_line": 554,
+      "source_line": 585,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13527,7 +14076,7 @@
         }
       ],
       "handler": "app.api.security.force_password_change",
-      "source_line": 479,
+      "source_line": 515,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13544,7 +14093,7 @@
         }
       ],
       "handler": "app.api.security.lock_user",
-      "source_line": 524,
+      "source_line": 560,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13561,7 +14110,7 @@
         }
       ],
       "handler": "app.api.security.admin_reset_code",
-      "source_line": 446,
+      "source_line": 482,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13578,7 +14127,7 @@
         }
       ],
       "handler": "app.api.security.revoke_user_sessions",
-      "source_line": 503,
+      "source_line": 539,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13595,7 +14144,7 @@
         }
       ],
       "handler": "app.api.security.unlock_user",
-      "source_line": 542,
+      "source_line": 575,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13612,7 +14161,7 @@
         }
       ],
       "handler": "app.api.security.list_tasks",
-      "source_line": 958,
+      "source_line": 973,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13629,7 +14178,7 @@
         }
       ],
       "handler": "app.api.security.create_manual_task",
-      "source_line": 1058,
+      "source_line": 1075,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13646,7 +14195,7 @@
         }
       ],
       "handler": "app.api.security.bulk_tasks",
-      "source_line": 1076,
+      "source_line": 1093,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13663,7 +14212,7 @@
         }
       ],
       "handler": "app.api.security.task_overview",
-      "source_line": 1023,
+      "source_line": 1039,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13680,7 +14229,7 @@
         }
       ],
       "handler": "app.api.security.task_detail",
-      "source_line": 1164,
+      "source_line": 1181,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13697,7 +14246,7 @@
         }
       ],
       "handler": "app.api.security.update_task",
-      "source_line": 1117,
+      "source_line": 1134,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13714,7 +14263,7 @@
         }
       ],
       "handler": "app.api.security.add_task_comment",
-      "source_line": 1173,
+      "source_line": 1190,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13731,7 +14280,7 @@
         }
       ],
       "handler": "app.api.security.task_events",
-      "source_line": 1186,
+      "source_line": 1203,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     },
     {
@@ -13884,7 +14433,7 @@
         }
       ],
       "handler": "app.api.rbac.assign_roles",
-      "source_line": 163,
+      "source_line": 164,
       "tenant_owner_audit_review": "manual review required; dependencies alone are not proof"
     }
   ],

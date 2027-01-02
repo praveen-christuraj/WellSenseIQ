@@ -71,6 +71,22 @@ jobs:
           print(f"Alembic heads: {heads}")
           assert len(heads) == 1, f"Expected exactly one Alembic head, found {len(heads)}"
           PY
+      - name: Verify mounted route inventory and authentication coverage
+        working-directory: backend
+        run: |
+          python -m app.core.route_inventory > "$RUNNER_TEMP/routes.json"
+          python - "$RUNNER_TEMP/routes.json" <<'PYTHON'
+          import json, pathlib, sys
+
+          def read_inventory(path):
+              data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+              for route in data["routes"]:
+                  route.pop("source_line", None)
+              return data
+
+          if read_inventory(sys.argv[1]) != read_inventory("../docs/SECURITY_ROUTE_INVENTORY.json"):
+              sys.exit("Route inventory changed. Review the routes and regenerate docs/SECURITY_ROUTE_INVENTORY.json.")
+          PYTHON
       - name: Run standalone Operations regression checks
         if: always() && steps.backend-deps.outcome == 'success'
         run: PYTHONPATH=backend python -m unittest discover -s backend/checks -p '*unittest.py' -v
@@ -147,16 +163,31 @@ jobs:
           test "$(docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" exec -T web id -u)" -ne 0
           docker compose -p cybersec-ci --env-file "$RUNNER_TEMP/compose.env" exec -T web nginx -t
           curl --fail --silent http://127.0.0.1:8080/api/health
-          ! curl --fail --silent --head http://127.0.0.1:8080/ | grep -qi '^Strict-Transport-Security:'
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' --request TRACE http://127.0.0.1:8080/api/v1/auth/login)" = 403
+          headers=$(curl --fail --silent --show-error --head http://127.0.0.1:8080/)
+          if echo "$headers" | grep -Eiq '^(Strict-Transport-Security:|Content-Security-Policy: .*upgrade-insecure-requests)'; then
+            exit 1
+          fi
+          # Nginx can reject TRACE before applying the location's POST-only rule.
+          login=http://127.0.0.1:8080/api/v1/auth/login
+          trace=$(curl --silent --output /dev/null --write-out '%{http_code}' --request TRACE "$login")
+          test "$trace" = 403 || test "$trace" = 405
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$login")" = 403
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Host: invalid.example' http://127.0.0.1:8080/)" = 000
       - name: Verify API entrypoint is included and executable
         run: docker run --rm --entrypoint sh "wellcostiq-api:ci-$GITHUB_SHA" -c 'test -x /app/start-hosted.sh && head -n 1 /app/start-hosted.sh'
       - name: Verify HTTPS-only web headers in a dedicated build
         run: |
           docker build -f frontend/Dockerfile --build-arg NGINX_HTTPS_ENABLED=true -t wellcostiq-web:https-check frontend
-          docker run --rm --entrypoint nginx wellcostiq-web:https-check -T 2>&1 | grep -F 'Strict-Transport-Security: max-age=31536000; includeSubDomains'
-          docker run --rm --entrypoint nginx wellcostiq-web:https-check -T 2>&1 | grep -F 'upgrade-insecure-requests'
+          # The TLS proxy terminates HTTPS externally. Probe the origin's actual
+          # response over loopback. Static files need no live API upstream.
+          container=$(docker run -d --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev \
+            --add-host api:127.0.0.1 -p 127.0.0.1::8080 wellcostiq-web:https-check)
+          trap 'docker stop "$container" >/dev/null || true' EXIT
+          origin=$(docker port "$container" 8080/tcp)
+          headers=$(curl --fail --silent --show-error --retry 5 --retry-connrefused \
+            --head "http://$origin/" | tr -d '\r')
+          echo "$headers" | grep -Eiq '^Strict-Transport-Security: max-age=31536000; includeSubDomains$'
+          echo "$headers" | grep -Eiq '^Content-Security-Policy: .*; upgrade-insecure-requests(;|$)'
       - name: Record built image identifiers
         run: |
           docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "wellcostiq-api:ci-$GITHUB_SHA" > api-image-identifier.txt
