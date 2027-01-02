@@ -1,0 +1,19 @@
+id,verification,required_evidence,status,reference,owner,action
+8A-01,Candidate identity,Full SHA and diff against baseline and run attempt,PASS,A1,Release owner,Keep candidate identity separate from evidence commit
+8A-02,Deployment profile,Base and overlay comparison and target profile,BLOCKED,A1,Release owner,Owner to select overlay or qualify alternative profile
+8B-01,CI,All four job IDs and conclusions for one candidate,FAIL,B1,CI,Repeat all four jobs on release candidate
+8B-02,Backend,Standalone Operations and pytest counts and skip IDs,PASS,B1,CI,Preserve separate SQLite skip accounting
+8B-03,PostgreSQL supplement,18.6 runtime version and case IDs with outcomes,PASS,B2,CI,Repeat nine checks after any candidate change
+8B-04,Frontend,Lock install and audit and security and production build,PASS,B3,CI,Track externalization and chunk warnings
+8B-05,Supply chain,History scan and three Python audits and Bandit and npm reports,BLOCKED,B3,CI,Obtain restricted hosted reports and verify bytes against recorded digests
+8C-01,IT traceability,27 finding rows and 43 observation rows assessed,BLOCKED,C1,QA / IT,Run outstanding direct and cross-workspace cases in IT register
+8C-02,Route inventory,Method and path comparison plus access tests,PASS,C1,QA / IT,Retain inventory and negative scope tests
+8D-01,Image identity,Three image IDs and reports plus migration target match,BLOCKED,D1,Platform / IT,Obtain raw identifier files and cross-check both scanner inventories
+8D-02,Trivy,Valid database timestamps and full results and fixable gate,FAIL,D1,Platform / IT,Wait for fresh official data and rerun all images
+8D-03,Grype,Current independent database and reports and fixable gate,FAIL,D1,Platform / IT,Keep PostgreSQL frozen. Seek supported remediation decision
+8D-04,Disposition,Package register with every high and critical match accounted for,BLOCKED,D1,Platform / IT,Resolve 30 unnamed highs and former Debian criticals with IT
+8E-01,Runtime,Health and privilege checks and HTTP and HTTPS results,BLOCKED,E1,DBA / platform,Rebuild with approved package access and inspect actual privileges and mounts
+8E-02,Migration,Empty initialization and populated upgrade and restart,BLOCKED,E2,DBA / platform,Rehearse populated parent-to-head upgrade and stack restart
+8E-03,Restore,Backup restore and reconciliation and rollback rehearsal,BLOCKED,E2,DBA / platform,Reconcile full financial history and application-role recovery on release stack
+8F-01,Workflow regression,Operational and cost and reporting case results,BLOCKED,F1,Product QA,Complete remaining browser and end-to-end matrix
+8G-01,Decision,Redacted evidence index and unresolved items and signed decision owner,BLOCKED,G1,Release owner,Owner to review HOLD and record decision before any further stage
